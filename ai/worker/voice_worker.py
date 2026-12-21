@@ -1,13 +1,14 @@
 """SURGE VOICE LAB - proceso trabajador (RICJURAM STUDIOS).
 
 Uso: python -I voice_worker.py <orden> <peticion.json>
-Ordenes: check, fetch-base, inspect, convert.
+Ordenes: check, fetch-base, inspect, convert, dataset, train, export.
 Escribe una linea JSON por evento en la salida estandar:
   {"event": "progress", "stage": "...", "value": 0..1}
   {"event": "result", ...}
   {"event": "error", "message": "..."}
-La unica orden que usa la red es fetch-base (modelos base fijados por
-huella SHA-256). Nunca se envia audio a ningun sitio.
+Solo usan la red fetch-base y train (la primera vez, para bajar los
+modelos preentrenados de esa frecuencia), siempre con archivos fijados por
+huella SHA-256. Nunca se envia audio a ningun sitio.
 """
 import json
 import os
@@ -30,6 +31,16 @@ BASE_FILES = {
     },
 }
 HUBERT_TENSORS = "hubert_base.tensors.pt"
+_PRE = "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/e6d0c1a17da07c33557852f9dfa2bd44cc75737d/pretrained_v2/"
+PRETRAINED = {
+    "32k": {"G": ("f0G32k.pth", "2332611297b8d88c7436de8f17ef5f07a2119353e962cd93cda5806d59a1133d", 73950049),
+            "D": ("f0D32k.pth", "bd7134e7793674c85474d5145d2d982e3c5d8124fc7bb6c20f710ed65808fa8a", 142875703)},
+    "40k": {"G": ("f0G40k.pth", "3b2c44035e782c4b14ddc0bede9e2f4a724d025cd073f736d4f43708453adfcb", 73106273),
+            "D": ("f0D40k.pth", "6b6ab091e70801b28e3f41f335f2fc5f3f35c75b39ae2628d419644ec2b0fa09", 142875703)},
+    "48k": {"G": ("f0G48k.pth", "b5d51f589cc3632d4eae36a315b4179397695042edc01d15312e1bddc2b764a4", 75465569),
+            "D": ("f0D48k.pth", "2269b73c7a4cf34da09aea99274dabf99b2ddb8a42cbfb065fb3c0aa9a2fc748", 142875703)},
+}
+APP = "SURGE STUDIO AI"
 
 
 def emit(**kw):
@@ -141,28 +152,44 @@ def cmd_fetch_base(req):
 
 
 def load_voice_model(path):
+    """Devuelve (modelo, info, indice_incluido|None, manifiesto|None)."""
     from surge_voice.safe_load import load_weights_only
     from surge_voice.synth import load_rvc_model
 
+    if path.lower().endswith(".surgevoice"):
+        from surge_voice.surgevoice import index_from_bytes, read_surgevoice
+
+        ckpt, man, idx = read_surgevoice(path)
+        model, info = load_rvc_model(ckpt)
+        return model, info, (index_from_bytes(idx) if idx else None), man
     try:
         ckpt = load_weights_only(path)
     except Exception as e:
         raise ValueError("No se pudo leer el modelo de forma segura (puede contener codigo o estar danado): %s" % str(e).split("\n")[0][:200])
-    return load_rvc_model(ckpt)
+    model, info = load_rvc_model(ckpt)
+    return model, info, None, None
+
+
+def _index_info(ix, version):
+    want = 768 if version == "v2" else 256
+    return {"vectors": int(ix.ntotal), "dim": int(ix.d), "compatible": ix.d == want}
 
 
 def cmd_inspect(req):
-    model, info = load_voice_model(req["model"])
+    model, info, emb_index, man = load_voice_model(req["model"])
     params = sum(p.numel() for p in model.parameters())
     info["parameters"] = int(params)
+    if man is not None:
+        info["surgevoice"] = {k: man.get(k) for k in ("name", "creator", "created_at", "app", "consent", "training")}
+    if emb_index is not None:
+        info["index"] = _index_info(emb_index, info["version"])
+        info["index"]["embedded"] = True
     idx = req.get("index") or ""
-    if idx:
+    if idx and emb_index is None:
         try:
-            from surge_voice.pipeline import Index
+            import faiss
 
-            ix = Index(idx)
-            want = 768 if info["version"] == "v2" else 256
-            info["index"] = {"vectors": int(ix.index.ntotal), "dim": int(ix.dim), "compatible": ix.dim == want}
+            info["index"] = _index_info(faiss.read_index(idx), info["version"])
         except Exception as e:
             info["index"] = {"error": str(e)[:200]}
     emit(event="result", **info)
@@ -187,11 +214,15 @@ def cmd_convert(req):
         torch.set_num_threads(threads)
     device = pick_device(req.get("device", "auto"))
     progress("Cargando el modelo de voz", 0.0)
-    synth, info = load_voice_model(req["model"])
+    synth, info, emb_index, _man = load_voice_model(req["model"])
     synth.to(device)
     index = None
-    if req.get("index") and float(req.get("index_rate", 0)) > 0:
-        index = Index(req["index"])
+    if float(req.get("index_rate", 0)) > 0:
+        if emb_index is not None:
+            index = Index(index=emb_index)
+        elif req.get("index"):
+            index = Index(req["index"])
+    if index is not None:
         want = 768 if info["version"] == "v2" else 256
         if index.dim != want:
             raise ValueError("El indice es de %d dimensiones y el modelo necesita %d." % (index.dim, want))
@@ -226,7 +257,184 @@ def cmd_convert(req):
          model=info)
 
 
-COMMANDS = {"check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "convert": cmd_convert}
+def _load_base(base, device, need_rmvpe=True):
+    import torch
+
+    from surge_voice.hubert import HubertBase
+    from surge_voice.rmvpe import RMVPE
+
+    if not base_status(base)["ready"]:
+        raise ValueError("Faltan los modelos base. Instala el motor de Voice Lab.")
+    hub = HubertBase()
+    hub.load_state_dict(HubertBase.remap(torch.load(os.path.join(base, HUBERT_TENSORS), map_location="cpu", weights_only=True)))
+    hub.eval().to(device)
+    rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device) if need_rmvpe else None
+    return hub, rm
+
+
+def _threads(req):
+    import torch
+
+    n = int(req.get("threads", 0))
+    if n > 0:
+        torch.set_num_threads(n)
+
+
+def _run_subdir(run_dir, name):
+    d = os.path.join(run_dir, name)
+    if os.path.basename(os.path.normpath(d)) != name:
+        raise ValueError("Carpeta de entrenamiento no valida.")
+    return d
+
+
+def cmd_dataset(req):
+    import shutil
+
+    from surge_voice import dataset as dsm
+    from surge_voice.train_model import CONFIGS
+
+    t0 = time.time()
+    run_dir = req["run_dir"]
+    sr_name = req.get("sample_rate", "40k")
+    if sr_name not in CONFIGS:
+        raise ValueError("Frecuencia no admitida: %s" % sr_name)
+    _threads(req)
+    device = pick_device(req.get("device", "auto"))
+    ds_dir = _run_subdir(run_dir, "dataset")
+    if os.path.isdir(ds_dir):
+        shutil.rmtree(ds_dir)
+    ck = os.path.join(_run_subdir(run_dir, "checkpoints"), "latest.pt")
+    if os.path.isfile(ck):
+        os.remove(ck)
+    os.makedirs(ds_dir)
+    ids, rep = dsm.prepare_audio(req["inputs"], CONFIGS[sr_name]["sr"], ds_dir,
+                                 lambda v: progress("Limpiando y cortando el audio", 0.25 * v))
+    if not ids:
+        raise ValueError("No queda audio util: revisa que haya voz (no solo silencio) y que no este saturada.")
+    progress("Cargando HuBERT y RMVPE", 0.25)
+    hub, rm = _load_base(req["base_dir"], device)
+    dsm.extract_features(ds_dir, ids, hub, rm, device, lambda st, v: progress(st, 0.25 + 0.75 * v))
+    train, val = dsm.split_ids(ids)
+    rep["train_pieces"], rep["val_pieces"] = len(train), len(val)
+    rep["seconds"] = round(time.time() - t0, 2)
+    dsm.write_filelist(ds_dir, sr_name, train, val, rep)
+    progress("Listo", 1.0)
+    emit(event="result", **rep)
+
+
+def ensure_pretrained(base, sr_name):
+    import torch
+
+    from surge_voice.safe_load import sha256_file
+
+    d = os.path.join(base, "pretrained_v2")
+    os.makedirs(d, exist_ok=True)
+    out = {}
+    for i, key in enumerate(("G", "D")):
+        fname, sha, size = PRETRAINED[sr_name][key]
+        path = os.path.join(d, fname)
+        if not (os.path.isfile(path) and os.path.getsize(path) == size and sha256_file(path) == sha):
+            label = "modelo preentrenado %s %s" % ("generador" if key == "G" else "discriminador", sr_name)
+            download(_PRE + fname, path, size, sha, label, 0.5 * i, 0.5 * (i + 1))
+        ck = torch.load(path, map_location="cpu", weights_only=True)
+        out[key] = ck["model"]
+    return out
+
+
+def cmd_train(req):
+    from surge_voice import trainer
+    from surge_voice.dataset import read_filelist
+
+    _threads(req)
+    device = pick_device(req.get("device", "auto"))
+    req = dict(req, device=device)
+    run_dir = req["run_dir"]
+    fl = read_filelist(_run_subdir(run_dir, "dataset"))
+    ck = os.path.join(_run_subdir(run_dir, "checkpoints"), trainer.CKPT)
+    emit(event="progress", stage="Preparando el entrenamiento", value=0.0, device=device)
+    pre = None
+    if not (req.get("resume") and os.path.isfile(ck)) and not req.get("config"):
+        pre = ensure_pretrained(req["base_dir"], fl["sample_rate"])
+
+    def on_step(epoch, epochs, step, steps, gstep, losses, sec):
+        emit(event="step", epoch=epoch, epochs=epochs, step=step, steps=steps, global_step=gstep,
+             sec_per_step=round(sec, 3), **{k: round(v, 4) for k, v in losses.items()})
+
+    def on_epoch(entry):
+        emit(event="epoch", **entry)
+
+    status = trainer.run(req, on_step, on_epoch, pretrained=pre)
+    emit(event="result", status=status, device=device)
+
+
+def cmd_export(req):
+    import datetime
+
+    import numpy as np
+    import torch
+
+    from surge_voice import trainer
+    from surge_voice.dataset import read_filelist
+    from surge_voice.surgevoice import build_index, index_to_bytes, write_surgevoice
+    from surge_voice.train_model import CONFIGS
+
+    run_dir = req["run_dir"]
+    ds_dir = _run_subdir(run_dir, "dataset")
+    fl = read_filelist(ds_dir)
+    sr_name = fl["sample_rate"]
+    progress("Leyendo el punto de control", 0.05)
+    ck = trainer.load_checkpoint_weights(run_dir)
+    weights = {k: v.half() for k, v in ck["G"].items() if not k.startswith("enc_q.")}
+    cfg = list(ck["config"])
+    hist = ck["state"]["history"]
+    epochs_done = ck["state"]["epoch"] - 1
+    name = str(req["name"])[:80]
+    progress("Creando el indice", 0.2)
+    feats = [np.load(os.path.join(ds_dir, "3_feature768", pid + ".npy"), allow_pickle=False) for pid in fl["train"] + fl["val"]]
+    index, n_ivf = build_index(np.concatenate(feats, 0))
+    ib = index_to_bytes(index)
+    progress("Guardando el modelo", 0.7)
+    info = "%s - %d epocas - SURGE STUDIO AI" % (name, epochs_done)
+    sr_int = CONFIGS[sr_name]["sr"] if sr_name in CONFIGS else int(cfg[-1])
+    exp = req.get("export_dir") or ""
+    pth = idx_path = ""
+    if exp:
+        os.makedirs(exp, exist_ok=True)
+        safe = "".join(c for c in name if c.isalnum() or c in " -_") or "modelo"
+        pth = os.path.join(exp, safe + ".pth")
+        torch.save({"weight": weights, "config": cfg, "info": info, "sr": sr_name, "f0": 1, "version": "v2"}, pth + ".tmp")
+        os.replace(pth + ".tmp", pth)
+        import faiss
+
+        idx_path = os.path.join(exp, "added_IVF%d_Flat_nprobe_1_%s_v2.index" % (n_ivf, safe))
+        faiss.write_index(index, idx_path)
+    last = hist[-1] if hist else {}
+    rep = fl.get("report", {})
+    manifest = {
+        "name": name,
+        "creator": str(req.get("creator", ""))[:120],
+        "created_at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
+        "app": "%s %s" % (APP, req.get("app_version", "")),
+        "consent": req.get("consent") or {},
+        "rvc": {"version": "v2", "f0": True, "sample_rate": sr_int, "sr": sr_name, "config": cfg},
+        "training": {
+            "epochs": epochs_done,
+            "steps": ck["state"]["global_step"],
+            "batch_size": ck.get("batch_size"),
+            "dataset_seconds": rep.get("kept_seconds"),
+            "train_pieces": len(fl["train"]),
+            "val_pieces": len(fl["val"]),
+            "last_epoch": last,
+        },
+    }
+    write_surgevoice(req["output"], weights, manifest, ib)
+    progress("Listo", 1.0)
+    emit(event="result", output=req["output"], pth=pth, index=idx_path, vectors=int(index.ntotal), n_ivf=int(n_ivf),
+         epochs=epochs_done, bytes=os.path.getsize(req["output"]))
+
+
+COMMANDS = {"check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "convert": cmd_convert,
+            "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export}
 
 
 def main():

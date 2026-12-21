@@ -24,9 +24,10 @@ licencia. Las patentes de MP3 expiraron en 2017.
 - **VST3 SDK**: disponible con licencia MIT desde 2025 (comprobar versión en la fase 9 antes de integrarlo).
 - **FFmpeg**: LGPL/GPL según compilación; evitado de momento para no condicionar la distribución.
 
-## Voice Lab (v0.5)
+## Voice Lab (v0.5 y v0.6)
 Código incluido en el programa (`ai_worker/`): implementación propia en Python/PyTorch de HuBERT,
-RMVPE y el sintetizador RVC. Sigue la arquitectura y la cadena de RVC para ser compatible con sus
+RMVPE, el sintetizador RVC y su entrenamiento (codificador posterior, discriminadores, pérdidas),
+el formato `.surgevoice` y un lector/escritor propio de safetensors. Sigue la arquitectura y la cadena de RVC para ser compatible con sus
 modelos: avisos MIT en `licenses/RVC-MIT.txt`.
 
 Se descargan **en el equipo del usuario, solo si acepta instalar el motor** (no van dentro del
@@ -40,8 +41,10 @@ instalador ni del repositorio):
 | faiss-cpu | 1.16.1 | PyPI | MIT |
 | Pesos HuBERT base (`hubert_base.pt`) | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` | MIT |
 | Pesos RMVPE (`rmvpe.pt`) | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` | MIT |
+| Preentrenados v2 con entonación (`f0G32k/40k/48k.pth`, `f0D32k/40k/48k.pth`), solo al entrenar a esa frecuencia | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` (`pretrained_v2/`) | MIT |
 
-Los modelos de voz (`.pth`) los aporta la persona usuaria; el programa no incluye ninguno.
+Los modelos de voz (`.pth`, `.surgevoice`) los aporta o entrena la persona usuaria; el programa no incluye ninguno.
+Los preentrenados se verifican por tamaño y SHA-256 fijados y se cargan con `weights_only=True`.
 
 ## Algoritmos de los efectos SURGE (v0.4)
 Implementación propia, sin código de terceros. Se usan fórmulas y constantes publicadas:

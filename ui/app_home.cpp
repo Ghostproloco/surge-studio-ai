@@ -99,7 +99,7 @@ void App::drawHome() {
         {"import", Icon::Wave, "Importar audio", "Instrumental, voces o stems (WAV, FLAC, MP3)", kGreen, nullptr},
         {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metronomo, monitorizacion y tomas", kRed, nullptr},
         {"train", Icon::Spark, "Entrenar mi voz", "Voice Lab: dataset, entrenamiento y validacion", kVioletHi,
-         "Fase 6 - pendiente"},
+         platform::kIsWeb ? "Solo en la app de PC" : nullptr},
         {"conv", Icon::Copy, "Convertir una voz", "Voice Lab: tu toma con otro modelo de voz autorizado", kCyan,
          platform::kIsWeb ? "Solo en la app de PC" : nullptr},
         {"split", Icon::Scissors, "Separar una cancion", "Voz, bateria, bajo y otros", kYellow, "Fase 8 - pendiente"},
@@ -114,9 +114,17 @@ void App::drawHome() {
                 newUntitledProject();
                 requestImportDialog();
             }
+            if (i == 4) {
+                if (!hasProject_) newUntitledProject();
+                pendingWorkspace_ = "Voice Lab";  // Voice Lab al frente, Playlist debajo
+                vt_.selectTab = true;
+                toast(platform::kIsWeb ? "El entrenamiento de voz funciona en la version para Windows"
+                                       : "Voice Lab > Entrenar: crea un entrenamiento, anade tu voz y prepara el dataset",
+                      kVioletHi, 8);
+            }
             if (i == 5) {
                 if (!hasProject_) newUntitledProject();
-                showVoiceLab_ = showPlaylist_ = true;
+                pendingWorkspace_ = "Voice Lab";  // Voice Lab al frente, Playlist debajo
                 toast(platform::kIsWeb ? "La conversion de voz funciona en la version para Windows"
                                        : "Voice Lab: instala el motor, elige un modelo y selecciona el clip de voz",
                       kCyan, 8);

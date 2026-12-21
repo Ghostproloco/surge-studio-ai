@@ -1,6 +1,6 @@
 # SURGE VOICE LAB
 
-## Estado en la v0.5 (real)
+## Conversión (v0.5, real)
 
 Conversión de voz **local** sobre un clip, con modelos tipo RVC (v1 y v2, con o sin
 entonación, 32/40/48 kHz). Solo en escritorio; en la versión web el panel lo explica y no
@@ -10,7 +10,8 @@ ofrece la función.
 1. **Instalar motor de voz** (una vez). La app busca Python 3.12, 3.13 o 3.14 en el equipo; si
    no lo encuentra, lo dice y enlaza a python.org. Antes de instalar muestra **qué se descarga,
    de dónde, cuánto ocupa y en qué carpeta**, y espera confirmación.
-2. Copiar sus modelos (`.pth`) y, si los tiene, sus índices (`.index`) en
+2. Entrenar un modelo en la pestaña **Entrenar** (v0.6, ver abajo) o copiar sus modelos
+   (`.surgevoice`, o `.pth` con sus índices `.index`) en
    `Documentos/SURGE STUDIO AI/Modelos de voz`. La app los lista y, al elegir uno, lo inspecciona
    (versión, frecuencia, entonación, compatibilidad del índice). El índice se propone solo si su
    nombre contiene el del modelo (o si es el único).
@@ -88,15 +89,105 @@ id de voz (casi siempre 0).
 ### Pendiente
 - GPU NVIDIA en Windows (hoy se instala PyTorch para CPU; en Linux PyTorch trae CUDA).
 - Conversión en tiempo real mientras se graba.
-- Formatos `.onnx` / `.surgevoice`.
+- Formato `.onnx`.
 
-## Fase 6 – Entrenamiento (siguiente)
-- Dataset desde grabaciones del proyecto o carpetas: limpieza, recorte de silencios,
-  normalización, segmentación, detección de clips saturados; informe de minutos útiles.
-- Entrenamiento local con progreso real (época, pérdida), pausa/reanudación, puntos de control.
-- Exportación a `.surgevoice` (contenedor con manifiesto JSON + pesos `safetensors`).
+## Entrenamiento (v0.6, real)
+
+Pestaña **Entrenar** de Voice Lab (solo escritorio). Todo se hace en el equipo; nada se sube.
+
+### Flujo
+1. **Nuevo entrenamiento**: nombre, creador (opcional), frecuencia (40 kHz recomendado, 48 o
+   32 kHz) y **declaración obligatoria**: "Es mi propia voz" o "Tengo autorización expresa de
+   la persona dueña de la voz", más "Confirmo que lo anterior es cierto". La declaración (con
+   fecha) se guarda en `entrenamiento.json` y dentro del modelo exportado.
+2. **Audio de la voz**: "Añadir clip seleccionado", "Añadir pista seleccionada" (todos sus clips
+   no silenciados), "Añadir archivos..." o "Añadir carpeta..." (WAV, FLAC, MP3, OGG... de forma
+   recursiva). Se guarda una **copia** WAV en `fuentes/`; los originales no se tocan. "Quitar"
+   solo borra esa copia.
+3. **Preparar dataset** (proceso de Python, con progreso y cancelación). Informe: voz útil de
+   cuánto audio, trozos para entrenar y validar, trozos saturados descartados, audios sin voz y
+   audios ilegibles. Con menos de 1 minuto no deja entrenar; con menos de 10 avisa.
+4. **Entrenar**: épocas, tamaño de lote y cada cuántas épocas se guarda. Progreso real: época
+   x de N, paso, segundos por paso medidos, tiempo restante estimado (pasos que faltan × ritmo
+   medido), las cinco pérdidas, gráfica de la pérdida mel por paso y por época y la distancia
+   mel de validación por época. **Pausar** termina el paso en curso, guarda el punto de control
+   y para; **Reanudar** sigue exactamente donde estaba; **Detener** mata el proceso (se pierde lo
+   hecho desde el último punto de control, se pide confirmación); **Empezar de cero** borra el
+   punto de control. Al cerrar la app con un entrenamiento en marcha se pausa y se guarda.
+5. **Exportar modelo**: `.surgevoice` en `Modelos de voz` (nombre único) y además `.pth` +
+   `added_IVF<n>_Flat_nprobe_1_<nombre>_v2.index` en `export/` para programas compatibles con
+   RVC. El modelo exportado queda elegido en **Convertir**, que muestra creador, épocas y la
+   declaración de permiso.
+
+### Carpeta de cada entrenamiento
+`Documentos/SURGE STUDIO AI/Entrenamientos de voz/<Nombre>/`: `entrenamiento.json` (datos,
+fuentes, informe, parámetros, historial por época, exportaciones), `fuentes/`, `dataset/`
+(`0_gt` a la frecuencia del modelo, `1_16k`, `2a_f0`, `2b_f0nsf`, `3_feature768`,
+`dataset.json`), `checkpoints/latest.pt` (unos 1,3 GB: pesos de G y D en 32 bits más el
+estado de AdamW, necesario para reanudar) y `export/`.
+
+### Procedimiento (el de RVC v2, implementación propia)
+- **Dataset** (`surge_voice/dataset.py`): mono, remuestreo, paso alto de 48 Hz (Butterworth
+  de orden 5); cortes por silencio (RMS en ventanas de 20 ms, umbral −42 dBFS, huecos de
+  ≥ 0,4 s, se dejan 0,2 s de margen, fragmentos con < 0,6 s de sonido fuera); trozos de 3,7 s
+  con 0,3 s de solape; se descartan trozos con 5 o más ráfagas de 3 muestras a ≥ 0,99; cada
+  trozo se normaliza como RVC (x/pico·0,675 + 0,25·x). F0 con RMVPE y rasgos de contenido con
+  HuBERT capa 12. Uno de cada 20 trozos se reserva para validación (si hay 10 o más).
+- **Modelo** (`train_model.py`): el sintetizador de inferencia más el codificador posterior
+  (`enc_q`, 16 capas WaveNet), normalización de pesos con los nombres `weight_g`/`weight_v` de
+  RVC, discriminador de escala y de periodos 2, 3, 5, 7, 11, 17, 23 y 37. Configuraciones
+  v2 con entonación a 32, 40 y 48 kHz.
+- **Bucle** (`trainer.py`): AdamW (lr 1e-4, betas 0,8/0,99, eps 1e-9), decaimiento
+  exponencial 0,999875 por época, pérdida mel L1 ×45 + KL + coincidencia de rasgos ×2 +
+  adversaria por mínimos cuadrados, trozos aleatorios de 32 tramas. Parte de los
+  **preentrenados v2 con entonación** (`f0G/f0D` 32k/40k/48k) de `lj1995/VoiceConversionWebUI`
+  (licencia MIT, revisión fijada), que se descargan **la primera vez que se entrena** a esa
+  frecuencia (~215 MB) con tamaño y SHA-256 comprobados y se cargan con `weights_only=True`.
+  El orden de los lotes depende de (semilla + época) y el estado aleatorio se guarda en el
+  punto de control: **pausar y reanudar da exactamente el mismo modelo** que entrenar de corrido
+  (probado bit a bit).
+- **Validación**: la voz reservada se reconstruye desde su espectrograma (media del
+  posterior) y se mide la distancia mel L1 media; menor es mejor.
+- **Índice**: faiss IVF con n = min(16·√N, N/39) listas (plano si hay muy pocos vectores);
+  con más de 200 000 vectores se resumen en 10 000 centros (k-means).
+
+### Formato `.surgevoice` (versión 1)
+ZIP sin compresión con exactamente `manifest.json`, `model.safetensors` y, opcional,
+`model.index`. El manifiesto guarda `format`, `format_version`, nombre, creador, fecha (UTC),
+versión de la app, declaración de permiso, configuración RVC (versión, entonación,
+frecuencia, lista de configuración), datos del entrenamiento (épocas, pasos, lote, segundos
+de dataset, trozos, última época) y el SHA-256 y tamaño de los otros archivos. Al abrirlo se
+rechaza cualquier otro nombre (también rutas con `..`), duplicados, cifrado, tamaños
+excesivos, huellas que no coinciden y pesos `safetensors` con desplazamientos solapados, con
+huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetensors).
+
+### Verificado (v0.6)
+- 38 pruebas Python (24 nuevas): normalización de pesos, exportación igual al modelo de
+  inferencia, flujo directo/inverso, banco mel frente a librosa, pérdidas, cortes por
+  silencio, trozos, saturación, normalización, informe del dataset, reparto de validación,
+  **pausa/reanudación idéntica bit a bit**, la pérdida mel baja, índice plano/IVF,
+  safetensors, `.surgevoice` (ida y vuelta y 8 manipulaciones rechazadas), trabajador
+  `train`/`export`/`inspect`, y con los modelos base reales: dataset → entrenar → exportar →
+  convertir con el `.surgevoice`. Los preentrenados de 40k cargan sin claves sobrantes ni
+  faltantes (36 458 818 y 71 410 594 parámetros).
+- Por línea de órdenes, con los preentrenados reales de 40k en CPU (4 núcleos): dataset de
+  71 s de voz sintética (22 trozos), 2 épocas con una pausa a mitad y reanudación (~5 s por
+  paso de 4 trozos), exportación (`.surgevoice` de 65 MB, `.pth` de 55 MB, índice IVF82) y
+  conversión con el índice incluido.
+- En la app (Linux): crear entrenamiento con declaración, añadir la pista de voz del
+  proyecto, preparar dataset con progreso, entrenar con progreso y gráficas, pausar,
+  reanudar, terminar y exportar.
+
+### NO verificado (v0.6)
+- **Con una voz real**: solo se ha entrenado con voces sintéticas y pocas épocas; la calidad
+  de un modelo entrenado con grabaciones reales no está comprobada.
+- Windows real y GPU (CUDA). En CPU es lento: con 10 minutos de voz y lote 4, unas 43
+  pasadas por época a ~6 s cada una ≈ 4–5 min por época (100 épocas ≈ 7–8 h).
+- Preentrenados de 32k y 48k: no se han descargado en el contenedor (solo se usó el de 40k).
+- Diálogos nativos para añadir archivos o una carpeta (se probó copiando los WAV a mano).
 
 ## Ética y permisos
 Solo voces propias o con autorización expresa: la conversión exige marcar la casilla de
-permiso para cada modelo. No se implementan funciones para suplantar identidades ni evadir
+permiso para cada modelo y el entrenamiento exige una declaración que queda guardada dentro
+del modelo exportado. No se implementan funciones para suplantar identidades ni evadir
 sistemas de verificación. El audio y los modelos no salen del equipo.

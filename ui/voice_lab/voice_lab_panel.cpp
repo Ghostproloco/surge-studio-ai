@@ -2,12 +2,13 @@
 //
 // - Motor: entorno de Python aislado con paquetes fijados y modelos base
 //   verificados por SHA-256. Se instala SOLO cuando la persona lo confirma.
-// - Biblioteca: modelos de voz (.pth tipo RVC) e indices (.index) de la
-//   carpeta "Modelos de voz". Se leen con carga segura (sin codigo).
+// - Biblioteca: modelos de voz (.surgevoice propios, .pth tipo RVC) e
+//   indices (.index) de la carpeta "Modelos de voz". Se leen con carga
+//   segura (sin codigo).
 // - Conversion: el clip seleccionado se convierte en un proceso aparte con
 //   progreso real y cancelacion; el resultado va a una pista nueva debajo de
 //   la original (que se silencia) y se puede comparar A/B.
-// Entrenamiento (fase 6) sigue pendiente.
+// - Entrenamiento (fase 6): pestana "Entrenar" (voice_train_panel.cpp).
 #include <algorithm>
 #include <cmath>
 #include <system_error>
@@ -207,6 +208,7 @@ void App::voiceStartConvert() {
         region = AudioBuffer();
         // 2. Conversion en el proceso de Python.
         auto onProg = [&](const voice::WorkerEvent& ev) {
+            if (ev.event != "progress") return;
             std::lock_guard<std::mutex> lk(prog->m);
             prog->text = ev.stage;
             prog->frac = ev.value * 0.97;
@@ -464,14 +466,14 @@ static void modelsSection(App& app) {
     if (exists)
         for (auto& e : fs::directory_iterator(dir, ec)) {
             const std::string x = lowerExt(e.path());
-            if (x == ".pth") models.push_back(e.path());
+            if (x == ".pth" || x == ".surgevoice") models.push_back(e.path());
             if (x == ".index") indexes.push_back(e.path());
         }
     std::sort(models.begin(), models.end());
     std::sort(indexes.begin(), indexes.end());
     if (models.empty()) {
-        ImGui::TextWrapped("Copia aqui tus modelos de voz (.pth de RVC v1 o v2) y, si los tienes, sus indices (.index). "
-                           "Solo voces propias o con permiso de su dueno.");
+        ImGui::TextWrapped("Entrena uno en la pestana Entrenar, o copia aqui tus modelos de voz (.surgevoice, o .pth de "
+                           "RVC v1/v2 con sus indices .index). Solo voces propias o con permiso de su dueno.");
         return;
     }
     for (auto& m : models) {
@@ -480,7 +482,7 @@ static void modelsSection(App& app) {
         const auto size = fs::file_size(m, e2);
         if (ImGui::Selectable((pathToUtf8(m.filename()) + "##" + path).c_str(), vl.model == path)) {
             vl.model = path;
-            vl.index = voice::guessIndexFor(m);
+            vl.index = lowerExt(m) == ".surgevoice" ? std::string() : voice::guessIndexFor(m);
             if (!vl.inspect.count(path)) app.voiceInspect(path);
         }
         ImGui::SameLine(std::max(ImGui::GetContentRegionAvail().x - 60 * app.uiScale(), 10.0f));
@@ -501,6 +503,17 @@ static void modelsSection(App& app) {
             statusLine(true, kYellow, d);
             const std::string info = j.value("info", std::string());
             if (!info.empty()) ImGui::TextDisabled("%s", info.c_str());
+            if (j.contains("surgevoice") && j["surgevoice"].is_object()) {
+                const json& sv = j["surgevoice"];
+                const json c = sv.value("consent", json::object());
+                const json tr = sv.value("training", json::object());
+                std::string who = sv.value("creator", std::string());
+                ImGui::TextDisabled("Creado por %s  -  %d epocas  -  %s", who.empty() ? "(sin nombre)" : who.c_str(),
+                                    tr.value("epochs", 0),
+                                    c.value("own_voice", false)    ? "declarada como voz propia"
+                                    : c.value("authorized", false) ? "declarada con autorizacion de su dueno"
+                                                                   : "sin declaracion de permiso");
+            }
             if (j.contains("index") && j["index"].is_object() && j["index"].contains("compatible") &&
                 !j["index"].value("compatible", true))
                 statusLine(false, kYellow, "El indice que lo acompana no es de este tipo de modelo.");
@@ -511,6 +524,13 @@ static void modelsSection(App& app) {
         ImGui::TextDisabled("Instala el motor para leer los datos del modelo.");
     }
     // Indice.
+    if (lowerExt(pathFromUtf8(vl.model)) == ".surgevoice") {
+        bool embedded = false;
+        if (auto it = vl.inspect.find(vl.model); it != vl.inspect.end() && it->second.contains("index"))
+            embedded = it->second["index"].is_object() && it->second["index"].value("embedded", false);
+        ImGui::TextDisabled(embedded ? "Indice incluido en el modelo." : "Este modelo no trae indice.");
+        return;
+    }
     const std::string cur = vl.index.empty() ? "Sin indice" : pathToUtf8(pathFromUtf8(vl.index).filename());
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##index", ("Indice: " + cur).c_str())) {
@@ -553,7 +573,11 @@ static void convertSection(App& app) {
                           "y +12). Clic derecho: 0.");
     float ir = float(pr.indexRate);
     label("Fuerza del indice");
-    ImGui::BeginDisabled(vl.index.empty());
+    pr.embeddedIndex = false;
+    if (auto it = vl.inspect.find(vl.model); it != vl.inspect.end() && it->second.contains("index") &&
+        it->second["index"].is_object())
+        pr.embeddedIndex = it->second["index"].value("embedded", false);
+    ImGui::BeginDisabled(vl.index.empty() && !pr.embeddedIndex);
     if (ImGui::SliderFloat("##ir", &ir, 0.0f, 1.0f, "%.2f")) pr.indexRate = ir;
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Mas alto = timbre mas parecido al entrenamiento (tambien marca mas los defectos del dataset).");
@@ -642,26 +666,38 @@ void drawVoiceLab(App& app) {
     ImGui::PushFont(fonts().title);
     ImGui::TextColored(vec(kVioletHi), "SURGE VOICE LAB");
     ImGui::PopFont();
-    ImGui::TextDisabled("Convierte tu voz con modelos propios o autorizados, siempre en local.");
+    ImGui::TextDisabled("Convierte y entrena voces propias o autorizadas, siempre en local.");
     ImGui::Separator();
     if (platform::kIsWeb) {
         ImGui::TextWrapped("La conversion de voz necesita el motor de IA local (Python y PyTorch), que no puede "
                            "funcionar dentro del navegador. Usala en la version para Windows.");
         ImGui::Spacing();
         pendingBadge("Conversion de voz en el navegador");
-        pendingBadge("Entrenamiento de modelos de voz (fase 6)");
+        pendingBadge("Entrenamiento de modelos de voz en el navegador (en la app de PC si esta)");
         ImGui::End();
         return;
     }
     app.voiceEnsurePaths();
     engineSection(app);
     ImGui::Separator();
-    modelsSection(app);
-    ImGui::Separator();
-    convertSection(app);
+    if (ImGui::BeginTabBar("##vltabs")) {
+        if (ImGui::BeginTabItem("Convertir")) {
+            modelsSection(app);
+            ImGui::Separator();
+            convertSection(app);
+            ImGui::EndTabItem();
+        }
+        ImGuiTabItemFlags trainFlags = app.vt_.selectTab ? ImGuiTabItemFlags_SetSelected : 0;
+        app.vt_.selectTab = false;
+        if (ImGui::BeginTabItem(app.vt_.busy == "train" ? "Entrenar (en curso)###entrenar" : "Entrenar###entrenar",
+                                nullptr, trainFlags)) {
+            drawVoiceTrain(app);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
     ImGui::Separator();
     sectionTitle("Pendiente");
-    pendingBadge("Entrenamiento de modelos de voz: dataset, limpieza y entrenamiento (fase 6)");
     pendingBadge("Instalacion automatica de PyTorch para GPU NVIDIA en Windows (hoy: CPU)");
     pendingBadge("Conversion en tiempo real mientras se graba");
     confirmDialogs(app);

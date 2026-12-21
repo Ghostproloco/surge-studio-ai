@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "services/voice/voice_engine.h"
+#include "services/voice/voice_training.h"
 #include "test_framework.h"
 #include "test_helpers.h"
 
@@ -240,6 +241,9 @@ TEST(voz_peticion_e_indices) {
     CHECK(j["out_sr"].get<int>() == 44100);
     c.index = "/m/a.index";
     CHECK(voice::makeConvertRequest(p, c, "/in.wav", "/out.wav", 48000)["index_rate"].get<double>() == 0.6);
+    c.index.clear();
+    c.embeddedIndex = true;  // .surgevoice con el indice dentro
+    CHECK(voice::makeConvertRequest(p, c, "/in.wav", "/out.wav", 48000)["index_rate"].get<double>() == 0.6);
 
     fs::path d = tempDir("voz_indices");
     touch(d / "Mi Voz.pth");
@@ -298,4 +302,118 @@ TEST(voz_convertida_en_pista_nueva) {
     // Clip inexistente: no cambia nada.
     CHECK(edit::addConvertedVoice(p, "nada", *conv, "x", true).trackId.empty());
     CHECK(p.tracks.size() == 4);
+}
+
+// ---------------------------------------------------------------- fase 6
+
+TEST(voz_eventos_pasan_al_llamador) {
+    auto p = testPaths("voz_eventos");
+    FakeRunner r;
+    r.script = [](const std::vector<std::string>&, const std::function<void(const std::string&)>& out) {
+        out(R"({"event": "progress", "stage": "Preparando", "value": 0.0, "device": "cpu"})");
+        out(R"({"event": "step", "epoch": 1, "epochs": 2, "step": 1, "steps": 3, "global_step": 1, "sec_per_step": 2.5, "loss_mel": 20.5, "loss_kl": 3.0, "loss_fm": 9.0, "loss_gen": 3.5, "loss_disc": 5.0})");
+        out(R"({"event": "epoch", "epoch": 1, "loss_mel": 20.1, "val_mel": 0.61, "lr": 0.0001})");
+        out(R"({"event": "result", "status": "paused", "device": "cpu"})");
+        return 0;
+    };
+    std::vector<voice::WorkerEvent> seen;
+    auto res = voice::runWorker(p, r.fn(), "train", json::object(), [&](const voice::WorkerEvent& e) { seen.push_back(e); },
+                                nullptr);
+    CHECK(res.ok && res.result.value("status", std::string()) == "paused");
+    CHECK(seen.size() == 3);
+    voice::TrainStep st;
+    CHECK(!voice::parseTrainStep(seen[0], st));
+    CHECK(voice::parseTrainStep(seen[1], st));
+    CHECK(st.epoch == 1 && st.epochs == 2 && st.step == 1 && st.steps == 3 && st.globalStep == 1);
+    CHECK_NEAR(st.secPerStep, 2.5, 1e-9);
+    CHECK_NEAR(st.lossMel, 20.5, 1e-9);
+    CHECK_NEAR(st.lossDisc, 5.0, 1e-9);
+    // Quedan 2 pasos de esta epoca y 3 de la siguiente: 5 x 2,5 s.
+    CHECK_NEAR(voice::etaSeconds(st), 12.5, 1e-9);
+    CHECK(voice::isEpochEvent(seen[2]) && !voice::isEpochEvent(seen[1]));
+    // Eventos de paso incompletos no se aceptan.
+    voice::WorkerEvent bad;
+    CHECK(voice::parseWorkerLine(R"({"event": "step", "epoch": "1", "epochs": 2})", bad));
+    CHECK(!voice::parseTrainStep(bad, st));
+    CHECK(voice::parseWorkerLine(R"({"event": "step", "epoch": 1, "epochs": 0, "step": 1, "steps": 1, "global_step": 1})", bad));
+    CHECK(!voice::parseTrainStep(bad, st));
+    voice::TrainStep none;
+    CHECK(voice::etaSeconds(none) < 0);
+}
+
+TEST(voz_duraciones_legibles) {
+    CHECK(voice::formatDuration(-1) == "-");
+    CHECK(voice::formatDuration(45) == "45 s");
+    CHECK(voice::formatDuration(90) == "1 min 30 s");
+    CHECK(voice::formatDuration(12 * 60) == "12 min");
+    CHECK(voice::formatDuration(2 * 3600 + 5 * 60 + 10) == "2 h 05 min");
+}
+
+TEST(voz_carpeta_de_entrenamiento) {
+    auto p = testPaths("voz_train_paths");
+    fs::path docs = tempDir("voz_train_docs");
+    fs::path root = voice::trainingsRoot(docs);
+    CHECK(pathToUtf8(root.filename()) == "Entrenamientos de voz");
+    json consent = {{"own_voice", true}};
+    voice::Training a, b;
+    std::string err;
+    CHECK(!voice::createTraining(root, "x", "", "22k", consent, a, err));
+    CHECK(voice::createTraining(root, "  Mi voz: ñ/1 ", "RICJURAM", "40k", consent, a, err));
+    CHECK(pathToUtf8(a.dir.filename()) == "Mi voz_ ñ_1");  // nombre de carpeta limpio
+    CHECK(a.name() == "Mi voz: ñ/1");                     // el nombre se conserva
+    CHECK(fs::is_directory(a.dir / "fuentes") && fs::is_directory(a.dir / "checkpoints") && fs::is_directory(a.dir / "export"));
+    CHECK(voice::createTraining(root, "Mi voz: ñ/1", "", "48k", consent, b, err));
+    CHECK(a.dir != b.dir);  // nombre unico
+    CHECK(voice::trainingStatusText(a) == "Sin audio todavia");
+    CHECK(!voice::hasCheckpoint(a));
+
+    // Fuentes: solo WAV de fuentes/, en orden, con nombres numerados.
+    fs::path t1 = voice::sourceTarget(a, "Toma 1.flac");
+    CHECK(pathToUtf8(t1.filename()) == "001_Toma 1.wav");
+    touch(t1);
+    touch(voice::sourcesDir(a) / "notas.txt");
+    fs::path t2 = voice::sourceTarget(a, "Voz?final.wav");
+    CHECK(pathToUtf8(t2.filename()) == "002_Voz_final.wav");
+    touch(t2);
+    auto src = voice::listSources(a);
+    CHECK(src.size() == 2 && src[0] == t1 && src[1] == t2);
+    CHECK(voice::trainingStatusText(a) == "Audio anadido; falta preparar el dataset");
+
+    json d = voice::makeDatasetRequest(p, a);
+    CHECK(d["inputs"].size() == 2 && d["inputs"][0].get<std::string>() == pathToUtf8(t1));
+    CHECK(d["sample_rate"].get<std::string>() == "40k");
+    CHECK(d["run_dir"].get<std::string>() == pathToUtf8(a.dir));
+    CHECK(d["base_dir"].get<std::string>() == pathToUtf8(p.base));
+
+    voice::TrainParams tp;
+    tp.epochs = 5000;
+    tp.batchSize = 0;
+    tp.resume = true;
+    json t = voice::makeTrainRequest(p, a, tp);
+    CHECK(t["epochs"].get<int>() == 2000 && t["batch_size"].get<int>() == 1 && t["resume"].get<bool>());
+    CHECK(t["pause_file"].get<std::string>() == pathToUtf8(voice::pauseFile(a)));
+    CHECK(voice::pauseFile(a).parent_path() == a.dir / "checkpoints");
+
+    json x = voice::makeExportRequest(a, docs / "Modelos de voz" / "v.surgevoice", "0.6.0");
+    CHECK(x["creator"].get<std::string>() == "RICJURAM");
+    CHECK(x["consent"].value("own_voice", false));
+    CHECK(x["export_dir"].get<std::string>() == pathToUtf8(a.dir / "export"));
+
+    // Guardar y volver a leer; la lista incluye los dos.
+    a.meta["status"] = "paused";
+    a.meta["params"]["epochs"] = 50;
+    a.meta["history"] = json::array({{{"epoch", 1}}, {{"epoch", 2}}});
+    CHECK(voice::saveTraining(a, err));
+    voice::Training back;
+    CHECK(voice::loadTraining(a.dir, back, err));
+    CHECK(voice::trainingStatusText(back) == "En pausa en la epoca 2 de 50");
+    touch(a.dir / "checkpoints" / "latest.pt");
+    CHECK(voice::hasCheckpoint(back));
+    CHECK(voice::listTrainings(root).size() == 2);
+    // Una carpeta sin entrenamiento.json valido se ignora.
+    fs::create_directories(root / "basura");
+    std::ofstream(root / "basura" / voice::kTrainingFile) << "{no es json";
+    CHECK(voice::listTrainings(root).size() == 2);
+    CHECK(!voice::loadTraining(root / "basura", back, err));
+    CHECK(voice::listTrainings(docs / "no existe").empty());
 }

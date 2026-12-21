@@ -105,14 +105,14 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
                               [&](const std::string& line) {
                                   WorkerEvent ev;
                                   if (parseWorkerLine(line, ev)) {
-                                      if (ev.event == "progress") {
-                                          if (onProgress) onProgress(ev);
-                                      } else if (ev.event == "result") {
+                                      if (ev.event == "result") {
                                           r.result = ev.data;
                                           r.result.erase("event");
                                           gotResult = true;
                                       } else if (ev.event == "error") {
                                           r.error = ev.message.empty() ? "Error en el motor de voz" : ev.message;
+                                      } else if (onProgress) {
+                                          onProgress(ev);  // progress, step, epoch...
                                       }
                                   } else if (!line.empty()) {
                                       tail.push_back(line);
@@ -210,7 +210,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
     {
         auto res = runWorker(p, run, "fetch-base", {{"base_dir", pathToUtf8(p.base)}},
                              [&](const WorkerEvent& ev) {
-                                 if (onStep) onStep(3, ev.stage, 0.6 + 0.35 * ev.value, "");
+                                 if (onStep && ev.event == "progress") onStep(3, ev.stage, 0.6 + 0.35 * ev.value, "");
                              },
                              cancel);
         if (!res.ok) {
@@ -269,7 +269,7 @@ json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::strin
             {"output", output},
             {"out_sr", outRate},
             {"transpose", std::clamp(c.transpose, -24.0, 24.0)},
-            {"index_rate", c.index.empty() ? 0.0 : std::clamp(c.indexRate, 0.0, 1.0)},
+            {"index_rate", c.index.empty() && !c.embeddedIndex ? 0.0 : std::clamp(c.indexRate, 0.0, 1.0)},
             {"protect", std::clamp(c.protect, 0.0, 0.5)},
             {"rms_mix", std::clamp(c.rmsMix, 0.0, 1.0)},
             {"speaker", std::max(0, c.speaker)},

@@ -29,6 +29,7 @@
 #include "services/library/file_index.h"
 #include "services/settings/settings.h"
 #include "services/voice/voice_engine.h"
+#include "services/voice/voice_training.h"
 #include "imgui.h"
 
 struct SDL_Window;
@@ -339,6 +340,50 @@ public:
     void voiceStartConvert();
     void voiceToggleAB();
 
+    // Voice Lab: entrenamiento (fase 6). El hilo del trabajo escribe en
+    // 'VoiceTrainProgress' (protegido por 'm') y la interfaz lo lee.
+    struct VoiceTrainProgress {
+        std::mutex m;
+        std::string stage, device;
+        double frac = 0.0;
+        voice::TrainStep step;
+        bool hasStep = false;
+        std::vector<float> stepMel;              // perdida mel de los ultimos pasos
+        std::vector<nlohmann::json> newEpochs;   // epocas terminadas que aun no se han guardado
+    };
+    struct VoiceTrain {
+        bool listed = false;
+        std::vector<voice::Training> list;
+        voice::Training cur;
+        bool hasCur = false;
+        bool newForm = false;
+        char newName[96] = "Mi voz";
+        char newCreator[96] = "";
+        int newRate = 0;      // 0 = 40k, 1 = 48k, 2 = 32k
+        int newConsent = -1;  // 0 = mi voz, 1 = autorizacion expresa
+        bool newConfirm = false;
+        bool selectTab = false;  // abrir la pestana Entrenar en el siguiente fotograma
+        std::string busy;     // "", "sources", "dataset", "train", "export"
+        std::shared_ptr<VoiceTrainProgress> prog;
+        std::shared_ptr<std::atomic<bool>> cancel, running;
+        bool pauseRequested = false;
+        voice::TrainParams params;
+        std::string lastError;
+        bool confirmRestart = false, confirmStop = false;
+    } vt_;
+    void voiceTrainRefresh();
+    void voiceTrainSelect(const std::string& dirUtf8);
+    void voiceTrainCreate();
+    void voiceTrainAddClips(bool wholeTrack);
+    void voiceTrainAddFiles(const std::vector<std::string>& files);
+    void voiceTrainRemoveSource(const std::string& pathUtf8);
+    void voiceTrainDataset();
+    void voiceTrainStart(bool resume);
+    void voiceTrainPause();
+    void voiceTrainExport();
+    void voiceTrainShutdown();
+    void voiceTrainDrainEpochs();
+
 private:
     void drawDockspace();
     void drawTopBar();
@@ -386,6 +431,7 @@ void drawMixer(App& app);
 void drawBrowser(App& app);
 void drawInspector(App& app);
 void drawVoiceLab(App& app);
+void drawVoiceTrain(App& app);
 void drawFxEditor(App& app);
 // Lista de efectos de una cadena (mezclador e inspector).
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);

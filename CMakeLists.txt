@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 0.5.0
+    VERSION 0.6.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -71,6 +71,7 @@ add_library(surge_core STATIC
     services/util/paths.cpp
     services/util/sysinfo.cpp
     services/voice/voice_engine.cpp
+    services/voice/voice_training.cpp
 )
 target_include_directories(surge_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -141,6 +142,7 @@ if(SURGE_BUILD_APP)
         ui/components/browser_panel.cpp
         ui/components/inspector_panel.cpp
         ui/voice_lab/voice_lab_panel.cpp
+        ui/voice_lab/voice_train_panel.cpp
         ui/theme/theme.cpp
         ui/platform/file_dialogs.cpp)
     if(WIN32)

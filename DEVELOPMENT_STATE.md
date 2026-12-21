@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.5.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.6.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -145,9 +145,46 @@ Rendimiento: 20 s de voz con un modelo v2 40k de tamaño real: 16,3 s en 4 núcl
 NO comprobado: **ningún modelo RVC real** (calidad sin comprobar), Windows real (`py -3.x`, instalación,
 conversión), GPU, iPhone/Android reales.
 
+## v0.6.0 (21-12-2026) — Voice Lab: dataset y entrenamiento
+Hecho: pestaña "Entrenar" en Voice Lab con entrenamientos guardados en `Documentos/SURGE STUDIO AI/Entrenamientos
+de voz/<nombre>` (copia de las fuentes, nunca se tocan los originales); declaración de permiso obligatoria al
+crear; fuentes desde el clip o la pista seleccionados, archivos o carpeta; preparación del dataset (cortes en
+silencios, trozos de 3–4 s, recorte de trozos saturados, normalización, separación entrenar/validar, informe de
+minutos útiles y avisos); entrenamiento RVC v2 propio (generador + discriminador multiperiodo, mismas pérdidas
+y optimizador que el procedimiento público, partiendo de los preentrenados con SHA-256 fijado) con progreso
+real por paso, ETA, gráficas por paso y por época, validación (distancia mel) en cada época, pausa/reanudar
+exacta desde punto de control, cierre de la app con entrenamiento en curso = pausa guardada; exportar a
+`.surgevoice` (manifiesto + pesos safetensors + índice + declaración) y copia `.pth` + `.index`; los
+`.surgevoice` se usan en Convertir con su índice incluido. Detalle en `docs/VOICE_LAB.md`.
+Comprobado:
+- 109 pruebas C++, 0 fallos (3 nuevas: eventos del trabajador, duraciones legibles, carpeta y peticiones de
+  entrenamiento).
+- 38 pruebas Python, 0 fallos y 0 omitidas con modelos base y preentrenados (24 nuevas: weight norm, mel,
+  pérdidas, dataset con silencios/saturación/normalización, bucle de entrenamiento, pausa y reanudación
+  idénticas bit a bit, índice, safetensors y `.surgevoice`, trabajador de punta a punta, preentrenados reales).
+- Línea de comandos con los preentrenados 40k reales en CPU: dataset de 71,4 s → 64,7 s útiles (22 trozos);
+  2 épocas con pausa y reanudación (~5 s por paso); validación 0,347 → 0,302; exportar (`.surgevoice` 65 MB,
+  índice de 3 220 vectores) y convertir 32,5 s con el índice incluido.
+- App Linux (Xvfb + PulseAudio): crear entrenamiento con declaración, añadir pista seleccionada y archivos,
+  preparar dataset con progreso (28 trozos, aviso de menos de 10 minutos), entrenar 3 épocas con gráficas,
+  pausar y reanudar, exportar, convertir un clip con el modelo exportado (pista nueva, A/B), salir con el
+  entrenamiento en marcha (se pausa y guarda en 3–6 s) y al volver a abrir aparece "Reanudar" con 3 de 6
+  épocas. Captura en `docs/screenshots/v0.6_voice_lab_entrenar.png` (datos sintéticos).
+- Pantalla de inicio: "Entrenar mi voz" y "Convertir una voz" abren el espacio Voice Lab en su pestaña (antes
+  Voice Lab podía quedar detrás de la Playlist).
+- Web (Chromium): versión 0.6.0, la tarjeta de entrenamiento dice "Solo en la app de PC"; sin errores nuevos (los
+  avisos de "AudioContext is closed" al pulsar Empezar ya salían en la 0.5, ver KNOWN_ISSUES 44).
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.6.0-Portable-x64.zip`
+  (SHA-256 9e486a50…213b). El .exe NO se ejecutó (Wine no arranca en el contenedor).
+Rendimiento: CPU compartida de 4 núcleos, lote 4: ~5 s por paso por línea de comandos, 16–21 s por paso dentro
+de la app (la interfaz con render por software comparte la CPU). Punto de control: 1,3 GB.
+NO comprobado: **calidad de una voz entrenada con datos reales** (solo voces sintéticas y pocas épocas), GPU
+(CUDA), Windows real, preentrenados 32k/48k (no se descargaron en el contenedor; solo se usó el de 40k), diálogos nativos de abrir archivos/carpeta.
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 0.6, entrenamiento en Voice Lab). De la 0.5 queda: GPU NVIDIA en Windows,
-conversión en tiempo real, `.onnx`/`.surgevoice`, probar con un modelo RVC real. De la 0.4 queda: automatización de parámetros de efectos,
+Ver `ROADMAP.md` (siguiente: 0.7, TUNE). De la 0.6 queda: entrenar en GPU, entrenamiento en la web, probar con
+una voz real de 10–30 minutos. De la 0.5 queda: GPU NVIDIA en Windows, conversión en tiempo real, `.onnx`,
+probar con un modelo RVC real. De la 0.4 queda: automatización de parámetros de efectos,
 sidechain, bus a bus, preajustes propios, sobremuestreo en la saturación, limitador con anticipación y techo
 true peak. De la 0.3: ASIO, punch in/out con región, grabar
 varias pistas a la vez. Además: remuestreador de alta calidad, prueba en Windows real.

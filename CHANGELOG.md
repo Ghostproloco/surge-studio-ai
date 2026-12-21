@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.6.0 – 21-12-2026
+Voice Lab: dataset y entrenamiento local de modelos de voz (escritorio).
+- Pestaña **Entrenar** en Voice Lab. Cada entrenamiento tiene su carpeta en `Documentos/SURGE STUDIO AI/Entrenamientos de voz/<Nombre>` (fuentes, dataset, punto de control y exportaciones) y su `entrenamiento.json`.
+- Crear un entrenamiento exige una declaración: "Es mi propia voz" o "Tengo autorización expresa de la persona dueña de la voz", y confirmarla. Se guarda con fecha y viaja dentro del modelo exportado.
+- Audio de entrenamiento: clip seleccionado, todos los clips de la pista seleccionada, archivos o una carpeta entera. Se copian en WAV a la carpeta del entrenamiento; los originales no se tocan.
+- Preparar dataset: paso alto de 48 Hz, cortes en los silencios, trozos de 3,7 s, descarte de trozos saturados, normalización, entonación (RMVPE) y contenido (HuBERT). Informe de voz útil, trozos para entrenar y validar, saturados, audios sin voz e ilegibles; aviso con menos de 10 minutos y bloqueo con menos de 1.
+- Entrenar (procedimiento de RVC v2, implementación propia) partiendo de los modelos preentrenados de 32/40/48 kHz, que se descargan la primera vez con SHA-256 comprobado. Progreso real (época, paso, segundos por paso, tiempo restante, pérdidas), gráficas de pérdida y de validación, **pausar y reanudar** sin perder nada (mismo resultado que sin pausar), detener y empezar de cero. Al cerrar la app con un entrenamiento en marcha se pausa y se guarda.
+- Exportar: archivo nuevo **`.surgevoice`** (manifiesto con creador, permiso y datos del entrenamiento + pesos safetensors + índice, con huellas SHA-256) en Modelos de voz, y `.pth` + `.index` compatibles con RVC en la carpeta del entrenamiento.
+- Convertir acepta `.surgevoice` (índice incluido; muestra creador, épocas y declaración de permiso). Un `.surgevoice` manipulado o con archivos de más se rechaza.
+- Web: Voice Lab indica que el entrenamiento es solo de la app de PC.
+- Pantalla de inicio: "Entrenar mi voz" ya no está pendiente; abre Voice Lab en la pestaña Entrenar. Las tarjetas "Entrenar mi voz" y "Convertir una voz" cambian al espacio de trabajo Voice Lab (antes Voice Lab podía quedar detrás de la Playlist).
+
 ## 0.5.0 – 21-12-2026
 Voice Lab: conversión de voz local sobre clips (escritorio).
 - Motor de voz instalable desde el panel Voice Lab: busca Python 3.12–3.14, muestra antes qué descarga (PyTorch, NumPy, SciPy y faiss con versiones fijadas desde PyPI; modelos base HuBERT y RMVPE de Hugging Face, licencia MIT, con SHA-256 comprobado), cuánto ocupa y dónde, y pide confirmación. Instalación en 4 pasos con progreso y cancelación, en una carpeta propia (venv aislado; no toca el Python del sistema). Botones Reparar, Desinstalar y Abrir carpeta del motor.

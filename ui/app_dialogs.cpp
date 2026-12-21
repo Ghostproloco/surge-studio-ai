@@ -969,6 +969,7 @@ void App::drawQuitConfirm() {
     }
     if (ImGui::BeginPopupModal("Cambios sin guardar", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("El proyecto \"%s\" tiene cambios sin guardar.", project_.name.c_str());
+        if (vt_.busy == "train") ImGui::TextDisabled("El entrenamiento de voz en curso se pausara y se guardara.");
         ImGui::Separator();
         if (ImGui::Button("Guardar y salir")) {
             if (saveProject()) quitConfirmed_ = true;

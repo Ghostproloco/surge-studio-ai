@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.5.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Versión actual: **0.6.0** (desarrollo temprano). Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.5)
+## Qué hace (v0.6)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -35,6 +35,10 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
   autorizados. El motor (Python aislado + PyTorch) se instala desde el panel con confirmación; el
   resultado va a una pista nueva debajo de la original (que no se toca) con comparación A/B. Ningún
   audio sale del equipo. Sin probar todavía con un modelo RVC real (ver `KNOWN_ISSUES.md`).
+- Voice Lab (v0.6, escritorio): **entrenamiento local** de modelos de voz propios o autorizados
+  (declaración obligatoria): audio desde clips, pistas, archivos o carpetas; dataset con limpieza e
+  informe de minutos útiles; entrenamiento con progreso real, pausa y reanudación; exportación a
+  `.surgevoice` (y `.pth` + `.index`). En CPU es lento (horas). Sin probar todavía con una voz real.
 
 ## Versión web (navegador y móvil)
 
@@ -56,7 +60,7 @@ cmake --build --preset linux-release
 # Windows x64 desde Linux (mingw-w64; SDL2 incluido en third_party)
 cmake --preset windows-release
 cmake --build --preset windows-release
-tools/package_windows.sh           # crea dist/SurgeStudioAI-0.5.0-Portable-x64.zip
+tools/package_windows.sh           # crea dist/SurgeStudioAI-0.6.0-Portable-x64.zip
 ```
 
 En Windows con Visual Studio 2022 también se puede abrir la carpeta con CMake; hace falta

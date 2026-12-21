@@ -73,10 +73,12 @@ class Index:
     """Indice faiss de un modelo (.index): busca las caracteristicas de
     entrenamiento mas parecidas a las de la entrada."""
 
-    def __init__(self, path):
-        import faiss  # solo si se usa un indice
+    def __init__(self, path=None, index=None):
+        if index is None:
+            import faiss  # solo si se usa un indice
 
-        self.index = faiss.read_index(path)
+            index = faiss.read_index(path)
+        self.index = index
         self.big = self.index.reconstruct_n(0, self.index.ntotal)
         self.dim = self.index.d
 

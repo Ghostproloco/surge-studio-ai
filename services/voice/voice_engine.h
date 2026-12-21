@@ -56,7 +56,7 @@ PythonFound findSystemPython(const ProcessRunner& run);
 
 // Evento de la salida del trabajador.
 struct WorkerEvent {
-    std::string event;  // progress | result | error
+    std::string event;  // progress | step | epoch | result | error
     std::string stage;
     std::string message;
     double value = 0.0;
@@ -71,6 +71,7 @@ struct WorkerResult {
     std::string error;
     std::string log;  // ultimas lineas que no eran eventos (para diagnostico)
 };
+// 'onProgress' recibe todos los eventos salvo result y error.
 WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::string& command,
                        const nlohmann::json& request, const std::function<void(const WorkerEvent&)>& onProgress,
                        const std::atomic<bool>* cancel, int timeoutMs = 0);
@@ -101,6 +102,7 @@ struct ConvertParams {
     double protect = 0.33;
     double rmsMix = 0.25;
     int speaker = 0;
+    bool embeddedIndex = false;  // modelo .surgevoice con el indice dentro
 };
 nlohmann::json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::string& input,
                                   const std::string& output, int outRate);

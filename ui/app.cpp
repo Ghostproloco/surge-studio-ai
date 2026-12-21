@@ -108,6 +108,7 @@ void App::rebuildFonts() {
 }
 
 void App::shutdown() {
+    voiceTrainShutdown();  // pausa el entrenamiento (guarda) antes de cerrar
     jobs_.cancelAll();
     jobs_.waitAll();
     engine_.setPreview(nullptr);

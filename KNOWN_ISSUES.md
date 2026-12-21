@@ -13,7 +13,7 @@
 7. Textos de la interfaz sin tildes en algunos sitios (se completarán al pasar a archivos de traducción).
 8. Las pistas por separado se exportan siempre con la duración completa del rango (alineadas), incluso si la pista es corta.
 9. ASIO no disponible (licencia de Steinberg pendiente de decisión). WASAPI compartido sí.
-10. Afinación y entrenamiento de voz: pendientes (aparecen marcados en la app).
+10. Afinación: pendiente (aparece marcada en la app).
 
 ## Versión web (navegador y móvil)
 11. **Sin probar en un iPhone ni en un Android reales.** Solo se probó en Chromium con emulación de iPhone 13 (toques y gestos simulados).
@@ -54,7 +54,18 @@
 38. En Windows se instala PyTorch para CPU (sin GPU NVIDIA). En una CPU de 4 núcleos, 20 s de voz tardan unos 16 s más la carga del modelo.
 39. Hace falta tener instalado Python 3.12, 3.13 o 3.14 (de python.org). La app no lo instala.
 40. En Linux el PyTorch de PyPI trae las bibliotecas de CUDA: la instalación ocupa unos 6 GB.
-41. Solo modelos `.pth` de RVC v1/v2. `.onnx` y `.surgevoice` todavía no.
+41. Modelos `.pth` de RVC v1/v2 y `.surgevoice` (desde la 0.6). `.onnx` todavía no.
 42. La conversión trabaja sobre el clip entero; no hay conversión en tiempo real mientras se graba.
 43. El permiso de uso de cada modelo se confirma en cada sesión (no se guarda).
-44. Web: al pulsar "Empezar" en el primer arranque, la consola del navegador muestra "AudioContext is closed" (se reabre el audio con la frecuencia elegida). Pasa también en la 0.4; el audio funciona después. Sin corregir.
+44. Web: al pulsar "Empezar" en el primer arranque, la consola del navegador muestra "AudioContext is closed" (se reabre el audio con la frecuencia elegida). Pasa desde la 0.4 (comprobado también en la 0.5 publicada y en la 0.6); el audio funciona después. Sin corregir.
+
+## Entrenamiento de voz (v0.6)
+45. **Sin probar con una voz real**: se entrenó solo con voces sintéticas y pocas épocas. Que el procedimiento es el de RVC v2 está comprobado pieza a pieza (los preentrenados cargan sin diferencias, la pérdida baja, la exportación funciona en la conversión), pero la calidad de un modelo entrenado con grabaciones reales no.
+46. **En CPU es lento**: unos 5–6 s por paso de 4 trozos con 4 núcleos; con 10 minutos de voz, unas 4–5 min por época (100 épocas ≈ 7–8 h). En Windows todavía no se instala PyTorch con GPU NVIDIA. Se puede pausar y seguir otro día.
+47. Sin probar en Windows real (rutas largas, antivirus, suspensión del equipo a mitad de entrenamiento).
+48. El punto de control ocupa unos 1,3 GB por entrenamiento (pesos de 32 bits y estado del optimizador, necesarios para reanudar exactamente). Se borra con "Empezar de cero" o al volver a preparar el dataset; no hay todavía botón para borrar un entrenamiento entero (se puede borrar su carpeta).
+49. "Detener" pierde lo entrenado desde el último punto de control (cada N épocas, ajustable); "Pausar" no pierde nada.
+50. Para cambiar el tamaño de lote hay que empezar de cero (el punto de control guarda el orden de los lotes).
+51. La primera vez que se entrena a una frecuencia se descargan unos 215 MB de modelos preentrenados (Hugging Face, licencia MIT); sin internet en ese momento no se puede empezar.
+52. "Añadir archivos/carpeta" usa el diálogo del sistema; en Linux sin zenity no hay diálogo (se pueden copiar WAV a la carpeta `fuentes/` del entrenamiento, que la app lista).
+

@@ -3,7 +3,8 @@
 Arquitectura VITS de RVC (proyecto Retrieval-based-Voice-Conversion-WebUI,
 licencia MIT): codificador de texto con atencion relativa, flujo de
 acoplamiento residual y vocoder HiFi-GAN con fuente armonica NSF.
-Implementacion propia de SURGE solo para inferencia; los nombres de los
+Implementacion propia de SURGE (inferencia; train_model.py anade lo que
+falta para entrenar); los nombres de los
 pesos coinciden con los de los archivos .pth de RVC. La normalizacion de
 pesos (weight_g/weight_v) se pliega al cargar.
 """
@@ -192,6 +193,12 @@ class CouplingLayer(nn.Module):
         mean = self.post(h) * m
         return torch.cat([x0, (x1 - mean) * m], 1)
 
+    def forward_flow(self, x, m, g):
+        x0, x1 = torch.split(x, [self.half] * 2, 1)
+        h = self.enc(self.pre(x0) * m, m, g)
+        mean = self.post(h) * m
+        return torch.cat([x0, mean + x1 * m], 1)
+
 
 class Flow(nn.Module):
     def __init__(self, c, hid, k, rate, layers, gin, n_flows=4):
@@ -200,6 +207,11 @@ class Flow(nn.Module):
         for _ in range(n_flows):
             mods += [CouplingLayer(c, hid, k, rate, layers, gin), nn.Identity()]
         self.flows = nn.ModuleList(mods)
+
+    def forward_flow(self, x, m, g):
+        for f in self.flows:
+            x = torch.flip(x, [1]) if isinstance(f, nn.Identity) else f.forward_flow(x, m, g)
+        return x
 
     def reverse(self, x, m, g):
         for f in reversed(self.flows):

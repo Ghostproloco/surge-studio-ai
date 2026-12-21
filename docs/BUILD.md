@@ -58,11 +58,15 @@ Necesitan un entorno con `ai/worker/requirements.txt` (Python 3.12–3.14):
 python3 -m venv /tmp/vl && /tmp/vl/bin/pip install --only-binary=:all: -r ai/worker/requirements.txt
 cd ai/worker && /tmp/vl/bin/python -m unittest discover -s tests -v
 ```
-Sin modelos base se ejecutan 12 pruebas y 2 se saltan (lo dicen). Para las 14, descarga los modelos
-base con el propio trabajador y apunta `SURGE_VOICE_BASE` a esa carpeta:
+Hay 38 pruebas. Sin modelos base se saltan 4 (lo dicen); la del banco mel se salta si no está
+`librosa` (no es dependencia del motor). Para todas, descarga los modelos base con el propio
+trabajador y apunta `SURGE_VOICE_BASE` a esa carpeta; la prueba de los preentrenados de 40k los
+busca en `$SURGE_VOICE_BASE/pretrained_v2/` (`f0G40k.pth`, `f0D40k.pth`; los descarga el propio
+trabajador la primera vez que entrena a 40k):
 ```
 echo '{"base_dir": "/tmp/vbase"}' > /tmp/req.json
 /tmp/vl/bin/python -I voice_worker.py fetch-base /tmp/req.json
 SURGE_VOICE_BASE=/tmp/vbase /tmp/vl/bin/python -m unittest discover -s tests -v
 ```
-Las pruebas usan solo señales y modelos sintéticos (pesos aleatorios); ningún audio ni modelo real.
+Las pruebas usan solo señales y modelos sintéticos (pesos aleatorios o un modelo diminuto); ningún
+audio ni modelo real. Tardan unos 4 minutos en 4 núcleos de CPU.
