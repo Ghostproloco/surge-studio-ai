@@ -196,7 +196,10 @@ void App::republish() {
     engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
 }
 
-void App::beginEdit(const std::string& label) { history_.push(project_, label); }
+void App::beginEdit(const std::string& label) {
+    if (editGroup_ > 0) return;  // dentro de un plan de SURGE PRODUCER: un solo paso de deshacer
+    history_.push(project_, label);
+}
 
 void App::endEdit() {
     dirty_ = true;
@@ -1447,6 +1450,8 @@ void App::drawDockspace() {
     if (showPrompter_) drawPrompter(*this);
     if (showFxEditor_) drawFxEditor(*this);
     if (showMaster_) drawMastering(*this);
+    producerTick();
+    if (showProducer_) drawProducer(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();
 }

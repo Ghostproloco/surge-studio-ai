@@ -75,6 +75,7 @@ add_library(surge_core STATIC
     services/export/exporter.cpp
     services/export/mp3_writer.cpp
     services/mastering/mastering.cpp
+    services/producer/producer.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
@@ -172,6 +173,7 @@ if(SURGE_BUILD_APP)
         ui/pianoroll/piano_roll.cpp
         ui/mixer/plugin_ui.cpp
         ui/mastering/master_panel.cpp
+    ui/producer/producer_panel.cpp
         ui/lyrics/lyrics_panel.cpp
         ui/voice_lab/voice_train_panel.cpp
         ui/theme/theme.cpp
@@ -239,7 +241,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_midi.cpp
         tests/unit/test_vst3.cpp
         tests/unit/test_master.cpp
-        tests/unit/test_mp3.cpp)
+        tests/unit/test_mp3.cpp
+        tests/unit/test_producer.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
 
     # Plugin VST3 de prueba (solo para las pruebas; no se distribuye).

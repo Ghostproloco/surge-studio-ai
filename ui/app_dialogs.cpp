@@ -934,6 +934,70 @@ void App::registerCommands() {
              r = "Dialogo de exportacion abierto";
              return true;
          }},
+        {"track.select", "Seleccionar una pista (nombre o id; @ultima = la ultima)", "nombre",
+         [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             const Track* found = nullptr;
+             if (a == "@ultima" && !project_.tracks.empty()) found = &project_.tracks.back();
+             for (const Track& t : project_.tracks)
+                 if (!found && (t.id == a || t.name == a)) found = &t;
+             if (!found) {
+                 r = "No hay ninguna pista '" + a + "'";
+                 return false;
+             }
+             selectedTrack_ = found->id;
+             r = "Pista seleccionada: " + found->name;
+             return true;
+         }},
+        {"track.send_reverb", "Enviar la pista seleccionada al bus de reverb (lo crea si no hay)", "dB",
+         [this, needTrack](const std::string& a, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             float lv = -14.0f;
+             if (!a.empty() && (!parseFloat(a, lv) || lv < -60 || lv > 6)) {
+                 r = "Nivel del envio entre -60 y +6 dB";
+                 return false;
+             }
+             const std::string tid = t->id, tname = t->name;
+             beginEdit("Envio a reverb");
+             std::string busId;
+             for (const Bus& b : project_.buses)
+                 for (const Effect& e : b.inserts)
+                     if (e.type == FxType::Reverb && busId.empty()) busId = b.id;
+             if (busId.empty()) busId = createFxBus(*this, 1);
+             const bool ok = !busId.empty() && edit::setSend(project_, tid, busId, lv, false);
+             endEdit();
+             r = ok ? tname + " -> " + project_.findBus(busId)->name + " (" + formatDb(lv) + " dB)"
+                    : "No se pudo crear el envio (sin buses o envios libres)";
+             return ok;
+         }},
+        {"render.run", "Exportar ya con los ajustes del dialogo de exportacion", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             showExport_ = true;
+             startExport();
+             if (!export_.running) {
+                 r = "No se pudo empezar la exportacion (mira el aviso)";
+                 return false;
+             }
+             r = "Exportando y verificando el archivo...";
+             return true;
+         }},
+        {"producer.auto", "Mezcla automatica y mastering: streaming, apple, loud, podcast o none", "streaming",
+         [this](const std::string& a, std::string& r) {
+             std::string err;
+             if (!producerAutoStart(a.empty() ? "streaming" : a, err)) {
+                 r = err;
+                 return false;
+             }
+             r = "Midiendo cada pista para la mezcla automatica...";
+             return true;
+         }},
+        {"view.producer", "Mostrar SURGE PRODUCER (asistente: pidelo con palabras)", "", [this](const std::string&, std::string& r) {
+             showProducer_ = true;
+             producer_.focusInput = true;
+             r = "SURGE PRODUCER";
+             return true;
+         }},
         {"clip.import", "Importar audio", "", [this](const std::string&, std::string& r) {
              requestImportDialog();
              r = "Selecciona los archivos";
@@ -1023,7 +1087,7 @@ void App::drawCommandPalette() {
         ImGui::EndChild();
         ImGui::Separator();
         ImGui::TextDisabled("Ultimo resultado: %s", paletteResult_.empty() ? "-" : paletteResult_.c_str());
-        pendingBadge("Asistente conversacional (SURGE PRODUCER): fase 10, usara estos mismos comandos.");
+        ImGui::TextDisabled("Tambien puedes pedirlo con palabras en SURGE PRODUCER (view.producer).");
         ImGui::EndPopup();
     }
 }

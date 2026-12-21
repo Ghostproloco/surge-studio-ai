@@ -104,7 +104,7 @@ void App::drawHome() {
          platform::kIsWeb ? "Solo en la app de PC" : nullptr},
         {"split", Icon::Scissors, "Separar una cancion", "Voz, bateria, bajo y otros", kYellow,
          platform::kIsWeb ? "Solo en la app de PC" : nullptr},
-        {"auto", Icon::Mixer, "Producir automaticamente", "AUTO PRODUCER", 0xF28C38, "Fase 10 - pendiente"},
+        {"auto", Icon::Mixer, "Producir automaticamente", "SURGE PRODUCER: mezcla y mastering", 0xF28C38, nullptr},
     };
     for (int i = 0; i < 8; ++i) {
         ImGui::SetCursorPos(ImVec2(x0 + (i % cols) * (colW + gap), y0 + (i / cols) * (card.y + gap)));
@@ -137,6 +137,15 @@ void App::drawHome() {
                     if (!hasProject_) newUntitledProject();
                     requestImportDialog();
                     toast("Importa la cancion y despues haz clic derecho en su clip > Separar pistas", kYellow, 10);
+                }
+            }
+            if (i == 7) {
+                showProducer_ = true;
+                producer_.focusInput = true;
+                if (hasProject_) {
+                    producerAsk("produce la cancion");
+                } else {
+                    toast("Abre o crea un proyecto con audio y pide \"produce la cancion\" en SURGE PRODUCER", 0xF28C38, 8);
                 }
             }
             if (i == 3) {

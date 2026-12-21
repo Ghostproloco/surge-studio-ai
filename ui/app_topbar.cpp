@@ -332,10 +332,13 @@ void App::drawTopBar() {
         if (iconButton("export", Icon::Export, btn, false, !hp, "Exportar (Ctrl+E)")) showExport_ = true;
         ImGui::SameLine();
         if (!compact) {
-            if (iconButton("ai", Icon::Spark, btn, showCommandPalette_, false,
-                           "Comandos de SURGE (Ctrl+K). El asistente conversacional se conectara a estos comandos.",
-                           kVioletHi))
-                showCommandPalette_ = true;
+            if (iconButton("ai", Icon::Spark, btn, showProducer_, false,
+                           "SURGE PRODUCER: pidelo con palabras (\"produce la cancion\", \"sube la voz 2 dB\"...). "
+                           "Ctrl+K: lista de comandos.",
+                           kVioletHi)) {
+                showProducer_ = !showProducer_;
+                producer_.focusInput = showProducer_;
+            }
             ImGui::SameLine();
         }
         if (iconButton("menu", Icon::Gear, btn, false, false, "Menu")) ImGui::OpenPopup("##mainmenu");
@@ -424,6 +427,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
                 ImGui::MenuItem("Mastering", nullptr, &showMaster_);
+                ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
                 ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);
                 ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);

@@ -26,6 +26,7 @@
 #include "engine/timeline/history.h"
 #include "engine/timeline/project.h"
 #include "services/export/exporter.h"
+#include "services/producer/producer.h"
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
 #include "services/plugins/vst3_host.h"
@@ -521,6 +522,37 @@ public:
     bool masteringBypassed() const;
     void masteringSetBypass(bool bypass);
 
+    // ---- SURGE PRODUCER (fase 10) ----
+    struct ProducerMsg {
+        bool user = false;
+        std::string text;
+        std::vector<std::string> lines;
+        unsigned color = 0;
+    };
+    struct ProducerUi {
+        char input[512] = "";
+        std::vector<ProducerMsg> log;
+        ProducerPlan pending;           // plan a la espera de confirmacion
+        std::string pendingRequest;
+        bool hasPending = false;
+        bool confirm = true;            // pedir confirmacion antes de ejecutar
+        std::vector<ProducerStep> queue; // pasos en ejecucion (esperan a los trabajos en segundo plano)
+        bool grouped = false;           // un solo paso de deshacer para todo el plan
+        bool autoRunning = false;       // mezcla automatica en marcha
+        std::shared_ptr<std::atomic<double>> progress;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        bool focusInput = false;
+        bool scrollDown = false;
+    } producer_;
+    bool showProducer_ = false;
+    int editGroup_ = 0;  // > 0: beginEdit no abre pasos nuevos (todo va al paso abierto)
+    ProducerContext producerContext() const;
+    void producerAsk(const std::string& request);
+    void producerExecute();
+    void producerTick();  // cada fotograma: avanza la cola
+    void producerSay(const std::string& text, unsigned color, std::vector<std::string> lines = {});
+    bool producerAutoStart(const std::string& preset, std::string& error);
+
     // Plugins VST3 encontrados (solo nombres y moduleinfo.json: nada se carga al buscar).
     std::vector<vst3::BundleInfo> vst3Bundles_;
     std::map<std::string, std::vector<vst3::ClassInfo>> vst3Classes_;
@@ -586,6 +618,7 @@ void drawLyrics(App& app);
 void drawPrompter(App& app);
 void drawFxEditor(App& app);
 void drawMastering(App& app);
+void drawProducer(App& app);
 // Plugins VST3 (ui/mixer/plugin_ui.cpp).
 void drawPluginMenu(App& app, std::vector<Effect>& chain);
 void drawPluginParams(App& app, Effect& e);
