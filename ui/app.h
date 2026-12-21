@@ -98,6 +98,14 @@ public:
     std::string projectFile_;   // vacio si nunca se ha guardado
     bool dirty_ = false;
     std::string selectedTrack_, selectedClip_;
+    std::vector<std::string> multiSel_;
+    edit::ClipClipboard clipboard_;
+    // Submenu que funciona con el dedo: en pantallas estrechas o al usar tactil se
+    // despliega dentro del mismo menu (los submenus flotantes no se abren bien al tocar).
+    bool beginSubmenu(const char* label, bool enabled = true);
+    void endSubmenu();
+    std::vector<bool> submenuInline_;
+    bool cancelClick_ = false;  // pulsacion larga tactil: el clic izquierdo no cuenta
     std::string glRenderer_;
 
     // Vista de la Playlist.
@@ -162,6 +170,18 @@ public:
     void deleteSelection();
     void splitAtPlayhead();
     void duplicateSelection();
+    // Seleccion de varios clips. 'selectedClip_' es el principal (el del Inspector);
+    // 'multiSel_' solo cuenta si lo contiene.
+    std::vector<std::string> selectedClipIds() const;
+    bool isClipSelected(const std::string& id) const;
+    void selectClip(const std::string& id, bool additive);
+    void setClipSelection(const std::vector<std::string>& ids);
+    void selectAllClips();
+    void clearClipSelection();
+    void copySelection(bool cut);
+    void pasteClipboard();
+    void nudgeSelection(int direction, bool bigStep);
+    bool hasClipboard() const { return !clipboard_.empty(); }
     std::string addTrack(TrackRole role, const std::string& name = "");
 
     int64_t snapPosition(int64_t pos) const;

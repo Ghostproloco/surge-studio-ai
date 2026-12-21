@@ -40,6 +40,15 @@
 - Memoria del proceso: ~164 MB con el proyecto de prueba (la mayor parte es el render OpenGL por software).
 - Carga DSP en reproducción: 0 % mostrado (por debajo de la resolución del indicador).
 
+## v0.2 en desarrollo (21-12-2026)
+Hecho: selección múltiple (Ctrl/Mayús + clic, recuadro, Ctrl+A, Esc), mover en grupo, copiar/cortar/pegar,
+empujar con flechas, borrar/dividir/duplicar/silenciar en grupo, menú "Edición de clips", pulsación larga
+táctil = menú contextual, submenús desplegables en táctil/pantalla estrecha.
+Comprobado: 46 pruebas unitarias (4 nuevas de edición en grupo) sin fallos; en Linux (Xvfb) Ctrl+A, recuadro,
+Ctrl+clic, mover en grupo un compás, flechas, copiar y pegar en el cursor; en la web con emulación de iPhone 13
+la pulsación larga abre el menú del clip, Copiar, y Pegar desde el menú "Edición de clips".
+NO comprobado: móvil real, Windows real.
+
 ## Pendiente inmediato (v0.2)
-Ver `ROADMAP.md`. Lo más cercano: selección múltiple y copiar/pegar, crossfades automáticos,
-exportar FLAC, automatización de volumen, remuestreador de alta calidad, prueba en Windows real.
+Ver `ROADMAP.md`. Falta: crossfades automáticos, exportar FLAC, automatización de volumen,
+remuestreador de alta calidad, prueba en Windows real.

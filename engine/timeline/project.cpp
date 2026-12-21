@@ -1,6 +1,8 @@
 #include "engine/timeline/project.h"
 
 #include <algorithm>
+#include <climits>
+#include <cstdint>
 
 #include "services/util/paths.h"
 
@@ -252,6 +254,94 @@ bool trimClipEnd(Project& p, const std::string& clipId, int64_t newEnd, int64_t 
     c->fadeOut = std::min(c->fadeOut, c->length);
     c->fadeIn = std::min(c->fadeIn, c->length - c->fadeOut);
     return true;
+}
+
+int trackIndexOfClip(const Project& p, const std::string& clipId) {
+    for (size_t i = 0; i < p.tracks.size(); ++i)
+        for (auto& c : p.tracks[i].clips)
+            if (c.id == clipId) return int(i);
+    return -1;
+}
+
+bool moveClips(Project& p, const std::vector<std::string>& clipIds, int64_t delta, int trackDelta) {
+    struct Ref {
+        std::string id;
+        int track;
+        int64_t start;
+    };
+    std::vector<Ref> refs;
+    for (auto& id : clipIds) {
+        if (std::any_of(refs.begin(), refs.end(), [&](const Ref& r) { return r.id == id; })) continue;
+        int ti = trackIndexOfClip(p, id);
+        if (ti < 0) continue;
+        refs.push_back({id, ti, p.findClip(id)->start});
+    }
+    if (refs.empty()) return false;
+    int64_t minStart = refs[0].start;
+    int minTrack = refs[0].track, maxTrack = refs[0].track;
+    for (auto& r : refs) {
+        minStart = std::min(minStart, r.start);
+        minTrack = std::min(minTrack, r.track);
+        maxTrack = std::max(maxTrack, r.track);
+    }
+    delta = std::max(delta, -minStart);
+    trackDelta = std::clamp(trackDelta, -minTrack, int(p.tracks.size()) - 1 - maxTrack);
+    if (delta == 0 && trackDelta == 0) return false;
+    // Se sacan todos y se vuelven a poner: asi un clip nunca "pisa" a otro del grupo a medio mover.
+    std::vector<std::pair<int, Clip>> moved;
+    for (auto& r : refs) {
+        Clip c = *p.findClip(r.id);
+        c.start += delta;
+        moved.push_back({r.track + trackDelta, c});
+        removeClip(p, r.id);
+    }
+    for (auto& [ti, c] : moved) p.tracks[size_t(ti)].clips.push_back(c);
+    for (auto& tr : p.tracks) sortClips(tr);
+    return true;
+}
+
+ClipClipboard copyClips(const Project& p, const std::vector<std::string>& clipIds) {
+    ClipClipboard cb;
+    int64_t origin = INT64_MAX;
+    int topTrack = INT32_MAX;
+    for (auto& id : clipIds) {
+        int ti = trackIndexOfClip(p, id);
+        if (ti < 0) continue;
+        if (std::any_of(cb.items.begin(), cb.items.end(), [&](const ClipClipboard::Item& it) { return it.clip.id == id; }))
+            continue;
+        const Clip* c = p.findClip(id);
+        cb.items.push_back({*c, ti});
+        origin = std::min(origin, c->start);
+        topTrack = std::min(topTrack, ti);
+    }
+    for (auto& it : cb.items) {
+        it.clip.start -= origin;
+        it.trackOffset -= topTrack;
+    }
+    std::sort(cb.items.begin(), cb.items.end(), [](const ClipClipboard::Item& a, const ClipClipboard::Item& b) {
+        return a.trackOffset != b.trackOffset ? a.trackOffset < b.trackOffset : a.clip.start < b.clip.start;
+    });
+    return cb;
+}
+
+std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int firstTrackIndex, int64_t at) {
+    std::vector<std::string> ids;
+    if (cb.empty()) return ids;
+    firstTrackIndex = std::max(0, firstTrackIndex);
+    at = std::max<int64_t>(0, at);
+    int need = firstTrackIndex;
+    for (auto& it : cb.items) need = std::max(need, firstTrackIndex + it.trackOffset);
+    while (int(p.tracks.size()) <= need) addTrack(p, "Pista " + std::to_string(p.tracks.size() + 1), TrackRole::Other);
+    for (auto& it : cb.items) {
+        Clip c = it.clip;
+        c.id = newId();
+        c.start = at + it.clip.start;
+        Track& tr = p.tracks[size_t(firstTrackIndex + it.trackOffset)];
+        tr.clips.push_back(c);
+        sortClips(tr);
+        ids.push_back(c.id);
+    }
+    return ids;
 }
 
 }  // namespace edit

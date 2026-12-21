@@ -317,13 +317,29 @@ void App::drawTopBar() {
             if (compact && hp) {
                 if (ImGui::MenuItem("Deshacer", nullptr, false, history_.canUndo())) undo();
                 if (ImGui::MenuItem("Rehacer", nullptr, false, history_.canRedo())) redo();
-                if (ImGui::BeginMenu("Tempo, compas y ajuste")) {
+                if (beginSubmenu("Tempo, compas y ajuste")) {
                     drawTempoControls(true);
-                    ImGui::EndMenu();
+                    endSubmenu();
                 }
                 if (ImGui::MenuItem("Loop", nullptr, project_.loopEnabled)) toggleLoop();
                 if (ImGui::MenuItem("Comandos de SURGE")) showCommandPalette_ = true;
                 ImGui::Separator();
+            }
+            if (hp && beginSubmenu("Edicion de clips")) {
+                const bool sel = !selectedClipIds().empty();
+                if (ImGui::MenuItem("Copiar", "Ctrl+C", false, sel)) copySelection(false);
+                if (ImGui::MenuItem("Cortar", "Ctrl+X", false, sel)) copySelection(true);
+                if (ImGui::MenuItem("Pegar en el cursor", "Ctrl+V", false, hasClipboard())) pasteClipboard();
+                if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, sel)) duplicateSelection();
+                if (ImGui::MenuItem("Dividir en el cursor", "S", false, sel)) splitAtPlayhead();
+                if (ImGui::MenuItem("Eliminar", "Supr", false, sel)) deleteSelection();
+                ImGui::Separator();
+                if (ImGui::MenuItem("Empujar a la izquierda", "Izquierda", false, sel)) nudgeSelection(-1, false);
+                if (ImGui::MenuItem("Empujar a la derecha", "Derecha", false, sel)) nudgeSelection(1, false);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) selectAllClips();
+                if (ImGui::MenuItem("Quitar seleccion", "Esc", false, sel)) clearClipSelection();
+                endSubmenu();
             }
             if (ImGui::MenuItem("Nuevo proyecto...", "Ctrl+N")) showNewProject_ = true;
             if (ImGui::MenuItem("Abrir proyecto...", "Ctrl+O")) requestOpenProject();
@@ -358,7 +374,7 @@ void App::drawTopBar() {
                     closeProject();
             }
             ImGui::Separator();
-            if (ImGui::BeginMenu("Ventanas")) {
+            if (beginSubmenu("Ventanas")) {
                 ImGui::MenuItem("Playlist", nullptr, &showPlaylist_);
                 ImGui::MenuItem("Navegador", nullptr, &showBrowser_);
                 ImGui::MenuItem("Inspector", nullptr, &showInspector_);
@@ -366,9 +382,9 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
                 ImGui::MenuItem("Monitor del sistema", nullptr, &showMonitor_);
-                ImGui::EndMenu();
+                endSubmenu();
             }
-            if (ImGui::BeginMenu("Espacio de trabajo")) {
+            if (beginSubmenu("Espacio de trabajo")) {
                 for (const char* ws : {"Produccion", "Edicion", "Mezcla", "Voice Lab", "Movil"})
                     if (ImGui::MenuItem(ws, nullptr, lastWorkspace_ == ws)) pendingWorkspace_ = ws;
                 auto mine = listWorkspaces();
@@ -383,11 +399,11 @@ void App::drawTopBar() {
                     }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Guardar espacio actual...")) showSaveWorkspace_ = true;
-                ImGui::EndMenu();
+                endSubmenu();
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Audio y dispositivos...")) showAudioSettings_ = true;
-            if (ImGui::BeginMenu("Tamano de la interfaz")) {
+            if (beginSubmenu("Tamano de la interfaz")) {
                 for (float sc : {0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f}) {
                     char lbl[16];
                     std::snprintf(lbl, sizeof lbl, "%d %%", int(sc * 100 + 0.5f));
@@ -396,7 +412,7 @@ void App::drawTopBar() {
                         fontRebuild_ = true;
                     }
                 }
-                ImGui::EndMenu();
+                endSubmenu();
             }
             ImGui::MenuItem("Seguir el cursor al reproducir", nullptr, &followPlayhead_);
             ImGui::MenuItem("Copiar audio importado al proyecto al guardar", nullptr, &settings_.copyMediaIntoProject);

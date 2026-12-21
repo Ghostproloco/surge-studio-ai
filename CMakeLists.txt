@@ -184,7 +184,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_wav.cpp
         tests/unit/test_project.cpp
         tests/unit/test_peaks.cpp
-        tests/unit/test_engine.cpp)
+        tests/unit/test_engine.cpp
+        tests/unit/test_edit.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)

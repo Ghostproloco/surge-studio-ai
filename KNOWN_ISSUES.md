@@ -21,3 +21,8 @@
 14. El primer dedo de un pellizco cuenta como toque antes de que llegue el segundo (puede mover el cursor de reproducción).
 15. Todo se guarda en el navegador: si se borran los datos del sitio, se pierden los proyectos. El navegador puede limitar el espacio (sobre todo Safari en iPhone).
 16. Voice Lab no funciona en el navegador (necesita Python/GPU locales): se indica en la propia app.
+17. Web: importar dos veces el mismo archivo guarda otra copia en el navegador ("nombre (2).wav", "(3)"...). Ocupa espacio en el navegador; todavía no hay forma de borrar esas copias desde la app.
+
+## Edición (v0.2 en desarrollo)
+18. Los clips pueden solaparse en la misma pista al pegar o mover: suenan los dos a la vez (todavía no hay crossfade automático).
+19. En el táctil, tras soltar el dedo el puntero se queda donde se tocó y puede dejar visible una ayuda emergente.

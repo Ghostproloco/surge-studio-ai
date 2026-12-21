@@ -15,7 +15,7 @@ using namespace surge::ui;
 
 namespace {
 
-enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, HScroll };
+enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, HScroll, Marquee };
 
 struct DragState {
     DragKind kind = DragKind::None;
@@ -28,6 +28,13 @@ struct DragState {
     Project before;
     int64_t loopAnchor = 0;
     double viewStart0 = 0;
+    // Mover en grupo y seleccion con recuadro.
+    std::vector<std::string> groupIds;
+    int origTrackIndex = 0;
+    bool collapseOnRelease = false;  // clic sin arrastrar sobre un clip ya seleccionado
+    double marqueeSmp0 = 0;
+    float marqueeY0 = 0, scrollY0 = 0;
+    std::vector<std::string> selBefore;
 };
 
 DragState g_drag;
@@ -304,7 +311,7 @@ void drawPlaylist(App& app) {
             cx1 = std::max(cx1, cx0 + 2.0f);
             const float cy0 = ry0 + 2 * s, cy1 = ry1 - 3 * s;
             hits.push_back({c.id, t.id, cx0, cx1, cy0, cy1});
-            const bool csel = app.selectedClip_ == c.id;
+            const bool csel = app.isClipSelected(c.id);
             auto media = app.pool_.get(c.mediaId);
             const bool missing = !media || media->missing;
             const bool loading = media && !media->missing && !media->buffer;
@@ -489,19 +496,42 @@ void drawPlaylist(App& app) {
                 ImGui::OpenPopup("##rename");
             }
         } else if (hc) {
-            app.selectedClip_ = hc->clipId;
-            app.selectedTrack_ = hc->trackId;
+            const bool additive = io.KeyCtrl || io.KeyShift;
+            if (additive) {
+                app.selectClip(hc->clipId, true);
+            } else if (app.isClipSelected(hc->clipId) && app.selectedClipIds().size() > 1) {
+                // Ya forma parte de la seleccion: se arrastra el grupo; un clic sin mover lo deja solo.
+                app.selectedClip_ = hc->clipId;
+                app.selectedTrack_ = hc->trackId;
+                g_drag.collapseOnRelease = true;
+            } else {
+                app.selectClip(hc->clipId, false);
+            }
+            if (additive && !app.isClipSelected(hc->clipId)) {
+                g_drag = DragState();  // se acaba de quitar de la seleccion: no se arrastra
+                goto afterClick;
+            }
+            g_drag.groupIds = app.selectedClipIds();
+            g_drag.origTrackIndex = edit::trackIndexOfClip(P, hc->clipId);
             g_drag.kind = hoverKind;
             g_drag.clipId = hc->clipId;
             g_drag.orig = *P.findClip(hc->clipId);
             g_drag.origTrack = hc->trackId;
             g_drag.before = P;
         } else if (mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1) {
-            app.selectedClip_.clear();
+            // Zona vacia: clic = mover el cursor; arrastrar = seleccionar con un recuadro.
+            const bool additive = io.KeyCtrl || io.KeyShift;
+            g_drag.selBefore = additive ? app.selectedClipIds() : std::vector<std::string>();
+            if (!additive) app.clearClipSelection();
             if (!hoverTrack.empty()) app.selectedTrack_ = hoverTrack;
-            app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
+            g_drag.kind = DragKind::Marquee;
+            g_drag.collapseOnRelease = !additive;  // si no se arrastra, el clic mueve el cursor
+            g_drag.marqueeSmp0 = smpAt(mouse.x);
+            g_drag.marqueeY0 = mouse.y;
+            g_drag.scrollY0 = app.scrollY_;
         }
     }
+afterClick:
 
     if (g_drag.kind != DragKind::None && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx = mouse.x - g_drag.mouseX0;
@@ -514,6 +544,25 @@ void drawPlaylist(App& app) {
             case DragKind::Scrub:
                 if (mouse.x >= laneX0) app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
                 break;
+            case DragKind::Marquee: {
+                if (!movedEnough && !g_drag.moved) break;
+                g_drag.moved = true;
+                // Recuadro en coordenadas de pantalla (sigue al contenido si se desplaza la vista).
+                const float ax = xOf(g_drag.marqueeSmp0), ay = g_drag.marqueeY0 - (app.scrollY_ - g_drag.scrollY0);
+                const float x0 = std::min(ax, mouse.x), x1 = std::max(ax, mouse.x);
+                const float y0 = std::min(ay, mouse.y), y1 = std::max(ay, mouse.y);
+                std::vector<std::string> ids = g_drag.selBefore;
+                for (auto& h : hits)
+                    if (h.x1 >= x0 && h.x0 <= x1 && h.y1 >= y0 && h.y0 <= y1 &&
+                        std::find(ids.begin(), ids.end(), h.clipId) == ids.end())
+                        ids.push_back(h.clipId);
+                app.setClipSelection(ids);
+                dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
+                dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col(kViolet, 0.12f));
+                dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col(kVioletHi, 0.9f));
+                dl->PopClipRect();
+                break;
+            }
             case DragKind::LoopSel: {
                 int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
                 if (b != g_drag.loopAnchor) {
@@ -546,14 +595,17 @@ void drawPlaylist(App& app) {
                 // Siempre se parte del estado original del clip.
                 Clip saved = g_drag.orig;
                 if (g_drag.kind == DragKind::Move) {
-                    int64_t ns = app.snapPosition(saved.start + dSmp);
-                    std::string dest = hoverTrack.empty() ? owner->id : hoverTrack;
-                    if (dest != owner->id) {
-                        edit::moveClip(P, g_drag.clipId, dest, ns);
-                        app.selectedTrack_ = dest;
-                    } else {
-                        c->start = ns;
+                    // Todo el grupo se mueve lo mismo que el clip agarrado (con ajuste a la cuadricula).
+                    const int64_t delta = app.snapPosition(saved.start + dSmp) - saved.start;
+                    int trackDelta = 0;
+                    if (!hoverTrack.empty()) {
+                        for (size_t i = 0; i < P.tracks.size(); ++i)
+                            if (P.tracks[i].id == hoverTrack) trackDelta = int(i) - g_drag.origTrackIndex;
                     }
+                    P = g_drag.before;
+                    edit::moveClips(P, g_drag.groupIds, delta, trackDelta);
+                    int ti = edit::trackIndexOfClip(P, g_drag.clipId);
+                    if (ti >= 0) app.selectedTrack_ = P.tracks[size_t(ti)].id;
                 } else if (g_drag.kind == DragKind::TrimL) {
                     c->start = saved.start;
                     c->offset = saved.offset;
@@ -582,6 +634,14 @@ void drawPlaylist(App& app) {
         }
     }
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        const bool cancelled = app.cancelClick_;
+        app.cancelClick_ = false;
+        if (g_drag.collapseOnRelease && !g_drag.moved && !cancelled) {
+            if (g_drag.kind == DragKind::Marquee)
+                app.seek(app.snapPosition(int64_t(std::max(0.0, g_drag.marqueeSmp0))));
+            else
+                app.selectClip(g_drag.clipId, false);
+        }
         if (g_drag.kind == DragKind::Move && g_drag.moved) {
             // Reordenar los clips de la pista destino.
             for (auto& t : P.tracks)
@@ -594,6 +654,7 @@ void drawPlaylist(App& app) {
     // Menus contextuales.
     if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         if (hc) {
+            if (!app.isClipSelected(hc->clipId)) app.selectClip(hc->clipId, false);
             app.selectedClip_ = hc->clipId;
             app.selectedTrack_ = hc->trackId;
             ImGui::OpenPopup("##clipctx");
@@ -606,7 +667,15 @@ void drawPlaylist(App& app) {
     if (ImGui::BeginPopup("##clipctx")) {
         Clip* c = P.findClip(app.selectedClip_);
         if (c) {
-            ImGui::TextDisabled("%s", c->name.c_str());
+            const size_t nSel = app.selectedClipIds().size();
+            if (nSel > 1)
+                ImGui::TextDisabled("%zu clips seleccionados", nSel);
+            else
+                ImGui::TextDisabled("%s", c->name.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem("Copiar", "Ctrl+C")) app.copySelection(false);
+            if (ImGui::MenuItem("Cortar", "Ctrl+X")) app.copySelection(true);
+            if (ImGui::MenuItem("Pegar en el cursor", "Ctrl+V", false, app.hasClipboard())) app.pasteClipboard();
             ImGui::Separator();
             if (ImGui::MenuItem("Dividir en el cursor", "S")) app.splitAtPlayhead();
             if (ImGui::MenuItem("Duplicar", "Ctrl+D")) app.duplicateSelection();
@@ -650,6 +719,8 @@ void drawPlaylist(App& app) {
                 ImGui::OpenPopup("##rename");
                 goto afterTrackCtx;
             }
+            if (ImGui::MenuItem("Pegar aqui en el cursor", "Ctrl+V", false, app.hasClipboard())) app.pasteClipboard();
+            if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) app.selectAllClips();
             if (ImGui::MenuItem("Duplicar pista")) {
                 app.selectedClip_.clear();
                 app.duplicateSelection();
@@ -666,7 +737,7 @@ void drawPlaylist(App& app) {
                 edit::moveTrack(P, t->id, int(it - P.tracks.begin()) + 1);
                 app.endEdit();
             }
-            if (ImGui::BeginMenu("Tipo de pista")) {
+            if (app.beginSubmenu("Tipo de pista")) {
                 for (int r = 0; r < int(TrackRole::Count); ++r)
                     if (ImGui::MenuItem(trackRoleName(TrackRole(r)), nullptr, t->role == TrackRole(r))) {
                         app.beginEdit("Tipo de pista");
@@ -674,7 +745,7 @@ void drawPlaylist(App& app) {
                         t->color = trackRoleColor(t->role);
                         app.endEdit();
                     }
-                ImGui::EndMenu();
+                app.endSubmenu();
             }
             if (ImGui::MenuItem("Importar audio en esta pista...")) {
                 std::string tid = t->id;

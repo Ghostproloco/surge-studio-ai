@@ -143,6 +143,29 @@ std::string duplicateClip(Project& p, const std::string& clipId);
 // Recorta los bordes; 'mediaFrames' limita la extension a la duracion del medio.
 bool trimClipStart(Project& p, const std::string& clipId, int64_t newStart, int64_t mediaFrames);
 bool trimClipEnd(Project& p, const std::string& clipId, int64_t newEnd, int64_t mediaFrames);
+
+// ---- Varios clips a la vez ----
+// Mueve los clips 'delta' muestras y 'trackDelta' pistas. Ningun clip puede quedar
+// antes del inicio ni fuera de las pistas existentes: el desplazamiento se limita
+// para que todos se muevan igual (se conserva la disposicion relativa).
+// Devuelve false si no se movio nada.
+bool moveClips(Project& p, const std::vector<std::string>& clipIds, int64_t delta, int trackDelta = 0);
+
+// Portapapeles de clips: posiciones relativas al clip mas temprano y a la pista mas alta.
+struct ClipClipboard {
+    struct Item {
+        Clip clip;          // start relativo a 'origin' (>= 0)
+        int trackOffset = 0;
+    };
+    std::vector<Item> items;
+    bool empty() const { return items.empty(); }
+};
+ClipClipboard copyClips(const Project& p, const std::vector<std::string>& clipIds);
+// Pega en 'at' empezando en la pista 'firstTrackIndex'. Si faltan pistas por debajo
+// se crean. Devuelve los ids nuevos.
+std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int firstTrackIndex, int64_t at);
+// Indice de la pista que contiene el clip (-1 si no existe).
+int trackIndexOfClip(const Project& p, const std::string& clipId);
 }  // namespace edit
 
 }  // namespace surge

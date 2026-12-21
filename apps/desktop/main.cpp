@@ -59,9 +59,26 @@ struct TouchGestures {
     float accWheelX = 0, accWheelY = 0, accZoom = 1, zoomX = 0, zoomY = 0;
     bool posPending = false;
     float posX = 0, posY = 0;
+    // Mantener un dedo quieto = clic derecho (menu contextual).
+    Uint32 downTicks = 0;
+    bool moved = false;
+    static constexpr Uint32 kLongPressMs = 550;
 
-    void flush(surge::App& app) {
+    // Devuelve true si se ha disparado una pulsacion larga (hay que redibujar ya).
+    bool flush(surge::App& app) {
         ImGuiIO& io = ImGui::GetIO();
+        bool fired = false;
+        if (fingers.size() == 1 && !suppress && !twoFinger && !moved && !io.WantTextInput &&
+            SDL_GetTicks() - downTicks >= kLongPressMs) {
+            // Se anula el clic izquierdo en curso (sin activar botones) y se envia un clic derecho.
+            ImGui::ClearActiveID();
+            app.cancelClick_ = true;
+            io.AddMouseButtonEvent(0, false);
+            io.AddMouseButtonEvent(1, true);
+            io.AddMouseButtonEvent(1, false);
+            suppress = true;
+            fired = true;
+        }
         if (posPending) io.AddMousePosEvent(posX, posY);
         posPending = false;
         if (accWheelX != 0 || accWheelY != 0) io.AddMouseWheelEvent(accWheelX, accWheelY);
@@ -72,7 +89,10 @@ struct TouchGestures {
             app.pinchY_ = zoomY;
         }
         accZoom = 1;
+        return fired;
     }
+
+    bool waitingLongPress() const { return fingers.size() == 1 && !suppress && !twoFinger && !moved; }
 
     static bool isPlaylistOrMixer(ImGuiWindow* w) {
         for (; w; w = w->ParentWindow) {
@@ -106,6 +126,8 @@ struct TouchGestures {
             if (fingers.size() == 1) {
                 startX = lastCx = x;
                 startY = lastCy = y;
+                downTicks = SDL_GetTicks();
+                moved = false;
             } else if (fingers.size() == 2) {
                 // Empieza un gesto de dos dedos: se suelta el clic del primer dedo.
                 twoFinger = true;
@@ -154,6 +176,7 @@ struct TouchGestures {
         }
         if (fingers.size() == 1) {
             const float x = it->second.x, y = it->second.y;
+            if (std::hypot(x - startX, y - startY) > 10) moved = true;
             if (!oneScroll && !suppress) {
                 ImGuiContext& g = *GImGui;
                 const float mdx = x - startX, mdy = y - startY;
@@ -189,7 +212,7 @@ struct MainLoop {
     bool idle() const {
         return !app->engine_.isPlaying() && !app->engine_.playRequested() && !app->jobs_.busy() &&
                !app->engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
-               busyFrames == 0;
+               busyFrames == 0 && !touch.waitingLongPress();
     }
 
     void handle(SDL_Event& ev) {
@@ -213,7 +236,7 @@ struct MainLoop {
     }
 
     void render() {
-        touch.flush(*app);
+        if (touch.flush(*app)) busyFrames = 10;
         if (app->needsFontRebuild()) {
             ImGui_ImplOpenGL3_DestroyFontsTexture();
             app->rebuildFonts();

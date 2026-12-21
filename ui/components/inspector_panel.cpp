@@ -173,6 +173,12 @@ void drawInspector(App& app) {
     }
     Track* owner = nullptr;
     if (Clip* c = app.project_.findClip(app.selectedClip_, &owner)) {
+        const size_t nSel = app.selectedClipIds().size();
+        if (nSel > 1) {
+            ImGui::TextColored(vec(kVioletHi), "%zu clips seleccionados", nSel);
+            ImGui::TextDisabled("Los cambios de abajo afectan solo al clip activo.");
+            ImGui::Spacing();
+        }
         clipInspector(app, *c);
         ImGui::Spacing();
         ImGui::Spacing();

@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.2.0 – en desarrollo
+Edición avanzada de clips.
+- Selección de varios clips: Ctrl/Mayús + clic añade o quita; arrastrar en una zona vacía dibuja un recuadro de selección; Ctrl+A selecciona todos; Esc quita la selección.
+- Mover en grupo: al arrastrar un clip seleccionado se mueven todos, conservando la separación entre ellos y entre pistas (con ajuste a la rejilla).
+- Copiar, cortar y pegar clips (Ctrl+C, Ctrl+X, Ctrl+V); se pega en el cursor, desde la pista seleccionada hacia abajo, creando pistas si hacen falta.
+- Empujar la selección con las flechas (un paso de rejilla; con Mayús, un compás; sin ajuste, 10 ms).
+- Eliminar, dividir, duplicar y silenciar actúan sobre todos los clips seleccionados.
+- Menú "Edición de clips" en el menú principal (útil en móvil) y opciones de copiar/pegar en los menús contextuales.
+- Táctil: mantener el dedo quieto abre el menú contextual (como el clic derecho).
+- Táctil y pantallas estrechas: los submenús se despliegan dentro del menú (los flotantes no se abrían al tocar).
+- El inspector indica cuántos clips hay seleccionados.
+
 ## 0.1.0-web – 21-12-2026
 Versión para el navegador (ordenador y móvil) con el mismo código que la de escritorio.
 - Compilación a WebAssembly (Emscripten + WebGL2 + Web Audio), sin hilos: importar y exportar se hacen por partes en el hilo principal.

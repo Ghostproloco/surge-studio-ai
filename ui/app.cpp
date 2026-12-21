@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstring>
 
@@ -188,6 +189,9 @@ void App::endEdit() {
 
 static void validateSelection(App& a) {
     if (!a.selectedClip_.empty() && !a.project_.findClip(a.selectedClip_)) a.selectedClip_.clear();
+    a.multiSel_.erase(std::remove_if(a.multiSel_.begin(), a.multiSel_.end(),
+                                     [&](const std::string& id) { return !a.project_.findClip(id); }),
+                      a.multiSel_.end());
     if (!a.selectedTrack_.empty() && !a.project_.findTrack(a.selectedTrack_)) a.selectedTrack_.clear();
 }
 
@@ -220,11 +224,140 @@ std::string App::addTrack(TrackRole role, const std::string& name) {
     return id;
 }
 
+// ---- Seleccion de clips ----
+std::vector<std::string> App::selectedClipIds() const {
+    std::vector<std::string> out;
+    if (selectedClip_.empty() || !project_.findClip(selectedClip_)) return out;
+    if (std::find(multiSel_.begin(), multiSel_.end(), selectedClip_) == multiSel_.end()) return {selectedClip_};
+    for (auto& id : multiSel_)
+        if (project_.findClip(id) && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+    return out;
+}
+
+bool App::isClipSelected(const std::string& id) const {
+    if (id.empty()) return false;
+    if (id == selectedClip_) return true;
+    if (std::find(multiSel_.begin(), multiSel_.end(), selectedClip_) == multiSel_.end()) return false;
+    return std::find(multiSel_.begin(), multiSel_.end(), id) != multiSel_.end();
+}
+
+void App::setClipSelection(const std::vector<std::string>& ids) {
+    multiSel_ = ids;
+    selectedClip_ = ids.empty() ? std::string() : ids.front();
+    if (!ids.empty()) {
+        int ti = edit::trackIndexOfClip(project_, ids.front());
+        if (ti >= 0) selectedTrack_ = project_.tracks[size_t(ti)].id;
+    }
+}
+
+void App::selectClip(const std::string& id, bool additive) {
+    if (!additive) {
+        setClipSelection({id});
+        return;
+    }
+    auto ids = selectedClipIds();
+    auto it = std::find(ids.begin(), ids.end(), id);
+    if (it != ids.end()) {
+        ids.erase(it);  // ya estaba: se quita
+        setClipSelection(ids);
+    } else {
+        ids.push_back(id);
+        multiSel_ = ids;
+        selectedClip_ = id;
+        int ti = edit::trackIndexOfClip(project_, id);
+        if (ti >= 0) selectedTrack_ = project_.tracks[size_t(ti)].id;
+    }
+}
+
+void App::selectAllClips() {
+    std::vector<std::string> ids;
+    for (auto& tr : project_.tracks)
+        for (auto& c : tr.clips) ids.push_back(c.id);
+    setClipSelection(ids);
+    if (!ids.empty()) toast(std::to_string(ids.size()) + " clips seleccionados", kText2, 2);
+}
+
+void App::clearClipSelection() {
+    selectedClip_.clear();
+    multiSel_.clear();
+}
+
+void App::copySelection(bool cut) {
+    auto ids = selectedClipIds();
+    if (ids.empty()) {
+        toast("Selecciona uno o varios clips para " + std::string(cut ? "cortar" : "copiar"), kText2);
+        return;
+    }
+    clipboard_ = edit::copyClips(project_, ids);
+    if (cut) {
+        beginEdit(ids.size() > 1 ? "Cortar clips" : "Cortar clip");
+        for (auto& id : ids) edit::removeClip(project_, id);
+        clearClipSelection();
+        endEdit();
+    }
+    toast(std::to_string(clipboard_.items.size()) + (clipboard_.items.size() == 1 ? " clip " : " clips ") +
+              (cut ? "cortado" : "copiado") + (clipboard_.items.size() == 1 ? "" : "s") + ": se pega en el cursor (Ctrl+V o menu Edicion de clips)",
+          kText2, 3);
+}
+
+bool App::beginSubmenu(const char* label, bool enabled) {
+    const bool inlineMode = narrowScreen() || ImGui::GetIO().MouseSource == ImGuiMouseSource_TouchScreen;
+    if (!inlineMode) {
+        if (!ImGui::BeginMenu(label, enabled)) return false;
+        submenuInline_.push_back(false);
+        return true;
+    }
+    ImGui::BeginDisabled(!enabled);
+    bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_SpanAvailWidth);
+    ImGui::EndDisabled();
+    if (open && !enabled) {
+        ImGui::TreePop();
+        open = false;
+    }
+    if (open) submenuInline_.push_back(true);
+    return open;
+}
+
+void App::endSubmenu() {
+    if (submenuInline_.empty()) return;
+    if (submenuInline_.back())
+        ImGui::TreePop();
+    else
+        ImGui::EndMenu();
+    submenuInline_.pop_back();
+}
+
+void App::pasteClipboard() {
+    if (clipboard_.empty()) {
+        toast("No hay clips copiados", kText2);
+        return;
+    }
+    int ti = 0;
+    for (size_t i = 0; i < project_.tracks.size(); ++i)
+        if (project_.tracks[i].id == selectedTrack_) ti = int(i);
+    beginEdit(clipboard_.items.size() > 1 ? "Pegar clips" : "Pegar clip");
+    auto ids = edit::pasteClips(project_, clipboard_, ti, engine_.position());
+    setClipSelection(ids);
+    endEdit();
+}
+
+void App::nudgeSelection(int direction, bool bigStep) {
+    auto ids = selectedClipIds();
+    if (ids.empty() || direction == 0) return;
+    int64_t step = bigStep ? int64_t(std::llround(project_.samplesPerBar())) : snapStep();
+    if (step <= 0) step = std::max<int64_t>(1, project_.sampleRate / 100);  // sin ajuste: 10 ms
+    Project before = project_;
+    if (edit::moveClips(project_, ids, step * direction, 0)) {
+        history_.push(before, "Empujar clips");
+        endEdit();
+    }
+}
+
 void App::deleteSelection() {
-    if (!selectedClip_.empty()) {
-        beginEdit("Eliminar clip");
-        edit::removeClip(project_, selectedClip_);
-        selectedClip_.clear();
+    if (auto ids = selectedClipIds(); !ids.empty()) {
+        beginEdit(ids.size() > 1 ? "Eliminar clips" : "Eliminar clip");
+        for (auto& id : ids) edit::removeClip(project_, id);
+        clearClipSelection();
         endEdit();
     } else if (!selectedTrack_.empty()) {
         beginEdit("Eliminar pista");
@@ -238,10 +371,8 @@ void App::deleteSelection() {
 void App::splitAtPlayhead() {
     const int64_t pos = engine_.position();
     std::vector<std::string> targets;
-    if (!selectedClip_.empty()) {
-        if (const Clip* c = project_.findClip(selectedClip_); c && pos > c->start && pos < c->end())
-            targets.push_back(c->id);
-    }
+    for (auto& id : selectedClipIds())
+        if (const Clip* c = project_.findClip(id); c && pos > c->start && pos < c->end()) targets.push_back(c->id);
     if (targets.empty() && !selectedTrack_.empty()) {
         if (const Track* t = project_.findTrack(selectedTrack_))
             for (auto& c : t->clips)
@@ -251,19 +382,36 @@ void App::splitAtPlayhead() {
         toast("Coloca el cursor sobre un clip seleccionado para dividirlo", kText2);
         return;
     }
-    beginEdit("Dividir clip");
+    beginEdit(targets.size() > 1 ? "Dividir clips" : "Dividir clip");
+    std::vector<std::string> rights;
     for (auto& id : targets) {
         std::string right = edit::splitClip(project_, id, pos);
-        if (!right.empty()) selectedClip_ = right;
+        if (!right.empty()) rights.push_back(right);
     }
+    setClipSelection(rights);
     endEdit();
 }
 
 void App::duplicateSelection() {
-    if (!selectedClip_.empty()) {
+    if (auto ids = selectedClipIds(); ids.size() > 1) {
+        // Varios: el grupo se copia entero justo detras de su ultimo clip.
+        auto cb = edit::copyClips(project_, ids);
+        int64_t first = INT64_MAX, last = 0;
+        int top = INT32_MAX;
+        for (auto& id : ids) {
+            const Clip* c = project_.findClip(id);
+            first = std::min(first, c->start);
+            last = std::max(last, c->end());
+            top = std::min(top, edit::trackIndexOfClip(project_, id));
+        }
+        beginEdit("Duplicar clips");
+        setClipSelection(edit::pasteClips(project_, cb, top, last));
+        endEdit();
+        (void)first;
+    } else if (!selectedClip_.empty()) {
         beginEdit("Duplicar clip");
         std::string id = edit::duplicateClip(project_, selectedClip_);
-        if (!id.empty()) selectedClip_ = id;
+        if (!id.empty()) setClipSelection({id});
         endEdit();
     } else if (!selectedTrack_.empty()) {
         beginEdit("Duplicar pista");
@@ -955,14 +1103,25 @@ void App::handleShortcuts() {
     if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
     if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
     if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
-    if (!ctrl && pressed(ImGuiKey_Delete)) deleteSelection();
+    if (!ctrl && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) deleteSelection();
+    if (ctrl && pressed(ImGuiKey_A)) selectAllClips();
+    if (ctrl && pressed(ImGuiKey_C)) copySelection(false);
+    if (ctrl && pressed(ImGuiKey_X)) copySelection(true);
+    if (ctrl && pressed(ImGuiKey_V)) pasteClipboard();
+    if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) clearClipSelection();
+    if (!ctrl && !selectedClipIds().empty()) {
+        // Flechas: empujar la seleccion un paso de la cuadricula (Mayus: un compas).
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) nudgeSelection(-1, shift);
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) nudgeSelection(1, shift);
+    }
     if (!ctrl && pressed(ImGuiKey_S)) splitAtPlayhead();
     if (!ctrl && pressed(ImGuiKey_L)) toggleLoop();
     if (!ctrl && pressed(ImGuiKey_Home)) seek(0);
     if (!ctrl && pressed(ImGuiKey_M)) {
-        if (Clip* c = project_.findClip(selectedClip_)) {
+        if (auto ids = selectedClipIds(); !ids.empty()) {
             beginEdit("Silenciar clip");
-            c->muted = !c->muted;
+            const bool m = !project_.findClip(ids.front())->muted;
+            for (auto& id : ids) project_.findClip(id)->muted = m;
             endEdit();
         } else if (Track* t = project_.findTrack(selectedTrack_)) {
             beginEdit("Silenciar pista");
@@ -1002,6 +1161,7 @@ void App::frame() {
         drawHome();
     drawDialogs();
     drawToasts();
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) cancelClick_ = false;
 }
 
 void App::drawToasts() {
