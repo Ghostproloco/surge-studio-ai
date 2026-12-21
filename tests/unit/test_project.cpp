@@ -30,6 +30,8 @@ static Project sampleProject(MediaPool& pool, const fs::path& audioFile) {
     std::string cid = edit::addClip(p, tid, *m, 4800);
     p.findClip(cid)->fadeIn = 100;
     p.findClip(cid)->gainDb = 2.0f;
+    edit::setAutoPoint(*p.findTrack(tid), 48000, -3.0f);
+    edit::setAutoPoint(*p.findTrack(tid), 96000, kAutoMinDb);
     edit::addTrack(p, "Instrumental", TrackRole::Instrumental);
     p.markers.push_back({newId(), "Estribillo", 480000});
     p.loopEnabled = true;
@@ -67,6 +69,8 @@ TEST(proyecto_guardar_y_abrir_conserva_todo) {
     CHECK(q.markers.size() == 1 && q.markers[0].name == "Estribillo");
     CHECK(q.loopEnabled && q.loopEnd == 9999);
     CHECK(!q.autoCrossfades);
+    CHECK(q.tracks[0].volumeAuto.size() == 2 && q.tracks[0].volumeAuto[1].pos == 96000 &&
+          q.tracks[0].volumeAuto[0].db == -3.0f && q.tracks[0].volumeAuto[1].db == kAutoMinDb);
     CHECK(media.size() == 1);
     CHECK(!media.empty() && !media[0].resolvedPath.empty());
     CHECK(!media.empty() && media[0].relativePath == "Audio/Originals/voz ñ.wav");

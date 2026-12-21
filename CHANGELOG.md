@@ -12,6 +12,8 @@ Edición avanzada de clips.
 - Táctil y pantallas estrechas: los submenús se despliegan dentro del menú (los flotantes no se abrían al tocar).
 - El inspector indica cuántos clips hay seleccionados.
 - Crossfades automáticos: donde dos clips de una pista se solapan en parte, el primero baja y el segundo sube con curva de potencia constante a lo largo del solape (se ve como una X). Se puede desactivar por proyecto (menú Edición de clips) y se guarda en el proyecto.
+- Automatización de volumen por pista: botón "A" en la cabecera (o "Editar" en el inspector) muestra la línea de volumen sobre la pista; clic o toque para añadir puntos, arrastrar para moverlos (con ajuste a la rejilla), doble clic, clic derecho o mantener el dedo para borrarlos. Va de +6 dB a silencio, se interpola en dB, suena en la reproducción y en la exportación y se guarda en el proyecto. Deshacer/rehacer incluido.
+- Cabeceras de pista estrechas (móvil): los botones A/M/S pasan a una segunda línea para no tapar el nombre.
 - Exportar a FLAC (16 o 24 bits, sin pérdida) con un codificador propio sin dependencias: predictores fijos, código Rice por particiones, decorrelación estéreo, CRC por trama y MD5 del audio. Mismo dither que el WAV; se vuelve a abrir y se verifica como el WAV. En la web se descarga el .flac.
 
 ## 0.1.0-web – 21-12-2026

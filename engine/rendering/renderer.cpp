@@ -131,6 +131,29 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
             for (int i = 0; i < 4; ++i) st.c[i] = target[i];
             continue;
         }
+        // Automatizacion de volumen: ganancia por muestra (sin reservar memoria).
+        const bool automated = !t.volumeAuto.empty();
+        if (automated) {
+            const auto& pts = t.volumeAuto;
+            size_t seg = size_t(std::upper_bound(pts.begin(), pts.end(), pos,
+                                                 [](int64_t v, const AutoPoint& a) { return v < a.pos; }) -
+                                pts.begin());
+            for (int i = 0; i < n; ++i) {
+                const int64_t p = pos + i;
+                while (seg < pts.size() && pts[seg].pos <= p) ++seg;
+                float db;
+                if (seg == 0)
+                    db = pts.front().db;
+                else if (seg >= pts.size())
+                    db = pts.back().db;
+                else {
+                    const AutoPoint& a = pts[seg - 1];
+                    const AutoPoint& b = pts[seg];
+                    db = a.db + (b.db - a.db) * float(double(p - a.pos) / double(b.pos - a.pos));
+                }
+                autoGain_[i] = automationGain(db);
+            }
+        }
         float peakL = 0.0f, peakR = 0.0f;
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < 4; ++j) {
@@ -145,6 +168,10 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
             if (anyStereo) {
                 l += stL_[i] * st.c[2];
                 r += stR_[i] * st.c[3];
+            }
+            if (automated) {
+                l *= autoGain_[i];
+                r *= autoGain_[i];
             }
             outL[i] += l;
             outR[i] += r;

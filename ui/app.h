@@ -9,6 +9,7 @@
 //    al hilo de interfaz mediante continuaciones.
 
 #include <algorithm>
+#include <set>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -105,7 +106,8 @@ public:
     bool beginSubmenu(const char* label, bool enabled = true);
     void endSubmenu();
     std::vector<bool> submenuInline_;
-    bool cancelClick_ = false;  // pulsacion larga tactil: el clic izquierdo no cuenta
+    bool cancelClick_ = false;
+    std::set<std::string> autoLanes_;  // pistas con la automatizacion de volumen visible (solo interfaz)  // pulsacion larga tactil: el clic izquierdo no cuenta
     std::string glRenderer_;
 
     // Vista de la Playlist.

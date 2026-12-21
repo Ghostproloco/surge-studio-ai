@@ -1,6 +1,7 @@
 #include "services/projects/project_io.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "json.hpp"
 
@@ -94,6 +95,9 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         jt["solo"] = t.solo;
         jt["polarityInvert"] = t.polarityInvert;
         jt["height"] = t.height;
+        json va = json::array();
+        for (const AutoPoint& a : t.volumeAuto) va.push_back(json::array({a.pos, a.db}));
+        jt["volumeAutomation"] = va;
         json clips = json::array();
         for (auto& c : t.clips) {
             clips.push_back({{"id", c.id},
@@ -186,6 +190,12 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             t.solo = jt.value("solo", false);
             t.polarityInvert = jt.value("polarityInvert", false);
             t.height = std::clamp(jt.value("height", 84.0f), 40.0f, 400.0f);
+            for (auto& ja : jt.value("volumeAutomation", json::array())) {
+                if (!ja.is_array() || ja.size() != 2 || !ja[0].is_number() || !ja[1].is_number()) continue;
+                const float db = ja[1].get<float>();
+                if (!std::isfinite(db)) continue;
+                edit::setAutoPoint(t, ja[0].get<int64_t>(), db);  // ordena, limita y quita duplicados
+            }
             for (auto& jc : jt.value("clips", json::array())) {
                 Clip c;
                 c.id = jc.value("id", newId());

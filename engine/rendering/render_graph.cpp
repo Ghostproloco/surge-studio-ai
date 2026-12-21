@@ -76,6 +76,7 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
         gt.pan = t.pan;
         gt.invert = t.polarityInvert;
         gt.audible = !t.mute && (!anySolo || t.solo);
+        gt.volumeAuto = t.volumeAuto;
         for (const Clip& c : t.clips) {
             if (c.muted || c.length <= 0) continue;
             auto m = pool.get(c.mediaId);

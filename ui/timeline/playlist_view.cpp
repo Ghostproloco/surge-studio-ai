@@ -15,7 +15,7 @@ using namespace surge::ui;
 
 namespace {
 
-enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, HScroll, Marquee };
+enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, HScroll, Marquee, AutoPoint };
 
 struct DragState {
     DragKind kind = DragKind::None;
@@ -35,6 +35,7 @@ struct DragState {
     double marqueeSmp0 = 0;
     float marqueeY0 = 0, scrollY0 = 0;
     std::vector<std::string> selBefore;
+    int autoIndex = -1;  // punto de automatizacion arrastrado
 };
 
 DragState g_drag;
@@ -246,6 +247,19 @@ void drawPlaylist(App& app) {
         float x0, x1, y0, y1;
     };
     std::vector<HitClip> hits;
+    struct AutoLane {
+        std::string trackId;
+        float y0, y1;
+    };
+    std::vector<AutoLane> autoLanes;
+    // Escala vertical de la automatizacion: arriba +6 dB, abajo silencio (curva tipo fader).
+    auto autoNorm = [](float db) {
+        return db <= kAutoMinDb ? 0.0f : std::clamp((db - kAutoMinDb) / (kAutoMaxDb - kAutoMinDb), 0.0f, 1.0f);
+    };
+    auto autoDbFromNorm = [](float n) {
+        n = std::clamp(n, 0.0f, 1.0f);
+        return n <= 0.001f ? kAutoMinDb : kAutoMinDb + n * (kAutoMaxDb - kAutoMinDb);
+    };
     std::vector<std::pair<std::string, std::pair<float, float>>> rows;
     for (size_t ti = 0; ti < P.tracks.size(); ++ti) {
         Track& t = P.tracks[ti];
@@ -260,20 +274,34 @@ void drawPlaylist(App& app) {
         dl->AddRectFilled(ImVec2(origin.x, ry0), ImVec2(laneX0, ry1), col(sel ? kPanelHi : kPanel));
         dl->AddRectFilled(ImVec2(origin.x, ry0), ImVec2(origin.x + 4 * s, ry1), col(t.color));
         dl->AddLine(ImVec2(origin.x, ry1 - 1), ImVec2(laneX0, ry1 - 1), col(kBorder));
+        // Cabecera estrecha (movil): los botones bajan a la segunda linea y el nombre usa todo el ancho.
+        const bool narrowHeader = laneX0 - origin.x < 190 * s;
         ImGui::PushFont(fonts().semibold);
-        // El nombre no se monta sobre los botones M / S.
-        dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(laneX0 - 62 * s, ry1), true);
+        // El nombre no se monta sobre los botones A / M / S.
+        dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(narrowHeader ? laneX0 - 4 * s : laneX0 - 88 * s, ry1), true);
         dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 7 * s), col(t.mute ? kTextOff : kText), t.name.c_str());
         dl->PopClipRect();
         ImGui::PopFont();
-        dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 8 * s + ImGui::GetTextLineHeight()), col(kText2), trackRoleName(t.role));
+        if (!narrowHeader)
+            dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 8 * s + ImGui::GetTextLineHeight()), col(kText2),
+                        trackRoleName(t.role));
         dl->PopClipRect();
         // Botones M / S sobre la cabecera.
         const ImVec2 bsz(22 * s, 18 * s);
-        ImVec2 bp(laneX0 - 2 * bsz.x - 14 * s, ry0 + 7 * s);
-        if (ry0 + 7 * s >= tracksY0 && ry0 + 7 * s + bsz.y <= tracksY1) {
+        ImVec2 bp = narrowHeader ? ImVec2(origin.x + 12 * s, ry0 + 12 * s + ImGui::GetTextLineHeight())
+                                 : ImVec2(laneX0 - 3 * bsz.x - 18 * s, ry0 + 7 * s);
+        if (bp.y >= tracksY0 && bp.y + bsz.y <= tracksY1 && bp.y + bsz.y <= ry1 - 10 * s) {
             ImGui::SetCursorScreenPos(bp);
             ImGui::PushID(t.id.c_str());
+            const bool autoOn = app.autoLanes_.count(t.id) > 0;
+            if (chipButton("A", autoOn || !t.volumeAuto.empty(), autoOn ? kCyan : kTextOff, bsz,
+                           "Automatizacion de volumen: mostrar/ocultar y editar")) {
+                if (autoOn)
+                    app.autoLanes_.erase(t.id);
+                else
+                    app.autoLanes_.insert(t.id);
+            }
+            ImGui::SameLine(0, 4 * s);
             if (chipButton("M", t.mute, kYellow, bsz, "Silenciar (M)")) {
                 app.beginEdit("Mute");
                 t.mute = !t.mute;
@@ -373,6 +401,39 @@ void drawPlaylist(App& app) {
                 prev = &c;
             }
         }
+        // Automatizacion de volumen visible: capa sobre el carril, encima de los clips.
+        if (app.autoLanes_.count(t.id)) {
+            const float ay0 = ry0 + 4 * s, ay1 = ry1 - 5 * s;
+            autoLanes.push_back({t.id, ay0, ay1});
+            dl->AddRectFilled(ImVec2(laneX0, ry0), ImVec2(laneX1, ry1 - 1), col(kBg, 0.55f));
+            auto yOf = [&](float db) { return ay1 - autoNorm(db) * (ay1 - ay0); };
+            const float y0db = yOf(0.0f);
+            dl->AddLine(ImVec2(laneX0, y0db), ImVec2(laneX1, y0db), col(kText2, 0.25f));
+            const unsigned ac = kYellow;
+            if (t.volumeAuto.empty()) {
+                dl->AddLine(ImVec2(laneX0, y0db), ImVec2(laneX1, y0db), col(ac, 0.6f), 1.5f);
+                dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
+                            "Volumen: toca o haz clic para anadir puntos");
+            } else {
+                const auto& pts = t.volumeAuto;
+                float px = laneX0, py = yOf(pts.front().db);
+                for (const AutoPoint& a : pts) {
+                    const float x = xOf(double(a.pos)), yy = yOf(a.db);
+                    if (x >= laneX0) dl->AddLine(ImVec2(px, py), ImVec2(x, yy), col(ac), 2.0f);
+                    px = std::max(x, laneX0);
+                    py = yy;
+                    if (x > laneX1) break;
+                }
+                if (px < laneX1) dl->AddLine(ImVec2(px, py), ImVec2(laneX1, py), col(ac), 2.0f);
+                for (const AutoPoint& a : pts) {
+                    const float x = xOf(double(a.pos));
+                    if (x < laneX0 - 8 * s || x > laneX1 + 8 * s) continue;
+                    dl->AddCircleFilled(ImVec2(x, yOf(a.db)), 4.5f * s, col(ac));
+                    dl->AddCircle(ImVec2(x, yOf(a.db)), 4.5f * s, col(kBg), 0, 1.5f);
+                }
+                dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2), "Volumen (automatizacion)");
+            }
+        }
         dl->PopClipRect();
         if (canvasHovered && mouse.y >= ry0 && mouse.y < ry1 && mouse.y >= tracksY0) hoverTrack = t.id;
     }
@@ -445,12 +506,40 @@ void drawPlaylist(App& app) {
                       col(sbHover || g_drag.kind == DragKind::HScroll ? kViolet : kBorder), 3.0f);
 
     // ---- Interaccion ----
+    // Automatizacion visible bajo el raton: tiene prioridad sobre los clips.
+    const AutoLane* autoLane = nullptr;
+    int autoHoverPt = -1;
+    if (canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1) {
+        for (const AutoLane& al : autoLanes)
+            if (mouse.y >= al.y0 - 4 * s && mouse.y <= al.y1 + 4 * s) autoLane = &al;
+    }
+    auto autoYOf = [&](const AutoLane& al, float db) { return al.y1 - autoNorm(db) * (al.y1 - al.y0); };
+    if (autoLane) {
+        if (const Track* at = P.findTrack(autoLane->trackId)) {
+            float bestD = 9 * s;
+            for (size_t i = 0; i < at->volumeAuto.size(); ++i) {
+                const AutoPoint& a = at->volumeAuto[i];
+                const float d = std::hypot(xOf(double(a.pos)) - mouse.x, autoYOf(*autoLane, a.db) - mouse.y);
+                if (d < bestD) {
+                    bestD = d;
+                    autoHoverPt = int(i);
+                }
+            }
+        }
+        if (autoHoverPt >= 0 || g_drag.kind == DragKind::AutoPoint) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (g_drag.kind == DragKind::None) {
+            const float db = autoDbFromNorm((autoLane->y1 - mouse.y) / (autoLane->y1 - autoLane->y0));
+            const Track* at = P.findTrack(autoLane->trackId);
+            const float shown = autoHoverPt >= 0 && at ? at->volumeAuto[size_t(autoHoverPt)].db : db;
+            ImGui::SetTooltip("%s", shown <= kAutoMinDb ? "Silencio" : (formatDb(shown) + " dB").c_str());
+        }
+    }
     auto clipUnderMouse = [&]() -> const HitClip* {
         for (auto it = hits.rbegin(); it != hits.rend(); ++it)
             if (mouse.x >= it->x0 && mouse.x <= it->x1 && mouse.y >= it->y0 && mouse.y <= it->y1) return &*it;
         return nullptr;
     };
-    const HitClip* hc = (canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1)
+    const HitClip* hc = (!autoLane && canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1)
                             ? clipUnderMouse()
                             : nullptr;
     const float edge = 6 * s;
@@ -512,6 +601,25 @@ void drawPlaylist(App& app) {
                 std::snprintf(g_renameBuf, sizeof g_renameBuf, "%s", P.findTrack(hoverTrack)->name.c_str());
                 ImGui::OpenPopup("##rename");
             }
+        } else if (autoLane) {
+            // Automatizacion: clic sobre un punto = arrastrarlo; doble clic = borrarlo;
+            // clic en otro sitio = punto nuevo (y se puede arrastrar en el mismo gesto).
+            Track* at = P.findTrack(autoLane->trackId);
+            if (at) {
+                app.selectedTrack_ = at->id;
+                if (autoHoverPt >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    app.beginEdit("Borrar punto de volumen");
+                    edit::removeAutoPoint(*at, autoHoverPt);
+                    app.endEdit();
+                } else {
+                    g_drag.kind = DragKind::AutoPoint;
+                    g_drag.trackId = at->id;
+                    g_drag.before = P;
+                    // -2 = punto nuevo pendiente: se crea al soltar o al empezar a arrastrar
+                    // (asi una pulsacion larga en el movil abre el menu sin dejar un punto).
+                    g_drag.autoIndex = autoHoverPt >= 0 ? autoHoverPt : -2;
+                }
+            }
         } else if (hc) {
             const bool additive = io.KeyCtrl || io.KeyShift;
             if (additive) {
@@ -561,6 +669,34 @@ afterClick:
             case DragKind::Scrub:
                 if (mouse.x >= laneX0) app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
                 break;
+            case DragKind::AutoPoint: {
+                Track* at = P.findTrack(g_drag.trackId);
+                if (!at) break;
+                if (!movedEnough && !g_drag.moved) break;
+                if (!g_drag.moved) {
+                    app.history_.push(g_drag.before, g_drag.autoIndex == -2 ? "Punto de volumen" : "Mover punto de volumen");
+                    g_drag.moved = true;
+                }
+                const AutoLane* al = nullptr;
+                for (const AutoLane& l : autoLanes)
+                    if (l.trackId == at->id) al = &l;
+                if (!al) break;
+                if (g_drag.autoIndex == -2)
+                    g_drag.autoIndex = edit::setAutoPoint(*at, app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))),
+                                                          autoDbFromNorm((al->y1 - mouse.y) / (al->y1 - al->y0)));
+                if (g_drag.autoIndex < 0 || g_drag.autoIndex >= int(at->volumeAuto.size())) break;
+                auto& pts = at->volumeAuto;
+                const size_t i = size_t(g_drag.autoIndex);
+                int64_t pos = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
+                // El punto no adelanta a sus vecinos (el orden se conserva).
+                if (i > 0) pos = std::max(pos, pts[i - 1].pos + 1);
+                if (i + 1 < pts.size()) pos = std::min(pos, pts[i + 1].pos - 1);
+                pts[i].pos = std::max<int64_t>(0, pos);
+                pts[i].db = autoDbFromNorm((al->y1 - mouse.y) / (al->y1 - al->y0));
+                ImGui::SetTooltip("%s", pts[i].db <= kAutoMinDb ? "Silencio" : (formatDb(pts[i].db) + " dB").c_str());
+                app.endEdit();
+                break;
+            }
             case DragKind::Marquee: {
                 if (!movedEnough && !g_drag.moved) break;
                 g_drag.moved = true;
@@ -659,6 +795,19 @@ afterClick:
             else
                 app.selectClip(g_drag.clipId, false);
         }
+        if (g_drag.kind == DragKind::AutoPoint && g_drag.autoIndex == -2 && !g_drag.moved && !cancelled) {
+            // Clic sin arrastrar: punto nuevo donde se pulso.
+            Track* at = P.findTrack(g_drag.trackId);
+            const AutoLane* al = nullptr;
+            for (const AutoLane& l : autoLanes)
+                if (at && l.trackId == at->id) al = &l;
+            if (at && al) {
+                app.beginEdit("Punto de volumen");
+                edit::setAutoPoint(*at, app.snapPosition(int64_t(std::max(0.0, smpAt(g_drag.mouseX0)))),
+                                   autoDbFromNorm((al->y1 - g_drag.mouseY0) / (al->y1 - al->y0)));
+                app.endEdit();
+            }
+        }
         if (g_drag.kind == DragKind::Move && g_drag.moved) {
             // Reordenar los clips de la pista destino.
             for (auto& t : P.tracks)
@@ -669,7 +818,17 @@ afterClick:
     }
 
     // Menus contextuales.
-    if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && autoLane) {
+        Track* at = P.findTrack(autoLane->trackId);
+        if (at && autoHoverPt >= 0) {
+            app.beginEdit("Borrar punto de volumen");
+            edit::removeAutoPoint(*at, autoHoverPt);
+            app.endEdit();
+        } else if (at) {
+            app.selectedTrack_ = at->id;
+            ImGui::OpenPopup("##autoctx");
+        }
+    } else if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         if (hc) {
             if (!app.isClipSelected(hc->clipId)) app.selectClip(hc->clipId, false);
             app.selectedClip_ = hc->clipId;
@@ -680,6 +839,21 @@ afterClick:
             app.selectedClip_.clear();
             ImGui::OpenPopup("##trackctx");
         }
+    }
+    if (ImGui::BeginPopup("##autoctx")) {
+        Track* at = P.findTrack(app.selectedTrack_);
+        if (at) {
+            ImGui::TextDisabled("Volumen de %s", at->name.c_str());
+            ImGui::Separator();
+            ImGui::TextDisabled("Clic: anadir o arrastrar puntos. Doble clic o clic derecho: borrar.");
+            if (ImGui::MenuItem("Borrar toda la automatizacion", nullptr, false, !at->volumeAuto.empty())) {
+                app.beginEdit("Borrar automatizacion");
+                at->volumeAuto.clear();
+                app.endEdit();
+            }
+            if (ImGui::MenuItem("Ocultar automatizacion")) app.autoLanes_.erase(at->id);
+        }
+        ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("##clipctx")) {
         Clip* c = P.findClip(app.selectedClip_);

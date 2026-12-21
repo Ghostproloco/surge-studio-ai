@@ -297,3 +297,39 @@ TEST(crossfade_solo_con_solape_parcial) {
     computeAutoCrossfades(d);
     CHECK(d[0].xfadeOut == 100 && d[1].xfadeIn == 100);
 }
+
+TEST(automatizacion_de_volumen) {
+    Rig r;
+    std::string tid = r.addTrackWith(constant(1, 4000, 48000, 0.5f), 0, "a");
+    r.render(0, 4000);
+    const float v0 = r.L[100];
+    Track* t = r.p.findTrack(tid);
+    edit::setAutoPoint(*t, 1000, 0.0f);
+    edit::setAutoPoint(*t, 2000, -20.0f);
+    edit::setAutoPoint(*t, 3000, kAutoMinDb);  // silencio
+    r.render(0, 4000);
+    CHECK(std::fabs(r.L[500] - v0) < 1e-5f);                          // antes del primer punto: su valor
+    CHECK(std::fabs(r.L[1500] - v0 * std::pow(10.f, -10.f / 20)) < 1e-4f);  // a mitad: -10 dB
+    CHECK(std::fabs(r.L[2000] - v0 * 0.1f) < 1e-4f);                  // -20 dB exactos en el punto
+    CHECK(r.L[3500] == 0.0f);                                          // despues del ultimo: silencio
+    // Mismo resultado por bloques pequenos (el render en tiempo real va por partes).
+    std::vector<float> whole = r.L;
+    r.render(0, 4000, 97);
+    float maxDiff = 0;
+    for (size_t i = 0; i < whole.size(); ++i) maxDiff = std::max(maxDiff, std::fabs(whole[i] - r.L[i]));
+    CHECK(maxDiff < 1e-6f);
+}
+
+TEST(puntos_de_automatizacion_ordenados_y_limitados) {
+    Track t;
+    edit::setAutoPoint(t, 500, 3.0f);
+    edit::setAutoPoint(t, 100, -100.0f);   // se limita a kAutoMinDb
+    edit::setAutoPoint(t, 300, 20.0f);     // se limita a kAutoMaxDb
+    CHECK(edit::setAutoPoint(t, 500, -6.0f) == 2);  // misma posicion: se sustituye
+    CHECK(t.volumeAuto.size() == 3);
+    CHECK(t.volumeAuto[0].pos == 100 && t.volumeAuto[0].db == kAutoMinDb);
+    CHECK(t.volumeAuto[1].db == kAutoMaxDb && t.volumeAuto[2].db == -6.0f);
+    CHECK(std::fabs(automationDbAt(t.volumeAuto, 400) - 0.0f) < 1e-4f);  // entre +6 y -6
+    CHECK(edit::removeAutoPoint(t, 1) && t.volumeAuto.size() == 2 && !edit::removeAutoPoint(t, 5));
+    CHECK(automationDbAt({}, 123) == 0.0f);
+}

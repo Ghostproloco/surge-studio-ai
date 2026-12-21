@@ -43,6 +43,7 @@ private:
     float mono_[kMaxBlock];
     float stL_[kMaxBlock];
     float stR_[kMaxBlock];
+    float autoGain_[kMaxBlock];
     struct SlotState {
         float c[4] = {0, 0, 0, 0};  // monoL, monoR, stereoL, stereoR
         bool init = false;

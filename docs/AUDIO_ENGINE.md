@@ -57,6 +57,12 @@ reordenar pistas.
   del solape. Curva sen/cos (potencia constante); se multiplica con los fundidos manuales del clip.
 - `Project::autoCrossfades` (por defecto activado, se guarda en el `.surge`).
 
+## Automatización de volumen
+- `Track::volumeAuto`: puntos (posición en muestras, dB de −60 a +6; −60 = silencio), ordenados.
+- Interpolación lineal en dB entre puntos; antes del primero vale el primero y después del último, el último.
+- Se aplica en el renderizador por muestra (búfer fijo, sin reservar memoria en el hilo de audio), después
+  de sumar los clips de la pista y antes del fader/panorama. Lo mismo en tiempo real y en la exportación.
+
 ## Exportación
 - WAV PCM 16/24 bits (dither TPDF opcional) o float 32. Escala simétrica 2^(N-1) con recorte
   en el máximo positivo.

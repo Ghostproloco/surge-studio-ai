@@ -1,6 +1,7 @@
 #include "engine/timeline/project.h"
 
 #include <algorithm>
+#include <cmath>
 #include <climits>
 #include <cstdint>
 
@@ -100,6 +101,19 @@ std::shared_ptr<MediaItem> MediaPool::findByPath(const std::string& path) const 
         if (m->path == path) return m;
     return nullptr;
 }
+
+float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos) {
+    if (pts.empty()) return 0.0f;
+    if (pos <= pts.front().pos) return pts.front().db;
+    if (pos >= pts.back().pos) return pts.back().db;
+    auto it = std::upper_bound(pts.begin(), pts.end(), pos, [](int64_t v, const AutoPoint& a) { return v < a.pos; });
+    const AutoPoint& b = *it;
+    const AutoPoint& a = *(it - 1);
+    const double f = double(pos - a.pos) / double(b.pos - a.pos);
+    return float(a.db + (b.db - a.db) * f);
+}
+
+float automationGain(float db) { return db <= kAutoMinDb ? 0.0f : std::pow(10.0f, db / 20.0f); }
 
 namespace edit {
 
@@ -261,6 +275,25 @@ int trackIndexOfClip(const Project& p, const std::string& clipId) {
         for (auto& c : p.tracks[i].clips)
             if (c.id == clipId) return int(i);
     return -1;
+}
+
+int setAutoPoint(Track& t, int64_t pos, float db) {
+    pos = std::max<int64_t>(0, pos);
+    db = std::clamp(db, kAutoMinDb, kAutoMaxDb);
+    auto it = std::lower_bound(t.volumeAuto.begin(), t.volumeAuto.end(), pos,
+                               [](const AutoPoint& a, int64_t v) { return a.pos < v; });
+    if (it != t.volumeAuto.end() && it->pos == pos) {
+        it->db = db;
+    } else {
+        it = t.volumeAuto.insert(it, AutoPoint{pos, db});
+    }
+    return int(it - t.volumeAuto.begin());
+}
+
+bool removeAutoPoint(Track& t, int index) {
+    if (index < 0 || index >= int(t.volumeAuto.size())) return false;
+    t.volumeAuto.erase(t.volumeAuto.begin() + index);
+    return true;
 }
 
 bool moveClips(Project& p, const std::vector<std::string>& clipIds, int64_t delta, int trackDelta) {

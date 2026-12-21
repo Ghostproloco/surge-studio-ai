@@ -52,6 +52,20 @@ struct Clip {
     int64_t end() const { return start + length; }
 };
 
+// Punto de automatizacion de volumen (dB relativos al fader; <= kAutoMinDb = silencio).
+struct AutoPoint {
+    int64_t pos = 0;
+    float db = 0.0f;
+};
+constexpr float kAutoMinDb = -60.0f;
+constexpr float kAutoMaxDb = 6.0f;
+
+// Valor de la automatizacion en 'pos' (interpolacion lineal en dB; antes del primer
+// punto vale el primero y despues del ultimo, el ultimo). Sin puntos: 0 dB.
+float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos);
+// Ganancia lineal de un valor de automatizacion.
+float automationGain(float db);
+
 struct Track {
     std::string id;
     std::string name;
@@ -65,6 +79,7 @@ struct Track {
     bool polarityInvert = false;
     float height = 84.0f;   // altura en pixeles logicos en la Playlist
     std::vector<Clip> clips;
+    std::vector<AutoPoint> volumeAuto;  // ordenados por posicion
 };
 
 struct Marker {
@@ -144,6 +159,11 @@ std::string duplicateClip(Project& p, const std::string& clipId);
 // Recorta los bordes; 'mediaFrames' limita la extension a la duracion del medio.
 bool trimClipStart(Project& p, const std::string& clipId, int64_t newStart, int64_t mediaFrames);
 bool trimClipEnd(Project& p, const std::string& clipId, int64_t newEnd, int64_t mediaFrames);
+
+// ---- Automatizacion de volumen ----
+// Anade un punto (o sustituye el que ya este en esa posicion). Devuelve su indice.
+int setAutoPoint(Track& t, int64_t pos, float db);
+bool removeAutoPoint(Track& t, int index);
 
 // ---- Varios clips a la vez ----
 // Mueve los clips 'delta' muestras y 'trackDelta' pistas. Ningun clip puede quedar

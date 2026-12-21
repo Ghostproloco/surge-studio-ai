@@ -44,6 +44,7 @@ struct GTrack {
     bool audible = true;    // resultado de mute/solo
     bool invert = false;
     std::vector<GClip> clips;  // ordenados por inicio
+    std::vector<AutoPoint> volumeAuto;  // automatizacion de volumen (vacia = sin automatizacion)
 };
 
 struct RenderGraph {

@@ -157,6 +157,33 @@ static void trackInspector(App& app, Track& t) {
         app.endEdit();
     }
     infoRow(app, "Clips", std::to_string(t.clips.size()));
+    {
+        ImGui::TextDisabled("Automatizacion");
+        ImGui::SameLine(130 * s);
+        const bool shown = app.autoLanes_.count(t.id) > 0;
+        ImGui::Text("%zu puntos", t.volumeAuto.size());
+        ImGui::SameLine();
+        if (ImGui::SmallButton(shown ? "Ocultar##auto" : "Editar##auto")) {
+            if (shown)
+                app.autoLanes_.erase(t.id);
+            else
+                app.autoLanes_.insert(t.id);
+        }
+        if (!t.volumeAuto.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Borrar##auto")) {
+                app.beginEdit("Borrar automatizacion");
+                t.volumeAuto.clear();
+                app.endEdit();
+            }
+        }
+        if (ImGui::IsItemHovered() || shown)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Volumen: clic para anadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.");
+            ImGui::PopStyleColor();
+        }
+    }
     infoRow(app, "Salida", "Master");
     ImGui::Separator();
     ImGui::TextDisabled("Proximamente en esta pista");
