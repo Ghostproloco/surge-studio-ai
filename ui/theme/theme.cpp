@@ -21,6 +21,73 @@ unsigned mix(unsigned a, unsigned b, float t) {
     return (ch(16) << 16) | (ch(8) << 8) | ch(0);
 }
 
+const std::vector<Palette>& palettes() {
+    // key, nombre, claro, bg, bg2, panel, panelHi, border, borderHi, text, text2, textOff,
+    // acento, acentoHi, azul, cian, verde, rojo, ambar, rosa
+    static const std::vector<Palette> p = {
+        {"midnight", "SURGE Midnight", false, 0x090B10, 0x10131A, 0x151923, 0x1B202C, 0x282F3E, 0x414B60, 0xF3F6FC,
+         0xA3ACC0, 0x79849C, 0x8A63FF, 0xA78BFF, 0x3E94FF, 0x32D8E9, 0x34D995, 0xFF4664, 0xF5B950, 0xEA69B0},
+        {"carbon", "SURGE Carbon", false, 0x0A0A0C, 0x121214, 0x18181B, 0x202024, 0x2E2E33, 0x4A4A52, 0xF4F4F6,
+         0xA8A8B0, 0x7C7C86, 0x8A63FF, 0xA78BFF, 0x3E94FF, 0x32D8E9, 0x34D995, 0xFF4664, 0xF5B950, 0xEA69B0},
+        {"violet", "SURGE Violet", false, 0x0C0915, 0x130F1F, 0x1A1529, 0x221B35, 0x342A4D, 0x51436F, 0xF5F2FD,
+         0xB0A6C8, 0x857BA0, 0x9B70FF, 0xBA9CFF, 0x4C95FF, 0x3AD6EA, 0x34D995, 0xFF4F70, 0xF5B950, 0xEE72BC},
+        {"ocean", "SURGE Ocean", false, 0x07101A, 0x0C1724, 0x112032, 0x16283D, 0x23384F, 0x37557A, 0xEFF6FC,
+         0x9DB3C8, 0x70879E, 0x32D8E9, 0x7FE7F2, 0x3E94FF, 0x5FE3F0, 0x34D995, 0xFF4664, 0xF5B950, 0xEA69B0},
+        {"light", "SURGE Studio Light", true, 0xE6E9F0, 0xF3F5F9, 0xFFFFFF, 0xE4E8F0, 0xC6CDDA, 0x8E98AD, 0x141821,
+         0x465065, 0x687288, 0x6A45E8, 0x5333CC, 0x1F6FE0, 0x0B8FA3, 0x10955F, 0xD62845, 0xA86C12, 0xC23C8A},
+        {"contrast", "Alto contraste", false, 0x000000, 0x000000, 0x0B0B0B, 0x1C1C1C, 0x9A9A9A, 0xFFFFFF, 0xFFFFFF,
+         0xE6E6E6, 0xBDBDBD, 0xB49BFF, 0xD7CBFF, 0x6FB6FF, 0x5FF0FF, 0x4CFFA8, 0xFF6B85, 0xFFD166, 0xFF8BCB},
+    };
+    return p;
+}
+
+const std::vector<Accent>& accents() {
+    static const std::vector<Accent> a = {
+        {"", "Del tema", 0},          {"violet", "Violeta SURGE", 0x8A63FF}, {"cyan", "Cian", 0x32D8E9},
+        {"blue", "Azul", 0x3E94FF},   {"green", "Verde", 0x34D995},          {"pink", "Rosa vocal", 0xEA69B0},
+        {"amber", "Ambar", 0xF5B950},
+    };
+    return a;
+}
+
+static const Palette* gCurrent = nullptr;
+
+const Palette& currentPalette() { return gCurrent ? *gCurrent : palettes().front(); }
+
+std::string setPalette(const std::string& key, const std::string& accentKey, float contrast) {
+    const Palette* p = &palettes().front();
+    for (auto& x : palettes())
+        if (key == x.key) p = &x;
+    gCurrent = p;
+    const float c = contrast < 0 ? 0.0f : (contrast > 1 ? 1.0f : contrast);
+    kBg = p->bg;
+    kBg2 = p->bg2;
+    kPanel = p->panel;
+    kPanelHi = p->panelHi;
+    kBorder = mix(p->border, p->borderHi, 0.6f * c);
+    kBorderHi = mix(p->borderHi, p->text, 0.4f * c);
+    kText = p->text;
+    kText2 = mix(p->text2, p->text, 0.5f * c);
+    kTextOff = mix(p->textOff, p->text2, 0.6f * c);
+    kViolet = p->accent;
+    kVioletHi = p->accentHi;
+    for (auto& a : accents())
+        if (!accentKey.empty() && accentKey == a.key && a.color) {
+            kViolet = a.color;
+            kVioletHi = p->light ? mix(a.color, 0x000000, 0.18f) : mix(a.color, 0xFFFFFF, 0.25f);
+        }
+    kBlue = p->blue;
+    kCyan = p->cyan;
+    kGreen = p->green;
+    kRed = p->red;
+    kYellow = p->yellow;
+    kPink = p->pink;
+    return p->key;
+}
+
+unsigned displayBg() { return currentPalette().light ? kPanel : mix(kBg, 0x000000, 0.35f); }
+unsigned textOnAccent() { return currentPalette().light ? 0xFFFFFF : 0x0B0D12; }
+
 Fonts& fonts() {
     static Fonts f;
     return f;
@@ -70,7 +137,10 @@ void loadFonts(const std::string& assetsDir, float scale) {
 
 void applyStyle(float scale) {
     ImGuiStyle st;
-    ImGui::StyleColorsDark(&st);
+    if (currentPalette().light)
+        ImGui::StyleColorsLight(&st);
+    else
+        ImGui::StyleColorsDark(&st);
     st.WindowRounding = 4.0f;
     st.ChildRounding = 3.0f;
     st.FrameRounding = 3.0f;
@@ -142,7 +212,17 @@ void applyStyle(float scale) {
     c[ImGuiCol_TextSelectedBg] = vec(kViolet, 0.35f);
     c[ImGuiCol_DragDropTarget] = vec(kCyan);
     c[ImGuiCol_NavCursor] = vec(kViolet);
-    c[ImGuiCol_ModalWindowDimBg] = vec(0x000000, 0.55f);
+    c[ImGuiCol_ModalWindowDimBg] = vec(0x000000, currentPalette().light ? 0.30f : 0.55f);
+    if (currentPalette().light) {
+        c[ImGuiCol_FrameBg] = vec(kPanelHi);
+        c[ImGuiCol_FrameBgHovered] = vec(mix(kPanelHi, kViolet, 0.12f));
+        c[ImGuiCol_Button] = vec(kPanelHi);
+        c[ImGuiCol_ButtonHovered] = vec(mix(kPanelHi, kViolet, 0.18f));
+        c[ImGuiCol_ButtonActive] = vec(mix(kPanelHi, kViolet, 0.32f));
+        c[ImGuiCol_Header] = vec(mix(kPanel, kViolet, 0.14f));
+        c[ImGuiCol_HeaderHovered] = vec(mix(kPanel, kViolet, 0.22f));
+        c[ImGuiCol_HeaderActive] = vec(mix(kPanel, kViolet, 0.32f));
+    }
 
     st.ScaleAllSizes(scale);
     ImGui::GetStyle() = st;

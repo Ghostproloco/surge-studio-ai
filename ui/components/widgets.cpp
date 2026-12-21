@@ -236,7 +236,7 @@ bool chipButton(const char* label, bool active, unsigned activeColor, ImVec2 siz
     ImGui::PushStyleColor(ImGuiCol_Button, active ? vec(activeColor, 0.9f) : vec(kPanelHi));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? vec(activeColor) : vec(mix(kPanelHi, activeColor, 0.3f)));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, vec(activeColor));
-    ImGui::PushStyleColor(ImGuiCol_Text, active ? vec(0x0B0D12) : vec(kText2));
+    ImGui::PushStyleColor(ImGuiCol_Text, active ? vec(textOnAccent()) : vec(kText2));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, 1));
     bool r = ImGui::Button(label, size);
     ImGui::PopStyleVar();
@@ -292,7 +292,7 @@ bool faderDb(const char* id, float* db, ImVec2 size, bool* started) {
     const float capH = 18.0f * (size.x / 40.0f), capW = size.x * 0.62f;
     bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
     dl->AddRectFilled(ImVec2(cx - capW / 2, y - capH / 2), ImVec2(cx + capW / 2, y + capH / 2),
-                      col(hot ? 0x3A4356 : 0x2C3342), 3.0f);
+                      col(hot ? mix(kPanelHi, kText, 0.16f) : mix(kPanelHi, kText, 0.08f)), 3.0f);
     dl->AddLine(ImVec2(cx - capW / 2 + 3, y), ImVec2(cx + capW / 2 - 3, y), col(kText), 1.5f);
     ImGui::PopID();
     return changed;
@@ -323,7 +323,7 @@ bool panKnob(const char* id, float* pan, float d, bool* started) {
     const float mid = (a0 + a1) / 2, av = mid + *pan * (a1 - a0) / 2;
     dl->PathArcTo(c, r, std::min(mid, av), std::max(mid, av), 16);
     dl->PathStroke(col(kCyan), 0, 2.5f);
-    dl->AddCircleFilled(c, r * 0.62f, col(ImGui::IsItemHovered() ? 0x343C4E : 0x262D3B), 20);
+    dl->AddCircleFilled(c, r * 0.62f, col(ImGui::IsItemHovered() ? mix(kPanelHi, kText, 0.14f) : mix(kPanelHi, kText, 0.05f)), 20);
     dl->AddLine(c, ImVec2(c.x + std::cos(av) * r * 0.62f, c.y + std::sin(av) * r * 0.62f), col(kText), 2.0f);
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
         int v = int(std::lround(*pan * 100));
@@ -356,7 +356,7 @@ void levelMeter(ImVec2 size, float dbL, float dbR, float holdL, float holdR, boo
         float yWarn = toY(-6.0f), yHot = toY(0.0f);
         if (y < bot) {
             dl->AddRectFilledMultiColor(ImVec2(x0, std::max(y, yWarn)), ImVec2(x1, bot), col(kGreen), col(kGreen),
-                                        col(0x2AA876), col(0x2AA876));
+                                        col(mix(kGreen, 0x000000, 0.2f)), col(mix(kGreen, 0x000000, 0.2f)));
             if (y < yWarn) dl->AddRectFilled(ImVec2(x0, std::max(y, yHot)), ImVec2(x1, yWarn), col(kYellow));
             if (y < yHot) dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, yHot), col(kRed));
         }
