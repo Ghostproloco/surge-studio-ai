@@ -34,7 +34,9 @@ No hay porcentajes: cada fila dice qué se ha comprobado de verdad.
 | Recuperación de falta de memoria (OOM): divide el lote y sigue, con reintentos acotados (3) | Probada automáticamente | `OomRecoveryTest` con OOM simulado: sigue entrenando; al agotar reintentos el último checkpoint queda intacto (SHA-256 igual); otros errores no se reintentan |
 | Conversión y separación: si la GPU se queda sin memoria, un reintento en CPU con aviso | Implementada sin probar | Necesita GPU real |
 | Checkpoints 1.0 siguen reanudando | Probada automáticamente | Prueba de checkpoint antiguo |
-| Instalación del motor GPU (CUDA) en Windows | Bloqueada por dependencia | Falta fijar `requirements-cuda.txt`: el sitio de PyTorch está bloqueado en este entorno. La app solo ofrece la opción si el archivo existe |
+| Lista del motor GPU para Windows (`requirements-cuda.txt`: PyTorch 2.16.0+cu132) | Probada automáticamente | Resolución comprobada para Windows x64 con Python 3.12, 3.13 y 3.14 (pip con plataforma win_amd64) y cada biblioteca CUDA de NVIDIA tiene rueda para Windows en PyPI. Descarga ≈ 2,3 GB. Instalación real en Windows: pendiente |
+| Aviso de GPU demasiado antigua (el motor CUDA 13.2 admite capacidad 7.5+: GTX 16 / RTX 20 o posterior) | Probada automáticamente | Prueba con la lista real de arquitecturas del PyTorch instalado; con "Automático" usa la CPU avisando, con "GPU" da un error claro |
+| Instalación del motor GPU en Windows | Implementada sin probar | Necesita un Windows con NVIDIA |
 | Entrenamiento y conversión en GPU NVIDIA real | Pendiente | No hay GPU en el entorno de desarrollo. Ver plan de pruebas |
 
 ## 1.4 · Identidad visual (inicio)
@@ -65,6 +67,7 @@ No hay porcentajes: cada fila dice qué se ha comprobado de verdad.
 | Suite | Resultado |
 |---|---|
 | C++ `surge_tests` (Linux) | 210 pruebas, 0 fallos |
+| Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
 | Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 

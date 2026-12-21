@@ -198,9 +198,13 @@ huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetens
   se para con un mensaje y el último punto de control no se toca. Convertir y separar reintentan una vez en CPU.
 - **Acumulación exacta**: los trozos repiten la misma semilla aleatoria que el lote completo, así que el resultado
   es el mismo (hay prueba que compara los gradientes).
-- **Motor GPU en Windows**: segunda lista de dependencias `ai_worker/requirements-cuda.txt` con PyTorch CUDA.
-  PENDIENTE de fijar (el sitio de descargas de PyTorch no es accesible desde el entorno de desarrollo); sin ese
-  archivo la app solo ofrece el motor de CPU.
+- **Motor GPU en Windows**: segunda lista de dependencias `ai_worker/requirements-cuda.txt`: PyTorch
+  `2.16.0+cu132` del índice oficial de PyTorch (`--extra-index-url`) y el resto igual que el motor de CPU. Las
+  bibliotecas CUDA de NVIDIA (cuBLAS, cuDNN…) llegan como dependencias desde PyPI. Unos 2,3 GB de descarga.
+  Admite capacidad CUDA 7.5 o superior (GTX 16 / RTX 20 y posteriores); con una tarjeta más antigua el trabajador
+  lo detecta (`cuda_arch_supported` con la lista real de arquitecturas del PyTorch instalado): en Automático usa la
+  CPU avisando y con "GPU NVIDIA" da un error claro. Comprobado que la lista se resuelve para Windows con Python
+  3.12–3.14; **no instalado todavía en un Windows real**.
 - **NO verificado**: nada de esto se ha ejecutado en una GPU real; ver `docs/WINDOWS_TEST_PLAN.md`, punto 5.
 
 ## Separación de pistas (v0.8, real)

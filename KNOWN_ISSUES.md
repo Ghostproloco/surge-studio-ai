@@ -118,7 +118,7 @@
 
 ## Desarrollo 2.0 (1.1.0-alpha.1)
 88. **Voice Lab en GPU sin probar en una GPU real.** El entorno de desarrollo no tiene GPU: la precisión mixta, la acumulación y la recuperación de falta de memoria se han probado en CPU y con fallos de memoria simulados.
-89. El motor GPU para Windows necesita `ai_worker/requirements-cuda.txt` con las versiones CUDA de PyTorch fijadas; todavía no existe, así que la opción no aparece.
+89. El motor GPU para Windows (PyTorch 2.16.0 con CUDA 13.2) solo admite tarjetas NVIDIA con capacidad CUDA 7.5 o superior (GTX 16xx, RTX 20xx y posteriores) y un driver compatible con CUDA 13.2; las GTX 10xx y anteriores deben usar la CPU (la app lo detecta y lo dice). Descarga unos 2,3 GB. Sin probar en Windows real.
 90. La detección de tarjetas por DXGI y el nombre de Windows 10/11 solo están compilados, no ejecutados en Windows.
 91. En Linux sin controlador NVIDIA propietario el nombre de la tarjeta puede salir como "AMD/Intel/NVIDIA (sin nombre)" y sin memoria.
 92. Algunas ventanas secundarias todavía usan colores fijos de marca (naranja de SURGE PRODUCER en tarjetas, colores de pista): se leen en todos los temas pero no siguen el acento.

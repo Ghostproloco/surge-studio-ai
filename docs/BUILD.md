@@ -88,8 +88,8 @@ Necesitan un entorno con `ai/worker/requirements.txt` (Python 3.12–3.14):
 python3 -m venv /tmp/vl && /tmp/vl/bin/pip install --only-binary=:all: -r ai/worker/requirements.txt
 cd ai/worker && /tmp/vl/bin/python -m unittest discover -s tests -v
 ```
-Hay 58 pruebas (`test_gpu.py`, desde 1.1.0-alpha.1, prueba la precisión mixta, la acumulación de
-gradiente, la recuperación de falta de memoria con fallos simulados y el comando `hw`; su prueba de GPU
+Hay 59 pruebas (`test_gpu.py`, desde 1.1.0-alpha.1, prueba la precisión mixta, la acumulación de
+gradiente, la recuperación de falta de memoria con fallos simulados, el comando `hw` y el aviso de GPU demasiado antigua; su prueba de GPU
 real solo corre si hay una GPU CUDA). Sin modelos base se saltan 4 (lo dicen); la del banco mel se salta si no está
 `librosa` (no es dependencia del motor). Para todas, descarga los modelos base con el propio
 trabajador y apunta `SURGE_VOICE_BASE` a esa carpeta; la prueba de los preentrenados de 40k los

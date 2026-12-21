@@ -1,0 +1,10 @@
+# Motor GPU de SURGE VOICE LAB para Windows (NVIDIA, CUDA 13.2). Python 3.12, 3.13 o 3.14.
+# Mismas versiones que requirements.txt; solo cambia PyTorch, que viene del indice oficial de PyTorch.
+# Admite tarjetas NVIDIA con capacidad CUDA 7.5 o superior (GTX 16xx, RTX 20xx y posteriores) y necesita
+# un controlador NVIDIA compatible con CUDA 13.2. Se instala solo con paquetes binarios (--only-binary=:all:).
+--extra-index-url https://download.pytorch.org/whl/cu132
+torch==2.16.0+cu132
+numpy==2.5.5
+scipy==1.18.1
+faiss-cpu==1.16.1
+einops==0.8.1

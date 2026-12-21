@@ -58,6 +58,8 @@ bool parseHwResult(const json& r, HwInfo& h) {
         h.vramTotalMb = g.value("vram_total_mb", 0);
         h.vramFreeMb = g.value("vram_free_mb", 0);
         h.bf16 = g.value("bf16", false);
+        h.supported = g.value("supported", true);
+        h.unsupportedReason = g.value("unsupported_reason", std::string());
         h.recommendedBatch = g.value("recommended_batch", recommendedBatch(h.vramFreeMb ? h.vramFreeMb : h.vramTotalMb));
     }
     return true;
@@ -66,6 +68,9 @@ bool parseHwResult(const json& r, HwInfo& h) {
 std::string describeHw(const HwInfo& h) {
     if (!h.ok) return "Sin datos" + (h.error.empty() ? std::string() : ": " + h.error);
     char b[256];
+    if (h.gpu && !h.supported)
+        return h.unsupportedReason.empty() ? "GPU " + h.name + " no compatible con este motor: se usara la CPU."
+                                           : h.unsupportedReason + " Se usara la CPU.";
     if (h.gpu) {
         std::snprintf(b, sizeof b, "GPU %s (%.1f GB, %.1f GB libres, CUDA %s)", h.name.c_str(), h.vramTotalMb / 1024.0,
                       h.vramFreeMb / 1024.0, h.buildCuda.c_str());

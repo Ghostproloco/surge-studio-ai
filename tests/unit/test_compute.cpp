@@ -67,6 +67,14 @@ TEST(compute_lee_el_resultado_hw) {
     CHECK(voice::parseHwResult(gpu, h));
     CHECK(h.gpu && h.vramTotalMb == 8188 && h.vramFreeMb == 7300 && h.bf16 && h.recommendedBatch == 6);
     CHECK(voice::describeHw(h).find("RTX 4060") != std::string::npos);
+    CHECK(h.supported);
+    json old = json::parse(R"({"cpu_threads":4,"gpu":{"available":true,"build_cuda":"13.2","name":"GTX 1060",
+        "capability":"6.1","vram_total_mb":6144,"supported":false,
+        "unsupported_reason":"La GPU GTX 1060 (capacidad CUDA 6.1) es demasiado antigua."}})");
+    CHECK(voice::parseHwResult(old, h));
+    CHECK(h.gpu && !h.supported);
+    CHECK(voice::describeHw(h).find("demasiado antigua") != std::string::npos);
+    CHECK(voice::describeHw(h).find("CPU") != std::string::npos);
 }
 
 TEST(compute_motor_cuda_marca_y_paquetes) {

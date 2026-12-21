@@ -7,7 +7,7 @@ Primera versión de desarrollo de la 2.0: estabilidad, diagnóstico, Voice Lab p
 - Pantalla de inicio: tarjetas gráficas detectadas, CPU y RAM y estado del motor de IA (CPU o GPU).
 - **Voice Lab GPU**: detección de la tarjeta (nombre, VRAM, controlador, capacidad CUDA, lote recomendado); dispositivo Automático / CPU / GPU NVIDIA, precisión al entrenar (Automática, FP32, FP16, BF16) y VRAM máxima, para convertir, preparar el dataset, entrenar y separar pistas. Pedir GPU sin GPU da un error claro.
 - Entrenamiento con **precisión mixta** y **acumulación de gradiente**. Si la GPU se queda sin memoria, el entrenamiento divide el lote y sigue (como mucho 3 veces, avisando); si no basta, para y el último punto de control queda intacto. Convertir y separar reintentan una vez en CPU, con aviso. Los puntos de control de la 1.0 siguen reanudando.
-- Instalación del motor en dos versiones, CPU o GPU NVIDIA (CUDA). La de GPU aparece solo cuando el paquete incluye su lista de dependencias (PENDIENTE de fijar).
+- Instalación del motor en dos versiones en Windows: CPU o **GPU NVIDIA** (PyTorch 2.16.0 con CUDA 13.2, unos 2,3 GB; GTX 16, RTX 20 o posterior). Si la tarjeta es demasiado antigua para ese motor, se avisa y se usa la CPU.
 - **Temas**: SURGE Midnight (nuevo por defecto), Carbon, Violet, Ocean, Studio Light (claro) y Alto contraste; color de acento elegible y control de contraste (menú principal > Apariencia). Se guardan en los ajustes.
 - La versión se muestra con su etiqueta de desarrollo (1.1.0-alpha.1) en la app, el .exe y los paquetes.
 

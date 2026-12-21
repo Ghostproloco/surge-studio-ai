@@ -44,6 +44,8 @@ struct HwInfo {
     std::string name, capability, driver;
     int vramTotalMb = 0, vramFreeMb = 0, recommendedBatch = 4;
     bool bf16 = false;
+    bool supported = true;       // false: la GPU es mas antigua que lo que admite el PyTorch instalado
+    std::string unsupportedReason;
 };
 bool parseHwResult(const nlohmann::json& result, HwInfo& out);
 // Texto de una linea para la interfaz ("GPU NVIDIA RTX 4060 (8 GB, 7,1 GB libres)" o "CPU (PyTorch sin CUDA)").

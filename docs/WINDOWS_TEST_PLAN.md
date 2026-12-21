@@ -44,10 +44,10 @@ pero las pruebas deben hacerse sobre copias.
 
 ## 5. Voice Lab en GPU NVIDIA
 
-Requisito: tarjeta NVIDIA con controlador reciente. **Bloqueado** hasta que exista
-`ai_worker/requirements-cuda.txt` en la compilación (la app solo enseña la opción si existe).
+Requisito: NVIDIA GTX 16, RTX 20 o posterior (capacidad CUDA 7.5+) con un driver compatible con CUDA 13.2.
+Con una GTX 10 o anterior, "Volver a detectar" debe decir que es demasiado antigua y que se usará la CPU.
 
-1. Voice Lab > "Instalar motor GPU...": se descarga PyTorch CUDA (varios GB).
+1. Voice Lab > "Instalar motor GPU...": se descarga PyTorch CUDA (unos 2,3 GB) desde download.pytorch.org y PyPI.
 2. "Volver a detectar": debe mostrar la tarjeta, la VRAM, el controlador y la capacidad CUDA.
 3. Dispositivo = GPU NVIDIA. Convertir un clip: anota el tiempo frente a CPU.
 4. Entrenar un modelo corto (5 épocas) con precisión Automática, luego FP16 y BF16 (BF16 solo en RTX 30 o

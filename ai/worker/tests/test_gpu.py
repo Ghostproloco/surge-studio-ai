@@ -180,6 +180,20 @@ class OomRecoveryTest(unittest.TestCase):
 
 
 class DeviceTest(unittest.TestCase):
+    def test_cuda_arch_supported(self):
+        # Lista real del PyTorch 2.16.0+cu132.
+        flags = ["sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"]
+        sup = voice_worker.cuda_arch_supported
+        self.assertTrue(sup(7, 5, flags))    # RTX 20 / GTX 16
+        self.assertTrue(sup(8, 6, flags))    # RTX 30
+        self.assertTrue(sup(8, 9, flags))    # RTX 40 (cubin sm_86 vale para 8.9)
+        self.assertTrue(sup(12, 0, flags))   # RTX 50
+        self.assertFalse(sup(6, 1, flags))   # GTX 10: demasiado antigua para CUDA 13
+        self.assertFalse(sup(7, 0, flags))   # Volta
+        self.assertFalse(sup(13, 0, flags))  # generacion futura sin PTX
+        self.assertTrue(sup(13, 0, flags + ["compute_120"]))  # con PTX, si
+        self.assertEqual(voice_worker._min_capability(flags), "7.5")
+
     def test_recommend_batch(self):
         self.assertEqual(voice_worker.recommend_batch(0), 4)
         self.assertEqual(voice_worker.recommend_batch(3000), 2)

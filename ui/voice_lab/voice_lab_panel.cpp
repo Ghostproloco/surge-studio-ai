@@ -383,7 +383,7 @@ static void computeSection(App& app) {
     if (vl.hwChecking) {
         ImGui::TextDisabled("Detectando hardware...");
     } else if (vl.hwChecked) {
-        ImGui::PushStyleColor(ImGuiCol_Text, vec(vl.hw.gpu ? kGreen : kText2));
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(vl.hw.gpu && vl.hw.supported ? kGreen : (vl.hw.gpu ? kYellow : kText2)));
         ImGui::TextWrapped("%s", voice::describeHw(vl.hw).c_str());
         ImGui::PopStyleColor();
         if (vl.hw.gpu && !vl.hw.driver.empty()) ImGui::TextDisabled("Driver NVIDIA %s, capacidad %s%s", vl.hw.driver.c_str(),
@@ -441,7 +441,8 @@ static void computeSection(App& app) {
                 else
                     app.voiceCheckPython();
             }
-            ImGui::SetItemTooltip("Reinstala el motor con PyTorch para CUDA (descarga de unos 3 GB).");
+            ImGui::SetItemTooltip("Reinstala el motor con PyTorch para CUDA 13.2 (descarga de unos 2,3 GB). Necesita una GTX 16, "
+                                    "RTX 20 o posterior.");
         }
     }
 #endif
@@ -517,18 +518,22 @@ static void confirmDialogs(App& app) {
     ImGui::SetNextWindowSize(ImVec2(app.dialogWidth(520), 0), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Instalar motor de voz", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextWrapped("Se va a descargar e instalar, en una carpeta propia de SURGE STUDIO AI:");
-        if (voice::cudaFlavorAvailable(vl.paths)) {
+        // Solo hay dos motores distintos donde existe una lista CUDA propia (Windows); en Linux PyPI ya trae CUDA.
+        const bool twoFlavors = voice::cudaFlavorAvailable(vl.paths) &&
+                                voice::requirementsFor(vl.paths, voice::Flavor::Cuda) != vl.paths.requirements;
+        if (!twoFlavors) vl.installCuda = false;
+        if (twoFlavors) {
             ImGui::TextUnformatted("Tipo de motor:");
             ImGui::SameLine();
             if (ImGui::RadioButton("CPU (todos los equipos)", !vl.installCuda)) vl.installCuda = false;
             ImGui::SameLine();
             if (ImGui::RadioButton("GPU NVIDIA (CUDA)", vl.installCuda)) vl.installCuda = true;
             if (vl.installCuda)
-                ImGui::TextColored(vec(kYellow), "El motor GPU necesita una tarjeta NVIDIA con driver reciente y ocupa "
-                                                 "unos 3 GB mas.");
+                ImGui::TextColored(vec(kYellow), "El motor GPU necesita una NVIDIA GTX 16, RTX 20 o posterior (capacidad "
+                                                 "CUDA 7.5+) con un driver compatible con CUDA 13.2. Descarga unos 2,3 GB.");
         }
         ImGui::Bullet();
-        ImGui::TextWrapped("PyTorch, NumPy, SciPy, faiss y einops (versiones fijadas, desde PyPI). El modelo de separacion de pistas (HTDemucs, unos 80 MB) se baja aparte la primera vez que separes.");
+        ImGui::TextWrapped("%s", vl.installCuda ? "PyTorch para CUDA (de download.pytorch.org) y las bibliotecas CUDA de NVIDIA, NumPy, SciPy, faiss y einops (versiones fijadas, desde PyPI). El modelo de separacion de pistas (HTDemucs, unos 80 MB) se baja aparte la primera vez que separes." : "PyTorch, NumPy, SciPy, faiss y einops (versiones fijadas, desde PyPI). El modelo de separacion de pistas (HTDemucs, unos 80 MB) se baja aparte la primera vez que separes.");
         ImGui::Bullet();
         ImGui::TextWrapped("Modelos base HuBERT y RMVPE (unos 360 MB, de Hugging Face, licencia MIT), con su huella "
                            "SHA-256 comprobada.");
@@ -821,7 +826,7 @@ void drawVoiceLab(App& app) {
     }
     ImGui::Separator();
     sectionTitle("Pendiente");
-    pendingBadge("Instalacion automatica de PyTorch para GPU NVIDIA en Windows (hoy: CPU)");
+    pendingBadge("Motor GPU NVIDIA: sin probar todavia en una GPU real");
     pendingBadge("Conversion en tiempo real mientras se graba");
     confirmDialogs(app);
     ImGui::End();

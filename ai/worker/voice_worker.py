@@ -53,12 +53,60 @@ def progress(stage, value):
     emit(event="progress", stage=stage, value=round(float(value), 4))
 
 
+def cuda_arch_supported(major, minor, arch_flags):
+    """True si el PyTorch instalado trae codigo para una GPU de capacidad major.minor.
+    sm_XY sirve para la misma generacion (X) con Y <= minor; compute_XY (PTX) sirve para cualquier GPU >= XY."""
+    cap = major * 10 + minor
+    for f in arch_flags:
+        kind, _, num = f.partition("_")
+        if not num.isdigit():
+            continue
+        n = int(num)
+        if kind == "sm" and n // 10 == major and n % 10 <= minor:
+            return True
+        if kind == "compute" and n <= cap:
+            return True
+    return False
+
+
+def _arch_flags():
+    import torch
+
+    try:
+        return list(torch.cuda.get_arch_list()) or torch._C._cuda_getArchFlags().split()
+    except Exception:
+        return []
+
+
+def _min_capability(flags):
+    caps = [int(f.partition("_")[2]) for f in flags if f.partition("_")[2].isdigit()]
+    return "%d.%d" % divmod(min(caps), 10) if caps else None
+
+
+def gpu_supported():
+    """(soportada, mensaje). Con una GPU demasiado antigua para este PyTorch, CUDA fallaria al primer calculo."""
+    import torch
+
+    p = torch.cuda.get_device_properties(0)
+    flags = _arch_flags()
+    if not flags or cuda_arch_supported(p.major, p.minor, flags):
+        return True, ""
+    return False, ("La GPU %s (capacidad CUDA %d.%d) es demasiado antigua para el motor GPU instalado "
+                   "(necesita %s o superior)." % (p.name, p.major, p.minor, _min_capability(flags)))
+
+
 def pick_device(pref):
     """auto: GPU si la hay, si no CPU. cuda: la GPU o un error claro (nunca se cambia a CPU sin decirlo)."""
     import torch
 
     if pref in ("auto", "cuda") and torch.cuda.is_available():
-        return "cuda"
+        ok, why = gpu_supported()
+        if ok:
+            return "cuda"
+        if pref == "cuda":
+            raise ValueError(why + " Elige CPU.")
+        notice(why + " Se usa la CPU.")
+        return "cpu"
     if pref == "cuda":
         if torch.version.cuda is None:
             raise ValueError("Se pidio la GPU, pero el motor instalado es el de CPU. Instala el motor GPU (NVIDIA) "
@@ -112,6 +160,10 @@ def gpu_info():
     p = torch.cuda.get_device_properties(0)
     info.update(count=torch.cuda.device_count(), name=p.name, capability="%d.%d" % (p.major, p.minor),
                 vram_total_mb=int(p.total_memory // 2**20), bf16=bool(torch.cuda.is_bf16_supported()))
+    ok, why = gpu_supported()
+    info["supported"] = ok
+    if not ok:
+        info["unsupported_reason"] = why
     try:
         free, _total = torch.cuda.mem_get_info(0)
         info["vram_free_mb"] = int(free // 2**20)
