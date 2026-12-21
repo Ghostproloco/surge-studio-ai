@@ -212,7 +212,7 @@ struct MainLoop {
     bool idle() const {
         return !app->engine_.isPlaying() && !app->engine_.playRequested() && !app->jobs_.busy() &&
                !app->engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
-               busyFrames == 0 && !touch.waitingLongPress();
+               busyFrames == 0 && !touch.waitingLongPress() && !app->needsContinuousFrames();
     }
 
     void handle(SDL_Event& ev) {
@@ -313,7 +313,9 @@ EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8) {
     if (!files.empty()) g_loop->app->onDropFiles(files);
     g_loop->busyFrames = 3;
 }
-EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() { return g_loop && g_loop->app->isDirty() ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() {
+    return g_loop && (g_loop->app->isDirty() || g_loop->app->rec_.active) ? 1 : 0;
+}
 EMSCRIPTEN_KEEPALIVE int surge_web_wants_text() {
     return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput ? 1 : 0;
 }

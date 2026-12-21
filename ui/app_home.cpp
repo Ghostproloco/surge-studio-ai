@@ -97,7 +97,7 @@ void App::drawHome() {
         {"new", Icon::Plus, "Nuevo proyecto", "Crea la carpeta del proyecto y empieza a producir", kViolet, nullptr},
         {"open", Icon::Folder, "Abrir proyecto", "Abre un archivo .surge", kBlue, nullptr},
         {"import", Icon::Wave, "Importar audio", "Instrumental, voces o stems (WAV, FLAC, MP3)", kGreen, nullptr},
-        {"rec", Icon::Mic, "Grabar mi voz", "Sesion vocal con monitorizacion y tomas", kRed, "Fase 3 - pendiente"},
+        {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metronomo, monitorizacion y tomas", kRed, nullptr},
         {"train", Icon::Spark, "Entrenar mi voz", "Voice Lab: dataset, entrenamiento y validacion", kVioletHi,
          "Fase 6 - pendiente"},
         {"conv", Icon::Copy, "Convertir una voz", "Conversion por frases con modelos autorizados", kCyan,
@@ -113,6 +113,21 @@ void App::drawHome() {
             if (i == 2) {
                 newUntitledProject();
                 requestImportDialog();
+            }
+            if (i == 3) {
+                newUntitledProject();
+                beginEdit("Nueva pista de voz");
+                std::string tid = edit::addTrack(project_, "Voz", TrackRole::LeadVocal).id;
+                endEdit();
+                dirty_ = false;  // proyecto recien creado sin contenido: no pedir guardar aun
+                selectedTrack_ = tid;
+                armTrack(tid, true);
+                if (ensureInput()) {
+                    showAudioSettings_ = true;
+                    toast(std::string("Pista \"Voz\" armada. Comprueba el nivel de entrada y pulsa el boton rojo de grabar (Ctrl+R).") +
+                              (platform::kIsWeb ? " El navegador pedira permiso para el microfono." : ""),
+                          kGreen, 8);
+                }
             }
         }
     }
@@ -168,7 +183,12 @@ void App::drawHome() {
                       st.reportedOutputLatencyMs);
         row("Formato", b, kText2);
     }
-    row("Microfono", "Deteccion en fase 3 (grabacion)", kTextOff);
+    if (st.inputRunning)
+        row("Entrada", st.inputDeviceName, kGreen);
+    else if (settings_.inputEnabled)
+        row("Entrada", st.inputError.empty() ? "No disponible" : st.inputError, kYellow);
+    else
+        row("Entrada", "Desactivada (se activa al grabar)", kText2);
     row("GPU (interfaz)", glRenderer_.empty() ? "-" : glRenderer_, kText2);
     {
         std::error_code ec;

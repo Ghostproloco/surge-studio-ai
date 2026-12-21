@@ -110,6 +110,10 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                              {"fadeIn", c.fadeIn},
                              {"fadeOut", c.fadeOut},
                              {"muted", c.muted}});
+            if (!c.takeGroup.empty()) {
+                clips.back()["takeGroup"] = c.takeGroup;
+                clips.back()["takeNo"] = c.takeNo;
+            }
         }
         jt["clips"] = clips;
         tracks.push_back(jt);
@@ -208,6 +212,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 c.fadeIn = std::clamp<int64_t>(jc.value("fadeIn", int64_t(0)), 0, c.length);
                 c.fadeOut = std::clamp<int64_t>(jc.value("fadeOut", int64_t(0)), 0, c.length);
                 c.muted = jc.value("muted", false);
+                c.takeGroup = jc.value("takeGroup", "");
+                c.takeNo = std::max(0, jc.value("takeNo", 0));
                 if (c.length > 0) t.clips.push_back(c);
             }
             p.tracks.push_back(std::move(t));

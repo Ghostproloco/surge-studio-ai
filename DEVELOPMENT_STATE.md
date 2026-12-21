@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.1.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.3.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -60,6 +60,36 @@ Windows: compila (MinGW, sin avisos) y se empaqueta `SurgeStudioAI-0.2.0-Portabl
 (SHA-256 93e8f508…4526); las pruebas del .exe NO se ejecutaron (Wine no arranca en el contenedor).
 NO comprobado: móvil real, Windows real.
 
-## Pendiente inmediato (v0.2)
-Ver `ROADMAP.md`. Falta:
-remuestreador de alta calidad, prueba en Windows real.
+## v0.3.0 (21-12-2026) — Grabación
+Hecho: entrada dúplex con elección de dispositivo (escritorio) o micrófono del navegador (web, sin
+cancelación de eco ni control automático de ganancia), pista armada (botón R, Inspector), medidor de
+entrada, monitorización por software, metrónomo y cuenta previa (0/1/2 compases), grabación a WAV float 32
+escrito mientras se graba, toma como clip con deshacer, una toma por vuelta en loop, elección de toma en el
+Inspector y división de todas las tomas a la vez para combinar partes, medición de latencia de ida y vuelta
+con ráfagas de ruido y compensación con la latencia medida (solo si coincide la configuración), tarjeta
+"Grabar mi voz" en el inicio, menú Grabación y 4 comandos nuevos.
+Comprobado:
+- 69 pruebas unitarias, 0 fallos (13 nuevas: cola SPSC, captura completa desde la posición de inicio, nada
+  sin reproducir, cuenta previa sin avance ni captura, metrónomo en cada tiempo y acento, monitorización y
+  medidor de entrada, latencia con retardo simulado + ruido + polaridad invertida, sin señal = no medida,
+  latencia a través del motor con bucle simulado, reparto de tomas sin/con loop, grupo de tomas y elección,
+  WAV incremental legible antes de cerrar y exacto al cerrar, y una toma con metrónomo por un bucle de
+  1501 muestras que cae en la muestra exacta de cada tiempo con bloques de 256, 333 y 1024). Guardar/abrir
+  conserva el grupo y número de toma.
+- Bucle real de audio (PulseAudio, sumidero nulo → monitor) fuera de la app: latencia 897 muestras
+  (búfer 256) y 3585 (búfer 1024), idéntica en 3 mediciones; grabación con cuenta previa empieza en 0 sin
+  pérdidas.
+- App Linux (Xvfb + PulseAudio): tarjeta "Grabar mi voz", Audio y dispositivos con entrada "Monitor of
+  Bucle", Medir latencia = 74,7 ms (3585 muestras, igual que fuera de la app), Ctrl+R con metrónomo y cuenta
+  previa → clip "Voz - toma 1" con la latencia compensada; los clics quedan en los tiempos (en el archivo,
+  a +131 muestras porque PulseAudio cambió su latencia durante la toma: ver arriba); loop de 4 compases
+  durante ~33 s → 5 tomas (4 completas + 1 parcial), suena la última completa, elegir la toma 2 y deshacer.
+- Web (Chromium, micrófono simulado): PC 1440×900 y emulación de iPhone 13: permiso "ok", medidor de
+  entrada, grabar con el botón rojo (móvil) y con Ctrl+R (PC; no recarga la página), toma creada.
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.3.0-Portable-x64.zip`
+  (SHA-256 77e7d459…2488). Las pruebas del .exe NO se ejecutaron (Wine no arranca en el contenedor).
+NO comprobado: hardware real (micrófono, interfaz, WASAPI), Windows real, iPhone/Android reales, Safari.
+
+## Pendiente inmediato
+Ver `ROADMAP.md` (siguiente: 0.4, plugins SURGE). De la 0.3 queda: ASIO, punch in/out con región,
+grabar varias pistas a la vez. Además: remuestreador de alta calidad, prueba en Windows real.

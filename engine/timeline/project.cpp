@@ -377,6 +377,108 @@ std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int fir
     return ids;
 }
 
+// ---------------------------------------------------------------------------
+// Grabacion y tomas
+// ---------------------------------------------------------------------------
+
+std::vector<TakeSegment> recordSegments(int64_t startPos, int64_t latency, int64_t captured, bool loop,
+                                        int64_t ls, int64_t le, int64_t minLength) {
+    std::vector<TakeSegment> out;
+    latency = std::max<int64_t>(0, latency);
+    const int64_t usable = captured - latency;
+    if (usable <= 0) return out;
+    auto push = [&](int64_t start, int64_t from, int64_t len) {
+        if (len >= std::max<int64_t>(1, minLength)) out.push_back({start, latency + from, len});
+    };
+    if (!loop || le <= ls || startPos >= le) {
+        push(startPos, 0, usable);
+        return out;
+    }
+    const int64_t first = le - startPos;
+    push(startPos, 0, std::min(first, usable));
+    const int64_t loopLen = le - ls;
+    for (int64_t from = first; from < usable; from += loopLen) push(ls, from, std::min(loopLen, usable - from));
+    return out;
+}
+
+std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId, const MediaItem& media,
+                                          const std::vector<TakeSegment>& segs, const std::string& baseName) {
+    std::vector<std::string> ids;
+    Track* t = p.findTrack(trackId);
+    if (!t || !media.buffer || segs.empty()) return ids;
+    const std::string group = newId();
+    // Toma activa: la ultima tan larga como la mas larga (es decir, la ultima vuelta completa).
+    int64_t longest = 0;
+    for (auto& s : segs) longest = std::max(longest, s.length);
+    size_t active = segs.size() - 1;
+    for (size_t i = segs.size(); i-- > 0;)
+        if (segs[i].length == longest) {
+            active = i;
+            break;
+        }
+    const int64_t a0 = segs[active].start, a1 = segs[active].start + segs[active].length;
+    // Clips previos tapados por la toma activa.
+    int prevMax = 0;
+    std::vector<std::string> oldGroups;
+    for (auto& c : t->clips) {
+        if (c.start >= a0 && c.end() <= a1) {
+            c.muted = true;
+            if (!c.takeGroup.empty()) oldGroups.push_back(c.takeGroup);
+            c.takeGroup = group;
+        }
+    }
+    for (auto& c : t->clips) {
+        if (!c.takeGroup.empty() && std::find(oldGroups.begin(), oldGroups.end(), c.takeGroup) != oldGroups.end())
+            c.takeGroup = group;
+        if (c.takeGroup == group) prevMax = std::max(prevMax, c.takeNo);
+    }
+    for (auto& c : t->clips)
+        if (c.takeGroup == group && c.takeNo <= 0) c.takeNo = ++prevMax;
+    for (size_t i = 0; i < segs.size(); ++i) {
+        const auto& s = segs[i];
+        Clip c;
+        c.id = newId();
+        c.mediaId = media.id;
+        c.takeGroup = group;
+        c.takeNo = prevMax + int(i) + 1;
+        c.name = baseName + " - toma " + std::to_string(c.takeNo);
+        c.start = std::max<int64_t>(0, s.start);
+        c.offset = std::clamp<int64_t>(s.offset, 0, media.buffer->frames);
+        c.length = std::min<int64_t>(s.length, media.buffer->frames - c.offset);
+        c.muted = i != active;
+        if (c.length <= 0) continue;
+        t->clips.push_back(c);
+        ids.push_back(c.id);
+    }
+    sortClips(*t);
+    return ids;
+}
+
+std::vector<std::string> takeAlternatives(const Project& p, const std::string& clipId) {
+    std::vector<std::string> out;
+    for (auto& t : p.tracks)
+        for (auto& c : t.clips) {
+            if (c.id != clipId) continue;
+            if (c.takeGroup.empty()) return out;
+            std::vector<const Clip*> v;
+            for (auto& o : t.clips)
+                if (o.takeGroup == c.takeGroup && o.start < c.end() && c.start < o.end()) v.push_back(&o);
+            std::stable_sort(v.begin(), v.end(), [](const Clip* a, const Clip* b) { return a->takeNo < b->takeNo; });
+            for (auto* o : v) out.push_back(o->id);
+            return out;
+        }
+    return out;
+}
+
+bool chooseTake(Project& p, const std::string& clipId) {
+    auto alts = takeAlternatives(p, clipId);
+    if (alts.empty()) return false;
+    for (auto& t : p.tracks)
+        for (auto& c : t.clips)
+            if (std::find(alts.begin(), alts.end(), c.id) != alts.end()) c.muted = c.id != clipId;
+    return true;
+}
+
 }  // namespace edit
 
 }  // namespace surge

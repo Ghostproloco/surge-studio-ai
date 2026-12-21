@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 #include "miniaudio.h"
@@ -17,15 +18,65 @@ struct AudioEngine::Impl {
     bool deviceOk = false;
     bool usingNull = false;
     std::vector<ma_device_info> outputs;
+    std::vector<ma_device_info> inputs;
+    bool duplex = false;
+    std::string inputError;
 
     // Estado de rampas del hilo de audio.
     bool rampIn = false;
 };
 
-AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()) {
+// ---------------------------------------------------------------------------
+// Cola SPSC
+// ---------------------------------------------------------------------------
+
+SpscFloatRing::SpscFloatRing(size_t capacityPow2) : buf_(capacityPow2, 0.0f), mask_(capacityPow2 - 1) {}
+
+size_t SpscFloatRing::write(const float* data, size_t n) {
+    const uint64_t w = w_.load(std::memory_order_relaxed);
+    const uint64_t r = r_.load(std::memory_order_acquire);
+    const size_t free = buf_.size() - size_t(w - r);
+    n = std::min(n, free);
+    for (size_t i = 0; i < n; ++i) buf_[size_t(w + i) & mask_] = data[i];
+    w_.store(w + n, std::memory_order_release);
+    return n;
+}
+
+size_t SpscFloatRing::read(float* out, size_t maxN) {
+    const uint64_t r = r_.load(std::memory_order_relaxed);
+    const uint64_t w = w_.load(std::memory_order_acquire);
+    const size_t n = std::min(maxN, size_t(w - r));
+    for (size_t i = 0; i < n; ++i) out[i] = buf_[size_t(r + i) & mask_];
+    r_.store(r + n, std::memory_order_release);
+    return n;
+}
+
+size_t SpscFloatRing::available() const {
+    return size_t(w_.load(std::memory_order_acquire) - r_.load(std::memory_order_acquire));
+}
+
+void SpscFloatRing::reset() { r_.store(w_.load()); }
+
+// ---------------------------------------------------------------------------
+
+AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()), ring_(size_t(1) << 22) {
     std::memset(tmpL_, 0, sizeof tmpL_);
     std::memset(tmpR_, 0, sizeof tmpR_);
     renderer_.setSampleRate(48000);
+    buildClicks(48000);
+}
+
+void AudioEngine::buildClicks(int sr) {
+    // Clic corto: seno con caida exponencial (30 ms). El primer tiempo del compas, mas agudo.
+    const int len = std::max(1, sr * 30 / 1000);
+    clickHi_.assign(size_t(len), 0.0f);
+    clickLo_.assign(size_t(len), 0.0f);
+    for (int i = 0; i < len; ++i) {
+        const double t = double(i) / sr;
+        const double env = std::exp(-t / 0.006);
+        clickHi_[size_t(i)] = float(std::sin(2 * 3.14159265358979 * 1760.0 * t) * env);
+        clickLo_[size_t(i)] = float(std::sin(2 * 3.14159265358979 * 1100.0 * t) * env);
+    }
 }
 
 AudioEngine::~AudioEngine() {
@@ -59,6 +110,20 @@ std::vector<std::string> AudioEngine::outputDevices() {
     return names;
 }
 
+std::vector<std::string> AudioEngine::inputDevices() {
+    std::vector<std::string> names;
+    impl_->inputs.clear();
+    if (!impl_->contextOk) return names;
+    ma_device_info* cap = nullptr;
+    ma_uint32 ncap = 0;
+    if (ma_context_get_devices(&impl_->context, nullptr, nullptr, &cap, &ncap) != MA_SUCCESS) return names;
+    for (ma_uint32 i = 0; i < ncap; ++i) {
+        impl_->inputs.push_back(cap[i]);
+        names.emplace_back(cap[i].name);
+    }
+    return names;
+}
+
 std::string AudioEngine::defaultOutputName() {
     if (impl_->outputs.empty()) outputDevices();
     for (auto& d : impl_->outputs)
@@ -66,9 +131,9 @@ std::string AudioEngine::defaultOutputName() {
     return impl_->outputs.empty() ? std::string() : std::string(impl_->outputs.front().name);
 }
 
-static void maDataCallback(ma_device* dev, void* output, const void* /*input*/, ma_uint32 frames) {
+static void maDataCallback(ma_device* dev, void* output, const void* input, ma_uint32 frames) {
     auto* self = static_cast<AudioEngine*>(dev->pUserData);
-    self->audioCallback(static_cast<float*>(output), static_cast<int>(frames));
+    self->audioCallback(static_cast<float*>(output), static_cast<const float*>(input), static_cast<int>(frames));
 }
 
 bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
@@ -77,11 +142,20 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
     if (!impl_->contextOk && !initContext(error)) return false;
     if (impl_->outputs.empty()) outputDevices();
 
-    auto tryInit = [&](ma_context* ctx, const ma_device_id* id) -> bool {
-        ma_device_config dc = ma_device_config_init(ma_device_type_playback);
+    impl_->inputError.clear();
+    impl_->duplex = false;
+    if (cfg.inputEnabled && impl_->inputs.empty()) inputDevices();
+    auto tryInitEx = [&](ma_context* ctx, const ma_device_id* id, bool duplex, const ma_device_id* inId) -> bool {
+        ma_device_config dc = ma_device_config_init(duplex ? ma_device_type_duplex : ma_device_type_playback);
         dc.playback.format = ma_format_f32;
         dc.playback.channels = 2;
         dc.playback.pDeviceID = id;
+        if (duplex) {
+            dc.capture.format = ma_format_f32;
+            dc.capture.channels = 2;  // una entrada mono llega duplicada en los dos canales
+            dc.capture.pDeviceID = inId;
+            dc.capture.shareMode = ma_share_mode_shared;
+        }
         dc.sampleRate = static_cast<ma_uint32>(cfg.sampleRate);
         dc.periodSizeInFrames = static_cast<ma_uint32>(std::clamp(cfg.bufferFrames, 32, 4096));
         dc.periods = 2;
@@ -90,6 +164,19 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
         dc.dataCallback = maDataCallback;
         dc.pUserData = this;
         return ma_device_init(ctx, &dc, &impl_->device) == MA_SUCCESS;
+    };
+    auto tryInit = [&](ma_context* ctx, const ma_device_id* id) -> bool {
+        if (cfg.inputEnabled && ctx == &impl_->context) {
+            const ma_device_id* inId = nullptr;
+            for (auto& d : impl_->inputs)
+                if (!cfg.inputName.empty() && cfg.inputName == d.name) inId = &d.id;
+            if (tryInitEx(ctx, id, true, inId) || (inId && tryInitEx(ctx, id, true, nullptr))) {
+                impl_->duplex = true;
+                return true;
+            }
+            impl_->inputError = "No se pudo abrir la entrada de audio (sin microfono, sin permiso o en uso)";
+        }
+        return tryInitEx(ctx, id, false, nullptr);
     };
 
     const ma_device_id* id = nullptr;
@@ -117,6 +204,7 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
     impl_->deviceOk = true;
     rtSampleRate_.store(static_cast<int>(impl_->device.sampleRate));
     renderer_.setSampleRate(static_cast<int>(impl_->device.sampleRate));
+    buildClicks(static_cast<int>(impl_->device.sampleRate));
     renderer_.reset();
     overloads_.store(0);
     callbacks_.store(0);
@@ -141,6 +229,75 @@ void AudioEngine::stopDevice() {
 
 bool AudioEngine::isRunning() const { return impl_->deviceOk; }
 
+bool AudioEngine::inputActive() const { return impl_->deviceOk && impl_->duplex; }
+
+void AudioEngine::takeInputPeaks(float& l, float& r) {
+    l = inPeak_[0].exchange(0.0f);
+    r = inPeak_[1].exchange(0.0f);
+}
+
+void AudioEngine::setMonitoring(bool on, float gainDb) {
+    monitorGain_.store(std::pow(10.0f, gainDb / 20.0f));
+    monitor_.store(on);
+}
+
+void AudioEngine::setMetronome(bool enabled, double bpm, int beatsPerBar, float gainDb) {
+    metroBpm_.store(std::clamp(bpm, 20.0, 400.0));
+    metroBeats_.store(std::clamp(beatsPerBar, 1, 32));
+    metroGain_.store(std::pow(10.0f, gainDb / 20.0f));
+    metroOn_.store(enabled);
+}
+
+void AudioEngine::playWithCountIn(int64_t frames) {
+    countInRequest_.store(std::max<int64_t>(0, frames), std::memory_order_release);
+    play();
+}
+
+void AudioEngine::setRecording(bool on) {
+    if (on && !recArmed_.load()) {
+        recStart_.store(-1);
+        captureDropped_.store(0);
+    }
+    recArmed_.store(on, std::memory_order_release);
+}
+
+size_t AudioEngine::drainCapture(std::vector<float>& out) {
+    size_t total = 0;
+    float tmp[4096];
+    for (;;) {
+        const size_t n = ring_.read(tmp, 4096);
+        if (n == 0) break;
+        out.insert(out.end(), tmp, tmp + n);
+        total += n;
+    }
+    return total;
+}
+
+void AudioEngine::startLatencyTest(const AudioBuffer* signal, int64_t tailFrames) {
+    testTail_.store(tailFrames);
+    testRestart_.store(true, std::memory_order_release);
+    testBuf_.store(signal, std::memory_order_release);
+}
+
+void AudioEngine::addMetronome(float* L, float* R, int64_t transportPos, int n, bool countIn) {
+    const int sr = rtSampleRate_.load(std::memory_order_relaxed);
+    const double spb = 60.0 * sr / metroBpm_.load(std::memory_order_relaxed);
+    const int beats = metroBeats_.load(std::memory_order_relaxed);
+    const float g = metroGain_.load(std::memory_order_relaxed) * 0.5f;
+    const int64_t len = int64_t(clickHi_.size());
+    if (spb < 1 || len == 0) return;
+    (void)countIn;
+    for (int i = 0; i < n; ++i) {
+        const int64_t p = transportPos + i;
+        const int64_t beat = int64_t(std::floor(double(p) / spb));
+        const int64_t t = p - int64_t(std::llround(double(beat) * spb));
+        if (t < 0 || t >= len) continue;
+        const float v = (beat % beats == 0 ? clickHi_[size_t(t)] : clickLo_[size_t(t)]) * g;
+        L[i] += v;
+        R[i] += v;
+    }
+}
+
 AudioEngineStats AudioEngine::stats() const {
     AudioEngineStats s;
     s.running = impl_->deviceOk;
@@ -154,7 +311,16 @@ AudioEngineStats AudioEngine::stats() const {
         if (s.sampleRate > 0)
             s.reportedOutputLatencyMs = 1000.0 * double(s.bufferFrames) * std::max(1, s.periods) / s.sampleRate;
         s.nullBackend = impl_->usingNull;
+        if (impl_->duplex) {
+            s.inputRunning = true;
+            s.inputDeviceName = d.capture.name;
+            const int ip = static_cast<int>(d.capture.internalPeriodSizeInFrames);
+            if (s.sampleRate > 0)
+                s.reportedInputLatencyMs =
+                    1000.0 * double(ip) * std::max<int>(1, int(d.capture.internalPeriods)) / s.sampleRate;
+        }
     }
+    s.inputError = impl_->inputError;
     s.cpuLoad = cpuLoad_.load();
     s.cpuLoadPeak = cpuLoadPeak_.load();
     s.overloads = overloads_.load();
@@ -216,7 +382,7 @@ void AudioEngine::collectGarbage() {
                 live_.end());
 }
 
-void AudioEngine::audioCallback(float* out, int frames) {
+void AudioEngine::audioCallback(float* out, const float* in, int frames) {
     const auto t0 = std::chrono::steady_clock::now();
     callbacks_.fetch_add(1, std::memory_order_relaxed);
     const RenderGraph* graph = latest_.load(std::memory_order_acquire);
@@ -244,6 +410,18 @@ void AudioEngine::audioCallback(float* out, int frames) {
             playing_.store(true, std::memory_order_release);
             g0 = 0.0f;
             impl_->rampIn = false;
+            countInLeft_ = countInRequest_.exchange(0, std::memory_order_acq_rel);
+            countInPos_ = 0;
+            countInActive_.store(countInLeft_ > 0, std::memory_order_release);
+        } else if (countInLeft_ > 0 && !desired) {
+            // Parada durante la cuenta previa: no se ha reproducido nada del proyecto.
+            countInLeft_ = 0;
+            countInActive_.store(false, std::memory_order_release);
+            rtPlaying_ = false;
+            playing_.store(false, std::memory_order_release);
+            std::fill(o, o + size_t(n) * 2, 0.0f);
+            done += n;
+            continue;
         } else if (!desired) {
             g1 = 0.0f;
             stopAfter = true;
@@ -258,7 +436,42 @@ void AudioEngine::audioCallback(float* out, int frames) {
             }
         }
 
+        // Cuenta previa: solo clics; el transporte no avanza ni se graba.
+        if (countInLeft_ > 0) {
+            const int m = int(std::min<int64_t>(n, countInLeft_));
+            std::fill(tmpL_, tmpL_ + m, 0.0f);
+            std::fill(tmpR_, tmpR_ + m, 0.0f);
+            addMetronome(tmpL_, tmpR_, countInPos_, m, true);
+            for (int i = 0; i < m; ++i) {
+                o[2 * i] = tmpL_[i];
+                o[2 * i + 1] = tmpR_[i];
+            }
+            countInPos_ += m;
+            countInLeft_ -= m;
+            if (countInLeft_ == 0) {
+                countInActive_.store(false, std::memory_order_release);
+                impl_->rampIn = true;  // el proyecto arranca justo detras del ultimo clic
+            }
+            done += m;
+            continue;
+        }
+
+        // Grabacion: la entrada de este bloque corresponde a la posicion del transporte
+        // con que empieza (la compensacion de latencia se aplica al crear el clip).
+        if (in && recArmed_.load(std::memory_order_acquire)) {
+            int64_t expected = -1;
+            recStart_.compare_exchange_strong(expected, pos_, std::memory_order_acq_rel);
+            const size_t want = size_t(n) * 2;
+            const size_t wrote = ring_.write(in + size_t(done) * 2, want);
+            if (wrote < want) captureDropped_.fetch_add((want - wrote) / 2, std::memory_order_relaxed);
+        }
+
         // Render con loop.
+        const bool metro = metroOn_.load(std::memory_order_relaxed);
+        if (metro) {
+            std::fill(metL_, metL_ + n, 0.0f);
+            std::fill(metR_, metR_ + n, 0.0f);
+        }
         const bool le = loopEnabled_.load(std::memory_order_relaxed);
         const int64_t ls = loopStart_.load(std::memory_order_relaxed);
         const int64_t lend = loopEnd_.load(std::memory_order_relaxed);
@@ -278,6 +491,7 @@ void AudioEngine::audioCallback(float* out, int frames) {
                     std::fill(tmpL_ + seg, tmpL_ + seg + m, 0.0f);
                     std::fill(tmpR_ + seg, tmpR_ + seg + m, 0.0f);
                 }
+                if (metro) addMetronome(metL_ + seg, metR_ + seg, p, m, false);
             }
             p += m;
             seg += m;
@@ -291,6 +505,11 @@ void AudioEngine::audioCallback(float* out, int frames) {
             o[2 * i] = tmpL_[i] * g;
             o[2 * i + 1] = tmpR_[i] * g;
         }
+        if (metro && !stopAfter && jumpTo < 0)
+            for (int i = 0; i < n; ++i) {
+                o[2 * i] += metL_[i];
+                o[2 * i + 1] += metR_[i];
+            }
         if (stopAfter) {
             rtPlaying_ = false;
             playing_.store(false, std::memory_order_release);
@@ -301,6 +520,26 @@ void AudioEngine::audioCallback(float* out, int frames) {
         }
         position_.store(pos_, std::memory_order_release);
         done += n;
+    }
+
+    // Entrada: medidor y monitorizacion por software.
+    if (in) {
+        float pl = 0.0f, pr = 0.0f;
+        for (int i = 0; i < frames; ++i) {
+            pl = std::max(pl, std::fabs(in[2 * i]));
+            pr = std::max(pr, std::fabs(in[2 * i + 1]));
+        }
+        auto atomicMax = [](std::atomic<float>& a, float v) {
+            float cur = a.load(std::memory_order_relaxed);
+            while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {
+            }
+        };
+        atomicMax(inPeak_[0], pl);
+        atomicMax(inPeak_[1], pr);
+        if (monitor_.load(std::memory_order_relaxed)) {
+            const float mg = monitorGain_.load(std::memory_order_relaxed);
+            for (int i = 0; i < frames * 2; ++i) out[i] += in[i] * mg;
+        }
     }
 
     // Preescucha (se suma tras el transporte, a -3 dB).
@@ -319,6 +558,32 @@ void AudioEngine::audioCallback(float* out, int frames) {
         if (pp >= pb->frames) {
             const AudioBuffer* expected = pb;
             previewBuf_.compare_exchange_strong(expected, nullptr);
+        }
+    }
+
+    // Prueba de latencia de ida y vuelta: la senal sustituye a toda la salida y la
+    // entrada se captura desde la misma muestra, de modo que el retardo medido es
+    // el real del sistema (convertidores, controlador y bufferes).
+    if (const AudioBuffer* tb = testBuf_.load(std::memory_order_acquire)) {
+        if (testRestart_.exchange(false, std::memory_order_acq_rel)) testPos_ = 0;
+        const int64_t total = tb->frames + testTail_.load(std::memory_order_relaxed);
+        const float* src = tb->channel(0);
+        for (int i = 0; i < frames; ++i) {
+            const int64_t k = testPos_ + i;
+            const float v = (k < tb->frames) ? src[k] : 0.0f;
+            out[2 * i] = v;
+            out[2 * i + 1] = v;
+        }
+        if (in) {
+            const int64_t keep = std::min<int64_t>(frames, std::max<int64_t>(0, total - testPos_));
+            const size_t want = size_t(keep) * 2;
+            const size_t wrote = ring_.write(in, want);
+            if (wrote < want) captureDropped_.fetch_add((want - wrote) / 2, std::memory_order_relaxed);
+        }
+        testPos_ += frames;
+        if (testPos_ >= total) {
+            const AudioBuffer* expected = tb;
+            testBuf_.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
         }
     }
 

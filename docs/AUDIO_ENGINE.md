@@ -1,4 +1,4 @@
-# Motor de audio de SURGE STUDIO AI (v0.1)
+# Motor de audio de SURGE STUDIO AI (v0.3)
 
 ## Capas
 1. **Dispositivo** (`engine/audio/audio_engine.*`): miniaudio. En Windows usa WASAPI (modo
@@ -33,8 +33,8 @@ reordenar pistas.
 - Reproducir/parar/localizar con rampas cortas (sin clics).
 - Bucle exacto a muestra, también cuando el punto de bucle cae dentro de un bloque.
 - Carga de CPU = tiempo del *callback* / tiempo disponible del bloque. Se cuentan sobrecargas (>90 %).
-- La latencia mostrada es **estimada** a partir del tamaño de búfer y la latencia que declara
-  el sistema; no es una medición de ida y vuelta (pendiente: fase 3 con entrada de audio).
+- La latencia "de salida" mostrada es **estimada** a partir del tamaño de búfer y la latencia
+  que declara el sistema. La latencia de ida y vuelta **medida** es otra cosa: ver "Grabación".
 
 ## Medidores
 - Pista y master: pico de muestra por canal (dBFS), retención 1,5 s, caída 26 dB/s.
@@ -76,6 +76,43 @@ reordenar pistas.
   que no esté vacío y que el pico coincida con lo renderizado (teniendo en cuenta el recorte).
 - Pistas por separado: se renderiza cada pista en solo, con el mismo master.
 
+## Grabación (v0.3)
+- **Dispositivo dúplex**: con la entrada activada (`AudioDeviceConfig::inputEnabled`) se abre un
+  `ma_device_type_duplex` (captura f32 estéreo, misma frecuencia que la salida; una entrada mono
+  llega duplicada). Si falla con la entrada elegida se prueba la predeterminada y, si tampoco, se
+  abre solo la salida y `AudioEngineStats::inputError` explica por qué. En duplex miniaudio entrega
+  la entrada y pide la salida en el mismo *callback*, con la misma cuenta de muestras.
+- **Captura sin bloqueos**: `SpscFloatRing` (un productor, un consumidor, potencia de 2,
+  2^22 floats ≈ 43 s estéreo a 48 kHz). El hilo de audio escribe; la interfaz vacía la cola en
+  cada fotograma (`drainCapture`) y escribe el WAV. Si la cola se llenase, se cuentan las muestras
+  perdidas (`droppedCaptureFrames`) y se avisa; nunca se bloquea el *callback*.
+- **Qué se graba**: con la grabación activada, la entrada de cada bloque que el transporte
+  reproduce (no la cuenta previa). `recordStartPosition()` es la posición del transporte del
+  primer bloque grabado. La muestra k de la captura corresponde a la posición
+  `inicio + k − latencia` (`edit::recordSegments`), de modo que el clip se crea con
+  `offset = latencia` y empieza en `inicio`. Con loop, cada vuelta es una toma.
+- **Archivo**: `WavStreamWriter` escribe WAV float 32 a medida que llega (desde el hilo de interfaz,
+  no desde el de audio) y reescribe la cabecera cada segundo de audio.
+- **Metrónomo**: clic de 30 ms (seno con caída exponencial; 1760 Hz en el primer tiempo del compás,
+  1100 Hz en el resto) generado en `start()`. Se suma a la salida después de las rampas del
+  transporte. Rejilla desde la posición 0 del proyecto; tempo = ppm × (denominador / 4) y
+  numerador tiempos por compás. No pasa por el renderizador: no se exporta ni se graba (salvo que
+  vuelva por el aire o un cable, claro).
+- **Cuenta previa**: `playWithCountIn(n)`: al arrancar suenan n muestras solo de metrónomo; el
+  transporte no avanza ni se graba; después el proyecto arranca con su rampa de entrada.
+- **Monitorización por software**: entrada × ganancia sumada a la salida (con la latencia del sistema).
+- **Medición de latencia de ida y vuelta** (`dsp/analysis/latency.*`): 5 ráfagas de ruido blanco
+  distintas de ~10 ms con ventana de Hann, separadas 0,5 s, a la salida (sustituyen a todo lo demás);
+  la entrada se captura desde la misma muestra durante señal + 500 ms. Cada ráfaga se busca por
+  correlación cruzada normalizada hasta 400 ms de retardo. Se da por **medida** solo si se encuentran
+  las 5 con correlación ≥ 0,25 y los 5 retardos difieren ≤ 2 muestras; el valor es la mediana.
+  También detecta polaridad invertida. Se guarda con la configuración con que se midió
+  (`salida|entrada|frecuencia|búfer`) y solo se usa para compensar con esa misma configuración.
+  Sin medida no se compensa (y se avisa); la estimación del sistema se muestra aparte como estimación.
+- Comprobado con un bucle real salida→entrada (PulseAudio, sumidero nulo y su monitor): 897
+  muestras con búfer de 256 y 3585 con búfer de 1024, idénticas en 3 mediciones seguidas. Con la
+  CPU muy cargada el propio PulseAudio varía su latencia y la medición se rechaza como inestable.
+
 ## Pendiente
-Grabación y monitorización (fase 3), ASIO, inserciones y envíos (fase 4), compensación de
-retardo de plugins, congelado de pistas, remuestreo de alta calidad, automatización.
+ASIO, inserciones y envíos (fase 4), compensación de retardo de plugins, congelado de pistas,
+remuestreo de alta calidad, pinchazo automático (punch in/out), grabar varias pistas a la vez.

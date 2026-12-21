@@ -68,6 +68,32 @@ static void clipInspector(App& app, Clip& c) {
         c.muted = muted;
         app.endEdit();
     }
+    // Tomas grabadas sobre este mismo tramo.
+    const auto alts = edit::takeAlternatives(app.project_, c.id);
+    if (alts.size() > 1) {
+        ImGui::Separator();
+        ImGui::TextDisabled("Tomas en este tramo (suena la marcada)");
+        std::string choose;
+        for (const auto& id : alts) {
+            const Clip* o = app.project_.findClip(id);
+            if (!o) continue;
+            std::string lbl = "Toma " + std::to_string(o->takeNo) + "  (" + formatTime(double(o->length) / sr) + ")";
+            ImGui::PushID(id.c_str());
+            if (ImGui::RadioButton(lbl.c_str(), !o->muted) && o->muted) choose = id;
+            ImGui::PopID();
+        }
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Para combinar partes de varias tomas: divide (S) en cada cambio y elige una toma en cada "
+                            "parte. Las tomas no elegidas se conservan.");
+        ImGui::PopTextWrapPos();
+        if (!choose.empty()) {
+            app.beginEdit("Elegir toma");
+            edit::chooseTake(app.project_, choose);
+            app.selectedClip_ = choose;
+            app.multiSel_.clear();
+            app.endEdit();
+        }
+    }
     ImGui::Separator();
     ImGui::TextDisabled("Archivo original (nunca se modifica)");
     if (media) {
@@ -184,10 +210,17 @@ static void trackInspector(App& app, Track& t) {
             ImGui::PopStyleColor();
         }
     }
+    {
+        ImGui::TextDisabled("Grabacion");
+        ImGui::SameLine(130 * app.uiScale());
+        bool armed = t.armed;
+        if (ImGui::Checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(Ctrl+R graba)");
+    }
     infoRow(app, "Salida", "Master");
     ImGui::Separator();
     ImGui::TextDisabled("Proximamente en esta pista");
-    pendingBadge("Entrada y armado de grabacion (fase 3)");
     pendingBadge("Cadena de efectos SURGE (fase 4)");
     pendingBadge("Afinacion SURGE TUNE (fase 7)");
     pendingBadge("Modelo de voz y conversion (fase 5)");

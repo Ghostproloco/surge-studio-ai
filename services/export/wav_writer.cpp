@@ -153,4 +153,91 @@ bool writeWav(const fs::path& path, const AudioBuffer& buf, const WavWriteOption
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// WavStreamWriter
+// ---------------------------------------------------------------------------
+
+WavStreamWriter::~WavStreamWriter() {
+    std::string e;
+    close(e);
+}
+
+bool WavStreamWriter::open(const fs::path& path, int channels, int sampleRate, std::string& error) {
+    std::string e;
+    close(e);
+#ifdef _WIN32
+    f_ = _wfopen(path.wstring().c_str(), L"w+b");
+#else
+    f_ = std::fopen(path.string().c_str(), "w+b");
+#endif
+    if (!f_) {
+        error = "No se pudo crear el archivo de la toma";
+        return false;
+    }
+    path_ = path;
+    channels_ = channels;
+    sampleRate_ = sampleRate;
+    frames_ = sinceHeader_ = 0;
+    failed_ = false;
+    if (!patchHeader()) {
+        error = "No se pudo escribir la cabecera de la toma";
+        return false;
+    }
+    return true;
+}
+
+bool WavStreamWriter::patchHeader() {
+    if (!f_) return false;
+    const uint32_t dataBytes = uint32_t(std::min<int64_t>(frames_ * channels_ * 4, 0xFFFFFFFFll - 64));
+    std::vector<uint8_t> h;
+    putTag(h, "RIFF");
+    put32(h, 36 + 14 + dataBytes);  // fmt de 18 bytes + fact de 12 + data
+    putTag(h, "WAVE");
+    putTag(h, "fmt ");
+    put32(h, 18);
+    put16(h, 3);  // IEEE float
+    put16(h, uint16_t(channels_));
+    put32(h, uint32_t(sampleRate_));
+    put32(h, uint32_t(sampleRate_ * channels_ * 4));
+    put16(h, uint16_t(channels_ * 4));
+    put16(h, 32);
+    put16(h, 0);
+    putTag(h, "fact");
+    put32(h, 4);
+    put32(h, uint32_t(std::min<int64_t>(frames_, 0xFFFFFFFFll)));
+    putTag(h, "data");
+    put32(h, dataBytes);
+    const long end = std::ftell(f_);
+    if (std::fseek(f_, 0, SEEK_SET) != 0) return false;
+    const bool ok = std::fwrite(h.data(), 1, h.size(), f_) == h.size();
+    if (end > long(h.size())) std::fseek(f_, end, SEEK_SET);
+    std::fflush(f_);
+    sinceHeader_ = 0;
+    return ok;
+}
+
+bool WavStreamWriter::append(const float* x, size_t frames) {
+    if (!f_ || failed_) return false;
+    if (frames == 0) return true;
+    // Little-endian en todas las plataformas de destino (x86-64, wasm, ARM64).
+    const size_t n = frames * size_t(channels_);
+    if (std::fwrite(x, sizeof(float), n, f_) != n) {
+        failed_ = true;
+        return false;
+    }
+    frames_ += int64_t(frames);
+    sinceHeader_ += int64_t(frames);
+    if (sinceHeader_ >= sampleRate_) patchHeader();
+    return true;
+}
+
+bool WavStreamWriter::close(std::string& error) {
+    if (!f_) return true;
+    bool ok = !failed_ && patchHeader();
+    if (std::fclose(f_) != 0) ok = false;
+    f_ = nullptr;
+    if (!ok) error = "Error de escritura en la toma (disco lleno o sin permiso)";
+    return ok;
+}
+
 }  // namespace surge

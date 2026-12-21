@@ -7,7 +7,7 @@ Los textos completos están en `licenses/` y se copian junto al ejecutable.
 |---|---|---|---|---|
 | Dear ImGui (rama docking) | 1.91.9 | Interfaz | MIT | Conservar aviso de copyright |
 | SDL2 | 2.30.11 | Ventana, entrada, OpenGL | zlib | Ninguna obligatoria (se agradece mención) |
-| miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Ninguna |
+| miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Parche propio en el backend Web Audio (ver abajo) |
 | nlohmann/json | 3.11.3 | Proyecto y ajustes JSON | MIT | Conservar aviso |
 | Inter | 4.1 | Tipografía de la interfaz | SIL OFL 1.1 | No vender la fuente por separado; conservar licencia |
 | JetBrains Mono | 2.304 | Tipografía numérica | SIL OFL 1.1 | Igual que Inter |
@@ -31,3 +31,13 @@ utilice se añadirá aquí con su licencia antes de integrarlo.
 
 ## Contenido propio
 Iconos vectoriales, tema visual y logotipo dibujados en código por el proyecto (sin recursos de terceros).
+
+### Parche local de miniaudio (backend Web Audio)
+
+`third_party/miniaudio/miniaudio.h` lleva un cambio marcado con `SURGE STUDIO PATCH`, solo en el
+código JavaScript del backend Web Audio (versión web): en modo dúplex el nodo de audio se conecta a
+la salida desde el principio (antes, sin permiso de micrófono no sonaba nada), el micrófono se pide
+sin cancelación de eco, supresión de ruido ni control automático de ganancia, el estado del permiso
+queda en `window.miniaudioCaptureState` y al cerrar el dispositivo se libera el micrófono. La
+licencia de miniaudio permite modificarlo sin condiciones.
+

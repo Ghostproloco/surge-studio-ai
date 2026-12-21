@@ -27,3 +27,12 @@
 18. Un clip contenido entero dentro de otro en la misma pista suena encima sin fundido (el crossfade automático solo actúa en solapes parciales). La curva es siempre de potencia constante: con dos tomas casi idénticas sube ~3 dB en el centro del solape.
 19. En el táctil, tras soltar el dedo el puntero se queda donde se tocó y puede dejar visible una ayuda emergente.
 20. El FLAC propio comprime algo menos que el programa `flac` oficial (no usa LPC). Es FLAC estándar y sin pérdida.
+
+## Grabación (v0.3)
+21. Sin probar con hardware real (micrófono, interfaz de audio, WASAPI en Windows). Se comprobó con un bucle virtual de PulseAudio en Linux, con pruebas automáticas y con el micrófono simulado de Chromium.
+22. La compensación de latencia es la **medida**; si cambia la latencia real (otro búfer, otro dispositivo, el sistema la reajusta) hay que volver a medir. Sin medir, la toma queda retrasada lo que tarde el sistema (y se avisa).
+23. Web: la latencia es alta (ScriptProcessor de 2048 muestras, ~43 ms solo de salida); la monitorización por software en el navegador se oye con bastante retraso. No se puede elegir un micrófono concreto (usa el del sistema).
+24. Grabar varias pistas a la vez y el pinchazo automático con región (punch in/out) todavía no existen; se puede empezar a grabar con la reproducción en marcha (pinchazo manual).
+25. La toma se guarda también en memoria mientras se graba (≈ 11,5 MB por minuto en mono a 48 kHz).
+26. Al deshacer una toma el archivo queda en la carpeta de grabaciones (a propósito: nunca se borran grabaciones); no hay todavía un gestor para limpiarlas.
+

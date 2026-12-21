@@ -18,10 +18,12 @@
 #include <string>
 #include <vector>
 
+#include "dsp/analysis/latency.h"
 #include "engine/audio/audio_engine.h"
 #include "engine/timeline/history.h"
 #include "engine/timeline/project.h"
 #include "services/export/exporter.h"
+#include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
 #include "services/library/file_index.h"
 #include "services/settings/settings.h"
@@ -193,6 +195,47 @@ public:
 
     void startAudio();
     void applyAudioSettings();
+
+    // ---- Grabacion ----
+    struct RecordState {
+        bool active = false;
+        std::string trackId, trackName;
+        int channels = 1;            // del archivo de la toma
+        int mode = 1;                // Settings::inputMode al empezar
+        bool loop = false;
+        int64_t loopStart = 0, loopEnd = 0;
+        int64_t latency = 0;         // compensacion aplicada (muestras)
+        bool latencyMeasured = false;
+        std::vector<float> data;     // canales elegidos, intercalados
+        std::vector<float> scratch;
+        std::unique_ptr<WavStreamWriter> file;
+        bool writeFailed = false;
+    } rec_;
+    struct LatencyState {
+        bool running = false, has = false;
+        std::shared_ptr<LatencyTestSignal> sig, prevSig;  // vivos mientras el motor pueda leerlos
+        std::vector<float> cap;
+        LatencyResult result;
+        std::string key;
+        double startedAt = 0;
+    } lat_;
+    MeterState inputMeter_;
+    std::string armedTrackId() const;
+    void armTrack(const std::string& id, bool on);  // solo una pista armada a la vez
+    void toggleRecord();
+    bool startRecording();
+    void recordTick();               // cada fotograma: vacia la captura, medidores, fin de toma
+    void finishRecording();
+    bool ensureInput();              // abre la entrada si hace falta; false si no hay
+    std::string latencyKey() const;  // configuracion actual (la latencia medida solo vale para ella)
+    int64_t latencyCompensation(bool& measured) const;
+    void startLatencyMeasurement();
+    std::string webMicState() const; // web: "", "pending", "ok" o "error: ..."
+    void drawRecordingSection();
+    bool needsContinuousFrames() const {
+        return rec_.active || lat_.running || (showAudioSettings_ && engine_.inputActive()) ||
+               engine_.inCountIn();
+    }
 
     // Comandos internos (paleta Ctrl+K y futura API del asistente).
     std::vector<Command> commands_;

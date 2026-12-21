@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.2.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Versión actual: **0.3.0** (desarrollo temprano). Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.2)
+## Qué hace (v0.3)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -16,6 +16,11 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
 - Edición en grupo (v0.2): selección múltiple (Ctrl/Mayús + clic, recuadro, Ctrl+A), mover,
   copiar/cortar/pegar y empujar con flechas; crossfades automáticos al solapar clips;
   automatización de volumen por pista.
+- Grabación (v0.3): entrada de audio (dúplex), pista armada (botón R), medidor de entrada,
+  monitorización por software, metrónomo con cuenta previa, tomas en WAV de 32 bits que se
+  escriben al disco mientras se graba, una toma por vuelta en loop y elección de toma
+  (comping por partes dividiendo). Latencia de ida y vuelta **medida** con ráfagas de ruido y
+  compensada al colocar la toma (si no se ha medido, se dice y no se compensa).
 - Mezclador: volumen, panorama, mute, solo, polaridad, medidores de pico con retención.
 - Deshacer / rehacer (500 pasos), revisiones REVnn, autoguardado de recuperación.
 - Exportación WAV 16/24 bits (dither TPDF) o 32 bits float, o FLAC 16/24 bits sin pérdida, mezcla o pistas por separado,
@@ -44,7 +49,7 @@ cmake --build --preset linux-release
 # Windows x64 desde Linux (mingw-w64; SDL2 incluido en third_party)
 cmake --preset windows-release
 cmake --build --preset windows-release
-tools/package_windows.sh           # crea dist/SurgeStudioAI-0.2.0-Portable-x64.zip
+tools/package_windows.sh           # crea dist/SurgeStudioAI-0.3.0-Portable-x64.zip
 ```
 
 En Windows con Visual Studio 2022 también se puede abrir la carpeta con CMake; hace falta

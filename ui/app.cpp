@@ -146,6 +146,8 @@ void App::startAudio() {
     cfg.outputName = settings_.outputDevice;
     cfg.sampleRate = hasProject_ ? project_.sampleRate : settings_.sampleRate;
     cfg.bufferFrames = settings_.bufferFrames;
+    cfg.inputEnabled = settings_.inputEnabled;
+    cfg.inputName = settings_.inputDevice;
     std::string err;
     if (!engine_.start(cfg, err)) {
         toast("Audio: " + err, kRed, 10);
@@ -156,10 +158,20 @@ void App::startAudio() {
         toast("No hay dispositivo de salida: el motor funciona en modo silencioso (sin hardware).", kYellow, 10);
     else if (!settings_.outputDevice.empty() && st.deviceName != settings_.outputDevice)
         toast("El dispositivo elegido no esta disponible; se usa: " + st.deviceName, kYellow, 10);
+    if (settings_.inputEnabled && !st.inputRunning)
+        toast("Entrada de audio: " + (st.inputError.empty() ? std::string("no disponible") : st.inputError), kYellow, 10);
     if (hasProject_) republish();
 }
 
 void App::applyAudioSettings() {
+    if (rec_.active) {  // reiniciar el dispositivo corta la toma: se cierra bien antes
+        engine_.pause();
+        finishRecording();
+    }
+    if (lat_.running) {
+        engine_.startLatencyTest(nullptr, 0);
+        lat_.running = false;
+    }
     bool wasPlaying = engine_.isPlaying();
     int64_t pos = engine_.position();
     engine_.pause();
@@ -382,13 +394,21 @@ void App::splitAtPlayhead() {
         toast("Coloca el cursor sobre un clip seleccionado para dividirlo", kText2);
         return;
     }
+    // Tomas: se dividen todas las alternativas a la vez, para poder elegir una toma en cada parte.
+    for (size_t i = 0, n = targets.size(); i < n; ++i)
+        for (auto& alt : edit::takeAlternatives(project_, targets[i]))
+            if (const Clip* c = project_.findClip(alt); c && pos > c->start && pos < c->end() &&
+                                                         std::find(targets.begin(), targets.end(), alt) == targets.end())
+                targets.push_back(alt);
     beginEdit(targets.size() > 1 ? "Dividir clips" : "Dividir clip");
-    std::vector<std::string> rights;
+    std::vector<std::string> rights, audible;
     for (auto& id : targets) {
         std::string right = edit::splitClip(project_, id, pos);
-        if (!right.empty()) rights.push_back(right);
+        if (right.empty()) continue;
+        rights.push_back(right);
+        if (const Clip* c = project_.findClip(right); c && !c->muted) audible.push_back(right);
     }
-    setClipSelection(rights);
+    setClipSelection(audible.empty() ? rights : audible);
     endEdit();
 }
 
@@ -536,6 +556,13 @@ std::string App::projectDir() const {
 }
 
 static void resetSession(App& a) {
+    if (a.rec_.active) {  // la toma queda en disco aunque no llegue al proyecto
+        a.engine_.setRecording(false);
+        std::string err;
+        if (a.rec_.file) a.rec_.file->close(err);
+        a.toast("Grabacion detenida al cerrar el proyecto; el archivo de la toma se conserva", kYellow, 8);
+        a.rec_ = App::RecordState();
+    }
     a.engine_.pause();
     a.engine_.seek(0);
     a.engine_.setPreview(nullptr);
@@ -1107,6 +1134,7 @@ void App::handleShortcuts() {
     if ((ctrl && pressed(ImGuiKey_Y)) || (ctrl && shift && pressed(ImGuiKey_Z))) redo();
     if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
     if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
+    if (ctrl && pressed(ImGuiKey_R) && hasProject_) toggleRecord();
     if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
     if (!ctrl && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) deleteSelection();
     if (ctrl && pressed(ImGuiKey_A)) selectAllClips();
@@ -1147,6 +1175,7 @@ void App::frame() {
     jobs_.poll();
     engine_.collectGarbage();
     updateMeters();
+    recordTick();
     autosaveTick();
     handleShortcuts();
 

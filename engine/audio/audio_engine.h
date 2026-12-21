@@ -23,6 +23,8 @@ namespace surge {
 
 struct AudioDeviceConfig {
     std::string outputName;  // vacio = dispositivo predeterminado del sistema
+    bool inputEnabled = false;  // abrir tambien la entrada (dispositivo duplex)
+    std::string inputName;      // vacio = entrada predeterminada
     int sampleRate = 48000;
     int bufferFrames = 256;
 };
@@ -40,6 +42,27 @@ struct AudioEngineStats {
     uint64_t overloads = 0;       // callbacks que superaron el 90 % del presupuesto
     uint64_t callbacks = 0;
     bool nullBackend = false;     // sin hardware: el reloj avanza pero no suena nada
+    // Entrada (si se pidio).
+    bool inputRunning = false;
+    std::string inputDeviceName;
+    double reportedInputLatencyMs = 0;   // estimacion a partir del bufer (no es medicion fisica)
+    std::string inputError;              // por que no se abrio la entrada, si se pidio
+};
+
+// Cola de un productor (hilo de audio) y un consumidor (interfaz), sin bloqueos ni reservas.
+class SpscFloatRing {
+public:
+    explicit SpscFloatRing(size_t capacityPow2);
+    // Devuelve cuantas muestras cupieron (el resto se pierde y se cuenta aparte).
+    size_t write(const float* data, size_t n);
+    size_t read(float* out, size_t maxN);
+    size_t available() const;
+    void reset();  // solo con el productor parado
+
+private:
+    std::vector<float> buf_;
+    size_t mask_;
+    std::atomic<uint64_t> w_{0}, r_{0};
 };
 
 class AudioEngine {
@@ -52,6 +75,7 @@ public:
     bool initContext(std::string& error);
     std::vector<std::string> outputDevices();  // nombres; el primero marcado por defecto lleva " *"
     std::string defaultOutputName();
+    std::vector<std::string> inputDevices();
 
     bool start(const AudioDeviceConfig& cfg, std::string& error);
     void stopDevice();
@@ -80,9 +104,40 @@ public:
     bool previewActive() const { return previewBuf_.load() != nullptr; }
     double previewProgress() const;
 
-    // Procesa un bloque estereo intercalado. Lo llama el callback del
-    // dispositivo (hilo de audio); las pruebas lo usan directamente.
-    void audioCallback(float* out, int frames);
+    // ---- Entrada ----
+    bool inputActive() const;
+    // Picos de entrada desde la ultima lectura (se ponen a cero al leer).
+    void takeInputPeaks(float& l, float& r);
+    // Monitorizacion por software: la entrada se oye por la salida (con la latencia del sistema).
+    void setMonitoring(bool on, float gainDb);
+
+    // ---- Metronomo ----
+    // Suena al reproducir (y en la cuenta previa). No entra en la exportacion ni en la grabacion.
+    void setMetronome(bool enabled, double bpm, int beatsPerBar, float gainDb);
+    // Como play(), pero antes suenan 'frames' muestras de cuenta previa (solo metronomo).
+    void playWithCountIn(int64_t frames);
+    bool inCountIn() const { return countInActive_.load(std::memory_order_acquire); }
+
+    // ---- Grabacion ----
+    // Con la grabacion activada, todo lo que entra mientras el transporte avanza (sin contar la
+    // cuenta previa) va a una cola; la interfaz la vacia con drainCapture().
+    void setRecording(bool on);
+    bool recordingEnabled() const { return recArmed_.load(std::memory_order_acquire); }
+    // Posicion del transporte que corresponde a la primera muestra grabada (-1 si aun no hay).
+    int64_t recordStartPosition() const { return recStart_.load(std::memory_order_acquire); }
+    size_t drainCapture(std::vector<float>& interleavedStereo);  // anade al final
+    uint64_t droppedCaptureFrames() const { return captureDropped_.load(); }
+
+    // ---- Medicion de latencia de ida y vuelta ----
+    // Reproduce 'signal' (mono) por la salida y captura la entrada en el mismo callback, desde
+    // la misma muestra, durante signal + tailFrames. La captura se vacia con drainCapture().
+    void startLatencyTest(const AudioBuffer* signal, int64_t tailFrames);
+    bool latencyTestRunning() const { return testBuf_.load(std::memory_order_acquire) != nullptr; }
+
+    // Procesa un bloque estereo intercalado. Lo llama el callback del dispositivo
+    // (hilo de audio); las pruebas lo usan directamente. 'in' puede ser nulo (sin entrada).
+    void audioCallback(float* out, const float* in, int frames);
+    void audioCallback(float* out, int frames) { audioCallback(out, nullptr, frames); }
 
 private:
     struct Impl;
@@ -109,10 +164,39 @@ private:
     bool rtPlaying_ = false;
     float tmpL_[Renderer::kMaxBlock];
     float tmpR_[Renderer::kMaxBlock];
+    float metL_[Renderer::kMaxBlock];  // metronomo aparte: no le afectan las rampas del transporte
+    float metR_[Renderer::kMaxBlock];
 
     std::atomic<const AudioBuffer*> previewBuf_{nullptr};
     std::atomic<bool> previewRestart_{false};
     std::atomic<int64_t> previewPos_{0};
+
+    // Entrada.
+    std::atomic<float> inPeak_[2] = {0.0f, 0.0f};
+    std::atomic<bool> monitor_{false};
+    std::atomic<float> monitorGain_{1.0f};
+    SpscFloatRing ring_;
+    std::atomic<uint64_t> captureDropped_{0};
+    std::atomic<bool> recArmed_{false};
+    std::atomic<int64_t> recStart_{-1};
+
+    // Metronomo y cuenta previa.
+    std::atomic<bool> metroOn_{false};
+    std::atomic<double> metroBpm_{120.0};
+    std::atomic<int> metroBeats_{4};
+    std::atomic<float> metroGain_{0.5f};
+    std::atomic<int64_t> countInRequest_{0};
+    std::atomic<bool> countInActive_{false};
+    int64_t countInLeft_ = 0, countInPos_ = 0;
+    std::vector<float> clickHi_, clickLo_;  // se crean en start() (hilo de interfaz)
+    void buildClicks(int sampleRate);
+    void addMetronome(float* L, float* R, int64_t transportPos, int n, bool countIn);
+
+    // Prueba de latencia.
+    std::atomic<const AudioBuffer*> testBuf_{nullptr};
+    int64_t testPos_ = 0;
+    std::atomic<int64_t> testTail_{0};
+    std::atomic<bool> testRestart_{false};
 
     std::atomic<float> cpuLoad_{0}, cpuLoadPeak_{0};
     std::atomic<uint64_t> overloads_{0}, callbacks_{0};

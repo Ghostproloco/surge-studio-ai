@@ -41863,6 +41863,11 @@ static ma_result ma_device_uninit__webaudio(ma_device* pDevice)
                 device.streamNode.disconnect();
                 device.streamNode = undefined;
             }
+            /* SURGE STUDIO PATCH: liberar el microfono (apaga el indicador del navegador). */
+            if (device.stream !== undefined) {
+                device.stream.getTracks().forEach(function(tr) { tr.stop(); });
+                device.stream = undefined;
+            }
 
             /*
             Stop the device. I think there is a chance the callback could get fired after calling this, hence why we want
@@ -42391,20 +42396,29 @@ static ma_result ma_device_init__webaudio(ma_device* pDevice, const ma_device_co
             };
 
             /* Now we need to connect our node to the graph. */
+            /* SURGE STUDIO PATCH (ver LICENSES.md): el nodo se conecta a la salida desde el principio
+               para que en duplex se oiga el proyecto aunque el permiso del microfono tarde o se
+               deniegue; se piden las senales sin cancelacion de eco, supresion de ruido ni control
+               automatico de ganancia (necesario para grabar musica y medir la latencia); y el
+               resultado queda en window.miniaudioCaptureState. */
+            device.scriptNode.connect(device.webaudio.destination);
             if (deviceType == window.miniaudio.device_type.capture || deviceType == window.miniaudio.device_type.duplex) {
-                navigator.mediaDevices.getUserMedia({audio:true, video:false})
+                window.miniaudioCaptureState = "pending";
+                navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}, video:false})
                     .then(function(stream) {
+                        if (device.webaudio === undefined) {  /* dispositivo ya cerrado */
+                            stream.getTracks().forEach(function(tr) { tr.stop(); });
+                            return;
+                        }
+                        device.stream = stream;
                         device.streamNode = device.webaudio.createMediaStreamSource(stream);
                         device.streamNode.connect(device.scriptNode);
-                        device.scriptNode.connect(device.webaudio.destination);
+                        window.miniaudioCaptureState = "ok";
                     })
                     .catch(function(error) {
+                        window.miniaudioCaptureState = "error: " + error;
                         console.log("Failed to get user media: " + error);
                     });
-            }
-
-            if (deviceType == window.miniaudio.device_type.playback) {
-                device.scriptNode.connect(device.webaudio.destination);
             }
 
             device.pDevice = pDevice;

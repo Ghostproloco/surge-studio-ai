@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.3.0 – 21-12-2026
+Grabación.
+- Entrada de audio: el dispositivo se abre en modo dúplex (salida y entrada a la vez); elección de entrada en escritorio, micrófono del sistema en la web (pide permiso). Si la entrada no se puede abrir, la salida sigue funcionando y se explica el motivo.
+- Pista armada: botón "R" en la cabecera (una pista a la vez), casilla "Armada" en el Inspector, medidor de entrada en la cabecera de la pista armada y en Audio y dispositivos. Canales: mono (entrada 1), mono (entrada 2) o estéreo.
+- Grabar: botón rojo de la barra superior, Ctrl+R o menú Grabación. Graba en la pista armada (o en la seleccionada, o crea una). Zona roja en directo mientras se graba. Al detener, la toma aparece como clip con deshacer ("Grabar toma").
+- Las tomas se escriben al disco mientras se graba (WAV 32 bits flotante, cabecera actualizada cada segundo: si el programa se cierra de golpe, el archivo sigue siendo válido). Van a `Audio/Recordings` del proyecto, o a `Grabaciones` de la carpeta de proyectos si aún no se ha guardado. Deshacer no borra el archivo.
+- Metrónomo (botón de la barra; clic derecho o mantener el dedo: volumen y cuenta previa) y cuenta previa de 0, 1 o 2 compases al grabar. El metrónomo no se graba ni se exporta.
+- Monitorización por software de la entrada, con volumen.
+- Medición de la latencia de ida y vuelta (Audio y dispositivos → Medir latencia): cinco ráfagas de ruido distintas, correlación cruzada normalizada y comprobación de que todas dan el mismo retardo (±2 muestras); si no, se rechaza la medida. Se guarda junto a la configuración con la que se midió y solo se usa con ella. Las tomas se colocan compensando la latencia medida; sin medida, no se compensa y se avisa. La estimación del sistema se muestra aparte, marcada como estimación.
+- Grabación en loop: cada vuelta es una toma del mismo grupo; suena la última vuelta completa. Inspector: lista de tomas del tramo para elegir cuál suena. Dividir (S) corta todas las tomas a la vez, para combinar partes de varias tomas.
+- Inicio: la tarjeta "Grabar mi voz" crea la pista "Voz" armada y abre la configuración de entrada.
+- Web: el micrófono se pide sin cancelación de eco, supresión de ruido ni control automático de ganancia; el audio se oye aunque el permiso del micrófono tarde o se deniegue; al cerrar la entrada se libera el micrófono. El navegador avisa antes de salir si hay una grabación en curso.
+- Comandos nuevos (Ctrl+K): record.toggle, record.arm, record.metronome, record.measure_latency.
+
 ## 0.2.0 – 21-12-2026
 Edición avanzada de clips.
 - Selección de varios clips: Ctrl/Mayús + clic añade o quita; arrastrar en una zona vacía dibuja un recuadro de selección; Ctrl+A selecciona todos; Esc quita la selección.

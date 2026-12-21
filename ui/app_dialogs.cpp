@@ -63,9 +63,20 @@ void App::drawDialogs() {
 // ---------------------------------------------------------------------------
 
 void App::drawAudioSettings() {
-    if (!showAudioSettings_) return;
+    static bool wasOpen = false;
+    if (!showAudioSettings_) {
+        if (wasOpen) {  // al cerrar se guardan monitorizacion, metronomo, etc.
+            std::string err;
+            saveSettings(settings_, err);
+            platform::persistStorage();
+        }
+        wasOpen = false;
+        return;
+    }
+    wasOpen = true;
     const float s = uiScale();
-    ImGui::SetNextWindowSize(ImVec2(dialogWidth(560), 0), ImGuiCond_Appearing);
+    const ImGuiViewport* vp0 = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(600), std::min(760 * s, vp0->WorkSize.y - 16 * s)), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::Begin("Audio y dispositivos", &showAudioSettings_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
         static std::vector<std::string> outs;
@@ -130,6 +141,7 @@ void App::drawAudioSettings() {
             row("Bufer concedido", st.running ? b : "-");
             std::snprintf(b, sizeof b, "%.2f ms (estimacion por bufer, no medicion fisica)", st.reportedOutputLatencyMs);
             row("Latencia de salida", st.running ? b : "-");
+            row("Entrada", st.inputRunning ? st.inputDeviceName : (settings_.inputEnabled ? "no disponible" : "desactivada"));
             row("Latencia de efectos", "0 muestras (todavia no hay efectos con retardo)");
             std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
             row("Carga del callback", b);
@@ -138,7 +150,11 @@ void App::drawAudioSettings() {
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        pendingBadge("Seleccion de entrada/microfono, ASIO y medicion fisica de latencia: fase 3.");
+        ImGui::Separator();
+        drawRecordingSection();
+        ImGui::Spacing();
+        pendingBadge(platform::kIsWeb ? "Elegir microfono: en la web, el del sistema."
+                                      : "ASIO: pendiente (se usa WASAPI en Windows).");
         if (st.nullBackend)
             ImGui::TextColored(vec(kYellow), "No se encontro ningun dispositivo de salida. El reloj del motor avanza, "
                                              "pero no suena nada.");
@@ -591,6 +607,32 @@ void App::registerCommands() {
              seek(int64_t(t * project_.sampleRate));
              r = "Cursor en " + formatTime(t);
              return true;
+         }},
+        {"record.toggle", "Grabar / detener grabacion", "", [this](const std::string&, std::string& r) {
+             const bool was = rec_.active;
+             toggleRecord();
+             r = was ? "Grabacion detenida" : (rec_.active ? "Grabando" : "No se pudo empezar a grabar");
+             return was || rec_.active;
+         }},
+        {"record.arm", "Armar la pista seleccionada para grabar", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             if (!project_.findTrack(selectedTrack_)) {
+                 r = "Selecciona una pista";
+                 return false;
+             }
+             armTrack(selectedTrack_, true);
+             r = "Pista armada";
+             return true;
+         }},
+        {"record.metronome", "Activar/desactivar metronomo", "", [this](const std::string&, std::string& r) {
+             settings_.metronome = !settings_.metronome;
+             r = settings_.metronome ? "Metronomo activado" : "Metronomo desactivado";
+             return true;
+         }},
+        {"record.measure_latency", "Medir latencia de ida y vuelta", "", [this](const std::string&, std::string& r) {
+             startLatencyMeasurement();
+             r = lat_.running ? "Midiendo (unos 3 s)..." : "No se pudo medir: revisa la entrada";
+             return lat_.running;
          }},
         {"transport.loop", "Activar/desactivar loop", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;

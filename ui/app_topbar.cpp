@@ -184,18 +184,44 @@ void App::drawTopBar() {
         ImGui::SameLine();
         if (iconButton("stop", Icon::Stop, btn, false, !hp, "Detener (vuelve a donde empezo; otra vez: al inicio)"))
             stopTransport();
-        if (!compact && !medium) {
+        {
             ImGui::SameLine();
-            iconButton("rec", Icon::Record, btn, false, true,
-                       "Grabacion: pendiente (fase 3). El motor de entrada se implementa en la siguiente version.", kRed);
+            const bool recOn = rec_.active;
+            const bool blink = recOn && std::fmod(ImGui::GetTime(), 1.0) < 0.5;
+            std::string tip = recOn ? "Detener la grabacion (Ctrl+R)"
+                                    : "Grabar en la pista armada (Ctrl+R). Sin pista armada: en la seleccionada.";
+            if (engine_.inCountIn()) tip = "Cuenta previa...";
+            if (iconButton("rec", Icon::Record, btn, recOn && !blink, lat_.running, tip.c_str(), kRed)) toggleRecord();
         }
         if (!tiny) {
             ImGui::SameLine();
             if (iconButton("loop", Icon::Loop, btn, hp && project_.loopEnabled, !hp, "Loop (L)", kCyan)) toggleLoop();
         }
-        if (!compact && !medium) {
+        if (!compact) {
             ImGui::SameLine();
-            iconButton("metro", Icon::Metronome, btn, false, true, "Metronomo y cuenta previa: pendiente (fase 3)");
+            if (iconButton("metro", Icon::Metronome, btn, settings_.metronome, false,
+                           "Metronomo (clic derecho o pulsacion larga: volumen y cuenta previa)", kCyan)) {
+                settings_.metronome = !settings_.metronome;
+                std::string err;
+                saveSettings(settings_, err);
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##metropop");
+            if (ImGui::BeginPopup("##metropop")) {
+                ImGui::Checkbox("Metronomo al reproducir y grabar", &settings_.metronome);
+                ImGui::SetNextItemWidth(180 * s);
+                ImGui::SliderFloat("Volumen", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
+                ImGui::TextUnformatted("Cuenta previa al grabar");
+                ImGui::RadioButton("Ninguna", &settings_.countInBars, 0);
+                ImGui::SameLine();
+                ImGui::RadioButton("1 compas", &settings_.countInBars, 1);
+                ImGui::SameLine();
+                ImGui::RadioButton("2", &settings_.countInBars, 2);
+                if (ImGui::Button("Audio y grabacion...")) {
+                    showAudioSettings_ = true;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
         }
         vsep();
 
@@ -407,6 +433,20 @@ void App::drawTopBar() {
                 endSubmenu();
             }
             ImGui::Separator();
+            if (beginSubmenu("Grabacion")) {
+                if (ImGui::MenuItem(rec_.active ? "Detener grabacion" : "Grabar", "Ctrl+R", false, !lat_.running))
+                    toggleRecord();
+                const Track* sel = project_.findTrack(selectedTrack_);
+                if (ImGui::MenuItem("Armar pista seleccionada", nullptr, sel && sel->armed, sel && !rec_.active))
+                    armTrack(selectedTrack_, !sel->armed);
+                ImGui::MenuItem("Metronomo", nullptr, &settings_.metronome);
+                if (ImGui::MenuItem("Cuenta previa: ninguna", nullptr, settings_.countInBars == 0)) settings_.countInBars = 0;
+                if (ImGui::MenuItem("Cuenta previa: 1 compas", nullptr, settings_.countInBars == 1)) settings_.countInBars = 1;
+                if (ImGui::MenuItem("Cuenta previa: 2 compases", nullptr, settings_.countInBars == 2)) settings_.countInBars = 2;
+                ImGui::MenuItem("Monitorizar la entrada", nullptr, &settings_.monitorInput);
+                if (ImGui::MenuItem("Entrada y latencia...")) showAudioSettings_ = true;
+                endSubmenu();
+            }
             if (ImGui::MenuItem("Audio y dispositivos...")) showAudioSettings_ = true;
             if (beginSubmenu("Tamano de la interfaz")) {
                 for (float sc : {0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f}) {

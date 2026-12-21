@@ -3,6 +3,7 @@
 // Windows: %APPDATA%\SURGERAPS\SurgeStudioAI\settings.json
 // Linux:   $XDG_CONFIG_HOME/surge-studio-ai/settings.json (o ~/.config/...)
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,19 @@ struct Settings {
 #else
     int bufferFrames = 256;
 #endif
+    // Grabacion.
+    bool inputEnabled = false;         // abrir la entrada (pide permiso de microfono en la web)
+    std::string inputDevice;           // vacio = predeterminado
+    int inputMode = 1;                 // 0 estereo, 1 mono (canal izquierdo/entrada 1), 2 mono (derecho/entrada 2)
+    bool monitorInput = false;         // monitorizacion por software
+    float monitorGainDb = 0.0f;
+    bool metronome = false;
+    float metronomeGainDb = -6.0f;
+    int countInBars = 1;               // 0, 1 o 2 compases de cuenta previa al grabar
+    // Latencia de ida y vuelta MEDIDA (-1 = sin medir). Solo vale para la configuracion indicada.
+    int64_t measuredLatency = -1;
+    std::string measuredLatencyKey;    // salida|entrada|frecuencia|bufer con que se midio
+    bool compensateLatency = true;
     float uiScale = 1.0f;              // escala adicional a la del sistema
     std::vector<std::string> recentProjects;
     std::string lastBrowseDir;

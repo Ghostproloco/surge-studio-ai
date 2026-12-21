@@ -34,3 +34,20 @@ No hace falta ninguna cabecera especial en el servidor (no usa hilos).
 
 ## Prueba de la interfaz sin pantalla
 `tools/ui_smoke.sh <carpeta>` arranca la app en Xvfb con audio sintético y guarda capturas.
+
+## Probar la grabación sin hardware (Linux)
+PulseAudio con un sumidero nulo hace de "cable" entre la salida y la entrada:
+```
+pulseaudio -n -F pa.pa --exit-idle-time=-1 --daemonize=yes
+# pa.pa:
+#   load-module module-native-protocol-unix
+#   load-module module-null-sink sink_name=loop
+#   set-default-sink loop
+#   set-default-source loop.monitor
+```
+Con eso la app abre entrada y salida reales (dúplex), "Medir latencia" mide el bucle y lo grabado
+contiene lo que sonó. Si la app se arranca con otro `HOME`, pasa `PULSE_SERVER=unix:<socket>` y copia la
+`cookie` de PulseAudio. Ojo: con la CPU saturada PulseAudio cambia su latencia y la medición se rechaza.
+En la web, Chromium con `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream` da un
+micrófono simulado (pitidos) con permiso concedido.
+

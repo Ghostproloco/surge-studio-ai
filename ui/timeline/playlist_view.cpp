@@ -278,7 +278,7 @@ void drawPlaylist(App& app) {
         const bool narrowHeader = laneX0 - origin.x < 190 * s;
         ImGui::PushFont(fonts().semibold);
         // El nombre no se monta sobre los botones A / M / S.
-        dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(narrowHeader ? laneX0 - 4 * s : laneX0 - 88 * s, ry1), true);
+        dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(narrowHeader ? laneX0 - 4 * s : laneX0 - 114 * s, ry1), true);
         dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 7 * s), col(t.mute ? kTextOff : kText), t.name.c_str());
         dl->PopClipRect();
         ImGui::PopFont();
@@ -289,7 +289,7 @@ void drawPlaylist(App& app) {
         // Botones M / S sobre la cabecera.
         const ImVec2 bsz(22 * s, 18 * s);
         ImVec2 bp = narrowHeader ? ImVec2(origin.x + 12 * s, ry0 + 12 * s + ImGui::GetTextLineHeight())
-                                 : ImVec2(laneX0 - 3 * bsz.x - 18 * s, ry0 + 7 * s);
+                                 : ImVec2(laneX0 - 4 * bsz.x - 22 * s, ry0 + 7 * s);
         if (bp.y >= tracksY0 && bp.y + bsz.y <= tracksY1 && bp.y + bsz.y <= ry1 - 10 * s) {
             ImGui::SetCursorScreenPos(bp);
             ImGui::PushID(t.id.c_str());
@@ -313,11 +313,23 @@ void drawPlaylist(App& app) {
                 t.solo = !t.solo;
                 app.endEdit();
             }
+            ImGui::SameLine(0, 4 * s);
+            if (chipButton("R", t.armed, kRed, bsz, "Armar para grabar (solo una pista a la vez)"))
+                app.armTrack(t.id, !t.armed);
             ImGui::PopID();
         }
-        // Medidor horizontal en la cabecera.
+        // Medidor horizontal en la cabecera (pista armada con entrada: nivel de entrada, en rojo).
         int slot = app.slots_.find(t.id);
-        if (slot >= 0 && h > 50 * s) {
+        if (t.armed && app.engine_.inputActive() && h > 50 * s) {
+            const float db = std::max(app.inputMeter_.db[0], app.inputMeter_.db[1]);
+            const float n = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
+            const float mx0 = origin.x + 12 * s, mx1 = laneX0 - 12 * s, my = ry1 - 9 * s;
+            if (my > tracksY0 && my < tracksY1) {
+                dl->AddRectFilled(ImVec2(mx0, my), ImVec2(mx1, my + 4 * s), col(kBg), 2.0f);
+                dl->AddRectFilled(ImVec2(mx0, my), ImVec2(mx0 + (mx1 - mx0) * n, my + 4 * s),
+                                  col(db > -0.5f ? kRed : (db > -6 ? kYellow : kGreen)), 2.0f);
+            }
+        } else if (slot >= 0 && h > 50 * s) {
             const MeterState& ms = app.trackMeters_[slot];
             float db = std::max(ms.db[0], ms.db[1]);
             float n = std::clamp((db + 60.0f) / 66.0f, 0.0f, 1.0f);
@@ -333,7 +345,13 @@ void drawPlaylist(App& app) {
         dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
         dl->AddLine(ImVec2(laneX0, ry1 - 1), ImVec2(laneX1, ry1 - 1), col(kBorder, 0.6f));
         if (sel) dl->AddRectFilled(ImVec2(laneX0, ry0), ImVec2(laneX1, ry1 - 1), col(kViolet, 0.035f));
-        for (const Clip& c : t.clips) {
+        // Los clips silenciados (tomas alternativas) debajo: el que suena queda encima y es el que se toca.
+        std::vector<const Clip*> order;
+        order.reserve(t.clips.size());
+        for (const Clip& c : t.clips) order.push_back(&c);
+        std::stable_partition(order.begin(), order.end(), [](const Clip* c) { return c->muted; });
+        for (const Clip* cp : order) {
+            const Clip& c = *cp;
             float cx0 = xOf(double(c.start)), cx1 = xOf(double(c.end()));
             if (cx1 < laneX0 || cx0 > laneX1) continue;
             cx1 = std::max(cx1, cx0 + 2.0f);
@@ -352,7 +370,8 @@ void drawPlaylist(App& app) {
             dl->PushClipRect(ImVec2(std::max(cx0, laneX0), cy0), ImVec2(std::min(cx1, laneX1), cy1), true);
             std::string label = c.name;
             if (c.gainDb != 0) label += "  " + formatDb(c.gainDb) + " dB";
-            if (c.muted) label += "  (silenciado)";
+            if (c.muted) label += c.takeGroup.empty() ? "  (silenciado)" : "  (toma alternativa)";
+            else if (!c.takeGroup.empty() && edit::takeAlternatives(P, c.id).size() > 1) label += "  [tomas]";
             dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + 1 * s), col(kText, c.muted ? 0.5f : 0.95f),
                         label.c_str());
             if (missing) {
@@ -383,6 +402,20 @@ void drawPlaylist(App& app) {
                               ImVec2(foX + hs - (c.fadeOut ? 0 : hs), cy0 + 2 * s + 2 * hs), col(kText, 0.8f), 1.0f);
             dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(csel ? kText : mix(base, kBg, 0.2f), csel ? 1.0f : 0.8f),
                         3.0f, 0, csel ? 2.0f : 1.0f);
+        }
+        // Grabacion en curso: zona roja desde el inicio de la toma hasta el cursor.
+        if (app.rec_.active && t.id == app.rec_.trackId) {
+            const int64_t rs = app.engine_.recordStartPosition();
+            const int64_t cur = app.engine_.position();
+            if (rs >= 0) {
+                const int64_t from = (app.rec_.loop && cur < rs) ? app.rec_.loopStart : rs;
+                const float rx0 = std::max(laneX0, xOf(double(from))), rx1 = std::min(laneX1, xOf(double(cur)));
+                if (rx1 > rx0) {
+                    dl->AddRectFilled(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx1, ry1 - 3 * s), col(kRed, 0.22f), 3.0f);
+                    dl->AddRect(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx1, ry1 - 3 * s), col(kRed, 0.8f), 3.0f);
+                    dl->AddText(ImVec2(rx0 + 5 * s, ry0 + 3 * s), col(kText), "Grabando...");
+                }
+            }
         }
         // Fundidos cruzados automaticos: una X sobre la zona solapada (misma regla que el render).
         if (P.autoCrossfades) {

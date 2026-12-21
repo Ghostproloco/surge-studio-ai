@@ -48,6 +48,9 @@ struct Clip {
     int64_t fadeIn = 0;   // muestras
     int64_t fadeOut = 0;  // muestras
     bool muted = false;
+    // Tomas: los clips grabados sobre el mismo tramo comparten grupo; solo suena el elegido.
+    std::string takeGroup;
+    int takeNo = 0;  // 1, 2, 3... en orden de grabacion (0 = no es una toma)
 
     int64_t end() const { return start + length; }
 };
@@ -187,6 +190,29 @@ ClipClipboard copyClips(const Project& p, const std::vector<std::string>& clipId
 std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int firstTrackIndex, int64_t at);
 // Indice de la pista que contiene el clip (-1 si no existe).
 int trackIndexOfClip(const Project& p, const std::string& clipId);
+
+// ---- Grabacion y tomas ----
+struct TakeSegment {
+    int64_t start = 0;   // posicion en la linea temporal
+    int64_t offset = 0;  // muestra del archivo grabado
+    int64_t length = 0;
+};
+// Reparte una captura en tomas. 'latency' = latencia de ida y vuelta a compensar: la muestra k
+// de la captura corresponde a la posicion startPos + k - latency. Con loop (startPos < loopEnd)
+// cada vuelta es una toma. Se descartan los tramos de menos de 'minLength' muestras.
+std::vector<TakeSegment> recordSegments(int64_t startPos, int64_t latency, int64_t capturedFrames, bool loop,
+                                        int64_t loopStart, int64_t loopEnd, int64_t minLength);
+// Crea los clips de una grabacion en un grupo de tomas nuevo. Suena la ultima toma completa
+// (o la ultima si no hay ninguna completa). Los clips que ya estaban en la pista y quedan
+// totalmente tapados por la toma activa se silencian y pasan al mismo grupo (tomas anteriores).
+// Devuelve los ids creados en orden de grabacion.
+std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId, const MediaItem& media,
+                                          const std::vector<TakeSegment>& segs, const std::string& baseName);
+// Tomas alternativas a un clip: los del mismo grupo y pista que se solapan con el en el tiempo
+// (incluido el propio), ordenadas por numero de toma.
+std::vector<std::string> takeAlternatives(const Project& p, const std::string& clipId);
+// Hace sonar esa toma y silencia sus alternativas. false si el clip no es de ningun grupo.
+bool chooseTake(Project& p, const std::string& clipId);
 }  // namespace edit
 
 }  // namespace surge
