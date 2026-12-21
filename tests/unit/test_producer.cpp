@@ -301,3 +301,17 @@ TEST(producer_voz_inteligente) {
     // "analiza" sin voz sigue midiendo el clip.
     expectPlan("analiza el clip", "audio.analyze()", c);
 }
+
+TEST(producer_dobles_y_armonias) {
+    const ProducerContext c = ctx3();
+    expectPlan("ponle dobles a la voz", "track.select(t1) vocal.parts(dobles)", c);
+    expectPlan("haz una armonia a la tercera", "track.select(t1) vocal.parts(tercera)", c);
+    expectPlan("crea dobles en el coro", "track.select(t3) vocal.parts(dobles)", c);
+    // Cada orden es un paso; la segunda hereda la pista de la primera.
+    expectPlan("ponle dobles al coro y una armonia a la quinta", "track.select(t3) vocal.parts(dobles) vocal.parts(quinta)",
+               c);
+    expectPlan("armonia una tercera abajo", "track.select(t1) vocal.parts(tercera-abajo)", c);
+    expectPlan("ponle armonias", "track.select(t1) vocal.parts(tercera)", c);
+    // Duplicar una pista sigue siendo duplicar.
+    expectPlan("duplica la voz principal", "track.select(t1) track.duplicate()", c);
+}

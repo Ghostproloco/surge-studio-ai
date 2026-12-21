@@ -1,4 +1,5 @@
 // Produccion vocal inteligente (1.2): analisis de una toma sintetica con problemas conocidos y cadena propuesta.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -6,7 +7,9 @@
 #include "dsp/effects/biquad.h"
 #include "dsp/effects/fx_params.h"
 #include "dsp/pitch/pitch.h"
+#include "engine/rendering/render_graph.h"
 #include "services/vocal/vocal_analysis.h"
+#include "services/vocal/vocal_parts.h"
 #include "test_framework.h"
 
 namespace {
@@ -294,4 +297,214 @@ TEST(vocal_recortes_tras_bajar_el_volumen) {
     for (float& v : c.channels[0]) v *= 0.98f / pk;
     r = vocal::analyze(c);
     CHECK(r.ok && r.clipEvents == 0);
+}
+
+// ---- Dobles y armonias ----
+
+TEST(vocal_grados_de_la_escala) {
+    using pitch::Scale;
+    const int la = 9;  // La menor
+    CHECK(vocal::scaleStepShift(57, la, Scale::Minor, 2) == 3);   // La -> Do
+    CHECK(vocal::scaleStepShift(60, la, Scale::Minor, 2) == 4);   // Do -> Mi
+    CHECK(vocal::scaleStepShift(64, la, Scale::Minor, 2) == 3);   // Mi -> Sol
+    CHECK(vocal::scaleStepShift(62, la, Scale::Minor, 2) == 3);   // Re -> Fa
+    CHECK(vocal::scaleStepShift(55, la, Scale::Minor, 2) == 4);   // Sol -> Si
+    CHECK(vocal::scaleStepShift(57, la, Scale::Minor, -2) == -4); // La -> Fa
+    CHECK(vocal::scaleStepShift(57, la, Scale::Minor, 4) == 7);   // La -> Mi
+    CHECK(vocal::scaleStepShift(59, la, Scale::Minor, 4) == 6);   // Si -> Fa (quinta disminuida, en la escala)
+    // Una nota algo desafinada se cuenta desde la nota de la escala mas cercana.
+    CHECK(vocal::scaleStepShift(57.3f, la, Scale::Minor, 2) == 3);
+    // Do mayor: Mi -> Sol (3), Si -> Re (3), Fa -> La (4).
+    CHECK(vocal::scaleStepShift(64, 0, Scale::Major, 2) == 3);
+    CHECK(vocal::scaleStepShift(71, 0, Scale::Major, 2) == 3);
+    CHECK(vocal::scaleStepShift(65, 0, Scale::Major, 2) == 4);
+}
+
+namespace {
+// Altura mediana de la salida en el centro de cada nota de la toma sintetica.
+std::vector<float> noteCenters(const AudioBuffer& b) {
+    const int nNotes = 12;
+    const int noteLen = int(0.38 * kSr), gap = int(0.42 * kSr);
+    pitch::Track t = pitch::analyze(b.channel(0), b.frames, b.sampleRate);
+    std::vector<float> out;
+    for (int n = 0; n < nNotes; ++n) {
+        const int64_t a = int64_t(n) * (noteLen + gap) + kSr / 4 + noteLen / 4;
+        const int64_t e = a + noteLen / 2;
+        std::vector<float> v;
+        for (size_t k = 0; k < t.size(); ++k) {
+            const int64_t at = int64_t(k) * t.hop;
+            if (at >= a && at < e && t.voiced(k)) v.push_back(t.midi[k]);
+        }
+        std::sort(v.begin(), v.end());
+        out.push_back(v.empty() ? 0.0f : v[v.size() / 2]);
+    }
+    return out;
+}
+
+double rmsDb(const AudioBuffer& b) {
+    double e = 0;
+    for (int64_t i = 0; i < b.frames; ++i) e += double(b.channel(0)[i]) * b.channel(0)[i];
+    return 10.0 * std::log10(e / double(std::max<int64_t>(1, b.frames)) + 1e-20);
+}
+}  // namespace
+
+TEST(vocal_armonia_tercera_en_la_tonalidad) {
+    Spec sp;
+    sp.clips = 0;
+    AudioBuffer b = makeTake(sp);
+    vocal::PartsResult r = vocal::makeParts(b, {vocal::PartKind::ThirdUp, vocal::PartKind::ThirdDown}, {});
+    CHECK(r.ok);
+    if (!r.ok) {
+        std::printf("  error: %s\n", r.error.c_str());
+        return;
+    }
+    CHECK(r.key == 9 && r.scale == pitch::Scale::Minor);
+    CHECK(r.parts.size() == 2);
+    const int notes[] = {57, 60, 64, 62, 60, 57, 55, 57, 64, 60, 62, 57};
+    for (auto& p : r.parts) {
+        CHECK(p.ok && p.audio && p.audio->frames == b.frames && p.role == TrackRole::Harmonies);
+        if (!p.audio) continue;
+        const int steps = vocal::partSteps(p.kind);
+        auto got = noteCenters(*p.audio);
+        int good = 0;
+        for (int n = 0; n < 12; ++n) {
+            const float want = float(notes[n] + vocal::scaleStepShift(float(notes[n]), 9, pitch::Scale::Minor, steps));
+            if (std::fabs(got[size_t(n)] - want) < 0.35f) ++good;
+        }
+        std::printf("  %s: %d/12 notas en su sitio, nivel %.1f dB (original %.1f)\n", vocal::partName(p.kind), good,
+                    rmsDb(*p.audio), rmsDb(b));
+        CHECK(good == 12);
+        CHECK_NEAR(rmsDb(*p.audio), rmsDb(b), 1.5);
+    }
+}
+
+TEST(vocal_armonias_errores_claros) {
+    // Ruido sin tono: las armonias lo dicen; el doble si se puede hacer.
+    AudioBuffer n;
+    n.allocate(1, kSr * 3, kSr);
+    Rng rng;
+    for (auto& v : n.channels[0]) v = 0.05f * rng.next();
+    vocal::PartsResult r = vocal::makeParts(n, {vocal::PartKind::ThirdUp}, {});
+    CHECK(!r.ok && !r.error.empty());
+    r = vocal::makeParts(n, {vocal::PartKind::DoubleLeft}, {});
+    CHECK(r.ok && r.parts.size() == 1);
+    r = vocal::makeParts(n, {}, {});
+    CHECK(!r.ok && !r.error.empty());
+    // Escala cromatica elegida a mano: no hay grados.
+    Spec sp;
+    sp.clips = 0;
+    vocal::PartOptions o;
+    o.keyKnown = true;
+    o.scale = pitch::Scale::Chromatic;
+    r = vocal::makeParts(makeTake(sp), {vocal::PartKind::FifthUp}, o);
+    CHECK(!r.ok && r.error.find("cromatica") != std::string::npos);
+}
+
+TEST(vocal_dobles_retardo_variable) {
+    Spec sp;
+    sp.clips = 0;
+    AudioBuffer b = makeTake(sp);
+    vocal::PartsResult r = vocal::makeParts(b, {vocal::PartKind::DoubleLeft, vocal::PartKind::DoubleRight}, {});
+    CHECK(r.ok && r.parts.size() == 2);
+    if (r.parts.size() != 2) return;
+    CHECK(r.parts[0].pan < 0 && r.parts[1].pan > 0);
+    CHECK(r.parts[0].role == TrackRole::Doubles);
+    for (auto& p : r.parts) {
+        CHECK(p.audio->frames == b.frames);
+        CHECK_NEAR(rmsDb(*p.audio), rmsDb(b), 0.5);
+    }
+    // Retardo medido con ruido blanco (correlacion con un solo maximo) cada segundo durante 10 s:
+    // siempre entre 12 y 22 ms, cambia con el tiempo y es distinto en cada doble.
+    AudioBuffer n;
+    n.allocate(1, kSr * 10, kSr);
+    Rng rng;
+    for (auto& v : n.channels[0]) v = 0.1f * rng.next();
+    r = vocal::makeParts(n, {vocal::PartKind::DoubleLeft, vocal::PartKind::DoubleRight}, {});
+    CHECK(r.ok && r.parts.size() == 2);
+    if (r.parts.size() != 2) return;
+    double lo[2] = {1e9, 1e9}, hi[2] = {0, 0}, diff = 0;
+    for (int w = 0; w < 9; ++w) {
+        const int64_t at = int64_t(w) * kSr + 1000;
+        double lag[2];
+        for (int k = 0; k < 2; ++k) {
+            const AudioBuffer& d = *r.parts[size_t(k)].audio;
+            double best = -1e30;
+            int bl = 0;
+            for (int L = 0; L <= int(0.03 * kSr); ++L) {
+                double c = 0;
+                for (int i = 0; i < kSr / 50; ++i) c += double(n.channel(0)[at + i]) * d.channel(0)[at + i + L];
+                if (c > best) {
+                    best = c;
+                    bl = L;
+                }
+            }
+            lag[k] = 1000.0 * bl / kSr;
+            lo[k] = std::min(lo[k], lag[k]);
+            hi[k] = std::max(hi[k], lag[k]);
+        }
+        diff = std::max(diff, std::fabs(lag[0] - lag[1]));
+    }
+    for (int k = 0; k < 2; ++k) {
+        std::printf("  doble %d: retardo de %.1f a %.1f ms\n", k, lo[k], hi[k]);
+        CHECK(lo[k] >= 11.9 && hi[k] <= 22.1);
+        CHECK(hi[k] - lo[k] > 1.0);
+    }
+    CHECK(diff > 1.0);
+}
+
+TEST(vocal_lista_de_voces) {
+    std::vector<vocal::PartKind> k;
+    std::string e;
+    CHECK(vocal::parsePartList("dobles tercera", k, e) && k.size() == 3);
+    CHECK(vocal::parsePartList("Quinta, octava-abajo", k, e) && k.size() == 2 && k[0] == vocal::PartKind::FifthUp);
+    CHECK(vocal::parsePartList("terceras", k, e) && k.size() == 2);
+    CHECK(!vocal::parsePartList("septima", k, e) && e.find("septima") != std::string::npos);
+    CHECK(!vocal::parsePartList("", k, e));
+}
+
+TEST(vocal_voz_mono_desde_el_render) {
+    // Un clip mono al centro sale a cos(pi/4) por canal; la voz consolidada recupera el nivel original.
+    AudioBuffer r;
+    r.allocate(2, 100, kSr);
+    float l = 0, rr = 0;
+    panGainsMono(0.0f, l, rr);
+    for (int i = 0; i < 100; ++i) {
+        r.channels[0][size_t(i)] = 0.5f * l;
+        r.channels[1][size_t(i)] = 0.5f * rr;
+    }
+    auto m = vocal::consolidateMono(r, true);
+    CHECK(m->numChannels() == 1);
+    CHECK_NEAR(m->channels[0][50], 0.5f, 1e-4);
+    // Fuente estereo: media de los canales.
+    m = vocal::consolidateMono(r, false);
+    CHECK_NEAR(m->channels[0][50], 0.5f * l, 1e-4);
+}
+
+TEST(vocal_pista_nueva_para_cada_voz) {
+    Project p;
+    Track& src = edit::addTrack(p, "Voz", TrackRole::LeadVocal);
+    src.volumeDb = -2.0f;
+    edit::addEffect(src.inserts, FxType::Compressor);
+    const std::string srcId = src.id;
+    edit::addTrack(p, "Beat", TrackRole::Instrumental);
+    MediaItem m;
+    m.id = "m1";
+    m.name = "doble.wav";
+    auto buf = std::make_shared<AudioBuffer>();
+    buf->allocate(1, 4800, kSr);
+    m.buffer = buf;
+    auto a = edit::addVocalPart(p, srcId, srcId, m, 9600, "Voz - Doble izquierda", TrackRole::Doubles, -7.0f, -0.6f);
+    CHECK(!a.trackId.empty());
+    auto b = edit::addVocalPart(p, srcId, a.trackId, m, 9600, "Voz - Doble derecha", TrackRole::Doubles, -7.0f, 0.6f);
+    CHECK(p.tracks.size() == 4);
+    // Orden: Voz, doble izq, doble der, Beat.
+    CHECK(p.tracks[1].id == a.trackId && p.tracks[2].id == b.trackId && p.tracks[3].name == "Beat");
+    const Track& t = p.tracks[1];
+    CHECK_NEAR(t.volumeDb, -9.0f, 1e-4);
+    CHECK_NEAR(t.pan, -0.6f, 1e-4);
+    CHECK(t.role == TrackRole::Doubles);
+    CHECK(t.inserts.size() == 1 && t.inserts[0].type == FxType::Compressor && t.inserts[0].id != p.tracks[0].inserts[0].id);
+    CHECK(t.clips.size() == 1 && t.clips[0].start == 9600 && t.clips[0].length == 4800 && t.clips[0].mediaId == "m1");
+    // Fuente inexistente o de instrumento: nada.
+    CHECK(edit::addVocalPart(p, "no", srcId, m, 0, "x", TrackRole::Doubles, 0, 0).trackId.empty());
 }

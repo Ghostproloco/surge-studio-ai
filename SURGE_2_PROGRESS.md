@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.2.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.2.0-alpha.2** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -54,6 +54,10 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Comprobación sobre la toma: umbrales medidos a la entrada de cada efecto, ganancia de salida medida para que la voz salga igual de fuerte, informe antes/después | Probada automáticamente | Toma sintética: eses −0,3 → −3,4 dB, dinámica 9,8 → 4,7 dB, sonoridad −19,7 → −20,3 LUFS |
 | Poner la cadena en la pista (deshacer en un paso, los VST3 se quedan), escucha A/B | Probada manualmente | En la app: cadena puesta, A/B, deshacer "Cadena de voz Pop" la quita |
 | Comandos `view.vocal`, `vocal.analyze`, `vocal.chain <estilo> [afinar]` y SURGE PRODUCER ("analiza la voz y ponle una cadena para reggaeton con afinación") | Probada manualmente | Prueba `producer_voz_inteligente`; en la app el plan de 2 pasos analizó y puso la cadena (antes de los últimos ajustes de nivel) |
+| Armonías por grados de la escala (tercera arriba y abajo, quinta, octava abajo) con el PSOLA de SURGE TUNE, conservando el vibrato | Probada automáticamente | Toma sintética: 12/12 notas en la nota esperada (±0,35 semitonos) en tercera arriba y abajo; nivel a 1 dB del original; errores claros sin tono, sin voces elegidas o con escala cromática |
+| Dobles izquierda y derecha (retardo de 12 a 22 ms que cambia despacio, distinto en cada lado) | Probada automáticamente | Retardo medido por correlación con ruido blanco durante 10 s: 13–21 ms, cambia y difiere entre lados; nivel igual (±0,5 dB) |
+| Cada voz en una pista nueva debajo (efectos clonados, volumen más bajo, abierta a los lados), audio guardado en WAV, deshacer | Probada manualmente | Prueba `vocal_pista_nueva_para_cada_voz`; en la app `vocal.parts dobles tercera` creó 3 pistas; deshacer las quita |
+| SURGE PRODUCER: "ponle dobles a la voz y una armonía a la tercera" | Probada manualmente | Prueba `producer_dobles_y_armonias`; en la app el plan de 2 pasos creó las 3 voces en orden y un deshacer quitó todo el plan |
 | Prueba con una voz real (p. ej. "DA OTRA VUELTA") | Pendiente | Solo en el ordenador del propietario |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
@@ -83,7 +87,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 219 pruebas, 0 fallos |
+| C++ `surge_tests` (Linux) | 227 pruebas, 0 fallos |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
 | Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar en la 1.2 (no cambia Python) |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |

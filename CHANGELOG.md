@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.2.0-alpha.2 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
+Dobles y armonías automáticas: completa la fase 1.2.
+- En **Voz inteligente**, sección "Dobles y armonías": doble izquierda y derecha, armonía a la tercera arriba o abajo, a la quinta y octava abajo. Cada voz va a una **pista nueva debajo** de la voz, con los mismos efectos, el volumen más bajo y abierta a los lados. El audio se guarda en WAV (carpeta `Audio/Voces` del proyecto). Se deshace en un paso.
+- Las armonías siguen la **tonalidad** de la toma (detectada o elegida): cada nota sube o baja los grados de la escala que tocan (en La menor, la tercera de La es Do y la de Do es Mi). Se conservan el vibrato y la expresión.
+- Los dobles son la misma toma con un retardo de 12 a 22 ms que cambia despacio (distinto en cada lado): imitan un segundo intento, no a otra persona cantando.
+- Comando `vocal.parts <dobles|tercera|tercera-abajo|quinta|octava-abajo>`. SURGE PRODUCER: "ponle dobles a la voz y una armonía a la tercera".
+
 ## 1.2.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
 Producción vocal inteligente: analizar una toma de voz y ponerle una cadena ajustada a lo medido.
 - **Voz inteligente** (menú Ventanas, `view.vocal`): analiza la pista tal cual se grabó, sin sus efectos: sonoridad, true peak, nivel de la voz, ruido de fondo, dinámica, recortes, eses (cuántas y en qué frecuencia), respiraciones, golpes de aire ("p", "b"), rango, tonalidad, desafinación y balance por bandas. Cada problema trae un consejo y botones con sus tiempos que llevan el cursor allí.

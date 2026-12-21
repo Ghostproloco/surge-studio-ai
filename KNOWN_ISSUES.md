@@ -129,3 +129,5 @@
 95. La dinámica medida solo cuenta las partes cantadas; si todas las frases tienen el mismo nivel el compresor apenas la cambia (e incluso puede subir un poco con la ganancia de salida).
 96. Si la toma tiene recortes, la cadena puede dejar picos por encima de 0 dBTP en la pista (antes del fader). La mezcla interna no recorta y el mastering los baja al exportar; la ventana lo avisa. Lo correcto es regrabar o reparar el recorte.
 97. Con "Sustituir los efectos de la pista" se quitan los efectos SURGE que tuviera la pista (se puede deshacer). Los plugins VST3 se quedan, pero la comprobación antes/después no los incluye.
+98. Las armonías se calculan moviendo la misma toma (PSOLA): suenan a la misma persona y, con saltos grandes (quinta, octava), el timbre cambia algo. Las consonantes y las eses no cambian de tono. Solo se han probado con tomas sintéticas.
+99. Los dobles son la misma toma con un retardo variable (ADT): engordan la voz pero no tienen las diferencias de una segunda toma cantada de verdad.

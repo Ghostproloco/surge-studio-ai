@@ -486,7 +486,7 @@ private:
     // ---- Una orden ----
     void clause(const Clause& c) {
         if (tryHelp(c) || tryHistory(c) || tryAutoProduce(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
-            tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryVocal(c) || tryFx(c) ||
+            tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryVocalParts(c) || tryVocal(c) || tryFx(c) ||
             tryTempo(c) || tryKey(c) || tryVolume(c, false) || tryPan(c, false) || tryMuteSolo(c) || tryTransport(c) ||
             trySave(c) || tryAnalyze(c) || tryImport(c) || tryInherited(c))
             return;
@@ -802,6 +802,78 @@ private:
     }
 
     // Produccion vocal inteligente (1.2): "analiza la voz", "cadena de voz para reggaeton", "procesa la voz estilo pop".
+    // Dobles y armonias (1.2): "ponle dobles a la voz", "haz una armonia a la tercera", "quinta arriba"...
+    bool tryVocalParts(const Clause& c) {
+        const bool dbl = c.any({"doble", "dobles", "doblaje", "doblajes", "doblada", "doblado"});
+        const bool harm = c.anyPrefix({"armoni"}) || c.any({"tercera", "terceras", "quinta", "octava"});
+        if (!dbl && !harm) return false;
+        if (!needProject()) return true;
+        std::string arg;
+        std::vector<std::string> what;
+        if (dbl) {
+            arg += " dobles";
+            what.push_back("dos dobles (izquierda y derecha)");
+        }
+        const bool down = c.any({"abajo", "debajo", "grave", "inferior"});
+        if (c.word("terceras")) {
+            arg += " terceras";
+            what.push_back("terceras arriba y abajo");
+        } else if (c.word("tercera") || (harm && !c.word("quinta") && !c.word("octava"))) {
+            arg += down && !c.word("quinta") ? " tercera-abajo" : " tercera";
+            what.push_back(down && !c.word("quinta") ? "una armonia a la tercera abajo" : "una armonia a la tercera arriba");
+        }
+        if (c.word("quinta")) {
+            arg += " quinta";
+            what.push_back("una armonia a la quinta");
+        }
+        if (c.word("octava")) {
+            arg += " octava-abajo";
+            what.push_back("una octava abajo");
+        }
+        std::string list;
+        for (size_t i = 0; i < what.size(); ++i) list += (i ? (i + 1 == what.size() ? " y " : ", ") : "") + what[i];
+        // "dobles" y "armonias" son aqui lo que se crea, no el papel de la pista a la que se aplica.
+        Clause target;
+        target.text = " ";
+        for (const auto& x : c.w) {
+            if (x.rfind("doble", 0) == 0 || x.rfind("doblaje", 0) == 0 || x.rfind("armoni", 0) == 0) continue;
+            target.w.push_back(x);
+            target.text += x + " ";
+        }
+        // Sin pista nombrada: la de la orden anterior, la seleccionada si es de voz o la voz principal.
+        bool mentioned = false;
+        auto ts = targets(target, &mentioned);
+        if (!mentioned) {
+            const ProducerTrack* s = trackById(sel_);
+            if (!lastTargets_.empty())
+                ts = lastTargets_;
+            else if (s && isVocalRole(s->role))
+                ts = {Target{s->id, s->name, false}};
+            else {
+                const ProducerTrack* v = nullptr;
+                for (const auto& t : tracks_)
+                    if (t.role == TrackRole::LeadVocal) {
+                        v = &t;
+                        break;
+                    }
+                for (const auto& t : tracks_)
+                    if (!v && isVocalRole(t.role)) v = &t;
+                if (v)
+                    ts = {Target{v->id, v->name, false}};
+                else
+                    problem("No se de que voz crear las voces: selecciona la pista de la voz o di su nombre.");
+            }
+        }
+        lastTargets_ = ts;
+        for (const auto& t : ts) {
+            if (t.id == "@master") continue;
+            select(t);
+            step("vocal.parts", arg.substr(1), "Crear " + list + " a partir de '" + t.name + "', en pistas nuevas");
+        }
+        lastIntent_ = Intent::Fx;
+        return true;
+    }
+
     bool tryVocal(const Clause& c) {
         const bool voice = c.anyPrefix({"voz", "voces", "vocal", "toma"});
         if (!voice) return false;
@@ -1193,7 +1265,7 @@ ProducerPlan producerInterpret(const std::string& request, const ProducerContext
 
 std::string producerHelp() {
     return "Entiendo ordenes como: \"produce la cancion\" (mezcla automatica y mastering), \"masteriza para Spotify\", "
-           "\"sube la voz 2 dB\", \"baja el beat a -6\", \"ponle reverb y compresor a la voz\", \"cadena de voz\", \"analiza la voz\", \"cadena de voz para reggaeton con afinacion\", "
+           "\"sube la voz 2 dB\", \"baja el beat a -6\", \"ponle reverb y compresor a la voz\", \"cadena de voz\", \"analiza la voz\", \"cadena de voz para reggaeton con afinacion\", \"ponle dobles y una armonia a la tercera\", "
            "\"panea el coro a la izquierda 30\", \"silencia los adlibs\", \"pon el tempo a 95\", \"tonalidad la menor\", "
            "\"crea una pista de voz llamada Coro\", \"exporta en mp3\", \"separa la voz del beat\", \"deshaz\". "
            "Varias ordenes a la vez con comas o \"y\". Te enseno el plan y no hago nada hasta que lo confirmes.";

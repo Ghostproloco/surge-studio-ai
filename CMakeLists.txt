@@ -85,6 +85,7 @@ add_library(surge_core STATIC
     services/diagnostics/diagnostics.cpp
     services/voice/voice_compute.cpp
     services/vocal/vocal_analysis.cpp
+    services/vocal/vocal_parts.cpp
     services/voice/voice_engine.cpp
     services/tune/clip_tune.cpp
     services/restore/clip_restore.cpp
@@ -107,7 +108,7 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
 # Etiqueta de desarrollo (alpha/beta/rc). Vacia solo en las versiones estables publicadas.
-set(SURGE_VERSION_LABEL "alpha.1")
+set(SURGE_VERSION_LABEL "alpha.2")
 if(SURGE_VERSION_LABEL)
     set(SURGE_VERSION_FULL "${PROJECT_VERSION}-${SURGE_VERSION_LABEL}")
 else()

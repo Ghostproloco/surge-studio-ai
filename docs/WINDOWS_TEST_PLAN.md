@@ -66,7 +66,8 @@ Anota LUFS y true peak del informe.
 Voz inteligente (1.2) con la voz de la canción: Ventanas > Voz inteligente > Analizar toma. Comprueba que las eses,
 respiraciones, golpes de aire y recortes que marca existen de verdad (los botones de tiempo llevan el cursor) y
 que no se le escapan muchos. Elige el estilo Urbano con afinación, "Poner la cadena en la pista" y escucha con A/B.
-Anota el antes/después que enseña la ventana y si suena mejor o peor. Nunca la subas al repositorio ni la incluyas en el instalador.
+Anota el antes/después que enseña la ventana y si suena mejor o peor. Crea los dobles y la tercera arriba: comprueba que la
+armonía va en la tonalidad de la canción y que los dobles no suenan a eco. Nunca la subas al repositorio ni la incluyas en el instalador.
 
 ## 7. Instalador
 

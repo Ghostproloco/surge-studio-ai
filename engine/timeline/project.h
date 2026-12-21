@@ -321,6 +321,12 @@ struct StemToPlace {
 };
 std::vector<ConvertedPlacement> addSeparatedStems(Project& p, const std::string& clipId,
                                                   const std::vector<StemToPlace>& stems, bool muteOriginalClip);
+// Dobles y armonias (1.2): pista nueva justo debajo de 'afterTrackId' con la configuracion de la pista
+// 'srcTrackId' (efectos clonados, envios, salida, automatizacion de volumen), volumen = el de la fuente +
+// 'volumeOffsetDb', panorama 'pan', y 'media' entero en 'start'. Vacia si la fuente no existe.
+ConvertedPlacement addVocalPart(Project& p, const std::string& srcTrackId, const std::string& afterTrackId,
+                                const MediaItem& media, int64_t start, const std::string& trackName, TrackRole role,
+                                float volumeOffsetDb, float pan);
 std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start);
 // ---- Instrumentos y MIDI (fase 9) ----
 Track& addInstrumentTrack(Project& p, const std::string& name, InstrumentType type);

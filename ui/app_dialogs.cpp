@@ -862,6 +862,21 @@ void App::registerCommands() {
                  "...";
              return true;
          }},
+        {"vocal.parts", "Dobles y armonias de la voz seleccionada: dobles, tercera, tercera-abajo, quinta, octava-abajo",
+         "dobles tercera", [this](const std::string& a, std::string& r) {
+             std::vector<vocal::PartKind> kinds;
+             if (!vocal::parsePartList(a.empty() ? std::string("dobles tercera") : a, kinds, r)) return false;
+             vocal_.partsFromCommand = true;
+             if (!vocalPartsStart(selectedTrack_, kinds, r)) {
+                 vocal_.partsFromCommand = false;
+                 return false;
+             }
+             const Track* t = project_.findTrack(selectedTrack_);
+             r = "Creando " + (kinds.size() == 1 ? std::string("1 voz") : std::to_string(kinds.size()) + " voces") +
+                 " a partir de '" + (t ? t->name : std::string()) +
+                 "'...";
+             return true;
+         }},
         {"master.remove", "Quitar el mastering automatico del master", "", [this](const std::string&, std::string& r) {
              if (!project_.mastering.active) {
                  r = "No hay mastering aplicado";

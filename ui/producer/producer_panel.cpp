@@ -120,7 +120,7 @@ void App::producerExecute() {
 void App::producerTick() {
     if (producer_.queue.empty() && !producer_.grouped) return;
     // Los pasos que dependen de un trabajo en segundo plano esperan a que termine.
-    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || vocal_.running; };
+    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || vocal_.running || vocal_.partsRunning; };
     while (!producer_.queue.empty() && !busy()) {
         const ProducerStep st = producer_.queue.front();
         producer_.queue.erase(producer_.queue.begin());

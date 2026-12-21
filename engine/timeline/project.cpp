@@ -239,6 +239,42 @@ ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, cons
     return out;
 }
 
+ConvertedPlacement addVocalPart(Project& p, const std::string& srcTrackId, const std::string& afterTrackId,
+                                const MediaItem& media, int64_t start, const std::string& trackName, TrackRole role,
+                                float volumeOffsetDb, float pan) {
+    ConvertedPlacement out;
+    const Track* src = p.findTrack(srcTrackId);
+    if (!src || src->isInstrument() || !media.buffer || media.buffer->frames <= 0) return out;
+    int after = -1;
+    for (size_t i = 0; i < p.tracks.size(); ++i)
+        if (p.tracks[i].id == afterTrackId) after = int(i);
+    if (after < 0) return out;
+    Track t;
+    t.id = newId();
+    t.name = trackName;
+    t.role = role;
+    t.color = trackRoleColor(role);
+    t.volumeDb = std::clamp(src->volumeDb + volumeOffsetDb, -60.0f, 6.0f);
+    t.pan = std::clamp(pan, -1.0f, 1.0f);
+    t.height = src->height;
+    t.inserts = cloneChain(src->inserts);
+    t.sends = src->sends;
+    t.outputBus = src->outputBus;
+    t.volumeAuto = src->volumeAuto;
+    Clip c;
+    c.id = newId();
+    c.mediaId = media.id;
+    c.name = trackName;
+    c.start = std::max<int64_t>(0, start);
+    c.offset = 0;
+    c.length = media.buffer->frames;
+    t.clips.push_back(c);
+    out.trackId = t.id;
+    out.clipId = c.id;
+    p.tracks.insert(p.tracks.begin() + long(after) + 1, std::move(t));
+    return out;
+}
+
 std::vector<ConvertedPlacement> addSeparatedStems(Project& p, const std::string& clipId,
                                                   const std::vector<StemToPlace>& stems, bool muteOriginalClip) {
     std::vector<ConvertedPlacement> out;

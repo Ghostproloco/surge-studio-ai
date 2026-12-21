@@ -35,6 +35,7 @@
 #include "services/settings/settings.h"
 #include "services/util/gpu_detect.h"
 #include "services/vocal/vocal_analysis.h"
+#include "services/vocal/vocal_parts.h"
 #include "services/voice/voice_compute.h"
 #include "services/voice/voice_engine.h"
 #include "services/voice/voice_training.h"
@@ -552,12 +553,23 @@ public:
         std::vector<std::string> appliedIds;  // efectos puestos por la ultima cadena (escucha A/B)
         std::shared_ptr<std::atomic<double>> progress;
         std::shared_ptr<std::atomic<bool>> cancel;
+        // Dobles y armonias
+        bool partOn[int(vocal::PartKind::Count)] = {true, true, true, false, false, false};
+        int partsKey = -1;  // -1: detectar en la toma; 0..11 = Do..Si
+        int partsMinor = 1;
+        bool partsRunning = false, partsFromCommand = false;
+        std::string partsError;
+        std::vector<std::string> partsNotes, partsTracks;
+        std::shared_ptr<std::atomic<double>> partsProgress;
+        std::shared_ptr<std::atomic<bool>> partsCancel;
     } vocal_;
     bool showVocal_ = false;
     // Renderiza la toma (sin efectos) y la analiza; con plan, propone y comprueba la cadena; con apply, la pone.
     bool vocalStart(const std::string& trackId, bool withPlan, bool apply, std::string& error);
     // Solo vuelve a proponer la cadena (otro estilo) sobre la toma ya analizada.
     bool vocalReplan(std::string& error);
+    // Dobles y armonias: renderiza la toma, crea las voces y las pone en pistas nuevas debajo (con deshacer).
+    bool vocalPartsStart(const std::string& trackId, const std::vector<vocal::PartKind>& kinds, std::string& error);
     bool vocalApply(std::string& error);
     bool vocalBypassed() const;
     void vocalSetBypass(bool bypass);
