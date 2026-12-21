@@ -1,0 +1,168 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(SurgeStudioAI
+    VERSION 0.1.0
+    DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
+    LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(SURGE_BUILD_APP   "Compilar la aplicacion de escritorio (necesita SDL2 y OpenGL)" ON)
+option(SURGE_BUILD_TESTS "Compilar las pruebas automatizadas" ON)
+
+set(SURGE_TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+
+# ---------------------------------------------------------------------------
+# Avisos del compilador
+# ---------------------------------------------------------------------------
+function(surge_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    endif()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# miniaudio (dominio publico / MIT-0): E/S de audio y decodificacion
+# ---------------------------------------------------------------------------
+add_library(surge_miniaudio STATIC engine/audio/miniaudio_impl.c)
+target_include_directories(surge_miniaudio PUBLIC ${SURGE_TP}/miniaudio)
+if(WIN32)
+    target_link_libraries(surge_miniaudio PUBLIC ole32 winmm)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(surge_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+
+# ---------------------------------------------------------------------------
+# Nucleo sin interfaz: motor, DSP, proyecto, exportacion
+# Todo lo que se prueba automaticamente vive aqui.
+# ---------------------------------------------------------------------------
+add_library(surge_core STATIC
+    engine/audio/audio_buffer.cpp
+    engine/audio/audio_engine.cpp
+    engine/audio/media_decoder.cpp
+    engine/timeline/project.cpp
+    engine/timeline/history.cpp
+    engine/rendering/render_graph.cpp
+    engine/rendering/renderer.cpp
+    dsp/analysis/peak_cache.cpp
+    dsp/analysis/loudness.cpp
+    services/projects/project_io.cpp
+    services/export/wav_writer.cpp
+    services/export/exporter.cpp
+    services/jobs/job_manager.cpp
+    services/settings/settings.cpp
+    services/library/file_index.cpp
+    services/util/paths.cpp
+    services/util/sysinfo.cpp
+)
+target_include_directories(surge_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${SURGE_TP}/nlohmann)
+target_link_libraries(surge_core PUBLIC surge_miniaudio)
+target_compile_definitions(surge_core PUBLIC
+    SURGE_VERSION_STRING="${PROJECT_VERSION}")
+if(WIN32)
+    target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(surge_core PUBLIC psapi)
+endif()
+surge_warnings(surge_core)
+
+# ---------------------------------------------------------------------------
+# Aplicacion de escritorio
+# ---------------------------------------------------------------------------
+if(SURGE_BUILD_APP)
+    if(WIN32 AND EXISTS ${SURGE_TP}/sdl2/x86_64-w64-mingw32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set(SDL2_ROOT ${SURGE_TP}/sdl2/x86_64-w64-mingw32)
+        add_library(SDL2::SDL2 SHARED IMPORTED)
+        set_target_properties(SDL2::SDL2 PROPERTIES
+            IMPORTED_LOCATION ${SDL2_ROOT}/bin/SDL2.dll
+            IMPORTED_IMPLIB ${SDL2_ROOT}/lib/libSDL2.dll.a
+            INTERFACE_INCLUDE_DIRECTORIES ${SDL2_ROOT}/include/SDL2)
+        add_library(SDL2::SDL2main STATIC IMPORTED)
+        set_target_properties(SDL2::SDL2main PROPERTIES
+            IMPORTED_LOCATION ${SDL2_ROOT}/lib/libSDL2main.a)
+        set(SURGE_SDL_DLL ${SDL2_ROOT}/bin/SDL2.dll)
+    else()
+        find_package(SDL2 REQUIRED)
+    endif()
+    find_package(OpenGL REQUIRED)
+
+    add_library(surge_imgui STATIC
+        ${SURGE_TP}/imgui/imgui.cpp
+        ${SURGE_TP}/imgui/imgui_draw.cpp
+        ${SURGE_TP}/imgui/imgui_tables.cpp
+        ${SURGE_TP}/imgui/imgui_widgets.cpp
+        ${SURGE_TP}/imgui/backends/imgui_impl_sdl2.cpp
+        ${SURGE_TP}/imgui/backends/imgui_impl_opengl3.cpp)
+    target_include_directories(surge_imgui PUBLIC ${SURGE_TP}/imgui ${SURGE_TP}/imgui/backends)
+    target_link_libraries(surge_imgui PUBLIC SDL2::SDL2 OpenGL::GL)
+    target_compile_definitions(surge_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+
+    set(SURGE_APP_SOURCES
+        apps/desktop/main.cpp
+        ui/app.cpp
+        ui/app_topbar.cpp
+        ui/app_home.cpp
+        ui/app_dialogs.cpp
+        ui/timeline/playlist_view.cpp
+        ui/mixer/mixer_view.cpp
+        ui/components/widgets.cpp
+        ui/components/browser_panel.cpp
+        ui/components/inspector_panel.cpp
+        ui/voice_lab/voice_lab_panel.cpp
+        ui/theme/theme.cpp
+        ui/platform/file_dialogs.cpp)
+    if(WIN32)
+        list(APPEND SURGE_APP_SOURCES apps/desktop/surge.rc)
+    endif()
+    add_executable(SurgeStudio WIN32 ${SURGE_APP_SOURCES})
+    target_link_libraries(SurgeStudio PRIVATE surge_core surge_imgui)
+    if(WIN32)
+        target_link_libraries(SurgeStudio PRIVATE $<$<BOOL:${MINGW}>:mingw32> SDL2::SDL2main comdlg32 shell32 ole32 uuid)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_link_options(SurgeStudio PRIVATE -static-libgcc -static-libstdc++ -static -lwinpthread -dynamic)
+        endif()
+        if(SURGE_SDL_DLL)
+            add_custom_command(TARGET SurgeStudio POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SURGE_SDL_DLL} $<TARGET_FILE_DIR:SurgeStudio>)
+        endif()
+    endif()
+    surge_warnings(SurgeStudio)
+    add_custom_command(TARGET SurgeStudio POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:SurgeStudio>/assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai/worker $<TARGET_FILE_DIR:SurgeStudio>/ai_worker
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/licenses $<TARGET_FILE_DIR:SurgeStudio>/licenses)
+endif()
+
+# ---------------------------------------------------------------------------
+# Pruebas
+# ---------------------------------------------------------------------------
+if(SURGE_BUILD_TESTS)
+    enable_testing()
+    add_executable(surge_tests
+        tests/unit/test_main.cpp
+        tests/unit/test_renderer.cpp
+        tests/unit/test_wav.cpp
+        tests/unit/test_project.cpp
+        tests/unit/test_peaks.cpp
+        tests/unit/test_engine.cpp)
+    target_link_libraries(surge_tests PRIVATE surge_core)
+    if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)
+    endif()
+    surge_warnings(surge_tests)
+    add_test(NAME surge_unit COMMAND surge_tests)
+endif()

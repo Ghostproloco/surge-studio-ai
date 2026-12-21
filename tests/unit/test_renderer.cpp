@@ -1,0 +1,263 @@
+// Pruebas del renderizador de mezcla (motor de audio offline).
+#include <cmath>
+#include <vector>
+
+#include "engine/rendering/renderer.h"
+#include "test_framework.h"
+#include "test_helpers.h"
+
+using namespace surge;
+using namespace surgetest;
+
+namespace {
+
+struct Rig {
+    Project p;
+    MediaPool pool;
+    TrackSlots slots;
+    Rig() { p.sampleRate = 48000; }
+    std::string addTrackWith(std::shared_ptr<AudioBuffer> b, int64_t start = 0, const std::string& name = "t") {
+        auto m = mediaFrom(b, name + ".wav");
+        pool.add(m);
+        Track& t = edit::addTrack(p, name, TrackRole::Other);
+        std::string tid = t.id;
+        edit::addClip(p, tid, *m, start);
+        return tid;
+    }
+    std::vector<float> L, R;
+    void render(int64_t pos, int frames, int block = 0) {
+        auto g = buildRenderGraph(p, pool, slots);
+        auto r = std::make_unique<Renderer>();
+        r->setSampleRate(p.sampleRate);
+        L.assign(size_t(frames), 99.0f);
+        R.assign(size_t(frames), 99.0f);
+        if (block <= 0) {
+            r->render(*g, pos, frames, L.data(), R.data(), nullptr);
+        } else {
+            for (int d = 0; d < frames; d += block) {
+                int n = std::min(block, frames - d);
+                r->render(*g, pos + d, n, L.data() + d, R.data() + d, nullptr);
+            }
+        }
+    }
+    float maxAbs() const {
+        float m = 0;
+        for (size_t i = 0; i < L.size(); ++i) m = std::max({m, std::fabs(L[i]), std::fabs(R[i])});
+        return m;
+    }
+};
+
+}  // namespace
+
+TEST(silencio_sin_pistas_da_silencio) {
+    Rig r;
+    r.render(0, 5000);
+    CHECK(r.maxAbs() == 0.0f);
+}
+
+TEST(pista_vacia_da_silencio) {
+    Rig r;
+    edit::addTrack(r.p, "vacia", TrackRole::Other);
+    r.render(0, 3000);
+    CHECK(r.maxAbs() == 0.0f);
+}
+
+TEST(clip_estereo_ganancia_unitaria_es_identico) {
+    Rig r;
+    auto b = sine(2, 10000, 48000, 440, 0.8f);
+    r.addTrackWith(b);
+    r.render(0, 10000);
+    float maxErr = 0;
+    for (int i = 0; i < 10000; ++i) {
+        maxErr = std::max(maxErr, std::fabs(r.L[size_t(i)] - b->channels[0][size_t(i)]));
+        maxErr = std::max(maxErr, std::fabs(r.R[size_t(i)] - b->channels[1][size_t(i)]));
+    }
+    CHECK(maxErr == 0.0f);
+}
+
+TEST(mono_centrado_usa_ley_menos_3db) {
+    Rig r;
+    r.addTrackWith(constant(1, 1000, 48000, 1.0f));
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[10], std::sqrt(0.5), 1e-6);
+    CHECK_NEAR(r.R[10], std::sqrt(0.5), 1e-6);
+}
+
+TEST(panorama_extremo) {
+    Rig r;
+    std::string tid = r.addTrackWith(constant(1, 1000, 48000, 0.5f));
+    r.p.findTrack(tid)->pan = -1.0f;
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[5], 0.5, 1e-6);
+    CHECK_NEAR(r.R[5], 0.0, 1e-6);
+    Rig s;
+    std::string t2 = s.addTrackWith(constant(2, 1000, 48000, 0.5f));
+    s.p.findTrack(t2)->pan = 1.0f;
+    s.render(0, 1000);
+    CHECK_NEAR(s.L[5], 0.0, 1e-6);
+    CHECK_NEAR(s.R[5], 0.5, 1e-6);
+}
+
+TEST(suma_de_pistas) {
+    Rig r;
+    r.addTrackWith(constant(2, 1000, 48000, 0.25f), 0, "a");
+    r.addTrackWith(constant(2, 1000, 48000, 0.125f), 0, "b");
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[500], 0.375, 1e-7);
+    CHECK_NEAR(r.R[500], 0.375, 1e-7);
+}
+
+TEST(fader_menos_6db_es_mitad) {
+    Rig r;
+    std::string tid = r.addTrackWith(constant(2, 1000, 48000, 0.8f));
+    r.p.findTrack(tid)->volumeDb = -6.0206f;
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[100], 0.4, 1e-4);
+}
+
+TEST(volumen_master) {
+    Rig r;
+    r.addTrackWith(constant(2, 1000, 48000, 0.8f));
+    r.p.masterVolumeDb = -6.0206f;
+    r.render(0, 1000);
+    CHECK_NEAR(r.R[100], 0.4, 1e-4);
+}
+
+TEST(mute_y_solo) {
+    Rig r;
+    std::string a = r.addTrackWith(constant(2, 1000, 48000, 0.25f), 0, "a");
+    std::string b = r.addTrackWith(constant(2, 1000, 48000, 0.5f), 0, "b");
+    r.p.findTrack(a)->mute = true;
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[10], 0.5, 1e-7);
+    r.p.findTrack(a)->mute = false;
+    r.p.findTrack(a)->solo = true;
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[10], 0.25, 1e-7);
+    (void)b;
+}
+
+TEST(inversion_de_polaridad) {
+    Rig r;
+    std::string a = r.addTrackWith(constant(2, 1000, 48000, 0.3f));
+    r.p.findTrack(a)->polarityInvert = true;
+    r.render(0, 1000);
+    CHECK_NEAR(r.L[10], -0.3, 1e-7);
+}
+
+TEST(posicion_y_desplazamiento_del_clip) {
+    Rig r;
+    auto b = std::make_shared<AudioBuffer>();
+    b->allocate(2, 1000, 48000);
+    for (int i = 0; i < 1000; ++i) b->channels[0][size_t(i)] = b->channels[1][size_t(i)] = float(i) / 1000.0f;
+    std::string tid = r.addTrackWith(b, 0);
+    Clip& c = r.p.findTrack(tid)->clips[0];
+    c.start = 100;
+    c.offset = 50;
+    c.length = 200;
+    r.render(0, 400);
+    CHECK(r.L[99] == 0.0f);
+    CHECK_NEAR(r.L[100], 0.050, 1e-7);
+    CHECK_NEAR(r.L[299], 0.249, 1e-7);
+    CHECK(r.L[300] == 0.0f);
+}
+
+TEST(render_independiente_del_tamano_de_bloque) {
+    Rig r;
+    r.addTrackWith(sine(1, 20000, 48000, 330, 0.5f), 123, "a");
+    r.addTrackWith(sine(2, 15000, 48000, 1000, 0.3f), 777, "b");
+    r.p.tracks[0].pan = 0.3f;
+    r.p.tracks[0].clips[0].fadeIn = 500;
+    r.p.tracks[1].clips[0].fadeOut = 900;
+    r.render(0, 21000);
+    std::vector<float> L1 = r.L, R1 = r.R;
+    for (int blk : {32, 64, 257, 1024, 2048}) {
+        r.render(0, 21000, blk);
+        float maxErr = 0;
+        for (size_t i = 0; i < L1.size(); ++i)
+            maxErr = std::max({maxErr, std::fabs(L1[i] - r.L[i]), std::fabs(R1[i] - r.R[i])});
+        CHECK(maxErr == 0.0f);
+    }
+}
+
+TEST(fundidos_de_entrada_y_salida) {
+    Rig r;
+    std::string tid = r.addTrackWith(constant(2, 1000, 48000, 1.0f));
+    Clip& c = r.p.findTrack(tid)->clips[0];
+    c.fadeIn = 100;
+    c.fadeOut = 100;
+    r.render(0, 1000);
+    CHECK(r.L[0] == 0.0f);
+    CHECK_NEAR(r.L[50], 0.5, 1e-5);
+    CHECK_NEAR(r.L[500], 1.0, 1e-7);
+    CHECK(r.L[999] < 0.01f);
+    for (int i = 1; i < 100; ++i) CHECK(r.L[size_t(i)] >= r.L[size_t(i - 1)]);
+}
+
+TEST(dividir_un_clip_no_cambia_el_audio) {
+    Rig r;
+    std::string tid = r.addTrackWith(sine(2, 30000, 48000, 220, 0.7f), 1000);
+    r.render(0, 32000);
+    std::vector<float> before = r.L;
+    std::string cid = r.p.findTrack(tid)->clips[0].id;
+    std::string right = edit::splitClip(r.p, cid, 12345);
+    CHECK(!right.empty());
+    CHECK(r.p.findTrack(tid)->clips.size() == 2);
+    r.render(0, 32000);
+    float maxErr = 0;
+    for (size_t i = 0; i < before.size(); ++i) maxErr = std::max(maxErr, std::fabs(before[i] - r.L[i]));
+    CHECK(maxErr == 0.0f);
+}
+
+TEST(sin_nan_ni_infinitos) {
+    Rig r;
+    auto b = constant(2, 1000, 48000, 0.5f);
+    b->channels[0][10] = std::nanf("");
+    b->channels[1][20] = INFINITY;
+    r.addTrackWith(b);
+    r.render(0, 1000);
+    bool finite = true;
+    for (size_t i = 0; i < r.L.size(); ++i) finite = finite && std::isfinite(r.L[i]) && std::isfinite(r.R[i]);
+    CHECK(finite);
+}
+
+TEST(cambio_de_volumen_suavizado_sin_saltos) {
+    Rig r;
+    std::string tid = r.addTrackWith(constant(2, 48000, 48000, 1.0f));
+    auto renderer = std::make_unique<Renderer>();
+    renderer->setSampleRate(48000);
+    std::vector<float> L(4096), R(4096);
+    auto g1 = buildRenderGraph(r.p, r.pool, r.slots);
+    renderer->render(*g1, 0, 256, L.data(), R.data(), nullptr);
+    r.p.findTrack(tid)->mute = true;
+    auto g2 = buildRenderGraph(r.p, r.pool, r.slots);
+    renderer->render(*g2, 256, 4096, L.data(), R.data(), nullptr);
+    // El primer valor no puede caer de golpe a 0 y la bajada debe ser monotona.
+    CHECK(L[0] > 0.9f);
+    float maxStep = 0;
+    for (int i = 1; i < 4096; ++i) maxStep = std::max(maxStep, std::fabs(L[size_t(i)] - L[size_t(i - 1)]));
+    CHECK(maxStep < 0.01f);
+    CHECK(L[4095] < 0.01f);
+}
+
+TEST(edicion_mover_duplicar_recortar) {
+    Rig r;
+    std::string tid = r.addTrackWith(constant(2, 1000, 48000, 0.5f));
+    std::string t2 = edit::addTrack(r.p, "dest", TrackRole::Other).id;
+    std::string cid = r.p.findTrack(tid)->clips[0].id;
+    CHECK(edit::moveClip(r.p, cid, t2, 500));
+    CHECK(r.p.findTrack(tid)->clips.empty());
+    CHECK(r.p.findTrack(t2)->clips[0].start == 500);
+    std::string dup = edit::duplicateClip(r.p, cid);
+    CHECK(r.p.findClip(dup)->start == 1500);
+    CHECK(edit::trimClipEnd(r.p, cid, 900, 1000));
+    CHECK(r.p.findClip(cid)->length == 400);
+    CHECK(edit::trimClipEnd(r.p, cid, 99999, 1000));
+    CHECK(r.p.findClip(cid)->length == 1000);  // limitado al medio
+    CHECK(edit::trimClipStart(r.p, cid, 700, 1000));
+    CHECK(r.p.findClip(cid)->offset == 200);
+    CHECK(r.p.findClip(cid)->length == 800);
+    CHECK(edit::trimClipStart(r.p, cid, 0, 1000));
+    CHECK(r.p.findClip(cid)->start == 500);  // no antes del inicio del medio
+    CHECK(r.p.findClip(cid)->offset == 0);
+}

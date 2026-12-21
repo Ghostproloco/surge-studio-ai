@@ -1,0 +1,862 @@
+// Dialogos: audio, exportacion, monitor, comandos, historial, recuperacion.
+#include <cfloat>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "dsp/analysis/loudness.h"
+#include "services/projects/project_io.h"
+#include "services/util/sysinfo.h"
+#include "ui/app.h"
+#include "ui/components/widgets.h"
+#include "ui/platform/file_dialogs.h"
+#include "ui/theme/theme.h"
+#include "json.hpp"
+
+namespace surge {
+
+using namespace surge::theme;
+using namespace surge::ui;
+
+void App::drawDialogs() {
+    drawNewProjectDialog();
+    drawFirstRun();
+    drawAudioSettings();
+    drawExportDialog();
+    drawCommandPalette();
+    drawAbout();
+    drawQuitConfirm();
+    drawPathPrompt();
+    drawSaveWorkspace();
+
+    // Recuperacion tras cierre inesperado.
+    if (!recoveryCandidate_.empty() && !showFirstRun_) ImGui::OpenPopup("Recuperar trabajo");
+    if (ImGui::BeginPopupModal("Recuperar trabajo", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("La sesion anterior no se cerro correctamente.");
+        ImGui::TextUnformatted("Hay un autoguardado de recuperacion disponible.");
+        if (!recoveryOriginal_.empty()) ImGui::TextDisabled("Proyecto original: %s", recoveryOriginal_.c_str());
+        ImGui::TextDisabled("El archivo original no se ha modificado.");
+        ImGui::Separator();
+        if (ImGui::Button("Recuperar")) {
+            std::string orig = recoveryOriginal_;
+            if (openProject(recoveryCandidate_)) {
+                projectFile_ = orig;  // al guardar se escribe en el proyecto original
+                dirty_ = true;
+                toast("Trabajo recuperado. Revisa y guarda (Ctrl+S).", kGreen, 8);
+            }
+            recoveryCandidate_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Descartar")) {
+            std::error_code ec;
+            fs::rename(pathFromUtf8(recoveryCandidate_),
+                       configDirectory() / "Recovery" / pathFromUtf8("descartado_" + timestampForFilename() + ".surge"), ec);
+            recoveryCandidate_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+void App::drawAudioSettings() {
+    if (!showAudioSettings_) return;
+    const float s = uiScale();
+    ImGui::SetNextWindowSize(ImVec2(560 * s, 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("Audio y dispositivos", &showAudioSettings_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
+        static std::vector<std::string> outs;
+        if (ImGui::IsWindowAppearing() || ImGui::Button("Volver a detectar dispositivos")) outs = engine_.outputDevices();
+        ImGui::Separator();
+        ImGui::TextUnformatted("Salida");
+        ImGui::SameLine(170 * s);
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
+                                                                      : settings_.outputDevice.c_str())) {
+            if (ImGui::Selectable("Predeterminada del sistema", settings_.outputDevice.empty()))
+                settings_.outputDevice.clear();
+            for (auto& o : outs)
+                if (ImGui::Selectable(o.c_str(), o == settings_.outputDevice)) settings_.outputDevice = o;
+            ImGui::EndCombo();
+        }
+        ImGui::TextUnformatted("Bufer");
+        ImGui::SameLine(170 * s);
+        static const int sizes[] = {32, 64, 128, 256, 512, 1024};
+        ImGui::SetNextItemWidth(160 * s);
+        if (ImGui::BeginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
+            for (int b : sizes)
+                if (ImGui::Selectable((std::to_string(b) + " muestras").c_str(), b == settings_.bufferFrames))
+                    settings_.bufferFrames = b;
+            ImGui::EndCombo();
+        }
+        ImGui::TextUnformatted("Frecuencia");
+        ImGui::SameLine(170 * s);
+        if (hasProject_) {
+            ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
+            ImGui::SameLine();
+            helpMarker("El dispositivo se abre a la frecuencia del proyecto. Si el hardware usa otra, el sistema "
+                       "convierte automaticamente.");
+        } else {
+            int r = settings_.sampleRate == 44100 ? 0 : 1;
+            if (ImGui::RadioButton("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("48 kHz", &r, 1)) settings_.sampleRate = 48000;
+        }
+        if (ImGui::Button("Aplicar", ImVec2(120 * s, 0))) applyAudioSettings();
+        ImGui::SameLine();
+        ImGui::TextDisabled("El cambio reinicia el dispositivo sin perder la posicion.");
+
+        ImGui::Separator();
+        auto st = engine_.stats();
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Estado real del motor");
+        ImGui::PopFont();
+        if (ImGui::BeginTable("##st", 2, ImGuiTableFlags_RowBg)) {
+            auto row = [&](const char* k, const std::string& v) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", k);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(v.c_str());
+            };
+            char b[128];
+            row("Sistema de audio", st.running ? st.backend : "detenido");
+            row("Dispositivo", st.running ? st.deviceName : "-");
+            row("Frecuencia", st.running ? std::to_string(st.sampleRate) + " Hz" : "-");
+            std::snprintf(b, sizeof b, "%d muestras x %d periodos", st.bufferFrames, std::max(1, st.periods));
+            row("Bufer concedido", st.running ? b : "-");
+            std::snprintf(b, sizeof b, "%.2f ms (estimacion por bufer, no medicion fisica)", st.reportedOutputLatencyMs);
+            row("Latencia de salida", st.running ? b : "-");
+            row("Latencia de efectos", "0 muestras (todavia no hay efectos con retardo)");
+            std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
+            row("Carga del callback", b);
+            row("Sobrecargas (>90 %)", std::to_string(st.overloads));
+            row("Callbacks", std::to_string(st.callbacks));
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        pendingBadge("Seleccion de entrada/microfono, ASIO y medicion fisica de latencia: fase 3.");
+        if (st.nullBackend)
+            ImGui::TextColored(vec(kYellow), "No se encontro ningun dispositivo de salida. El reloj del motor avanza, "
+                                             "pero no suena nada.");
+    }
+    ImGui::End();
+}
+
+// ---------------------------------------------------------------------------
+
+void App::drawExportDialog() {
+    if (!showExport_) return;
+    const float s = uiScale();
+    ImGui::SetNextWindowSizeConstraints(ImVec2(600 * s, 0), ImVec2(600 * s, ImGui::GetMainViewport()->WorkSize.y));
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("Exportar###exportwin", &showExport_,
+                     ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+        {
+            // Si el informe hace crecer la ventana, se sube para que no salga de la pantalla.
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            const ImVec2 wp = ImGui::GetWindowPos(), wsz = ImGui::GetWindowSize();
+            const float maxY = vp->WorkPos.y + vp->WorkSize.y - wsz.y;
+            if (wp.y > maxY) ImGui::SetWindowPos(ImVec2(wp.x, std::max(vp->WorkPos.y, maxY)));
+        }
+        if (!hasProject_) {
+            ImGui::TextDisabled("Abre un proyecto para exportar.");
+            ImGui::End();
+            return;
+        }
+        if (ImGui::IsWindowAppearing() && !export_.fileName[0])
+            std::snprintf(export_.fileName, sizeof export_.fileName, "%s", project_.name.c_str());
+        ImGui::BeginDisabled(export_.running);
+        ImGui::TextUnformatted("Rango");
+        ImGui::SameLine(160 * s);
+        const bool hasLoop = project_.loopEnd > project_.loopStart;
+        const bool hasClip = project_.findClip(selectedClip_) != nullptr;
+        if ((export_.range == 1 && !hasLoop) || (export_.range == 2 && !hasClip)) export_.range = 0;
+        ImGui::RadioButton("Proyecto completo", &export_.range, 0);
+        if (hasLoop) {
+            ImGui::SameLine();
+            ImGui::RadioButton("Loop", &export_.range, 1);
+        }
+        if (hasClip) {
+            ImGui::SameLine();
+            ImGui::RadioButton("Clip seleccionado", &export_.range, 2);
+        }
+        ImGui::TextUnformatted("Formato");
+        ImGui::SameLine(160 * s);
+        static const char* fmts[] = {"WAV PCM 16 bits", "WAV PCM 24 bits", "WAV 32 bits flotante"};
+        ImGui::SetNextItemWidth(220 * s);
+        ImGui::Combo("##fmt", &export_.format, fmts, 3);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(export_.format == 2);
+        ImGui::Checkbox("Dither TPDF", &export_.dither);
+        ImGui::EndDisabled();
+        ImGui::TextUnformatted("Frecuencia");
+        ImGui::SameLine(160 * s);
+        ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
+        ImGui::TextUnformatted("Normalizar");
+        ImGui::SameLine(160 * s);
+        ImGui::Checkbox("##norm", &export_.normalize);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!export_.normalize);
+        ImGui::SetNextItemWidth(120 * s);
+        ImGui::SliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
+        ImGui::EndDisabled();
+        ImGui::TextUnformatted("Pistas por separado");
+        ImGui::SameLine(160 * s);
+        ImGui::Checkbox("Exportar cada pista como archivo (stems)", &export_.stems);
+        ImGui::TextUnformatted("Nombre");
+        ImGui::SameLine(160 * s);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
+        std::string dir = projectFile_.empty() ? settings_.projectsDir + "/Exports" : projectDir() + "/Exports";
+        ImGui::TextDisabled("Destino: %s", dir.c_str());
+        pendingBadge("FLAC y MP3, colas de efectos y mastering: fases posteriores.");
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        if (!export_.running) {
+            if (ImGui::Button("Exportar", ImVec2(140 * s, 0))) startExport();
+        } else {
+            ImGui::ProgressBar(float(export_.progress ? export_.progress->fraction.load() : 0.0), ImVec2(-110 * s, 0));
+            ImGui::SameLine();
+            if (ImGui::Button("Cancelar", ImVec2(-1, 0)) && export_.progress) export_.progress->cancel.store(true);
+        }
+
+        // Informe con altura maxima: con muchas pistas se desplaza en lugar de salirse de la pantalla.
+        if (!export_.results.empty()) {
+            ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, 300 * s));
+            ImGui::BeginChild("##exportresults", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
+        }
+        for (size_t i = 0; i < export_.results.size(); ++i) {
+            const ExportResult& r = export_.results[i];
+            ImGui::PushID(int(i));
+            ImGui::Separator();
+            if (!r.ok) {
+                ImGui::TextColored(vec(kRed), "Error: %s", r.error.c_str());
+                ImGui::PopID();
+                continue;
+            }
+            ImGui::TextColored(vec(r.verify.allOk() ? kGreen : kRed), "%s  %s",
+                               r.verify.allOk() ? "Verificado" : "Problemas en la verificacion",
+                               pathToUtf8(r.path.filename()).c_str());
+            ImGui::TextDisabled("Mezcla: pico %.2f dBFS  |  True Peak %.2f dBTP (4x)  |  %.1f LUFS integrados  |  RMS %.1f dBFS",
+                                r.levels.samplePeakDb, r.levels.truePeakDb, r.levels.integratedLufs, r.levels.rmsDb);
+            ImGui::TextDisabled("Archivo releido: pico %.2f dBFS", r.verify.peakReadDb);
+            auto chk = [&](bool ok, const char* label) {
+                drawIcon(ImGui::GetWindowDrawList(), ok ? Icon::Check : Icon::Cross,
+                         ImVec2(ImGui::GetCursorScreenPos().x + 7 * s, ImGui::GetCursorScreenPos().y + ImGui::GetTextLineHeight() / 2),
+                         12 * s, col(ok ? kGreen : kRed));
+                ImGui::Dummy(ImVec2(16 * s, ImGui::GetTextLineHeight()));
+                ImGui::SameLine();
+                ImGui::TextUnformatted(label);
+                ImGui::SameLine();
+            };
+            chk(r.verify.reopened, "Reabierto");
+            chk(r.verify.durationOk, "Duracion");
+            chk(r.verify.channelsOk, "Canales");
+            chk(r.verify.sampleRateOk, "Frecuencia");
+            chk(r.verify.peakOk, "Nivel");
+            chk(r.verify.notEmpty, "No vacio");
+            ImGui::NewLine();
+            ImGui::TextDisabled("%s  |  calculado en %.2f s", formatTime(double(r.verify.framesWritten) / project_.sampleRate).c_str(),
+                                r.renderSeconds);
+            if (!r.verify.detail.empty()) ImGui::TextColored(vec(kYellow), "%s", r.verify.detail.c_str());
+            if (r.levels.samplePeakDb > 0.0 && r.verify.peakReadDb < r.levels.samplePeakDb - 0.1)
+                ImGui::TextColored(vec(kRed),
+                                   "La mezcla supera 0 dBFS en %.2f dB y el archivo PCM queda recortado (saturacion digital).\n"
+                                   "Baja el volumen del master o activa Normalizar.",
+                                   r.levels.samplePeakDb);
+            else if (r.levels.truePeakDb > 0.0)
+                ImGui::TextColored(vec(kYellow), "Aviso: hay picos entre muestras por encima de 0 dBTP (posible saturacion al convertir).");
+            if (ImGui::SmallButton("Abrir carpeta")) platform::revealInFileManager(pathToUtf8(r.path.parent_path()));
+            ImGui::PopID();
+        }
+        if (!export_.results.empty()) ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+// ---------------------------------------------------------------------------
+
+void App::drawMonitor() {
+    if (ImGui::Begin("Monitor del sistema###monitor", &showMonitor_)) {
+        auto st = engine_.stats();
+        static SystemInfo si = querySystemInfo();
+        static float hist[120] = {};
+        static int hi = 0;
+        static double last = 0;
+        if (ImGui::GetTime() - last > 0.1) {
+            hist[hi] = st.cpuLoad * 100;
+            hi = (hi + 1) % 120;
+            last = ImGui::GetTime();
+        }
+        ImGui::TextDisabled("Carga del callback de audio (%%)");
+        ImGui::PlotLines("##cpu", hist, 120, hi, nullptr, 0.0f, 100.0f, ImVec2(-1, 60 * uiScale()));
+        if (ImGui::BeginTable("##mon", 2, ImGuiTableFlags_RowBg)) {
+            auto row = [&](const char* k, const std::string& v) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", k);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(v.c_str());
+            };
+            char b[128];
+            row("Motor", st.running ? (st.backend + (st.nullBackend ? " (sin hardware)" : "")) : "detenido");
+            row("Dispositivo", st.deviceName);
+            std::snprintf(b, sizeof b, "%d Hz / %d muestras", st.sampleRate, st.bufferFrames);
+            row("Formato", b);
+            std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
+            row("DSP", b);
+            row("Sobrecargas", std::to_string(st.overloads));
+            row("Memoria del proceso", formatBytes(processMemoryBytes()));
+            row("RAM total", formatBytes(si.totalRamBytes));
+            row("Hilos de CPU", std::to_string(si.cpuThreads));
+            row("Sistema", si.os);
+            row("GPU (interfaz)", glRenderer_);
+            row("Trabajos activos", std::to_string(jobs_.active().size()));
+            row("Medios cargados", std::to_string(pool_.items().size()));
+            ImGui::EndTable();
+        }
+        if (ImGui::Button("Exportar diagnostico")) {
+            nlohmann::json j;
+            j["app"] = SURGE_VERSION_STRING;
+            j["os"] = si.os;
+            j["cpuThreads"] = si.cpuThreads;
+            j["ramBytes"] = si.totalRamBytes;
+            j["gpu"] = glRenderer_;
+            j["audio"] = {{"backend", st.backend}, {"sampleRate", st.sampleRate}, {"buffer", st.bufferFrames},
+                          {"cpuLoad", st.cpuLoad}, {"overloads", st.overloads}, {"nullBackend", st.nullBackend}};
+            j["note"] = "Sin rutas personales, audio ni claves.";
+            std::string err;
+            fs::path f = configDirectory() / pathFromUtf8("diagnostico_" + timestampForFilename() + ".json");
+            if (writeFileAtomic(f, j.dump(2), err))
+                toast("Diagnostico guardado en la carpeta de configuracion", kGreen);
+            else
+                toast(err, kRed);
+        }
+    }
+    ImGui::End();
+}
+
+// ---------------------------------------------------------------------------
+// Comandos internos
+// ---------------------------------------------------------------------------
+
+static bool parseFloat(const std::string& s, float& out) {
+    try {
+        size_t idx = 0;
+        out = std::stof(s, &idx);
+        return idx > 0 && std::isfinite(out);
+    } catch (...) {
+        return false;
+    }
+}
+
+void App::registerCommands() {
+    auto needProject = [this](std::string& r) {
+        if (!hasProject_) r = "No hay ningun proyecto abierto";
+        return hasProject_;
+    };
+    auto needTrack = [this, needProject](std::string& r) -> Track* {
+        if (!needProject(r)) return nullptr;
+        Track* t = project_.findTrack(selectedTrack_);
+        if (!t) r = "Selecciona una pista primero";
+        return t;
+    };
+    auto needClip = [this, needProject](std::string& r) -> Clip* {
+        if (!needProject(r)) return nullptr;
+        Clip* c = project_.findClip(selectedClip_);
+        if (!c) r = "Selecciona un clip primero";
+        return c;
+    };
+    commands_ = {
+        {"project.save", "Guardar el proyecto", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             bool ok = saveProject();
+             r = ok ? "Guardado en " + projectFile_ : "No se pudo guardar";
+             return ok;
+         }},
+        {"project.create_snapshot", "Guardar revision (REVnn)", "descripcion",
+         [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             std::string err;
+             std::string tag = createRevision(a, err);
+             r = tag.empty() ? err : "Revision " + tag + " guardada";
+             return !tag.empty();
+         }},
+        {"project.set_tempo", "Cambiar tempo", "bpm", [this, needProject](const std::string& a, std::string& r) {
+             float v;
+             if (!needProject(r)) return false;
+             if (!parseFloat(a, v) || v < 20 || v > 999) {
+                 r = "Indica un tempo entre 20 y 999";
+                 return false;
+             }
+             beginEdit("Tempo");
+             project_.bpm = v;
+             endEdit();
+             r = "Tempo: " + a + " BPM";
+             return true;
+         }},
+        {"project.set_key", "Declarar tonalidad", "p. ej. C#m", [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             beginEdit("Tonalidad");
+             project_.key = a.substr(0, 8);
+             endEdit();
+             r = "Tonalidad: " + project_.key;
+             return true;
+         }},
+        {"track.create", "Crear pista de audio", "nombre", [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             addTrack(TrackRole::Other, a);
+             r = "Pista creada";
+             return true;
+         }},
+        {"track.create_vocal", "Crear pista vocal", "nombre", [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             addTrack(TrackRole::LeadVocal, a.empty() ? "Voz principal" : a);
+             r = "Pista vocal creada";
+             return true;
+         }},
+        {"track.rename", "Renombrar pista seleccionada", "nombre", [this, needTrack](const std::string& a, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             if (a.empty()) {
+                 r = "Escribe el nombre nuevo";
+                 return false;
+             }
+             beginEdit("Renombrar pista");
+             t->name = a;
+             endEdit();
+             r = "Pista renombrada";
+             return true;
+         }},
+        {"track.mute", "Silenciar/activar pista", "", [this, needTrack](const std::string&, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             beginEdit("Mute");
+             t->mute = !t->mute;
+             endEdit();
+             r = t->mute ? "Pista silenciada" : "Pista activa";
+             return true;
+         }},
+        {"track.solo", "Solo de pista", "", [this, needTrack](const std::string&, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             beginEdit("Solo");
+             t->solo = !t->solo;
+             endEdit();
+             r = t->solo ? "Solo activado" : "Solo desactivado";
+             return true;
+         }},
+        {"track.set_volume", "Volumen de pista (dB)", "dB", [this, needTrack](const std::string& a, std::string& r) {
+             Track* t = needTrack(r);
+             float v;
+             if (!t) return false;
+             if (!parseFloat(a, v) || v > 6 || v < -120) {
+                 r = "Indica un valor entre -120 y +6 dB";
+                 return false;
+             }
+             beginEdit("Volumen");
+             t->volumeDb = v;
+             endEdit();
+             r = "Volumen: " + formatDb(v) + " dB";
+             return true;
+         }},
+        {"track.set_pan", "Panorama de pista (-100..100)", "valor", [this, needTrack](const std::string& a, std::string& r) {
+             Track* t = needTrack(r);
+             float v;
+             if (!t) return false;
+             if (!parseFloat(a, v) || v < -100 || v > 100) {
+                 r = "Indica un valor entre -100 (izquierda) y 100 (derecha)";
+                 return false;
+             }
+             beginEdit("Panorama");
+             t->pan = v / 100.0f;
+             endEdit();
+             r = "Panorama aplicado";
+             return true;
+         }},
+        {"track.duplicate", "Duplicar pista", "", [this, needTrack](const std::string&, std::string& r) {
+             if (!needTrack(r)) return false;
+             selectedClip_.clear();
+             duplicateSelection();
+             r = "Pista duplicada";
+             return true;
+         }},
+        {"track.delete", "Eliminar pista (reversible)", "", [this, needTrack](const std::string&, std::string& r) {
+             if (!needTrack(r)) return false;
+             selectedClip_.clear();
+             deleteSelection();
+             r = "Pista eliminada (Ctrl+Z la recupera)";
+             return true;
+         }},
+        {"clip.split", "Dividir clip en el cursor", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             size_t before = 0;
+             for (auto& t : project_.tracks) before += t.clips.size();
+             splitAtPlayhead();
+             size_t after = 0;
+             for (auto& t : project_.tracks) after += t.clips.size();
+             r = after > before ? "Clip dividido" : "No hay clip seleccionado bajo el cursor";
+             return after > before;
+         }},
+        {"clip.duplicate", "Duplicar clip", "", [this, needClip](const std::string&, std::string& r) {
+             if (!needClip(r)) return false;
+             duplicateSelection();
+             r = "Clip duplicado";
+             return true;
+         }},
+        {"clip.set_gain", "Ganancia del clip (dB)", "dB", [this, needClip](const std::string& a, std::string& r) {
+             Clip* c = needClip(r);
+             float v;
+             if (!c) return false;
+             if (!parseFloat(a, v) || v < -60 || v > 24) {
+                 r = "Indica un valor entre -60 y +24 dB";
+                 return false;
+             }
+             beginEdit("Ganancia de clip");
+             c->gainDb = v;
+             endEdit();
+             r = "Ganancia: " + formatDb(v) + " dB";
+             return true;
+         }},
+        {"clip.fade", "Fundidos del clip (ms entrada, ms salida)", "ms ms",
+         [this, needClip](const std::string& a, std::string& r) {
+             Clip* c = needClip(r);
+             if (!c) return false;
+             float fi = 0, fo = 0;
+             if (std::sscanf(a.c_str(), "%f %f", &fi, &fo) < 1 || fi < 0 || fo < 0) {
+                 r = "Indica milisegundos: entrada [salida]";
+                 return false;
+             }
+             beginEdit("Fundidos");
+             c->fadeIn = std::min<int64_t>(c->length, int64_t(fi / 1000.0 * project_.sampleRate));
+             c->fadeOut = std::min<int64_t>(c->length - c->fadeIn, int64_t(fo / 1000.0 * project_.sampleRate));
+             endEdit();
+             r = "Fundidos aplicados";
+             return true;
+         }},
+        {"audio.analyze", "Analizar audio del clip (pico, True Peak, LUFS)", "",
+         [this, needClip](const std::string&, std::string& r) {
+             Clip* c = needClip(r);
+             if (!c) return false;
+             auto m = pool_.get(c->mediaId);
+             if (!m || !m->buffer) {
+                 r = "El audio del clip no esta cargado";
+                 return false;
+             }
+             // Analiza solo la region usada por el clip.
+             AudioBuffer seg;
+             seg.allocate(m->buffer->numChannels(), std::min<int64_t>(c->length, m->buffer->frames - c->offset),
+                          m->buffer->sampleRate);
+             for (int ch = 0; ch < seg.numChannels(); ++ch)
+                 std::copy_n(m->buffer->channel(ch) + c->offset, seg.frames, seg.channels[size_t(ch)].data());
+             LevelReport lr = measureLevels(seg);
+             char b[256];
+             std::snprintf(b, sizeof b, "Pico %.2f dBFS | True Peak %.2f dBTP | %.1f LUFS | RMS %.1f dBFS%s",
+                           lr.samplePeakDb, lr.truePeakDb, lr.integratedLufs, lr.rmsDb,
+                           lr.samplePeakDb >= -0.01 ? " | posible saturacion" : "");
+             r = b;
+             return true;
+         }},
+        {"transport.play", "Reproducir", "", [this](const std::string&, std::string& r) {
+             play();
+             r = "Reproduciendo";
+             return true;
+         }},
+        {"transport.stop", "Detener", "", [this](const std::string&, std::string& r) {
+             stopTransport();
+             r = "Detenido";
+             return true;
+         }},
+        {"transport.seek", "Ir a un tiempo (m:ss o segundos)", "m:ss", [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             int m = 0;
+             float sec = 0;
+             double t = 0;
+             if (std::sscanf(a.c_str(), "%d:%f", &m, &sec) == 2)
+                 t = m * 60.0 + sec;
+             else if (!parseFloat(a, sec)) {
+                 r = "Formato: 1:19 o 79.5";
+                 return false;
+             } else
+                 t = sec;
+             seek(int64_t(t * project_.sampleRate));
+             r = "Cursor en " + formatTime(t);
+             return true;
+         }},
+        {"transport.loop", "Activar/desactivar loop", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             toggleLoop();
+             r = project_.loopEnabled ? "Loop activado" : "Loop desactivado";
+             return true;
+         }},
+        {"mixer.master_volume", "Volumen master (dB)", "dB", [this, needProject](const std::string& a, std::string& r) {
+             float v;
+             if (!needProject(r)) return false;
+             if (!parseFloat(a, v) || v > 6 || v < -120) {
+                 r = "Indica un valor entre -120 y +6 dB";
+                 return false;
+             }
+             beginEdit("Volumen master");
+             project_.masterVolumeDb = v;
+             endEdit();
+             r = "Master: " + formatDb(v) + " dB";
+             return true;
+         }},
+        {"history.undo", "Deshacer", "", [this](const std::string&, std::string& r) {
+             bool can = history_.canUndo();
+             undo();
+             r = can ? "Deshecho" : "Nada que deshacer";
+             return can;
+         }},
+        {"history.redo", "Rehacer", "", [this](const std::string&, std::string& r) {
+             bool can = history_.canRedo();
+             redo();
+             r = can ? "Rehecho" : "Nada que rehacer";
+             return can;
+         }},
+        {"render.export", "Abrir exportacion", "", [this](const std::string&, std::string& r) {
+             showExport_ = true;
+             r = "Dialogo de exportacion abierto";
+             return true;
+         }},
+        {"clip.import", "Importar audio", "", [this](const std::string&, std::string& r) {
+             requestImportDialog();
+             r = "Selecciona los archivos";
+             return true;
+         }},
+    };
+}
+
+bool App::runCommand(const std::string& line, std::string& result) {
+    std::string name = line, arg;
+    size_t sp = line.find(' ');
+    if (sp != std::string::npos) {
+        name = line.substr(0, sp);
+        arg = line.substr(sp + 1);
+        while (!arg.empty() && arg.front() == ' ') arg.erase(0, 1);
+    }
+    for (auto& c : commands_)
+        if (c.name == name) return c.run(arg, result);
+    result = "Comando desconocido: " + name;
+    return false;
+}
+
+void App::drawCommandPalette() {
+    if (showCommandPalette_) {
+        ImGui::OpenPopup("##palette");
+        showCommandPalette_ = false;
+        paletteQuery_[0] = 0;
+    }
+    const float s = uiScale();
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x / 2, vp->WorkPos.y + 60 * s), ImGuiCond_Always,
+                            ImVec2(0.5f, 0));
+    ImGui::SetNextWindowSize(ImVec2(620 * s, 0));
+    if (ImGui::BeginPopup("##palette")) {
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Comandos de SURGE");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::TextDisabled("Escribe el comando y su valor, p. ej.  track.set_volume -3");
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(-1);
+        bool enter = ImGui::InputTextWithHint("##q", "Buscar o escribir un comando...", paletteQuery_, sizeof paletteQuery_,
+                                              ImGuiInputTextFlags_EnterReturnsTrue);
+        std::string q = paletteQuery_;
+        std::string qlow = q;
+        std::transform(qlow.begin(), qlow.end(), qlow.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        std::string head = qlow.substr(0, qlow.find(' '));
+        std::vector<const Command*> matches;
+        for (auto& c : commands_) {
+            std::string lbl = c.label;
+            std::transform(lbl.begin(), lbl.end(), lbl.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+            if (head.empty() || c.name.find(head) != std::string::npos || lbl.find(qlow) != std::string::npos)
+                matches.push_back(&c);
+        }
+        if (enter) {
+            std::string line = q;
+            bool exact = std::any_of(commands_.begin(), commands_.end(), [&](const Command& c) { return c.name == head; });
+            if (!exact && matches.size() >= 1) line = matches.front()->name;
+            bool ok = runCommand(line, paletteResult_);
+            toast(paletteResult_, ok ? kGreen : kYellow, 4);
+            if (ok) ImGui::CloseCurrentPopup();
+        }
+        ImGui::BeginChild("##list", ImVec2(0, std::min<float>(320 * s, 26 * s * float(matches.size()) + 8)));
+        for (auto* c : matches) {
+            ImGui::PushID(c->name.c_str());
+            if (ImGui::Selectable("##sel", false, 0, ImVec2(0, ImGui::GetTextLineHeight()))) {
+                if (c->argHint.empty()) {
+                    bool ok = runCommand(c->name, paletteResult_);
+                    toast(paletteResult_, ok ? kGreen : kYellow, 4);
+                    ImGui::CloseCurrentPopup();
+                } else {
+                    std::snprintf(paletteQuery_, sizeof paletteQuery_, "%s ", c->name.c_str());
+                }
+            }
+            ImGui::SameLine(8 * s);
+            ImGui::PushFont(fonts().mono);
+            ImGui::TextColored(vec(kVioletHi), "%s", c->name.c_str());
+            ImGui::PopFont();
+            ImGui::SameLine(260 * s);
+            ImGui::TextUnformatted(c->label.c_str());
+            if (!c->argHint.empty()) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("<%s>", c->argHint.c_str());
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::Separator();
+        ImGui::TextDisabled("Ultimo resultado: %s", paletteResult_.empty() ? "-" : paletteResult_.c_str());
+        pendingBadge("Asistente conversacional (SURGE PRODUCER): fase 10, usara estos mismos comandos.");
+        ImGui::EndPopup();
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+void App::drawHistoryPanel() {
+    if (ImGui::Begin("Historial###history", &showHistory_)) {
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Revisiones");
+        ImGui::PopFont();
+        static char label[96] = "";
+        ImGui::SetNextItemWidth(-130 * uiScale());
+        ImGui::InputTextWithHint("##revlbl", "descripcion (opcional)", label, sizeof label);
+        ImGui::SameLine();
+        if (ImGui::Button("Guardar revision", ImVec2(-1, 0))) {
+            std::string err;
+            std::string tag = createRevision(label, err);
+            if (tag.empty())
+                toast(err, kYellow);
+            else {
+                toast("Revision " + tag + " guardada en Revisions/", kGreen);
+                label[0] = 0;
+            }
+        }
+        auto revs = listRevisions();
+        if (revs.empty()) ImGui::TextDisabled(projectFile_.empty() ? "Guarda el proyecto para crear revisiones."
+                                                                    : "Aun no hay revisiones.");
+        for (auto it = revs.rbegin(); it != revs.rend(); ++it) {
+            ImGui::PushID(it->c_str());
+            ImGui::TextUnformatted(pathToUtf8(pathFromUtf8(*it).stem()).c_str());
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 70 * uiScale() + ImGui::GetCursorPosX() -
+                            ImGui::GetCursorPosX());
+            if (ImGui::SmallButton("Restaurar")) {
+                std::string err;
+                if (restoreRevision(*it, err))
+                    toast("Revision restaurada (Ctrl+Z vuelve al estado anterior)", kGreen);
+                else
+                    toast(err, kRed, 8);
+            }
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Acciones");
+        ImGui::PopFont();
+        auto labels = history_.labels();
+        if (labels.empty()) ImGui::TextDisabled("Sin cambios en esta sesion.");
+        int i = 0;
+        for (auto it = labels.rbegin(); it != labels.rend() && i < 200; ++it, ++i)
+            ImGui::TextColored(vec(i == 0 ? kText : kText2), "%s", it->c_str());
+    }
+    ImGui::End();
+}
+
+void App::drawAbout() {
+    if (showAbout_) {
+        ImGui::OpenPopup("Acerca de");
+        showAbout_ = false;
+    }
+    if (ImGui::BeginPopupModal("Acerca de", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushFont(fonts().title);
+        ImGui::TextUnformatted("SURGE STUDIO AI");
+        ImGui::PopFont();
+        ImGui::Text("Version %s  -  SURGERAPS", SURGE_VERSION_STRING);
+        ImGui::Separator();
+        ImGui::TextUnformatted("Componentes de terceros (ver carpeta licenses/):");
+        ImGui::BulletText("Dear ImGui - MIT");
+        ImGui::BulletText("SDL2 - zlib");
+        ImGui::BulletText("miniaudio - dominio publico / MIT-0");
+        ImGui::BulletText("nlohmann/json - MIT");
+        ImGui::BulletText("Inter y JetBrains Mono - SIL Open Font License 1.1");
+        if (ImGui::Button("Cerrar")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+void App::drawQuitConfirm() {
+    if (quitRequested_) {
+        ImGui::OpenPopup("Cambios sin guardar");
+        quitRequested_ = false;
+    }
+    if (ImGui::BeginPopupModal("Cambios sin guardar", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("El proyecto \"%s\" tiene cambios sin guardar.", project_.name.c_str());
+        ImGui::Separator();
+        if (ImGui::Button("Guardar y salir")) {
+            if (saveProject()) quitConfirmed_ = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Salir sin guardar")) {
+            quitConfirmed_ = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+void App::drawPathPrompt() {
+    if (showPathPrompt_) {
+        ImGui::OpenPopup("Ruta");
+        showPathPrompt_ = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(640 * uiScale(), 0));
+    if (ImGui::BeginPopupModal("Ruta", nullptr, ImGuiWindowFlags_NoResize)) {
+        ImGui::TextWrapped("%s", pathPromptTitle_.c_str());
+        ImGui::TextDisabled("No hay dialogo de archivos del sistema disponible. Tambien puedes usar el Navegador.");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool enter = ImGui::InputText("##p", pathPromptBuf_, sizeof pathPromptBuf_, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::Button("Aceptar") || enter) {
+            if (pathPromptCallback_) pathPromptCallback_(pathPromptBuf_);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+void App::drawSaveWorkspace() {
+    if (showSaveWorkspace_) {
+        ImGui::OpenPopup("Guardar espacio de trabajo");
+        showSaveWorkspace_ = false;
+    }
+    if (ImGui::BeginPopupModal("Guardar espacio de trabajo", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Guarda la disposicion actual de paneles con un nombre.");
+        ImGui::InputText("##ws", workspaceName_, sizeof workspaceName_);
+        if (ImGui::Button("Guardar")) {
+            size_t n = 0;
+            const char* ini = ImGui::SaveIniSettingsToMemory(&n);
+            std::string err;
+            if (writeFileAtomic(configDirectory() / "workspaces" / pathFromUtf8(sanitizeFileName(workspaceName_) + ".ini"),
+                                std::string(ini, n), err))
+                toast("Espacio de trabajo guardado", kGreen);
+            else
+                toast(err, kRed);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+}  // namespace surge

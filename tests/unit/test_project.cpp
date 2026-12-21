@@ -1,0 +1,178 @@
+// Pruebas del formato de proyecto, rutas e historial.
+#include "engine/audio/media_decoder.h"
+#include "engine/timeline/history.h"
+#include "services/export/wav_writer.h"
+#include "services/projects/project_io.h"
+#include "test_framework.h"
+#include "test_helpers.h"
+
+using namespace surge;
+using namespace surgetest;
+
+static Project sampleProject(MediaPool& pool, const fs::path& audioFile) {
+    Project p;
+    p.id = newId();
+    p.name = "Da otra vuelta (prueba sintética)";
+    p.bpm = 90.15;
+    p.key = "C#m";
+    p.sampleRate = 48000;
+    auto buf = sine(2, 48000, 48000, 220, 0.5f);
+    std::string err;
+    writeWav(audioFile, *buf, {WavFormat::Pcm24, false, 1}, err);
+    auto m = mediaFrom(buf, pathToUtf8(audioFile.filename()));
+    m->path = pathToUtf8(audioFile);
+    pool.add(m);
+    Track& t = edit::addTrack(p, "Voz principal ñ", TrackRole::LeadVocal);
+    t.volumeDb = -3.5f;
+    t.pan = 0.25f;
+    t.mute = true;
+    std::string tid = t.id;
+    std::string cid = edit::addClip(p, tid, *m, 4800);
+    p.findClip(cid)->fadeIn = 100;
+    p.findClip(cid)->gainDb = 2.0f;
+    edit::addTrack(p, "Instrumental", TrackRole::Instrumental);
+    p.markers.push_back({newId(), "Estribillo", 480000});
+    p.loopEnabled = true;
+    p.loopStart = 10;
+    p.loopEnd = 9999;
+    return p;
+}
+
+TEST(proyecto_guardar_y_abrir_conserva_todo) {
+    auto base = tempDir("proyecto");
+    std::string err;
+    fs::path file = createProjectFolder(base, "Mi canción: versión final?", err);
+    CHECK(!file.empty());
+    CHECK(fs::exists(file.parent_path() / "Audio" / "Originals"));
+    CHECK(fs::exists(file.parent_path() / "Backups"));
+    MediaPool pool;
+    Project p = sampleProject(pool, file.parent_path() / "Audio" / "Originals" / pathFromUtf8("voz ñ.wav"));
+    CHECK(saveProjectFile(file, p, pool, err));
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(loadProjectFile(file, q, media, err));
+    CHECK(q.name == p.name);
+    CHECK(q.bpm == p.bpm);
+    CHECK(q.key == "C#m");
+    CHECK(q.tracks.size() == 2);
+    CHECK(q.tracks[0].name == "Voz principal ñ");
+    CHECK(q.tracks[0].role == TrackRole::LeadVocal);
+    CHECK_NEAR(q.tracks[0].volumeDb, -3.5, 1e-6);
+    CHECK_NEAR(q.tracks[0].pan, 0.25, 1e-6);
+    CHECK(q.tracks[0].mute);
+    CHECK(q.tracks[0].clips.size() == 1);
+    CHECK(q.tracks[0].clips[0].start == 4800);
+    CHECK(q.tracks[0].clips[0].fadeIn == 100);
+    CHECK(q.markers.size() == 1 && q.markers[0].name == "Estribillo");
+    CHECK(q.loopEnabled && q.loopEnd == 9999);
+    CHECK(media.size() == 1);
+    CHECK(!media.empty() && !media[0].resolvedPath.empty());
+    CHECK(!media.empty() && media[0].relativePath == "Audio/Originals/voz ñ.wav");
+}
+
+TEST(proyecto_trasladado_resuelve_rutas_relativas) {
+    auto base = tempDir("traslado");
+    std::string err;
+    fs::path file = createProjectFolder(base, "Origen", err);
+    MediaPool pool;
+    Project p = sampleProject(pool, file.parent_path() / "Audio" / "Originals" / "v.wav");
+    CHECK(saveProjectFile(file, p, pool, err));
+    fs::path moved = base / pathFromUtf8("Carpeta nueva con espacios");
+    fs::rename(file.parent_path(), moved);
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(loadProjectFile(moved / "Origen.surge", q, media, err));
+    CHECK(media.size() == 1 && !media[0].resolvedPath.empty());
+    CHECK(media.size() == 1 && media[0].resolvedPath.find("Carpeta nueva") != std::string::npos);
+}
+
+TEST(proyecto_medio_ausente_se_detecta) {
+    auto base = tempDir("ausente");
+    std::string err;
+    fs::path file = createProjectFolder(base, "P", err);
+    MediaPool pool;
+    fs::path audio = base / "fuera.wav";
+    Project p = sampleProject(pool, audio);
+    CHECK(saveProjectFile(file, p, pool, err));
+    fs::remove(audio);
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(loadProjectFile(file, q, media, err));
+    CHECK(media.size() == 1 && media[0].resolvedPath.empty());
+    CHECK(q.tracks[0].clips.size() == 1);  // el clip se conserva para revincular
+}
+
+TEST(proyecto_danado_da_error_comprensible) {
+    auto base = tempDir("danado");
+    std::string err;
+    writeFileAtomic(base / "x.surge", "{ esto no es json", err);
+    Project q;
+    std::vector<MediaRef> media;
+    err.clear();
+    CHECK(!loadProjectFile(base / "x.surge", q, media, err));
+    CHECK(!err.empty());
+    writeFileAtomic(base / "y.surge", "{\"format\":\"otra-cosa\"}", err);
+    err.clear();
+    CHECK(!loadProjectFile(base / "y.surge", q, media, err));
+    writeFileAtomic(base / "z.surge", "{\"format\":\"surge-project\",\"version\":999}", err);
+    err.clear();
+    CHECK(!loadProjectFile(base / "z.surge", q, media, err));
+    CHECK(err.find("Version") != std::string::npos);
+}
+
+TEST(guardar_crea_copia_de_seguridad_y_rota) {
+    auto base = tempDir("backups");
+    std::string err;
+    fs::path file = createProjectFolder(base, "B", err);
+    MediaPool pool;
+    Project p = sampleProject(pool, base / "a.wav");
+    for (int i = 0; i < 5; ++i) CHECK(saveProjectFile(file, p, pool, err, 3));
+    int n = 0;
+    for (auto& e : fs::directory_iterator(file.parent_path() / "Backups"))
+        if (e.path().extension() == ".surge") ++n;
+    CHECK(n == 3);
+    CHECK(!fs::exists(pathFromUtf8(pathToUtf8(file) + ".tmp")));
+}
+
+TEST(consolidar_copia_medios_sin_tocar_originales) {
+    auto base = tempDir("consolidar");
+    std::string err;
+    fs::path file = createProjectFolder(base, "C", err);
+    MediaPool pool;
+    fs::path outside = base / pathFromUtf8("instrumental ñ.wav");
+    Project p = sampleProject(pool, outside);
+    auto sizeBefore = fs::file_size(outside);
+    int copied = consolidateMedia(pool, file.parent_path(), err);
+    CHECK(copied == 1);
+    CHECK(fs::exists(outside));
+    CHECK(fs::file_size(outside) == sizeBefore);
+    auto m = pool.items().begin()->second;
+    CHECK(m->path.find("Originals") != std::string::npos);
+    CHECK(consolidateMedia(pool, file.parent_path(), err) == 0);  // idempotente
+}
+
+TEST(historial_deshacer_rehacer) {
+    Project p;
+    History h;
+    h.push(p, "Crear pista");
+    edit::addTrack(p, "A", TrackRole::Other);
+    h.push(p, "Crear pista");
+    edit::addTrack(p, "B", TrackRole::Other);
+    CHECK(p.tracks.size() == 2);
+    CHECK(h.undo(p));
+    CHECK(p.tracks.size() == 1);
+    CHECK(h.undo(p));
+    CHECK(p.tracks.empty());
+    CHECK(!h.undo(p));
+    CHECK(h.redo(p));
+    CHECK(h.redo(p));
+    CHECK(p.tracks.size() == 2);
+    h.push(p, "x");
+    CHECK(!h.canRedo());
+}
+
+TEST(nombre_de_archivo_seguro) {
+    CHECK(sanitizeFileName("a<b>c:d\"e/f\\g|h?i*j") == "a_b_c_d_e_f_g_h_i_j");
+    CHECK(sanitizeFileName("  ") == "Proyecto");
+    CHECK(sanitizeFileName("Canción ñ. ") == "Canción ñ");
+}

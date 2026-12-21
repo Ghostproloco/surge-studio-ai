@@ -1,0 +1,47 @@
+#include "engine/timeline/history.h"
+
+namespace surge {
+
+static const std::string kEmpty;
+
+void History::push(const Project& before, const std::string& label) {
+    undo_.push_back({before, label});
+    while (undo_.size() > limit_) undo_.pop_front();
+    redo_.clear();
+}
+
+bool History::undo(Project& current, std::string* label) {
+    if (undo_.empty()) return false;
+    Entry e = std::move(undo_.back());
+    undo_.pop_back();
+    if (label) *label = e.label;
+    redo_.push_back({current, e.label});
+    current = std::move(e.state);
+    return true;
+}
+
+bool History::redo(Project& current, std::string* label) {
+    if (redo_.empty()) return false;
+    Entry e = std::move(redo_.back());
+    redo_.pop_back();
+    if (label) *label = e.label;
+    undo_.push_back({current, e.label});
+    current = std::move(e.state);
+    return true;
+}
+
+void History::clear() {
+    undo_.clear();
+    redo_.clear();
+}
+
+const std::string& History::undoLabel() const { return undo_.empty() ? kEmpty : undo_.back().label; }
+const std::string& History::redoLabel() const { return redo_.empty() ? kEmpty : redo_.back().label; }
+
+std::deque<std::string> History::labels() const {
+    std::deque<std::string> out;
+    for (auto& e : undo_) out.push_back(e.label);
+    return out;
+}
+
+}  // namespace surge

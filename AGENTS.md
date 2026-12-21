@@ -1,0 +1,47 @@
+# Normas de desarrollo de SURGE STUDIO AI
+
+Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar el código.
+
+## Principios no negociables
+1. **Nada simulado.** Ningún botón decorativo, barra de progreso falsa, gráfico inventado ni
+   resultado ficticio. Lo que no está hecho se muestra con `pendingBadge()` o desactivado con
+   un texto que diga en qué fase llega.
+2. **Las pruebas no se marcan como superadas si no se han ejecutado.** El informe de cada
+   etapa dice qué se probó y qué no (p. ej. "no probado con interfaz de audio real").
+3. **Nunca se modifica un archivo original** del usuario. Las ediciones son no destructivas;
+   los procesados se escriben en `Audio/Edited`, `Audio/Converted`, etc.
+4. **Hilo de audio sagrado:** en `AudioEngine::audioCallback` y `Renderer::render` no se
+   reserva memoria, no se bloquean mutex, no se hace E/S ni se registran mensajes.
+   La interfaz publica grafos inmutables (`RenderGraph`) mediante puntero atómico.
+5. **Exportar = lo que se oye.** La exportación usa el mismo `Renderer` que la reproducción.
+6. **Mediciones honestas:** "pico de muestra" no es "true peak"; la latencia sumando búferes
+   es "estimada", no "medida de ida y vuelta".
+7. **Privacidad:** sin telemetría por defecto, sin claves de API en el código, sin subir audio
+   ni modelos a servidores. Los proveedores externos de IA, si llegan, serán opcionales y
+   desactivados por defecto.
+8. **Licencias:** solo dependencias gratuitas compatibles con uso comercial y cerrado.
+   Toda dependencia nueva se añade a `LICENSES.md` y su licencia a `licenses/`.
+   No se usa JUCE (AGPL/comercial). ASIO requiere aceptar la licencia del SDK de Steinberg.
+9. **Material privado:** ninguna grabación, modelo o canción del usuario entra en el
+   repositorio, en las pruebas ni en el instalador. Las pruebas usan señales sintéticas.
+10. **Modelos de IA:** carga segura (sin `pickle` arbitrario, protección contra rutas
+    `../` en ZIP). Solo voces propias o autorizadas.
+
+## Estructura
+- `engine/` motor: `audio/` (dispositivo, decodificación, búfer), `timeline/` (modelo de
+  proyecto, edición, historial), `rendering/` (grafo y mezclador compartido).
+- `dsp/` procesado y análisis (picos, sonoridad). Futuro: plugins SURGE.
+- `services/` proyecto (E/S, carpetas), exportación, trabajos en segundo plano, ajustes,
+  biblioteca, utilidades.
+- `ui/` interfaz Dear ImGui (tema, componentes, Playlist, mezclador, Voice Lab, diálogos).
+- `apps/desktop/` punto de entrada SDL2 + OpenGL.
+- `ai/worker/` scripts Python del trabajador de IA (por ahora solo diagnóstico).
+- `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
+
+## Flujo
+- Compila y ejecuta `surge_tests` antes de cada commit; cero avisos del compilador.
+- Para comprobar la interfaz: Xvfb + capturas (ver `tools/ui_smoke.sh`).
+- Cada cambio visible: entrada en `CHANGELOG.md`. Estado y pendientes: `DEVELOPMENT_STATE.md`.
+- Idioma de la interfaz: español por defecto; textos preparados para traducción al inglés.
+- Autoría visible: SURGERAPS. No añadir menciones a herramientas de asistencia en commits,
+  textos ni interfaz.

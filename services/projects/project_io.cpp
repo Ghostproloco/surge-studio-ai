@@ -1,0 +1,283 @@
+#include "services/projects/project_io.h"
+
+#include <algorithm>
+
+#include "json.hpp"
+
+namespace surge {
+
+using nlohmann::json;
+
+static const char* kSubfolders[] = {"Audio/Originals", "Audio/Recordings", "Audio/Converted", "Audio/Edited",
+                                    "Audio/Frozen",    "Models",           "Presets",         "Automation",
+                                    "Revisions",       "Cache",            "Exports",         "Backups"};
+
+std::string sanitizeFileName(const std::string& name) {
+    std::string out;
+    for (char c : name) {
+        unsigned char u = static_cast<unsigned char>(c);
+        if (u < 32 || std::string("<>:\"/\\|?*").find(c) != std::string::npos)
+            out += '_';
+        else
+            out += c;
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out.empty()) out = "Proyecto";
+    return out;
+}
+
+static std::string colorHex(uint32_t c) {
+    char buf[8];
+    std::snprintf(buf, sizeof buf, "#%06X", c & 0xFFFFFF);
+    return buf;
+}
+
+static uint32_t parseColor(const std::string& s, uint32_t fallback) {
+    if (s.size() == 7 && s[0] == '#') {
+        try {
+            return uint32_t(std::stoul(s.substr(1), nullptr, 16));
+        } catch (...) {
+        }
+    }
+    return fallback;
+}
+
+std::string serializeProject(const Project& p, const MediaPool& pool, const fs::path& projectDir) {
+    json j;
+    j["format"] = "surge-project";
+    j["version"] = Project::kFormatVersion;
+    j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
+    j["id"] = p.id;
+    j["name"] = p.name;
+    j["createdAt"] = p.createdAt;
+    j["savedAt"] = timestampIso();
+    j["sampleRate"] = p.sampleRate;
+    j["bpm"] = p.bpm;
+    j["timeSignature"] = {p.timeSigNum, p.timeSigDen};
+    j["key"] = p.key;
+    j["masterVolumeDb"] = p.masterVolumeDb;
+    j["loop"] = {{"enabled", p.loopEnabled}, {"start", p.loopStart}, {"end", p.loopEnd}};
+
+    // Solo se guardan los medios usados por algun clip.
+    std::vector<std::string> used;
+    for (auto& t : p.tracks)
+        for (auto& c : t.clips)
+            if (std::find(used.begin(), used.end(), c.mediaId) == used.end()) used.push_back(c.mediaId);
+    json media = json::array();
+    for (auto& id : used) {
+        auto m = pool.get(id);
+        if (!m) continue;
+        fs::path abs = pathFromUtf8(m->path);
+        json jm;
+        jm["id"] = m->id;
+        jm["name"] = m->name;
+        jm["path"] = relativeGeneric(abs, projectDir);
+        jm["absolutePath"] = m->path;
+        jm["originalSampleRate"] = m->info.sampleRate;
+        jm["originalChannels"] = m->info.channels;
+        jm["originalFrames"] = m->info.frames;
+        media.push_back(jm);
+    }
+    j["media"] = media;
+
+    json tracks = json::array();
+    for (auto& t : p.tracks) {
+        json jt;
+        jt["id"] = t.id;
+        jt["name"] = t.name;
+        jt["role"] = trackRoleKey(t.role);
+        jt["color"] = colorHex(t.color);
+        jt["volumeDb"] = t.volumeDb;
+        jt["pan"] = t.pan;
+        jt["mute"] = t.mute;
+        jt["solo"] = t.solo;
+        jt["polarityInvert"] = t.polarityInvert;
+        jt["height"] = t.height;
+        json clips = json::array();
+        for (auto& c : t.clips) {
+            clips.push_back({{"id", c.id},
+                             {"mediaId", c.mediaId},
+                             {"name", c.name},
+                             {"start", c.start},
+                             {"offset", c.offset},
+                             {"length", c.length},
+                             {"gainDb", c.gainDb},
+                             {"fadeIn", c.fadeIn},
+                             {"fadeOut", c.fadeOut},
+                             {"muted", c.muted}});
+        }
+        jt["clips"] = clips;
+        tracks.push_back(jt);
+    }
+    j["tracks"] = tracks;
+    json markers = json::array();
+    for (auto& m : p.markers) markers.push_back({{"id", m.id}, {"name", m.name}, {"position", m.position}});
+    j["markers"] = markers;
+    return j.dump(2);
+}
+
+bool deserializeProject(const std::string& text, const fs::path& projectDir, Project& out,
+                        std::vector<MediaRef>& media, std::string& error) {
+    json j;
+    try {
+        j = json::parse(text);
+    } catch (const std::exception& e) {
+        error = std::string("El archivo de proyecto esta danado (JSON no valido): ") + e.what();
+        return false;
+    }
+    try {
+        if (j.value("format", "") != "surge-project") {
+            error = "No es un proyecto de SURGE STUDIO AI";
+            return false;
+        }
+        int version = j.value("version", 0);
+        if (version < 1 || version > Project::kFormatVersion) {
+            error = "Version de proyecto no compatible (" + std::to_string(version) + ")";
+            return false;
+        }
+        Project p;
+        p.id = j.value("id", newId());
+        p.name = j.value("name", "Proyecto");
+        p.createdAt = j.value("createdAt", "");
+        p.sampleRate = j.value("sampleRate", 48000);
+        if (p.sampleRate < 8000 || p.sampleRate > 384000) {
+            error = "Frecuencia de muestreo no valida en el proyecto";
+            return false;
+        }
+        p.bpm = std::clamp(j.value("bpm", 120.0), 20.0, 999.0);
+        if (j.contains("timeSignature") && j["timeSignature"].is_array() && j["timeSignature"].size() == 2) {
+            p.timeSigNum = std::clamp(j["timeSignature"][0].get<int>(), 1, 32);
+            p.timeSigDen = std::clamp(j["timeSignature"][1].get<int>(), 1, 32);
+        }
+        p.key = j.value("key", "");
+        p.masterVolumeDb = std::clamp(j.value("masterVolumeDb", 0.0f), -120.0f, 12.0f);
+        if (j.contains("loop")) {
+            p.loopEnabled = j["loop"].value("enabled", false);
+            p.loopStart = std::max<int64_t>(0, j["loop"].value("start", int64_t(0)));
+            p.loopEnd = std::max<int64_t>(0, j["loop"].value("end", int64_t(0)));
+        }
+        media.clear();
+        for (auto& jm : j.value("media", json::array())) {
+            MediaRef r;
+            r.id = jm.value("id", "");
+            r.name = jm.value("name", "");
+            r.relativePath = jm.value("path", "");
+            r.absolutePath = jm.value("absolutePath", "");
+            std::error_code ec;
+            if (!r.relativePath.empty()) {
+                fs::path cand = (projectDir / pathFromUtf8(r.relativePath)).lexically_normal();
+                if (fs::exists(cand, ec)) r.resolvedPath = pathToUtf8(cand);
+            }
+            if (r.resolvedPath.empty() && !r.absolutePath.empty() && fs::exists(pathFromUtf8(r.absolutePath), ec))
+                r.resolvedPath = r.absolutePath;
+            if (!r.id.empty()) media.push_back(r);
+        }
+        for (auto& jt : j.value("tracks", json::array())) {
+            Track t;
+            t.id = jt.value("id", newId());
+            t.name = jt.value("name", "Pista");
+            t.role = trackRoleFromString(jt.value("role", "other"));
+            t.color = parseColor(jt.value("color", ""), trackRoleColor(t.role));
+            t.volumeDb = std::clamp(jt.value("volumeDb", 0.0f), -120.0f, 12.0f);
+            t.pan = std::clamp(jt.value("pan", 0.0f), -1.0f, 1.0f);
+            t.mute = jt.value("mute", false);
+            t.solo = jt.value("solo", false);
+            t.polarityInvert = jt.value("polarityInvert", false);
+            t.height = std::clamp(jt.value("height", 84.0f), 40.0f, 400.0f);
+            for (auto& jc : jt.value("clips", json::array())) {
+                Clip c;
+                c.id = jc.value("id", newId());
+                c.mediaId = jc.value("mediaId", "");
+                c.name = jc.value("name", "");
+                c.start = std::max<int64_t>(0, jc.value("start", int64_t(0)));
+                c.offset = std::max<int64_t>(0, jc.value("offset", int64_t(0)));
+                c.length = std::max<int64_t>(0, jc.value("length", int64_t(0)));
+                c.gainDb = std::clamp(jc.value("gainDb", 0.0f), -120.0f, 24.0f);
+                c.fadeIn = std::clamp<int64_t>(jc.value("fadeIn", int64_t(0)), 0, c.length);
+                c.fadeOut = std::clamp<int64_t>(jc.value("fadeOut", int64_t(0)), 0, c.length);
+                c.muted = jc.value("muted", false);
+                if (c.length > 0) t.clips.push_back(c);
+            }
+            p.tracks.push_back(std::move(t));
+        }
+        for (auto& jm : j.value("markers", json::array()))
+            p.markers.push_back({jm.value("id", newId()), jm.value("name", ""), jm.value("position", int64_t(0))});
+        out = std::move(p);
+        return true;
+    } catch (const std::exception& e) {
+        error = std::string("Datos de proyecto no validos: ") + e.what();
+        return false;
+    }
+}
+
+fs::path createProjectFolder(const fs::path& parentDir, const std::string& name, std::string& error) {
+    std::string safe = sanitizeFileName(name);
+    fs::path dir = uniquePath(parentDir / pathFromUtf8(safe));
+    std::error_code ec;
+    for (const char* sub : kSubfolders) {
+        fs::create_directories(dir / pathFromUtf8(sub), ec);
+        if (ec) {
+            error = "No se pudo crear la carpeta del proyecto: " + ec.message();
+            return {};
+        }
+    }
+    return dir / pathFromUtf8(pathToUtf8(dir.filename()) + ".surge");
+}
+
+int consolidateMedia(MediaPool& pool, const fs::path& projectDir, std::string& error) {
+    int copied = 0;
+    const fs::path dest = projectDir / "Audio" / "Originals";
+    std::error_code ec;
+    fs::create_directories(dest, ec);
+    const fs::path canonDir = fs::weakly_canonical(projectDir, ec);
+    for (auto& [id, m] : pool.items()) {
+        if (m->missing) continue;
+        fs::path src = pathFromUtf8(m->path);
+        fs::path canonSrc = fs::weakly_canonical(src, ec);
+        std::string rel = relativeGeneric(canonSrc, canonDir);
+        if (!rel.empty() && rel.rfind("..", 0) != 0) continue;  // ya esta dentro del proyecto
+        fs::path target = uniquePath(dest / src.filename());
+        fs::copy_file(src, target, fs::copy_options::none, ec);
+        if (ec) {
+            error = "No se pudo copiar " + m->name + ": " + ec.message();
+            continue;
+        }
+        m->path = pathToUtf8(target);
+        ++copied;
+    }
+    return copied;
+}
+
+bool saveProjectFile(const fs::path& file, const Project& p, const MediaPool& pool, std::string& error,
+                     int keepBackups) {
+    const fs::path dir = file.parent_path();
+    std::error_code ec;
+    if (fs::exists(file, ec)) {
+        fs::path backups = dir / "Backups";
+        fs::create_directories(backups, ec);
+        fs::path b = uniquePath(backups / pathFromUtf8(pathToUtf8(file.stem()) + "_" + timestampForFilename() + ".surge"));
+        fs::copy_file(file, b, fs::copy_options::none, ec);
+        // Rotacion: conservar solo las 'keepBackups' mas recientes.
+        std::vector<fs::directory_entry> list;
+        for (auto& e : fs::directory_iterator(backups, ec))
+            if (e.path().extension() == ".surge") list.push_back(e);
+        std::sort(list.begin(), list.end(), [](auto& a, auto& b) {
+            std::error_code e1;
+            return a.last_write_time(e1) < b.last_write_time(e1);
+        });
+        while (int(list.size()) > keepBackups) {
+            fs::remove(list.front().path(), ec);
+            list.erase(list.begin());
+        }
+    }
+    std::string text = serializeProject(p, pool, dir);
+    return writeFileAtomic(file, text, error);
+}
+
+bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& media, std::string& error) {
+    std::string text;
+    if (!readFileToString(file, text, error)) return false;
+    return deserializeProject(text, file.parent_path(), out, media, error);
+}
+
+}  // namespace surge

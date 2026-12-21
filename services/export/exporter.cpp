@@ -1,0 +1,96 @@
+#include "services/export/exporter.h"
+
+#include <chrono>
+#include <cmath>
+
+#include "engine/audio/media_decoder.h"
+#include "engine/rendering/renderer.h"
+
+namespace surge {
+
+std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t start, int64_t end,
+                                           ExportProgress* progress) {
+    if (end <= start) return nullptr;
+    auto out = std::make_shared<AudioBuffer>();
+    out->allocate(2, end - start, graph.sampleRate);
+    auto renderer = std::make_unique<Renderer>();  // ~20 KB: mejor en el montón
+    renderer->setSampleRate(graph.sampleRate);
+    renderer->reset();
+    const int64_t total = end - start;
+    int64_t done = 0;
+    while (done < total) {
+        if (progress && progress->cancel.load()) return nullptr;
+        const int n = int(std::min<int64_t>(Renderer::kMaxBlock, total - done));
+        renderer->render(graph, start + done, n, out->channels[0].data() + done, out->channels[1].data() + done,
+                         nullptr);
+        done += n;
+        if (progress) progress->fraction.store(0.8 * double(done) / double(total));
+    }
+    return out;
+}
+
+ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendered, WavFormat fmt) {
+    ExportVerification v;
+    v.framesWritten = rendered.frames;
+    v.peakRenderedDb = linToDb(std::min(1.0f, rendered.peakAbs()));
+    std::string err;
+    MediaInfo info;
+    auto back = decodeMedia(path, 0, err, nullptr, &info);
+    if (!back) {
+        v.detail = "No se pudo volver a abrir: " + err;
+        return v;
+    }
+    v.reopened = true;
+    v.framesRead = back->frames;
+    v.durationOk = back->frames == rendered.frames;
+    v.channelsOk = info.channels == rendered.numChannels();
+    v.sampleRateOk = info.sampleRate == rendered.sampleRate;
+    v.peakReadDb = linToDb(back->peakAbs());
+    v.notEmpty = v.peakReadDb > -120.0;
+    // Tolerancia: cuantizacion + dither (16 bits: ~1e-4 lineal).
+    const double tolLin = fmt == WavFormat::Float32 ? 1e-6 : (fmt == WavFormat::Pcm24 ? 2e-6 : 1.5e-4);
+    const double pr = fmt == WavFormat::Float32 ? double(rendered.peakAbs())
+                                                : std::min(1.0, double(rendered.peakAbs()));
+    const double pb = back->peakAbs();
+    v.peakOk = std::fabs(pr - pb) <= tolLin + 1e-7;
+    if (!v.durationOk) v.detail += "Duracion distinta. ";
+    if (!v.channelsOk) v.detail += "Canales distintos. ";
+    if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
+    if (!v.peakOk) v.detail += "Pico releido distinto del renderizado. ";
+    if (!v.notEmpty) v.detail += "El archivo esta en silencio. ";
+    return v;
+}
+
+ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, ExportProgress* progress) {
+    ExportResult r;
+    r.path = req.path;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (req.end <= req.start) {
+        r.error = "El rango de exportacion esta vacio";
+        return r;
+    }
+    auto buf = renderOffline(graph, req.start, req.end, progress);
+    if (!buf) {
+        r.error = progress && progress->cancel.load() ? "Exportacion cancelada" : "No se pudo renderizar";
+        return r;
+    }
+    if (req.normalize) {
+        float peak = buf->peakAbs();
+        if (peak > 1e-9f) {
+            float g = std::pow(10.0f, req.normalizeTargetDb / 20.0f) / peak;
+            for (auto& ch : buf->channels)
+                for (float& x : ch) x *= g;
+        }
+    }
+    r.levels = measureLevels(*buf);
+    if (progress) progress->fraction.store(0.85);
+    if (!writeWav(req.path, *buf, req.wav, r.error)) return r;
+    if (progress) progress->fraction.store(0.92);
+    r.verify = verifyExport(req.path, *buf, req.wav.format);
+    if (progress) progress->fraction.store(1.0);
+    r.renderSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    r.ok = true;
+    return r;
+}
+
+}  // namespace surge

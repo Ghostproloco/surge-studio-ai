@@ -1,0 +1,267 @@
+#pragma once
+// Aplicacion de escritorio: estado de la sesion y vistas.
+//
+// Hilos:
+//  - Interfaz (este objeto): unico propietario del Project, el historial y
+//    el MediaPool. Publica grafos inmutables al motor.
+//  - Audio (AudioEngine): solo lee grafos publicados.
+//  - Trabajos (JobManager): importacion/exportacion; devuelven el resultado
+//    al hilo de interfaz mediante continuaciones.
+
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "engine/audio/audio_engine.h"
+#include "engine/timeline/history.h"
+#include "engine/timeline/project.h"
+#include "services/export/exporter.h"
+#include "services/jobs/job_manager.h"
+#include "services/library/file_index.h"
+#include "services/settings/settings.h"
+#include "imgui.h"
+
+struct SDL_Window;
+
+namespace surge {
+
+enum class SnapMode { Off, Bar, Beat, Eighth, Sixteenth, ThirtySecond, EighthTriplet, Second, TenMs, Sample, Count };
+const char* snapModeName(SnapMode m);
+
+struct MeterState {
+    float db[2] = {-120, -120};
+    float hold[2] = {-120, -120};
+    double holdTime[2] = {0, 0};
+};
+
+struct Toast {
+    std::string text;
+    unsigned color;
+    double until;
+};
+
+struct Command {
+    std::string name;        // identificador estable, p. ej. "track.create"
+    std::string label;       // texto en espanol
+    std::string argHint;     // vacio si no admite argumento
+    std::function<bool(const std::string& arg, std::string& result)> run;
+};
+
+class App {
+public:
+    App(SDL_Window* window, std::string assetsDir, std::string baseDir);
+    ~App();
+
+    void init();
+    void beforeNewFrame();  // cambios de configuracion de ImGui entre fotogramas
+    void frame();
+    void shutdown();
+    void onDropFiles(const std::vector<std::string>& utf8Paths);
+    // Pide cerrar; devuelve true si se puede cerrar ya (sin cambios pendientes).
+    bool requestQuit();
+    bool quitConfirmed() const { return quitConfirmed_; }
+    bool needsFontRebuild() const { return fontRebuild_; }
+    void rebuildFonts();
+    float uiScale() const { return dpiScale_ * settings_.uiScale; }
+
+    // ---- Estado compartido con las vistas (acceso directo por simplicidad) ----
+    SDL_Window* window_;
+    std::string assetsDir_, baseDir_;
+    float dpiScale_ = 1.0f;
+    Settings settings_;
+    AudioEngine engine_;
+    JobManager jobs_;
+    Project project_;
+    MediaPool pool_;
+    History history_;
+    TrackSlots slots_;
+    bool hasProject_ = false;
+    std::string projectFile_;   // vacio si nunca se ha guardado
+    bool dirty_ = false;
+    std::string selectedTrack_, selectedClip_;
+    std::string glRenderer_;
+
+    // Vista de la Playlist.
+    double viewStart_ = 0;      // muestra en el borde izquierdo
+    double spp_ = 400;          // muestras por pixel
+    float scrollY_ = 0;
+    SnapMode snap_ = SnapMode::Beat;
+    bool followPlayhead_ = true;
+    int64_t playStartPos_ = 0;
+
+    // Paneles.
+    bool showBrowser_ = true, showInspector_ = true, showMixer_ = true, showPlaylist_ = true;
+    bool showHistory_ = false, showVoiceLab_ = false, showMonitor_ = false, showAudioSettings_ = false;
+    bool showExport_ = false, showNewProject_ = false, showCommandPalette_ = false, showAbout_ = false;
+    bool showFirstRun_ = false, showSaveWorkspace_ = false, showPathPrompt_ = false;
+    bool resetLayout_ = true;
+    std::string pendingWorkspace_;
+
+    // Medidores mostrados.
+    std::map<int, MeterState> trackMeters_;
+    MeterState masterMeter_;
+    double masterRmsDb_ = -120;
+    bool masterClip_ = false;
+
+    std::deque<Toast> toasts_;
+    std::string statusLine_;
+
+    // ---- Operaciones ----
+    void toast(const std::string& text, unsigned color = 0x8965FF, double seconds = 4.0);
+    void republish();                      // reconstruye y publica el grafo
+    void beginEdit(const std::string& label);  // guarda estado para deshacer
+    void endEdit();                        // marca sucio y republica
+    void undo();
+    void redo();
+
+    void newProject(const std::string& name, const std::string& parentDir, int sampleRate, double bpm,
+                    int tsNum, int tsDen);
+    void newUntitledProject();
+    bool openProject(const std::string& file);
+    bool saveProject();
+    bool saveProjectAs(const std::string& parentDir, const std::string& name);
+    void closeProject();
+    void autosaveTick();
+
+    // Importa archivos en segundo plano. Si 'trackId' esta vacio crea una
+    // pista por archivo. 'at' = posicion en muestras.
+    void importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at);
+    void requestImportDialog();
+
+    void play();
+    void pause();
+    void stopTransport();
+    void togglePlay();
+    void seek(int64_t pos);
+    void toggleLoop();
+
+    void deleteSelection();
+    void splitAtPlayhead();
+    void duplicateSelection();
+    std::string addTrack(TrackRole role, const std::string& name = "");
+
+    int64_t snapPosition(int64_t pos) const;
+    int64_t snapStep() const;
+    double sampleRate() const { return project_.sampleRate; }
+    std::string formatBarsBeats(int64_t pos) const;
+
+    void startAudio();
+    void applyAudioSettings();
+
+    // Comandos internos (paleta Ctrl+K y futura API del asistente).
+    std::vector<Command> commands_;
+    void registerCommands();
+    bool runCommand(const std::string& line, std::string& result);
+
+    // Exportacion.
+    struct ExportUi {
+        int range = 0;            // 0 proyecto, 1 loop, 2 clip seleccionado
+        int format = 1;           // 0=16, 1=24, 2=float
+        bool dither = true;
+        bool normalize = false;
+        float normalizeDb = -1.0f;
+        bool stems = false;
+        char fileName[256] = "";
+        bool running = false;
+        std::shared_ptr<ExportProgress> progress;
+        std::vector<ExportResult> results;
+    } export_;
+    void startExport();
+
+    // Preescucha del navegador.
+    void previewFile(const std::string& path);
+    void stopPreview();
+    std::string previewPath_;
+
+    // Destino de soltado (lo actualiza la Playlist mientras el raton esta encima).
+    std::string dropTrack_;
+    int64_t dropPos_ = -1;
+    double dropTime_ = -10;
+
+    // Recuperacion tras cierre inesperado.
+    std::string recoveryCandidate_;
+    std::string recoveryOriginal_;
+    std::string pendingIni_;
+    std::string iniPath_;
+
+    // Revisiones (REV01, REV02...) dentro de la carpeta del proyecto.
+    std::string createRevision(const std::string& label, std::string& error);
+    std::vector<std::string> listRevisions() const;
+    bool restoreRevision(const std::string& file, std::string& error);
+    std::string projectDir() const;
+
+    // Paleta de comandos.
+    char paletteQuery_[256] = "";
+    std::string paletteResult_;
+
+    // Entrada de ruta manual (cuando no hay dialogo nativo).
+    std::function<void(const std::string&)> pathPromptCallback_;
+    std::string pathPromptTitle_;
+    char pathPromptBuf_[1024] = "";
+
+    // Navegador.
+    std::string browseDir_;
+    std::vector<DirEntry> browseEntries_;
+    std::string browseError_;
+    char browseFilter_[128] = "";
+    std::map<std::string, MediaInfo> probeCache_;
+    void browseTo(const std::string& dir);
+
+    // Voice Lab: diagnostico del entorno de IA.
+    struct AiProbe {
+        bool running = false;
+        bool done = false;
+        std::string raw;
+        std::string error;
+    } aiProbe_;
+    void runAiProbe();
+
+private:
+    void drawDockspace();
+    void drawTopBar();
+    void drawStatusBar();
+    void drawHome();
+    void drawToasts();
+    void drawDialogs();
+    void drawNewProjectDialog();
+    void drawAudioSettings();
+    void drawExportDialog();
+    void drawMonitor();
+    void drawCommandPalette();
+    void drawHistoryPanel();
+    void drawAbout();
+    void drawFirstRun();
+    void drawQuitConfirm();
+    void drawPathPrompt();
+    void drawSaveWorkspace();
+    void handleShortcuts();
+    void updateMeters();
+    void buildDefaultLayout(unsigned dockId, const std::string& workspace);
+    std::vector<std::string> listWorkspaces() const;
+
+    bool quitRequested_ = false, quitConfirmed_ = false;
+    bool fontRebuild_ = false;
+    std::chrono::steady_clock::time_point lastAutosave_;
+    std::chrono::steady_clock::time_point startTime_;
+    std::string lastWorkspace_ = "Produccion";
+    char newProjName_[128] = "Nueva cancion";
+    char newProjDir_[1024] = "";
+    int newProjRate_ = 1;      // 0=44100, 1=48000
+    float newProjBpm_ = 120.0f;
+    int newProjTs_[2] = {4, 4};
+    char workspaceName_[64] = "Mi espacio";
+    std::vector<AudioBufferPtr> previewKeep_;
+};
+
+// Vistas (archivos separados).
+void drawPlaylist(App& app);
+void drawMixer(App& app);
+void drawBrowser(App& app);
+void drawInspector(App& app);
+void drawVoiceLab(App& app);
+
+}  // namespace surge

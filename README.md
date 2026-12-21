@@ -1,0 +1,56 @@
+# SURGE STUDIO AI
+
+**Tu estudio. Tu voz. Tu sonido.**
+
+Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
+Versión actual: **0.1.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
+
+## Qué hace la v0.1
+
+- Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
+- Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
+  Los originales nunca se modifican; al guardar se copian a `Audio/Originals` del proyecto.
+- Playlist multipista con formas de onda reales, zoom hasta muestra, ajuste a cuadrícula,
+  mover, recortar, dividir, duplicar, fundidos, bucle, marcadores.
+- Mezclador: volumen, panorama, mute, solo, polaridad, medidores de pico con retención.
+- Deshacer / rehacer (500 pasos), revisiones REVnn, autoguardado de recuperación.
+- Exportación WAV 16/24 bits (dither TPDF) o 32 bits float, mezcla o pistas por separado,
+  con verificación posterior (reabre el archivo y comprueba duración, canales, frecuencia y nivel)
+  e informe de pico, True Peak (sobremuestreo 4x), LUFS integrados (BS.1770-4) y RMS.
+- Paleta de comandos internos (Ctrl+K), base del futuro asistente SURGE PRODUCER.
+- Voice Lab: diagnóstico real del entorno de IA local (Python, PyTorch, GPU) y biblioteca de modelos.
+
+## Compilar
+
+Requisitos: CMake 3.20+, Ninja, compilador C++20.
+
+```bash
+# Linux (necesita libsdl2-dev, libgl1-mesa-dev, libasound2-dev)
+cmake --preset linux-release
+cmake --build --preset linux-release
+./build/linux/surge_tests          # pruebas automatizadas
+./build/linux/SurgeStudio
+
+# Windows x64 desde Linux (mingw-w64; SDL2 incluido en third_party)
+cmake --preset windows-release
+cmake --build --preset windows-release
+tools/package_windows.sh           # crea dist/SurgeStudioAI-0.1.0-Portable-x64.zip
+```
+
+En Windows con Visual Studio 2022 también se puede abrir la carpeta con CMake; hace falta
+el paquete de desarrollo de SDL2 para MSVC (ver `docs/BUILD.md`).
+
+## Documentación
+
+- `DEVELOPMENT_STATE.md` – estado real: qué está hecho, comprobado y pendiente.
+- `ROADMAP.md` – fases hasta la 1.0.
+- `CHANGELOG.md`, `KNOWN_ISSUES.md`.
+- `docs/AUDIO_ENGINE.md` – diseño del motor; `docs/VOICE_LAB.md` – plan de Voice Lab.
+- `LICENSES.md` – inventario de dependencias y licencias.
+- `AGENTS.md` – normas para quien continúe el desarrollo.
+
+## Privacidad
+
+Funciona en local. No envía audio, grabaciones, modelos ni estadísticas a ningún servidor.
+La telemetría está desactivada y no hay claves de API en el código.

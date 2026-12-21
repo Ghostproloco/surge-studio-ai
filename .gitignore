@@ -1,0 +1,10 @@
+build/
+dist/
+*.part
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+# Nunca subir material privado del usuario
+*.surge.lock
+/private/

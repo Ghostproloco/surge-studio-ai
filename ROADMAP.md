@@ -1,0 +1,16 @@
+# Hoja de ruta
+
+| Versión | Contenido | Estado |
+|---|---|---|
+| **0.1** | Motor de audio, interfaz nativa, importación, reproducción, primera exportación verificada | **Hecha** (ver `DEVELOPMENT_STATE.md`) |
+| 0.2 | Edición de clips avanzada (selección múltiple, copiar/pegar, crossfades, nudge, rejilla de tiempo), automatización básica de volumen, exportar FLAC | Siguiente |
+| 0.3 | Grabación: entrada de audio, armado, monitorización, tomas/comping, metrónomo, latencia de ida y vuelta medida | Pendiente |
+| 0.4 | Plugins SURGE: EQ paramétrico, compresor, de-esser, puerta, reverb, delay, saturación, limitador; inserciones y envíos, buses | Pendiente |
+| 0.5 | Voice Lab: conversión de voz local sobre clips | Pendiente |
+| 0.6 | Voice Lab: dataset y entrenamiento | Pendiente |
+| 0.7 | SURGE TUNE: detección de tono y editor de afinación | Pendiente |
+| 0.8 | Separación de stems, restauración (ruido, clics), letras | Pendiente |
+| 0.9 | Piano roll, MIDI, sampler, alojamiento de VST3 | Pendiente |
+| 1.0 | SURGE PRODUCER (asistente que ejecuta comandos internos), mastering, instalador firmado | Pendiente |
+
+Prioridad de plataformas: Windows 11 x64 primero; macOS y Linux mantienen compilación.

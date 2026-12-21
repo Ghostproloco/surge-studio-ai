@@ -1,0 +1,1097 @@
+#include "ui/app.h"
+
+#include <SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "imgui_internal.h"
+#include "services/projects/project_io.h"
+#include "services/util/paths.h"
+#include "ui/components/widgets.h"
+#include "ui/platform/file_dialogs.h"
+#include "ui/theme/theme.h"
+#include "json.hpp"
+
+namespace surge {
+
+using namespace surge::theme;
+
+const char* snapModeName(SnapMode m) {
+    switch (m) {
+        case SnapMode::Off: return "Libre";
+        case SnapMode::Bar: return "Compas";
+        case SnapMode::Beat: return "Negra";
+        case SnapMode::Eighth: return "Corchea";
+        case SnapMode::Sixteenth: return "Semicorchea";
+        case SnapMode::ThirtySecond: return "Fusa";
+        case SnapMode::EighthTriplet: return "Tresillo";
+        case SnapMode::Second: return "Segundo";
+        case SnapMode::TenMs: return "10 ms";
+        case SnapMode::Sample: return "Muestra";
+        default: return "";
+    }
+}
+
+App::App(SDL_Window* window, std::string assetsDir, std::string baseDir)
+    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)) {}
+
+App::~App() = default;
+
+// ---------------------------------------------------------------------------
+// Ciclo de vida
+// ---------------------------------------------------------------------------
+
+void App::init() {
+    startTime_ = lastAutosave_ = std::chrono::steady_clock::now();
+    std::string err;
+    if (!loadSettings(settings_, err)) toast(err, kYellow);
+    if (settings_.projectsDir.empty()) settings_.projectsDir = pathToUtf8(defaultDocumentsDirectory() / "Proyectos");
+
+    std::error_code ec;
+    fs::path cfg = configDirectory();
+    fs::create_directories(cfg / "Recovery", ec);
+    fs::create_directories(cfg / "workspaces", ec);
+    iniPath_ = pathToUtf8(cfg / "layout.ini");
+    ImGui::GetIO().IniFilename = iniPath_.c_str();
+    resetLayout_ = !fs::exists(pathFromUtf8(iniPath_), ec);
+
+    rebuildFonts();
+    fontRebuild_ = false;
+
+    // Recuperacion: si existe el candado de sesion, la anterior no se cerro bien.
+    fs::path lock = cfg / "session.lock";
+    fs::path autosave = cfg / "Recovery" / "autosave.surge";
+    if (fs::exists(lock, ec) && fs::exists(autosave, ec)) {
+        recoveryCandidate_ = pathToUtf8(autosave);
+        std::string text;
+        if (readFileToString(cfg / "Recovery" / "recovery.json", text, err)) {
+            try {
+                auto j = nlohmann::json::parse(text);
+                recoveryOriginal_ = j.value("projectFile", "");
+            } catch (...) {
+            }
+        }
+    }
+    writeFileAtomic(lock, timestampIso(), err);
+
+    browseDir_ = settings_.lastBrowseDir;
+    if (browseDir_.empty() || !fs::is_directory(pathFromUtf8(browseDir_), ec)) {
+        auto roots = suggestedRoots();
+        browseDir_ = roots.empty() ? std::string() : roots.front().path;
+    }
+    browseTo(browseDir_);
+
+    if (!engine_.initContext(err)) toast(err, kRed, 8);
+    startAudio();
+    registerCommands();
+    showFirstRun_ = !settings_.firstRunDone;
+}
+
+void App::beforeNewFrame() {
+    if (!pendingIni_.empty()) {
+        ImGui::LoadIniSettingsFromMemory(pendingIni_.c_str(), pendingIni_.size());
+        pendingIni_.clear();
+    }
+}
+
+void App::rebuildFonts() {
+    loadFonts(assetsDir_, uiScale());
+    applyStyle(uiScale());
+    fontRebuild_ = false;
+}
+
+void App::shutdown() {
+    jobs_.cancelAll();
+    jobs_.waitAll();
+    engine_.setPreview(nullptr);
+    engine_.stopDevice();
+    std::string err;
+    ImGui::SaveIniSettingsToDisk(iniPath_.c_str());
+    saveSettings(settings_, err);
+    std::error_code ec;
+    fs::remove(configDirectory() / "session.lock", ec);
+    // Cierre limpio: el autoguardado ya no hace falta.
+    fs::remove(configDirectory() / "Recovery" / "autosave.surge", ec);
+}
+
+bool App::requestQuit() {
+    if (!dirty_ || !hasProject_) {
+        quitConfirmed_ = true;
+        return true;
+    }
+    quitRequested_ = true;
+    return false;
+}
+
+void App::toast(const std::string& text, unsigned color, double seconds) {
+    toasts_.push_back({text, color, ImGui::GetTime() + seconds});
+    while (toasts_.size() > 5) toasts_.pop_front();
+    statusLine_ = text;
+}
+
+// ---------------------------------------------------------------------------
+// Audio
+// ---------------------------------------------------------------------------
+
+void App::startAudio() {
+    AudioDeviceConfig cfg;
+    cfg.outputName = settings_.outputDevice;
+    cfg.sampleRate = hasProject_ ? project_.sampleRate : settings_.sampleRate;
+    cfg.bufferFrames = settings_.bufferFrames;
+    std::string err;
+    if (!engine_.start(cfg, err)) {
+        toast("Audio: " + err, kRed, 10);
+        return;
+    }
+    auto st = engine_.stats();
+    if (st.nullBackend)
+        toast("No hay dispositivo de salida: el motor funciona en modo silencioso (sin hardware).", kYellow, 10);
+    else if (!settings_.outputDevice.empty() && st.deviceName != settings_.outputDevice)
+        toast("El dispositivo elegido no esta disponible; se usa: " + st.deviceName, kYellow, 10);
+    if (hasProject_) republish();
+}
+
+void App::applyAudioSettings() {
+    bool wasPlaying = engine_.isPlaying();
+    int64_t pos = engine_.position();
+    engine_.pause();
+    startAudio();
+    engine_.seek(pos);
+    if (wasPlaying) engine_.play();
+    std::string err;
+    saveSettings(settings_, err);
+}
+
+// ---------------------------------------------------------------------------
+// Edicion y grafo
+// ---------------------------------------------------------------------------
+
+void App::republish() {
+    engine_.publish(buildRenderGraph(project_, pool_, slots_));
+    engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
+}
+
+void App::beginEdit(const std::string& label) { history_.push(project_, label); }
+
+void App::endEdit() {
+    dirty_ = true;
+    republish();
+}
+
+static void validateSelection(App& a) {
+    if (!a.selectedClip_.empty() && !a.project_.findClip(a.selectedClip_)) a.selectedClip_.clear();
+    if (!a.selectedTrack_.empty() && !a.project_.findTrack(a.selectedTrack_)) a.selectedTrack_.clear();
+}
+
+void App::undo() {
+    std::string label;
+    if (history_.undo(project_, &label)) {
+        validateSelection(*this);
+        endEdit();
+        toast("Deshecho: " + label, kText2, 2);
+    }
+}
+
+void App::redo() {
+    std::string label;
+    if (history_.redo(project_, &label)) {
+        validateSelection(*this);
+        endEdit();
+        toast("Rehecho: " + label, kText2, 2);
+    }
+}
+
+std::string App::addTrack(TrackRole role, const std::string& name) {
+    beginEdit("Crear pista");
+    std::string n = name.empty() ? std::string(trackRoleName(role)) + " " + std::to_string(project_.tracks.size() + 1)
+                                 : name;
+    std::string id = edit::addTrack(project_, n, role).id;
+    selectedTrack_ = id;
+    selectedClip_.clear();
+    endEdit();
+    return id;
+}
+
+void App::deleteSelection() {
+    if (!selectedClip_.empty()) {
+        beginEdit("Eliminar clip");
+        edit::removeClip(project_, selectedClip_);
+        selectedClip_.clear();
+        endEdit();
+    } else if (!selectedTrack_.empty()) {
+        beginEdit("Eliminar pista");
+        edit::removeTrack(project_, selectedTrack_);
+        selectedTrack_.clear();
+        endEdit();
+        toast("Pista eliminada (Ctrl+Z para recuperarla)", kText2);
+    }
+}
+
+void App::splitAtPlayhead() {
+    const int64_t pos = engine_.position();
+    std::vector<std::string> targets;
+    if (!selectedClip_.empty()) {
+        if (const Clip* c = project_.findClip(selectedClip_); c && pos > c->start && pos < c->end())
+            targets.push_back(c->id);
+    }
+    if (targets.empty() && !selectedTrack_.empty()) {
+        if (const Track* t = project_.findTrack(selectedTrack_))
+            for (auto& c : t->clips)
+                if (pos > c.start && pos < c.end()) targets.push_back(c.id);
+    }
+    if (targets.empty()) {
+        toast("Coloca el cursor sobre un clip seleccionado para dividirlo", kText2);
+        return;
+    }
+    beginEdit("Dividir clip");
+    for (auto& id : targets) {
+        std::string right = edit::splitClip(project_, id, pos);
+        if (!right.empty()) selectedClip_ = right;
+    }
+    endEdit();
+}
+
+void App::duplicateSelection() {
+    if (!selectedClip_.empty()) {
+        beginEdit("Duplicar clip");
+        std::string id = edit::duplicateClip(project_, selectedClip_);
+        if (!id.empty()) selectedClip_ = id;
+        endEdit();
+    } else if (!selectedTrack_.empty()) {
+        beginEdit("Duplicar pista");
+        std::string id = edit::duplicateTrack(project_, selectedTrack_);
+        if (!id.empty()) selectedTrack_ = id;
+        endEdit();
+    }
+}
+
+int64_t App::snapStep() const {
+    const double sr = project_.sampleRate;
+    const double beat = project_.samplesPerBeat() * (4.0 / std::max(1, project_.timeSigDen));
+    switch (snap_) {
+        case SnapMode::Bar: return int64_t(std::llround(project_.samplesPerBar()));
+        case SnapMode::Beat: return int64_t(std::llround(beat));
+        case SnapMode::Eighth: return int64_t(std::llround(beat / 2));
+        case SnapMode::Sixteenth: return int64_t(std::llround(beat / 4));
+        case SnapMode::ThirtySecond: return int64_t(std::llround(beat / 8));
+        case SnapMode::EighthTriplet: return int64_t(std::llround(beat / 3));
+        case SnapMode::Second: return int64_t(sr);
+        case SnapMode::TenMs: return int64_t(sr / 100);
+        default: return 1;
+    }
+}
+
+int64_t App::snapPosition(int64_t pos) const {
+    if (snap_ == SnapMode::Off || snap_ == SnapMode::Sample) return std::max<int64_t>(0, pos);
+    if (ImGui::GetIO().KeyAlt) return std::max<int64_t>(0, pos);  // Alt desactiva el ajuste temporalmente
+    const double step = (snap_ == SnapMode::Bar)           ? project_.samplesPerBar()
+                        : (snap_ == SnapMode::Second)       ? double(project_.sampleRate)
+                        : (snap_ == SnapMode::TenMs)        ? project_.sampleRate / 100.0
+                                                            : double(snapStep());
+    if (step <= 1) return std::max<int64_t>(0, pos);
+    // Para valores musicales se usa el paso exacto (sin redondeo acumulado).
+    double exact = step;
+    if (snap_ == SnapMode::Beat || snap_ == SnapMode::Eighth || snap_ == SnapMode::Sixteenth ||
+        snap_ == SnapMode::ThirtySecond || snap_ == SnapMode::EighthTriplet) {
+        const double beat = project_.samplesPerBeat() * (4.0 / std::max(1, project_.timeSigDen));
+        exact = snap_ == SnapMode::Beat ? beat
+                : snap_ == SnapMode::Eighth ? beat / 2
+                : snap_ == SnapMode::Sixteenth ? beat / 4
+                : snap_ == SnapMode::ThirtySecond ? beat / 8
+                                                  : beat / 3;
+    }
+    return std::max<int64_t>(0, int64_t(std::llround(std::round(double(pos) / exact) * exact)));
+}
+
+std::string App::formatBarsBeats(int64_t pos) const {
+    const double bar = project_.samplesPerBar();
+    const double beat = project_.samplesPerBeat() * (4.0 / std::max(1, project_.timeSigDen));
+    if (bar <= 0 || beat <= 0) return "1.1.000";
+    int64_t b = int64_t(std::floor(double(pos) / bar));
+    double rem = double(pos) - double(b) * bar;
+    int64_t bt = int64_t(std::floor(rem / beat));
+    double frac = (rem - double(bt) * beat) / beat;
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "%lld.%lld.%03d", (long long)(b + 1), (long long)(bt + 1), int(frac * 1000) % 1000);
+    return buf;
+}
+
+// ---------------------------------------------------------------------------
+// Transporte
+// ---------------------------------------------------------------------------
+
+void App::play() {
+    if (!engine_.playRequested()) {
+        playStartPos_ = engine_.position();
+        engine_.play();
+    }
+}
+
+void App::pause() { engine_.pause(); }
+
+void App::stopTransport() {
+    if (engine_.playRequested()) {
+        engine_.pause();
+        engine_.seek(playStartPos_);
+    } else {
+        engine_.seek(0);
+        playStartPos_ = 0;
+        viewStart_ = 0;
+    }
+}
+
+void App::togglePlay() {
+    if (engine_.playRequested())
+        stopTransport();
+    else
+        play();
+}
+
+void App::seek(int64_t pos) {
+    pos = std::max<int64_t>(0, pos);
+    engine_.seek(pos);
+    if (!engine_.playRequested()) playStartPos_ = pos;
+}
+
+void App::toggleLoop() {
+    beginEdit("Loop");
+    if (project_.loopEnd <= project_.loopStart) {
+        if (const Clip* c = project_.findClip(selectedClip_)) {
+            project_.loopStart = c->start;
+            project_.loopEnd = c->end();
+        } else {
+            const double bar = project_.samplesPerBar();
+            int64_t s = int64_t(std::floor(double(engine_.position()) / bar) * bar);
+            project_.loopStart = s;
+            project_.loopEnd = s + int64_t(bar * 4);
+        }
+    }
+    project_.loopEnabled = !project_.loopEnabled;
+    endEdit();
+}
+
+// ---------------------------------------------------------------------------
+// Proyectos
+// ---------------------------------------------------------------------------
+
+std::string App::projectDir() const {
+    if (projectFile_.empty()) return {};
+    return pathToUtf8(pathFromUtf8(projectFile_).parent_path());
+}
+
+static void resetSession(App& a) {
+    a.engine_.pause();
+    a.engine_.seek(0);
+    a.engine_.setPreview(nullptr);
+    a.pool_.clear();
+    a.history_.clear();
+    a.slots_ = TrackSlots();
+    a.selectedClip_.clear();
+    a.selectedTrack_.clear();
+    a.viewStart_ = 0;
+    a.spp_ = 400;
+    a.scrollY_ = 0;
+    a.playStartPos_ = 0;
+    a.trackMeters_.clear();
+    a.dirty_ = false;
+}
+
+void App::newUntitledProject() {
+    resetSession(*this);
+    project_ = Project();
+    project_.id = newId();
+    project_.createdAt = timestampIso();
+    project_.sampleRate = settings_.sampleRate;
+    projectFile_.clear();
+    hasProject_ = true;
+    if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
+    republish();
+}
+
+void App::newProject(const std::string& name, const std::string& parentDir, int sampleRate, double bpm, int tsNum,
+                     int tsDen) {
+    std::string err;
+    fs::path file = createProjectFolder(pathFromUtf8(parentDir), name, err);
+    if (file.empty()) {
+        toast(err, kRed, 8);
+        return;
+    }
+    resetSession(*this);
+    project_ = Project();
+    project_.id = newId();
+    project_.name = name;
+    project_.createdAt = timestampIso();
+    project_.sampleRate = sampleRate;
+    project_.bpm = bpm;
+    project_.timeSigNum = tsNum;
+    project_.timeSigDen = tsDen;
+    projectFile_ = pathToUtf8(file);
+    hasProject_ = true;
+    if (engine_.config().sampleRate != sampleRate || !engine_.isRunning()) startAudio();
+    republish();
+    if (saveProjectFile(file, project_, pool_, err)) {
+        settings_.addRecent(projectFile_);
+        saveSettings(settings_, err);
+        toast("Proyecto creado en " + pathToUtf8(file.parent_path()), kGreen, 5);
+    } else {
+        toast("No se pudo guardar: " + err, kRed, 8);
+    }
+}
+
+bool App::openProject(const std::string& file) {
+    Project p;
+    std::vector<MediaRef> refs;
+    std::string err;
+    if (!loadProjectFile(pathFromUtf8(file), p, refs, err)) {
+        toast("No se pudo abrir el proyecto: " + err, kRed, 10);
+        return false;
+    }
+    resetSession(*this);
+    project_ = std::move(p);
+    projectFile_ = file;
+    hasProject_ = true;
+    if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
+    settings_.addRecent(file);
+    saveSettings(settings_, err);
+
+    // Decodificar medios en segundo plano.
+    int missing = 0;
+    for (auto& r : refs) {
+        auto item = std::make_shared<MediaItem>();
+        item->id = r.id;
+        item->name = r.name;
+        item->path = r.resolvedPath.empty() ? r.absolutePath : r.resolvedPath;
+        if (r.resolvedPath.empty()) {
+            item->missing = true;
+            item->error = "Archivo no encontrado";
+            pool_.add(item);
+            ++missing;
+            continue;
+        }
+        pool_.add(item);
+        const int rate = project_.sampleRate;
+        jobs_.submit("Cargando " + r.name, [this, item, rate](Job& job) -> std::function<void()> {
+            DecodeProgress prog;
+            std::string e;
+            MediaInfo info;
+            auto buf = decodeMedia(pathFromUtf8(item->path), rate, e, &prog, &info);
+            job.progress.store(0.9);
+            std::shared_ptr<PeakCache> peaks = buf ? std::make_shared<PeakCache>(buf) : nullptr;
+            return [this, item, buf, peaks, info, e]() {
+                if (!buf) {
+                    item->missing = true;
+                    item->error = e;
+                    toast("No se pudo cargar " + item->name + ": " + e, kRed, 8);
+                } else {
+                    item->buffer = buf;
+                    item->peaks = peaks;
+                    item->info = info;
+                }
+                republish();
+            };
+        });
+    }
+    republish();
+    if (missing) toast(std::to_string(missing) + " archivo(s) de audio no encontrados. Los clips se conservan.", kYellow, 10);
+    else toast("Proyecto abierto: " + project_.name, kGreen, 3);
+    return true;
+}
+
+bool App::saveProject() {
+    if (!hasProject_) return false;
+    std::string err;
+    if (projectFile_.empty()) return saveProjectAs(settings_.projectsDir, project_.name);
+    fs::path file = pathFromUtf8(projectFile_);
+    if (settings_.copyMediaIntoProject) {
+        int n = consolidateMedia(pool_, file.parent_path(), err);
+        if (!err.empty()) toast(err, kYellow, 8);
+        if (n > 0) toast(std::to_string(n) + " archivo(s) copiados a Audio/Originals", kText2, 4);
+    }
+    if (!saveProjectFile(file, project_, pool_, err)) {
+        toast("ERROR al guardar: " + err + ". La version anterior sigue intacta.", kRed, 12);
+        return false;
+    }
+    dirty_ = false;
+    settings_.addRecent(projectFile_);
+    toast("Guardado", kGreen, 2);
+    return true;
+}
+
+bool App::saveProjectAs(const std::string& parentDir, const std::string& name) {
+    std::string err;
+    fs::path file = createProjectFolder(pathFromUtf8(parentDir), name, err);
+    if (file.empty()) {
+        toast(err, kRed, 8);
+        return false;
+    }
+    projectFile_ = pathToUtf8(file);
+    return saveProject();
+}
+
+void App::closeProject() {
+    resetSession(*this);
+    project_ = Project();
+    projectFile_.clear();
+    hasProject_ = false;
+    republish();
+}
+
+void App::autosaveTick() {
+    if (!hasProject_ || !dirty_ || settings_.autosaveMinutes <= 0) return;
+    auto now = std::chrono::steady_clock::now();
+    if (now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes)) return;
+    lastAutosave_ = now;
+    fs::path dir = configDirectory() / "Recovery";
+    std::string err;
+    // El autoguardado nunca sobrescribe el proyecto: va a la carpeta de recuperacion.
+    std::string text = serializeProject(project_, pool_, projectFile_.empty() ? dir : pathFromUtf8(projectDir()));
+    if (writeFileAtomic(dir / "autosave.surge", text, err)) {
+        nlohmann::json j;
+        j["projectFile"] = projectFile_;
+        j["time"] = timestampIso();
+        writeFileAtomic(dir / "recovery.json", j.dump(2), err);
+        statusLine_ = "Autoguardado de recuperacion " + timestampIso().substr(11);
+    }
+}
+
+// ---- Revisiones ----
+
+std::vector<std::string> App::listRevisions() const {
+    std::vector<std::string> out;
+    if (projectFile_.empty()) return out;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(pathFromUtf8(projectDir()) / "Revisions", ec))
+        if (e.path().extension() == ".surge") out.push_back(pathToUtf8(e.path()));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::string App::createRevision(const std::string& label, std::string& error) {
+    if (projectFile_.empty()) {
+        error = "Guarda el proyecto antes de crear revisiones";
+        return {};
+    }
+    int next = 1;
+    for (auto& r : listRevisions()) {
+        std::string n = pathToUtf8(pathFromUtf8(r).filename());
+        if (n.size() > 5 && n.rfind("REV", 0) == 0) next = std::max(next, std::atoi(n.c_str() + 3) + 1);
+    }
+    char tag[16];
+    std::snprintf(tag, sizeof tag, "REV%02d", next);
+    std::string name = std::string(tag) + (label.empty() ? "" : " - " + sanitizeFileName(label)) + ".surge";
+    fs::path dir = pathFromUtf8(projectDir());
+    // Las rutas de los medios se guardan relativas a la carpeta del proyecto.
+    std::string text = serializeProject(project_, pool_, dir);
+    if (!writeFileAtomic(dir / "Revisions" / pathFromUtf8(name), text, error)) return {};
+    return tag;
+}
+
+bool App::restoreRevision(const std::string& file, std::string& error) {
+    std::string text;
+    if (!readFileToString(pathFromUtf8(file), text, error)) return false;
+    Project p;
+    std::vector<MediaRef> refs;
+    if (!deserializeProject(text, pathFromUtf8(projectDir()), p, refs, error)) return false;
+    for (auto& r : refs)
+        if (!pool_.get(r.id)) {
+            error = "La revision usa audio que ya no esta cargado (" + r.name + "). Abre la revision como proyecto.";
+            return false;
+        }
+    if (p.sampleRate != project_.sampleRate) {
+        error = "La revision tiene otra frecuencia de muestreo";
+        return false;
+    }
+    beginEdit("Restaurar revision");
+    p.id = project_.id;
+    project_ = std::move(p);
+    validateSelection(*this);
+    endEdit();
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Importacion
+// ---------------------------------------------------------------------------
+
+static TrackRole guessRole(const std::string& name) {
+    std::string n = name;
+    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    auto has = [&](const char* k) { return n.find(k) != std::string::npos; };
+    if (has("adlib")) return TrackRole::Adlibs;
+    if (has("doble") || has("double")) return TrackRole::Doubles;
+    if (has("armon") || has("harmon") || has("coro")) return TrackRole::Harmonies;
+    if (has("voz") || has("vocal") || has("vox") || has("acapella")) return TrackRole::LeadVocal;
+    if (has("drum") || has("bateria") || has("kick")) return TrackRole::Drums;
+    if (has("bass") || has("bajo") || has("808")) return TrackRole::Bass;
+    if (has("inst") || has("beat") || has("base") || has("pista")) return TrackRole::Instrumental;
+    return TrackRole::Other;
+}
+
+void App::importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at) {
+    if (!hasProject_) newUntitledProject();
+    std::string target = trackId;
+    // Las pistas nuevas respetan el orden de los archivos aunque se
+    // decodifiquen en paralelo y terminen en otro orden.
+    const int insertBase = int(project_.tracks.size());
+    auto doneOrder = std::make_shared<std::vector<bool>>(files.size(), false);
+    size_t seq = 0;
+    for (const std::string& f : files) {
+        const size_t mySeq = seq++;
+        fs::path path = pathFromUtf8(f);
+        std::error_code ec;
+        if (fs::is_directory(path, ec)) {
+            toast("Para importar una carpeta, abrela en el Navegador y arrastra los archivos", kText2);
+            continue;
+        }
+        if (!isSupportedAudioExtension(path)) {
+            toast("Formato no compatible: " + pathToUtf8(path.filename()) + " (WAV, FLAC o MP3)", kYellow, 6);
+            continue;
+        }
+        const std::string name = pathToUtf8(path.filename());
+        const int rate = project_.sampleRate;
+        const std::string trackForThis = target;
+        auto existing = pool_.findByPath(f);
+        auto finish = [this, name, trackForThis, at, insertBase, doneOrder, mySeq](std::shared_ptr<MediaItem> item) {
+            pool_.add(item);
+            beginEdit("Importar " + name);
+            std::string tid = trackForThis;
+            if (tid.empty() || !project_.findTrack(tid)) {
+                fs::path p = pathFromUtf8(item->path);
+                TrackRole role = guessRole(name);
+                tid = edit::addTrack(project_, pathToUtf8(p.stem()), role).id;
+                int pos = insertBase;
+                for (size_t j = 0; j < mySeq; ++j)
+                    if ((*doneOrder)[j]) ++pos;
+                edit::moveTrack(project_, tid, std::min(pos, int(project_.tracks.size()) - 1));
+            }
+            (*doneOrder)[mySeq] = true;
+            std::string cid = edit::addClip(project_, tid, *item, at);
+            selectedTrack_ = tid;
+            selectedClip_ = cid;
+            endEdit();
+            toast("Importado: " + name + " (" + formatTime(item->buffer->durationSeconds()) + ")", kGreen, 3);
+        };
+        if (existing && existing->buffer) {
+            finish(existing);
+            continue;
+        }
+        jobs_.submit("Importando " + name, [this, f, name, rate, finish](Job& job) -> std::function<void()> {
+            DecodeProgress prog;
+            std::string err;
+            MediaInfo info;
+            std::atomic<bool> done{false};
+            std::thread mirror([&] {
+                while (!done.load()) {
+                    job.progress.store(prog.fraction.load() * 0.9);
+                    if (job.cancel.load()) prog.cancel.store(true);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                }
+            });
+            auto buf = decodeMedia(pathFromUtf8(f), rate, err, &prog, &info);
+            std::shared_ptr<PeakCache> peaks = buf ? std::make_shared<PeakCache>(buf) : nullptr;
+            done.store(true);
+            mirror.join();
+            if (!buf) return [this, name, err]() { toast("No se pudo importar " + name + ": " + err, kRed, 8); };
+            auto item = std::make_shared<MediaItem>();
+            item->id = newId();
+            item->path = f;
+            item->name = name;
+            item->info = info;
+            item->buffer = buf;
+            item->peaks = peaks;
+            return [finish, item]() { finish(item); };
+        });
+        // Varios archivos sin pista destino: cada uno en una pista nueva.
+        if (trackId.empty()) target.clear();
+    }
+}
+
+void App::requestImportDialog() {
+    auto r = platform::openAudioFiles("Importar audio", true);
+    if (!r.available) {
+        pathPromptTitle_ = "Importar audio: escribe la ruta completa del archivo";
+        pathPromptCallback_ = [this](const std::string& p) { importFiles({p}, {}, engine_.position()); };
+        showPathPrompt_ = true;
+        return;
+    }
+    if (r.accepted) importFiles(r.paths, {}, snapPosition(engine_.position()));
+}
+
+void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
+    std::vector<std::string> audio;
+    for (const std::string& f : utf8Paths) {
+        if (pathFromUtf8(f).extension() == ".surge") {
+            if (!dirty_)
+                openProject(f);
+            else
+                toast("Guarda el proyecto actual antes de abrir otro", kYellow, 6);
+            return;
+        }
+        audio.push_back(f);
+    }
+    if (audio.empty()) return;
+    // Si el raton esta sobre la Playlist se usa esa pista y posicion (solo
+    // con un archivo); si no, cada archivo va a una pista nueva en el cursor.
+    if (audio.size() == 1 && hasProject_ && dropPos_ >= 0 && ImGui::GetTime() - dropTime_ < 0.5)
+        importFiles(audio, dropTrack_, dropPos_);
+    else
+        importFiles(audio, {}, snapPosition(engine_.position()));
+}
+
+// ---------------------------------------------------------------------------
+// Preescucha
+// ---------------------------------------------------------------------------
+
+void App::previewFile(const std::string& path) {
+    previewPath_ = path;
+    const int rate = engine_.isRunning() ? engine_.stats().sampleRate : project_.sampleRate;
+    jobs_.submit("Preescucha", [this, path, rate](Job&) -> std::function<void()> {
+        std::string err;
+        auto buf = decodeMedia(pathFromUtf8(path), rate, err);
+        return [this, buf, path, err]() {
+            if (!buf) {
+                toast("No se puede preescuchar: " + err, kRed);
+                return;
+            }
+            if (previewPath_ != path) return;  // el usuario ya eligio otro
+            previewKeep_.push_back(buf);
+            engine_.setPreview(buf.get());
+            // Los buferes anteriores se liberan cuando ya no pueden estar en uso.
+            while (previewKeep_.size() > 3) previewKeep_.erase(previewKeep_.begin());
+        };
+    });
+}
+
+void App::stopPreview() {
+    engine_.setPreview(nullptr);
+    previewPath_.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Navegador
+// ---------------------------------------------------------------------------
+
+void App::browseTo(const std::string& dir) {
+    browseError_.clear();
+    browseEntries_ = listAudioDirectory(pathFromUtf8(dir), browseError_);
+    browseDir_ = dir;
+    settings_.lastBrowseDir = dir;
+}
+
+// ---------------------------------------------------------------------------
+// Exportacion
+// ---------------------------------------------------------------------------
+
+void App::startExport() {
+    if (export_.running) return;
+    int64_t start = 0, end = project_.contentEnd();
+    if (export_.range == 1) {
+        start = project_.loopStart;
+        end = project_.loopEnd;
+    } else if (export_.range == 2) {
+        if (const Clip* c = project_.findClip(selectedClip_)) {
+            start = c->start;
+            end = c->end();
+        }
+    }
+    if (end <= start) {
+        toast("No hay nada que exportar en el rango elegido", kYellow, 6);
+        return;
+    }
+    fs::path dir = projectFile_.empty() ? pathFromUtf8(settings_.projectsDir) / "Exports"
+                                        : pathFromUtf8(projectDir()) / "Exports";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::string base = export_.fileName[0] ? sanitizeFileName(export_.fileName) : sanitizeFileName(project_.name);
+
+    struct Item {
+        std::unique_ptr<RenderGraph> graph;
+        fs::path path;
+    };
+    auto items = std::make_shared<std::vector<Item>>();
+    if (!export_.stems) {
+        items->push_back({buildRenderGraph(project_, pool_, slots_), uniquePath(dir / pathFromUtf8(base + ".wav"))});
+    } else {
+        for (const Track& t : project_.tracks) {
+            if (t.clips.empty()) continue;
+            Project solo = project_;
+            for (auto& o : solo.tracks) {
+                o.solo = false;
+                o.mute = o.id != t.id;
+            }
+            TrackSlots tmp;
+            items->push_back({buildRenderGraph(solo, pool_, tmp),
+                              uniquePath(dir / pathFromUtf8(base + " - " + sanitizeFileName(t.name) + ".wav"))});
+        }
+    }
+    ExportRequest req;
+    req.start = start;
+    req.end = end;
+    req.wav.format = export_.format == 0 ? WavFormat::Pcm16 : (export_.format == 1 ? WavFormat::Pcm24 : WavFormat::Float32);
+    req.wav.dither = export_.dither;
+    req.normalize = export_.normalize;
+    req.normalizeTargetDb = export_.normalizeDb;
+    export_.running = true;
+    export_.results.clear();
+    export_.progress = std::make_shared<ExportProgress>();
+    auto progress = export_.progress;
+    jobs_.submit("Exportando", [this, items, req, progress](Job& job) -> std::function<void()> {
+        auto results = std::make_shared<std::vector<ExportResult>>();
+        for (size_t i = 0; i < items->size(); ++i) {
+            if (job.cancel.load()) progress->cancel.store(true);
+            ExportRequest r = req;
+            r.path = (*items)[i].path;
+            ExportProgress sub;
+            std::atomic<bool> done{false};
+            std::thread mirror([&] {
+                while (!done.load()) {
+                    double f = (double(i) + sub.fraction.load()) / double(items->size());
+                    progress->fraction.store(f);
+                    job.progress.store(f);
+                    if (progress->cancel.load()) sub.cancel.store(true);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                }
+            });
+            results->push_back(exportMix(*(*items)[i].graph, r, &sub));
+            done.store(true);
+            mirror.join();
+            if (!results->back().ok) break;
+        }
+        return [this, results]() {
+            export_.running = false;
+            export_.results = *results;
+            bool allOk = !results->empty() && std::all_of(results->begin(), results->end(), [](const ExportResult& r) {
+                return r.ok && r.verify.allOk();
+            });
+            if (allOk)
+                toast("Exportacion terminada y verificada", kGreen, 5);
+            else
+                toast("La exportacion tuvo problemas: revisa el informe", kRed, 8);
+        };
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Medidores
+// ---------------------------------------------------------------------------
+
+void App::updateMeters() {
+    const double now = ImGui::GetTime();
+    const float dt = ImGui::GetIO().DeltaTime;
+    auto upd = [&](MeterState& m, int ch, float lin) {
+        float db = lin > 1e-6f ? 20.0f * std::log10(lin) : -120.0f;
+        m.db[ch] = std::max(db, m.db[ch] - 26.0f * dt);  // caida ~26 dB/s
+        if (db >= m.hold[ch] || now - m.holdTime[ch] > 1.5) {
+            m.hold[ch] = db;
+            m.holdTime[ch] = now;
+        }
+    };
+    Meters& mt = engine_.meters();
+    for (const Track& t : project_.tracks) {
+        int s = slots_.find(t.id);
+        if (s < 0) continue;
+        MeterState& m = trackMeters_[s];
+        upd(m, 0, mt.trackPeak[s][0].exchange(0.0f));
+        upd(m, 1, mt.trackPeak[s][1].exchange(0.0f));
+    }
+    upd(masterMeter_, 0, mt.masterPeak[0].exchange(0.0f));
+    upd(masterMeter_, 1, mt.masterPeak[1].exchange(0.0f));
+    int n = mt.masterSamples.exchange(0);
+    float ss = mt.masterSumSq[0].exchange(0.0f) + mt.masterSumSq[1].exchange(0.0f);
+    if (n > 0) {
+        double rms = std::sqrt(ss / (2.0 * n));
+        double db = rms > 1e-6 ? 20 * std::log10(rms) : -120;
+        masterRmsDb_ = masterRmsDb_ * 0.85 + db * 0.15;
+    } else if (!engine_.isPlaying()) {
+        masterRmsDb_ = std::max(-120.0, masterRmsDb_ - 30.0 * dt);
+    }
+    if (mt.masterClipCount.exchange(0) > 0) masterClip_ = true;
+}
+
+// ---------------------------------------------------------------------------
+// Fotograma
+// ---------------------------------------------------------------------------
+
+void App::handleShortcuts() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput) return;
+    const bool ctrl = io.KeyCtrl, shift = io.KeyShift;
+    auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
+    if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
+    if (ctrl && pressed(ImGuiKey_O)) {
+        auto r = platform::openProjectFile();
+        if (r.accepted && !r.paths.empty()) openProject(r.paths[0]);
+    }
+    if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
+    if (!hasProject_) return;
+    if (pressed(ImGuiKey_Space)) togglePlay();
+    if (ctrl && !shift && pressed(ImGuiKey_S)) saveProject();
+    if (ctrl && !shift && pressed(ImGuiKey_Z)) undo();
+    if ((ctrl && pressed(ImGuiKey_Y)) || (ctrl && shift && pressed(ImGuiKey_Z))) redo();
+    if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
+    if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
+    if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
+    if (!ctrl && pressed(ImGuiKey_Delete)) deleteSelection();
+    if (!ctrl && pressed(ImGuiKey_S)) splitAtPlayhead();
+    if (!ctrl && pressed(ImGuiKey_L)) toggleLoop();
+    if (!ctrl && pressed(ImGuiKey_Home)) seek(0);
+    if (!ctrl && pressed(ImGuiKey_M)) {
+        if (Clip* c = project_.findClip(selectedClip_)) {
+            beginEdit("Silenciar clip");
+            c->muted = !c->muted;
+            endEdit();
+        } else if (Track* t = project_.findTrack(selectedTrack_)) {
+            beginEdit("Silenciar pista");
+            t->mute = !t->mute;
+            endEdit();
+        }
+    }
+    if (!ctrl && pressed(ImGuiKey_F)) {
+        int64_t end = std::max<int64_t>(project_.contentEnd(), int64_t(project_.sampleRate) * 10);
+        ImGuiWindow* w = ImGui::FindWindowByName("###playlist");
+        float width = w ? w->Size.x - 220 * uiScale() : 1000;
+        spp_ = std::max(1.0, double(end) / std::max(200.0f, width) * 1.05);
+        viewStart_ = 0;
+    }
+}
+
+void App::frame() {
+    jobs_.poll();
+    engine_.collectGarbage();
+    updateMeters();
+    autosaveTick();
+    handleShortcuts();
+
+    // Titulo de la ventana con estado de guardado.
+    static std::string lastTitle;
+    std::string title = hasProject_ ? (dirty_ ? "* " : "") + project_.name + " - SURGE STUDIO AI" : "SURGE STUDIO AI";
+    if (title != lastTitle) {
+        SDL_SetWindowTitle(window_, title.c_str());
+        lastTitle = title;
+    }
+
+    drawTopBar();
+    drawStatusBar();
+    if (hasProject_)
+        drawDockspace();
+    else
+        drawHome();
+    drawDialogs();
+    drawToasts();
+}
+
+void App::drawToasts() {
+    const double now = ImGui::GetTime();
+    // Cada aviso caduca por su cuenta (uno largo no retiene a los demas).
+    toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(), [&](const Toast& t) { return t.until < now; }),
+                  toasts_.end());
+    if (toasts_.empty()) return;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    float y = vp->WorkPos.y + vp->WorkSize.y - 12 * uiScale();
+    int i = 0;
+    for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it, ++i) {
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 16 * uiScale(), y), ImGuiCond_Always,
+                                ImVec2(1, 1));
+        ImGui::SetNextWindowBgAlpha(0.96f);
+        ImGui::PushStyleColor(ImGuiCol_Border, vec(it->color, 0.8f));
+        char name[32];
+        std::snprintf(name, sizeof name, "##toast%d", i);
+        ImGui::Begin(name, nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking |
+                         ImGuiWindowFlags_NoInputs);
+        ImGui::PushTextWrapPos(420 * uiScale());
+        ImGui::TextUnformatted(it->text.c_str());
+        ImGui::PopTextWrapPos();
+        y -= ImGui::GetWindowHeight() + 6 * uiScale();
+        ImGui::End();
+        ImGui::PopStyleColor();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Espacios de trabajo y acoplamiento
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> App::listWorkspaces() const {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(configDirectory() / "workspaces", ec))
+        if (e.path().extension() == ".ini") out.push_back(pathToUtf8(e.path().stem()));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
+    ImGui::DockBuilderRemoveNode(dockId);
+    ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dockId, ImGui::GetMainViewport()->WorkSize);
+    ImGuiID center = dockId, left = 0, right = 0, bottom = 0;
+    // Cada espacio muestra solo sus paneles; los demas se ocultan (no quedan flotando).
+    showPlaylist_ = showBrowser_ = showInspector_ = showMixer_ = showVoiceLab_ = showHistory_ = showMonitor_ = false;
+    if (ws == "Mezcla") {
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.58f, nullptr, &center);
+        right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
+        ImGui::DockBuilderDockWindow("###mixer", bottom);
+        ImGui::DockBuilderDockWindow("###inspector", right);
+        ImGui::DockBuilderDockWindow("###playlist", center);
+        ImGui::DockBuilderDockWindow("###browser", right);
+        showMixer_ = showInspector_ = showPlaylist_ = showBrowser_ = true;
+    } else if (ws == "Edicion") {
+        right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
+        ImGui::DockBuilderDockWindow("###inspector", right);
+        ImGui::DockBuilderDockWindow("###history", right);
+        ImGui::DockBuilderDockWindow("###mixer", bottom);
+        ImGui::DockBuilderDockWindow("###playlist", center);
+        showHistory_ = showInspector_ = showMixer_ = showPlaylist_ = true;
+    } else if (ws == "Voice Lab") {
+        left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.35f, nullptr, &center);
+        ImGui::DockBuilderDockWindow("###browser", left);
+        ImGui::DockBuilderDockWindow("###voicelab", center);
+        ImGui::DockBuilderDockWindow("###playlist", bottom);
+        showVoiceLab_ = showBrowser_ = showPlaylist_ = true;
+    } else {  // Produccion
+        left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, nullptr, &center);
+        right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.21f, nullptr, &center);
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+        ImGui::DockBuilderDockWindow("###browser", left);
+        ImGui::DockBuilderDockWindow("###inspector", right);
+        ImGui::DockBuilderDockWindow("###history", right);
+        ImGui::DockBuilderDockWindow("###voicelab", center);
+        ImGui::DockBuilderDockWindow("###mixer", bottom);
+        ImGui::DockBuilderDockWindow("###playlist", center);
+        showBrowser_ = showInspector_ = showMixer_ = showPlaylist_ = true;
+    }
+    ImGui::DockBuilderDockWindow("###monitor", right ? right : center);
+    ImGui::DockBuilderFinish(dockId);
+    lastWorkspace_ = ws;
+}
+
+void App::drawDockspace() {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGuiID dock = ImGui::GetID("SurgeDock");
+    // Sin distribucion guardada (primer inicio, o el .ini solo tenia la
+    // pantalla de inicio): se construye la de Produccion.
+    ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
+    if (!node || (node->IsLeafNode() && node->Windows.Size == 0)) resetLayout_ = true;
+    if (resetLayout_ || !pendingWorkspace_.empty()) {
+        buildDefaultLayout(dock, pendingWorkspace_.empty() ? "Produccion" : pendingWorkspace_);
+        resetLayout_ = false;
+        pendingWorkspace_.clear();
+    }
+    ImGui::DockSpaceOverViewport(dock, vp, ImGuiDockNodeFlags_None);
+
+    if (showPlaylist_) drawPlaylist(*this);
+    if (showBrowser_) drawBrowser(*this);
+    if (showInspector_) drawInspector(*this);
+    if (showMixer_) drawMixer(*this);
+    if (showVoiceLab_) drawVoiceLab(*this);
+    if (showHistory_) drawHistoryPanel();
+    if (showMonitor_) drawMonitor();
+}
+
+}  // namespace surge

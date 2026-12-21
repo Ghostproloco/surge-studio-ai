@@ -1,0 +1,226 @@
+// Inspector: propiedades del clip o de la pista seleccionados.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "ui/app.h"
+#include "ui/components/widgets.h"
+#include "ui/theme/theme.h"
+
+namespace surge {
+
+using namespace surge::theme;
+using namespace surge::ui;
+
+namespace {
+// Un campo numerico que registra deshacer al empezar a editar.
+bool editFloat(App& app, const char* label, float* v, float speed, float mn, float mx, const char* fmt,
+               const char* undoLabel) {
+    ImGui::TextDisabled("%s", label);
+    ImGui::SameLine(130 * app.uiScale());
+    ImGui::SetNextItemWidth(-1);
+    float tmp = *v;
+    bool changed = ImGui::DragFloat((std::string("##") + label).c_str(), &tmp, speed, mn, mx, fmt,
+                                    ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemActivated()) app.beginEdit(undoLabel);
+    if (changed) {
+        *v = tmp;
+        app.endEdit();
+    }
+    return changed;
+}
+
+void infoRow(App& app, const char* k, const std::string& v) {
+    ImGui::TextDisabled("%s", k);
+    ImGui::SameLine(130 * app.uiScale());
+    ImGui::TextUnformatted(v.c_str());
+}
+}  // namespace
+
+static void clipInspector(App& app, Clip& c) {
+    const double sr = app.project_.sampleRate;
+    auto media = app.pool_.get(c.mediaId);
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted("Clip");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", c.name.c_str());
+    ImGui::Separator();
+
+    float startSec = float(double(c.start) / sr);
+    if (editFloat(app, "Posicion (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
+        c.start = std::max<int64_t>(0, int64_t(std::llround(startSec * sr)));
+    infoRow(app, "Musical", app.formatBarsBeats(c.start));
+    infoRow(app, "Duracion", formatTime(double(c.length) / sr) + "  (" + std::to_string(c.length) + " muestras)");
+    infoRow(app, "Desplaz. origen", formatTime(double(c.offset) / sr));
+    editFloat(app, "Ganancia (dB)", &c.gainDb, 0.05f, -60.0f, 24.0f, "%+.2f dB", "Ganancia de clip");
+    float fi = float(double(c.fadeIn) / sr * 1000.0), fo = float(double(c.fadeOut) / sr * 1000.0);
+    const float maxMs = float(double(c.length) / sr * 1000.0);
+    if (editFloat(app, "Fundido entrada", &fi, 1.0f, 0.0f, maxMs, "%.0f ms", "Fundido"))
+        c.fadeIn = std::clamp<int64_t>(int64_t(fi / 1000.0 * sr), 0, c.length - c.fadeOut);
+    if (editFloat(app, "Fundido salida", &fo, 1.0f, 0.0f, maxMs, "%.0f ms", "Fundido"))
+        c.fadeOut = std::clamp<int64_t>(int64_t(fo / 1000.0 * sr), 0, c.length - c.fadeIn);
+    bool muted = c.muted;
+    ImGui::TextDisabled("Silenciado");
+    ImGui::SameLine(130 * app.uiScale());
+    if (ImGui::Checkbox("##cm", &muted)) {
+        app.beginEdit("Silenciar clip");
+        c.muted = muted;
+        app.endEdit();
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("Archivo original (nunca se modifica)");
+    if (media) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(media->path.c_str());
+        ImGui::PopTextWrapPos();
+        if (media->info.ok) {
+            infoRow(app, "Formato", media->info.format + ", " + std::to_string(media->info.sampleRate) + " Hz, " +
+                                        (media->info.channels == 1 ? "mono" : std::to_string(media->info.channels) + " canales"));
+            if (media->info.sampleRate != int(sr))
+                ImGui::TextColored(vec(kYellow), "Remuestreado a %d Hz al importar (original intacto).", int(sr));
+        }
+        if (media->missing) ImGui::TextColored(vec(kRed), "No encontrado: %s", media->error.c_str());
+    }
+    ImGui::Separator();
+    pendingBadge("Tono, estiramiento temporal, formantes y versiones alternativas: fases 7 y 5.");
+}
+
+static void trackInspector(App& app, Track& t) {
+    const float s = app.uiScale();
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted("Pista");
+    ImGui::PopFont();
+    ImGui::Separator();
+    static char nameBuf[128];
+    static std::string lastId;
+    if (lastId != t.id || !ImGui::IsAnyItemActive()) {
+        std::snprintf(nameBuf, sizeof nameBuf, "%s", t.name.c_str());
+        lastId = t.id;
+    }
+    ImGui::TextDisabled("Nombre");
+    ImGui::SameLine(130 * s);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputText("##tn", nameBuf, sizeof nameBuf, ImGuiInputTextFlags_EnterReturnsTrue) ||
+        (ImGui::IsItemDeactivatedAfterEdit())) {
+        if (nameBuf[0] && t.name != nameBuf) {
+            app.beginEdit("Renombrar pista");
+            t.name = nameBuf;
+            app.endEdit();
+        }
+    }
+    ImGui::TextDisabled("Tipo");
+    ImGui::SameLine(130 * s);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##role", trackRoleName(t.role))) {
+        for (int r = 0; r < int(TrackRole::Count); ++r)
+            if (ImGui::Selectable(trackRoleName(TrackRole(r)), t.role == TrackRole(r))) {
+                app.beginEdit("Tipo de pista");
+                t.role = TrackRole(r);
+                t.color = trackRoleColor(t.role);
+                app.endEdit();
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("Color");
+    ImGui::SameLine(130 * s);
+    float c3[3] = {((t.color >> 16) & 0xFF) / 255.0f, ((t.color >> 8) & 0xFF) / 255.0f, (t.color & 0xFF) / 255.0f};
+    bool colChanged = ImGui::ColorEdit3("##col", c3, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+    if (ImGui::IsItemActivated()) app.beginEdit("Color de pista");
+    if (colChanged) {
+        t.color = (unsigned(c3[0] * 255 + 0.5f) << 16) | (unsigned(c3[1] * 255 + 0.5f) << 8) | unsigned(c3[2] * 255 + 0.5f);
+        app.dirty_ = true;
+    }
+    editFloat(app, "Volumen (dB)", &t.volumeDb, 0.05f, -120.0f, 6.0f, "%+.2f dB", "Volumen");
+    float panPct = t.pan * 100.0f;
+    if (editFloat(app, "Panorama", &panPct, 0.5f, -100.0f, 100.0f, "%.0f", "Panorama")) t.pan = panPct / 100.0f;
+    float hgt = t.height;
+    if (editFloat(app, "Altura", &hgt, 0.5f, 40.0f, 400.0f, "%.0f px", "Altura de pista")) t.height = hgt;
+    ImGui::TextDisabled("Estado");
+    ImGui::SameLine(130 * s);
+    const ImVec2 bs(34 * s, 20 * s);
+    if (chipButton("M", t.mute, kYellow, bs, "Silenciar")) {
+        app.beginEdit("Mute");
+        t.mute = !t.mute;
+        app.endEdit();
+    }
+    ImGui::SameLine();
+    if (chipButton("S", t.solo, kGreen, bs, "Solo")) {
+        app.beginEdit("Solo");
+        t.solo = !t.solo;
+        app.endEdit();
+    }
+    ImGui::SameLine();
+    if (chipButton("Ø", t.polarityInvert, kCyan, bs, "Invertir polaridad")) {
+        app.beginEdit("Polaridad");
+        t.polarityInvert = !t.polarityInvert;
+        app.endEdit();
+    }
+    infoRow(app, "Clips", std::to_string(t.clips.size()));
+    infoRow(app, "Salida", "Master");
+    ImGui::Separator();
+    ImGui::TextDisabled("Proximamente en esta pista");
+    pendingBadge("Entrada y armado de grabacion (fase 3)");
+    pendingBadge("Cadena de efectos SURGE (fase 4)");
+    pendingBadge("Afinacion SURGE TUNE (fase 7)");
+    pendingBadge("Modelo de voz y conversion (fase 5)");
+}
+
+void drawInspector(App& app) {
+    if (!ImGui::Begin("Inspector###inspector", &app.showInspector_)) {
+        ImGui::End();
+        return;
+    }
+    Track* owner = nullptr;
+    if (Clip* c = app.project_.findClip(app.selectedClip_, &owner)) {
+        clipInspector(app, *c);
+        ImGui::Spacing();
+        ImGui::Spacing();
+        if (owner) trackInspector(app, *owner);
+    } else if (Track* t = app.project_.findTrack(app.selectedTrack_)) {
+        trackInspector(app, *t);
+    } else {
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Proyecto");
+        ImGui::PopFont();
+        ImGui::Separator();
+        const double sr = app.project_.sampleRate;
+        infoRow(app, "Nombre", app.project_.name);
+        infoRow(app, "Frecuencia", std::to_string(app.project_.sampleRate) + " Hz");
+        char b[64];
+        std::snprintf(b, sizeof b, "%.2f BPM, %d/%d", app.project_.bpm, app.project_.timeSigNum, app.project_.timeSigDen);
+        infoRow(app, "Tempo", b);
+        infoRow(app, "Tonalidad", app.project_.key.empty() ? "-" : app.project_.key);
+        infoRow(app, "Duracion", formatTime(double(app.project_.contentEnd()) / sr));
+        infoRow(app, "Archivo", app.projectFile_.empty() ? "(sin guardar)" : app.projectFile_);
+        ImGui::Spacing();
+        ImGui::TextDisabled("Selecciona una pista o un clip para ver sus propiedades.");
+        ImGui::Separator();
+        ImGui::TextDisabled("Marcadores");
+        if (ImGui::Button("Anadir marcador en el cursor")) {
+            app.beginEdit("Marcador");
+            app.project_.markers.push_back({newId(), "Marcador " + std::to_string(app.project_.markers.size() + 1),
+                                            app.engine_.position()});
+            app.endEdit();
+        }
+        for (size_t i = 0; i < app.project_.markers.size(); ++i) {
+            auto& m = app.project_.markers[i];
+            ImGui::PushID(int(i));
+            if (ImGui::SmallButton("Ir")) app.seek(m.position);
+            ImGui::SameLine();
+            ImGui::Text("%s  %s", formatTime(double(m.position) / sr).c_str(), m.name.c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) {
+                app.beginEdit("Eliminar marcador");
+                app.project_.markers.erase(app.project_.markers.begin() + long(i));
+                app.endEdit();
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+}
+
+}  // namespace surge

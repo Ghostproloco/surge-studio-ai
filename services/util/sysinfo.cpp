@@ -1,0 +1,64 @@
+#include "services/util/sysinfo.h"
+
+#include <cstdio>
+#include <fstream>
+#include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/utsname.h>
+#include <unistd.h>
+#endif
+
+namespace surge {
+
+SystemInfo querySystemInfo() {
+    SystemInfo s;
+    s.cpuThreads = int(std::thread::hardware_concurrency());
+#ifdef _WIN32
+    s.os = "Windows";
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    if (GlobalMemoryStatusEx(&ms)) s.totalRamBytes = ms.ullTotalPhys;
+#else
+    utsname u{};
+    if (uname(&u) == 0) s.os = std::string(u.sysname) + " " + u.release;
+    long pages = sysconf(_SC_PHYS_PAGES), psize = sysconf(_SC_PAGE_SIZE);
+    if (pages > 0 && psize > 0) s.totalRamBytes = uint64_t(pages) * uint64_t(psize);
+#endif
+    return s;
+}
+
+uint64_t processMemoryBytes() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc)) return pmc.WorkingSetSize;
+    return 0;
+#else
+    std::ifstream f("/proc/self/statm");
+    uint64_t size = 0, resident = 0;
+    if (f >> size >> resident) return resident * uint64_t(sysconf(_SC_PAGE_SIZE));
+    return 0;
+#endif
+}
+
+uint64_t freeDiskBytes(const fs::path& path) {
+    std::error_code ec;
+    auto sp = fs::space(path, ec);
+    return ec ? 0 : sp.available;
+}
+
+std::string formatBytes(uint64_t b) {
+    char buf[32];
+    if (b >= (1ull << 30))
+        std::snprintf(buf, sizeof buf, "%.1f GB", double(b) / double(1ull << 30));
+    else if (b >= (1ull << 20))
+        std::snprintf(buf, sizeof buf, "%.0f MB", double(b) / double(1ull << 20));
+    else
+        std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
+    return buf;
+}
+
+}  // namespace surge

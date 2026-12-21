@@ -1,0 +1,148 @@
+#pragma once
+// Modelo de datos del proyecto. Es informacion pura (sin punteros a audio),
+// asi el historial de deshacer puede copiarlo entero de forma barata y
+// segura. El audio decodificado vive en el MediaPool, fuera del historial.
+//
+// Todas las posiciones temporales se guardan en muestras a la frecuencia de
+// muestreo del proyecto.
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "dsp/analysis/peak_cache.h"
+#include "engine/audio/audio_buffer.h"
+#include "engine/audio/media_decoder.h"
+
+namespace surge {
+
+enum class TrackRole {
+    LeadVocal,
+    SecondVocal,
+    Doubles,
+    Harmonies,
+    Adlibs,
+    Instrumental,
+    Drums,
+    Bass,
+    Ambience,
+    Other,
+    Count
+};
+
+const char* trackRoleName(TrackRole r);
+uint32_t trackRoleColor(TrackRole r);  // 0xRRGGBB
+TrackRole trackRoleFromString(const std::string& s);
+const char* trackRoleKey(TrackRole r);
+
+struct Clip {
+    std::string id;
+    std::string mediaId;
+    std::string name;
+    int64_t start = 0;    // posicion en la linea temporal
+    int64_t offset = 0;   // desplazamiento dentro del medio original
+    int64_t length = 0;   // duracion en la linea temporal
+    float gainDb = 0.0f;
+    int64_t fadeIn = 0;   // muestras
+    int64_t fadeOut = 0;  // muestras
+    bool muted = false;
+
+    int64_t end() const { return start + length; }
+};
+
+struct Track {
+    std::string id;
+    std::string name;
+    TrackRole role = TrackRole::Other;
+    uint32_t color = 0x8965FF;
+    float volumeDb = 0.0f;  // fader
+    float pan = 0.0f;       // -1 izquierda .. +1 derecha
+    bool mute = false;
+    bool solo = false;
+    bool armed = false;
+    bool polarityInvert = false;
+    float height = 84.0f;   // altura en pixeles logicos en la Playlist
+    std::vector<Clip> clips;
+};
+
+struct Marker {
+    std::string id;
+    std::string name;
+    int64_t position = 0;
+};
+
+struct Project {
+    static constexpr int kFormatVersion = 1;
+
+    std::string id;
+    std::string name = "Proyecto sin titulo";
+    std::string createdAt;
+    int sampleRate = 48000;
+    double bpm = 120.0;
+    int timeSigNum = 4;
+    int timeSigDen = 4;
+    std::string key;           // tonalidad declarada por el usuario
+    float masterVolumeDb = 0.0f;
+    bool loopEnabled = false;
+    int64_t loopStart = 0;
+    int64_t loopEnd = 0;
+    std::vector<Track> tracks;
+    std::vector<Marker> markers;
+
+    Track* findTrack(const std::string& id);
+    const Track* findTrack(const std::string& id) const;
+    Clip* findClip(const std::string& id, Track** owner = nullptr);
+    const Clip* findClip(const std::string& id) const;
+    // Final del ultimo clip.
+    int64_t contentEnd() const;
+    double samplesPerBeat() const { return sampleRate * 60.0 / (bpm > 0 ? bpm : 120.0); }
+    double samplesPerBar() const { return samplesPerBeat() * timeSigNum * (4.0 / timeSigDen); }
+};
+
+// Medio importado (no forma parte del historial de deshacer).
+struct MediaItem {
+    std::string id;
+    std::string path;          // ruta absoluta UTF-8
+    std::string name;          // nombre de archivo
+    MediaInfo info;            // propiedades del archivo original
+    AudioBufferPtr buffer;     // audio a la frecuencia del proyecto
+    PeakCachePtr peaks;
+    bool missing = false;
+    std::string error;
+};
+
+class MediaPool {
+public:
+    void add(std::shared_ptr<MediaItem> item) { items_[item->id] = std::move(item); }
+    std::shared_ptr<MediaItem> get(const std::string& id) const {
+        auto it = items_.find(id);
+        return it == items_.end() ? nullptr : it->second;
+    }
+    void clear() { items_.clear(); }
+    const std::map<std::string, std::shared_ptr<MediaItem>>& items() const { return items_; }
+    std::shared_ptr<MediaItem> findByPath(const std::string& path) const;
+
+private:
+    std::map<std::string, std::shared_ptr<MediaItem>> items_;
+};
+
+// Operaciones de edicion puras (validan y devuelven false si no aplican).
+namespace edit {
+Track& addTrack(Project& p, const std::string& name, TrackRole role);
+bool removeTrack(Project& p, const std::string& trackId);
+bool moveTrack(Project& p, const std::string& trackId, int newIndex);
+std::string duplicateTrack(Project& p, const std::string& trackId);
+std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start);
+bool removeClip(Project& p, const std::string& clipId);
+bool moveClip(Project& p, const std::string& clipId, const std::string& toTrackId, int64_t newStart);
+// Divide el clip en 'position' (linea temporal). Devuelve el id de la parte derecha.
+std::string splitClip(Project& p, const std::string& clipId, int64_t position);
+std::string duplicateClip(Project& p, const std::string& clipId);
+// Recorta los bordes; 'mediaFrames' limita la extension a la duracion del medio.
+bool trimClipStart(Project& p, const std::string& clipId, int64_t newStart, int64_t mediaFrames);
+bool trimClipEnd(Project& p, const std::string& clipId, int64_t newEnd, int64_t mediaFrames);
+}  // namespace edit
+
+}  // namespace surge

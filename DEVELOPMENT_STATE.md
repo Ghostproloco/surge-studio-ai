@@ -1,0 +1,41 @@
+# Estado del desarrollo
+
+**Versión:** 0.1.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+
+## Implementado en la v0.1
+| Área | Detalle |
+|---|---|
+| Motor de audio | miniaudio (WASAPI/DirectSound/Pulse/ALSA, nulo si no hay salida); callback sin bloqueos; grafo inmutable publicado por puntero atómico; carga de CPU y sobrecargas reales |
+| Importación | WAV/FLAC/MP3; botón, arrastrar y soltar (varios archivos conservan su orden), navegador interno, línea de comandos ("Abrir con"); decodificación en segundo plano con progreso real; rol de pista deducido del nombre |
+| Playlist | Formas de onda reales (caché multinivel, zoom hasta muestra), regla de compases, rejilla, ajuste (Alt lo desactiva), mover entre pistas, recortar, dividir, duplicar, eliminar, fundidos con asas, bucle (Mayús+arrastrar en la regla), marcadores, seguir cursor, menús contextuales, renombrar |
+| Mezclador | Volumen (fader dB), panorama, mute, solo, polaridad, medidores de pico con retención, master con RMS y saturación |
+| Inspector | Propiedades de clip (posición, ganancia, fundidos, silencio, origen) y de pista (nombre, tipo, color, volumen, panorama, altura, estado) |
+| Proyecto | Formato `.surge` (JSON v1) con carpetas estándar; rutas relativas y absolutas; escritura atómica; 20 copias de seguridad; copia de medios a `Audio/Originals`; revisiones REVnn; autoguardado de recuperación cada minuto y detección de cierre inesperado |
+| Historial | Deshacer/rehacer (500 pasos) con nombres de acción, panel de historial |
+| Exportación | WAV 16/24 (TPDF) y float 32; proyecto, bucle o clip; pistas por separado; normalización opcional; verificación tras escribir; pico, True Peak 4x, LUFS integrados, RMS; aviso de saturación real |
+| Comandos | 27 comandos internos (`project.*`, `track.*`, `clip.*`, `transport.*`, `mixer.*`, `history.*`, `render.export`, `audio.analyze`) en la paleta Ctrl+K |
+| Voice Lab | Diagnóstico real de Python/PyTorch/GPU sin red; biblioteca de modelos (solo lista) |
+| Interfaz | Tema propio, 4 espacios de trabajo (Producción, Edición, Mezcla, Voice Lab) + guardar los propios, tamaño de interfaz 85–200 %, pantalla de inicio, primer arranque con aviso de privacidad, monitor del sistema con exportación de diagnóstico |
+
+## Comprobado (con resultado real)
+- `surge_tests` (Linux): **42 pruebas, 0 fallos** (renderizador, motor, WAV 16/24/float, LUFS de referencia -23, true peak, proyecto con rutas en español y espacios, proyecto movido, medio ausente, archivo corrupto, rotación de copias, consolidación, historial).
+- Aplicación Linux bajo Xvfb (OpenGL por software llvmpipe, backend de audio nulo): primer arranque, importación de 4 archivos (WAV 44,1 kHz estéreo, WAV 48 kHz mono, FLAC, MP3 con "í" en el nombre), reproducción con medidores, dividir y mover con ajuste, comando `track.set_volume -3`, guardar (copia los 4 medios), reabrir, recuperación tras cierre forzado, exportación de mezcla y de pistas por separado con verificación, cambio de espacio de trabajo, diagnóstico de Voice Lab. Capturas en `docs/screenshots/` (generadas con audio sintético).
+- Archivo exportado comprobado aparte con Python: 48 kHz, 24 bits, 2 canales, 1 024 000 muestras (21,333 s) — coincide con el proyecto.
+- Compilación cruzada Windows x64 (mingw-w64 13, posix): `SurgeStudio.exe` y `surge_tests.exe` sin avisos; dependencias del .exe: solo DLL del sistema + `SDL2.dll` incluido.
+
+## NO comprobado
+- **No se ha ejecutado en Windows real** (ni el .exe ni `surge_tests.exe`; Wine no arranca en el contenedor de desarrollo).
+- **Sin hardware de audio real**: no se ha escuchado el resultado ni medido la latencia; WASAPI sin probar.
+- Diálogos nativos de abrir/guardar (Windows y zenity en Linux) sin probar; se probó el camino alternativo.
+- Escalado HiDPI en Windows, monitores múltiples, rendimiento con GPU real.
+- Proyectos grandes (más de ~10 pistas o audio de más de 10 minutos).
+
+## Rendimiento medido (contenedor, CPU compartida, render por software)
+- Exportación de 21,3 s estéreo con 4 pistas: 0,48 s incluyendo verificación y medición de sonoridad (≈ 44x tiempo real).
+- Exportación por pistas: 0,85–1,3 s por pista con la interfaz en marcha.
+- Memoria del proceso: ~164 MB con el proyecto de prueba (la mayor parte es el render OpenGL por software).
+- Carga DSP en reproducción: 0 % mostrado (por debajo de la resolución del indicador).
+
+## Pendiente inmediato (v0.2)
+Ver `ROADMAP.md`. Lo más cercano: selección múltiple y copiar/pegar, crossfades automáticos,
+exportar FLAC, automatización de volumen, remuestreador de alta calidad, prueba en Windows real.

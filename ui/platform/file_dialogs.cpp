@@ -1,0 +1,315 @@
+#include "ui/platform/file_dialogs.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#else
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
+#endif
+
+namespace surge::platform {
+
+#ifdef _WIN32
+
+static std::wstring widen(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring w(size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+    return w;
+}
+
+static std::string narrow(const std::wstring& w) {
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(size_t(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+static DialogResult openDialog(const std::wstring& title, const wchar_t* filter, bool multiple) {
+    DialogResult r;
+    std::wstring buf(65536, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = DWORD(buf.size());
+    ofn.lpstrTitle = title.c_str();
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                (multiple ? OFN_ALLOWMULTISELECT : 0);
+    if (!GetOpenFileNameW(&ofn)) return r;
+    r.accepted = true;
+    const wchar_t* p = buf.c_str();
+    std::wstring first = p;
+    p += first.size() + 1;
+    if (*p == 0) {
+        r.paths.push_back(narrow(first));
+    } else {
+        while (*p) {
+            std::wstring name = p;
+            r.paths.push_back(narrow(first + L"\\" + name));
+            p += name.size() + 1;
+        }
+    }
+    return r;
+}
+
+DialogResult openAudioFiles(const std::string& title, bool multiple) {
+    return openDialog(widen(title),
+                      L"Audio (WAV, FLAC, MP3)\0*.wav;*.wave;*.flac;*.mp3\0Todos los archivos\0*.*\0", multiple);
+}
+
+DialogResult openProjectFile() {
+    return openDialog(L"Abrir proyecto", L"Proyecto SURGE (*.surge)\0*.surge\0", false);
+}
+
+DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
+                      const std::string& extension) {
+    DialogResult r;
+    std::wstring buf(4096, L'\0');
+    std::wstring def = widen(defaultName);
+    def.copy(buf.data(), std::min(def.size(), buf.size() - 1));
+    std::wstring filter = widen(filterName) + L" (*." + widen(extension) + L")";
+    filter.push_back(L'\0');
+    filter += L"*." + widen(extension);
+    filter.push_back(L'\0');
+    filter.push_back(L'\0');
+    std::wstring wext = widen(extension);
+    std::wstring wtitle = widen(title);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = filter.c_str();
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = DWORD(buf.size());
+    ofn.lpstrTitle = wtitle.c_str();
+    ofn.lpstrDefExt = wext.c_str();
+    ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) return r;
+    r.accepted = true;
+    r.paths.push_back(narrow(buf.c_str()));
+    return r;
+}
+
+DialogResult pickFolder(const std::string& title, const std::string& initialDir) {
+    DialogResult r;
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool uninit = SUCCEEDED(hr);
+    IFileOpenDialog* dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_IFileOpenDialog,
+                                   reinterpret_cast<void**>(&dlg)))) {
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        std::wstring wt = widen(title);
+        dlg->SetTitle(wt.c_str());
+        if (!initialDir.empty()) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(widen(initialDir).c_str(), nullptr, IID_IShellItem,
+                                                      reinterpret_cast<void**>(&item)))) {
+                dlg->SetFolder(item);
+                item->Release();
+            }
+        }
+        if (SUCCEEDED(dlg->Show(GetActiveWindow()))) {
+            IShellItem* res = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&res))) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(res->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    r.accepted = true;
+                    r.paths.push_back(narrow(path));
+                    CoTaskMemFree(path);
+                }
+                res->Release();
+            }
+        }
+        dlg->Release();
+    } else {
+        r.available = false;
+    }
+    if (uninit) CoUninitialize();
+    return r;
+}
+
+void revealInFileManager(const std::string& path) {
+    ShellExecuteW(nullptr, L"open", widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+bool runProcessCapture(const std::vector<std::string>& args, std::string& output, int& exitCode, int timeoutMs) {
+    std::wstring cmd;
+    for (auto& a : args) {
+        if (!cmd.empty()) cmd += L' ';
+        cmd += L'"' + widen(a) + L'"';
+    }
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd = nullptr, wr = nullptr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(wr);
+    if (!ok) {
+        CloseHandle(rd);
+        return false;
+    }
+    auto t0 = std::chrono::steady_clock::now();
+    char buf[4096];
+    for (;;) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            DWORD got = 0;
+            if (ReadFile(rd, buf, std::min<DWORD>(avail, sizeof buf), &got, nullptr) && got > 0)
+                output.append(buf, got);
+            continue;
+        }
+        if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) {
+            DWORD got = 0;
+            while (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0 &&
+                   ReadFile(rd, buf, std::min<DWORD>(avail, sizeof buf), &got, nullptr) && got > 0)
+                output.append(buf, got);
+            break;
+        }
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeoutMs)) {
+            TerminateProcess(pi.hProcess, 1);
+            break;
+        }
+    }
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    exitCode = int(code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(rd);
+    return true;
+}
+
+#else  // ------------------------------------------------------------- POSIX
+
+bool runProcessCapture(const std::vector<std::string>& args, std::string& output, int& exitCode, int timeoutMs) {
+    if (args.empty()) return false;
+    int fds[2];
+    if (pipe(fds) != 0) return false;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 2);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, argv[0], &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (rc != 0) {
+        close(fds[0]);
+        return false;
+    }
+    auto t0 = std::chrono::steady_clock::now();
+    char buf[4096];
+    for (;;) {
+        pollfd p{fds[0], POLLIN, 0};
+        int pr = poll(&p, 1, 50);
+        if (pr > 0) {
+            ssize_t n = read(fds[0], buf, sizeof buf);
+            if (n <= 0) break;
+            output.append(buf, size_t(n));
+        }
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeoutMs)) {
+            kill(pid, SIGKILL);
+            break;
+        }
+    }
+    close(fds[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return true;
+}
+
+static bool hasZenity() {
+    static int cached = -1;
+    if (cached < 0) {
+        std::string out;
+        int code = 1;
+        cached = runProcessCapture({"zenity", "--version"}, out, code, 3000) && code == 0 ? 1 : 0;
+    }
+    return cached == 1;
+}
+
+static DialogResult zenity(std::vector<std::string> args) {
+    DialogResult r;
+    if (!hasZenity()) {
+        r.available = false;
+        return r;
+    }
+    args.insert(args.begin(), "zenity");
+    std::string out;
+    int code = 1;
+    if (!runProcessCapture(args, out, code, 3600 * 1000) || code != 0) return r;
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    if (out.empty()) return r;
+    r.accepted = true;
+    size_t start = 0;
+    for (;;) {
+        size_t bar = out.find('|', start);
+        r.paths.push_back(out.substr(start, bar == std::string::npos ? std::string::npos : bar - start));
+        if (bar == std::string::npos) break;
+        start = bar + 1;
+    }
+    return r;
+}
+
+DialogResult openAudioFiles(const std::string& title, bool multiple) {
+    std::vector<std::string> a = {"--file-selection", "--title=" + title,
+                                  "--file-filter=Audio | *.wav *.WAV *.flac *.FLAC *.mp3 *.MP3"};
+    if (multiple) a.push_back("--multiple");
+    return zenity(a);
+}
+
+DialogResult openProjectFile() {
+    return zenity({"--file-selection", "--title=Abrir proyecto", "--file-filter=Proyecto SURGE | *.surge"});
+}
+
+DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
+                      const std::string& extension) {
+    return zenity({"--file-selection", "--save", "--confirm-overwrite", "--title=" + title, "--filename=" + defaultName,
+                   "--file-filter=" + filterName + " | *." + extension});
+}
+
+DialogResult pickFolder(const std::string& title, const std::string& initialDir) {
+    std::vector<std::string> a = {"--file-selection", "--directory", "--title=" + title};
+    if (!initialDir.empty()) a.push_back("--filename=" + initialDir + "/");
+    return zenity(a);
+}
+
+void revealInFileManager(const std::string& path) {
+    std::string out;
+    int code;
+    runProcessCapture({"xdg-open", path}, out, code, 5000);
+}
+
+#endif
+
+}  // namespace surge::platform

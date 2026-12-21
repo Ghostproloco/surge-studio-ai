@@ -1,0 +1,713 @@
+// Playlist: linea temporal multipista con formas de onda reales.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "imgui_internal.h"
+#include "ui/app.h"
+#include "ui/components/widgets.h"
+#include "ui/theme/theme.h"
+
+namespace surge {
+
+using namespace surge::theme;
+using namespace surge::ui;
+
+namespace {
+
+enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, HScroll };
+
+struct DragState {
+    DragKind kind = DragKind::None;
+    std::string clipId;
+    std::string trackId;
+    Clip orig;
+    std::string origTrack;
+    float mouseX0 = 0, mouseY0 = 0;
+    bool moved = false;
+    Project before;
+    int64_t loopAnchor = 0;
+    double viewStart0 = 0;
+};
+
+DragState g_drag;
+std::string g_renameTrack;
+char g_renameBuf[128];
+
+float fadeEnv(const Clip& c, int64_t rel) {
+    float e = 1.0f;
+    if (c.fadeIn > 0 && rel < c.fadeIn) {
+        float x = float(rel) / float(c.fadeIn);
+        e *= 0.5f - 0.5f * std::cos(x * 3.14159265f);
+    }
+    int64_t fromEnd = c.length - rel;
+    if (c.fadeOut > 0 && fromEnd <= c.fadeOut) {
+        float x = float(fromEnd) / float(c.fadeOut);
+        e *= 0.5f - 0.5f * std::cos(x * 3.14159265f);
+    }
+    return e;
+}
+
+}  // namespace
+
+static void drawWaveform(ImDrawList* dl, const MediaItem& m, const Clip& c, float x0, float y0, float x1, float y1,
+                         float clipLeft, double spp, double viewStart, float laneX0, float visL, float visR,
+                         unsigned color) {
+    if (!m.peaks || !m.buffer) return;
+    const int nch = m.buffer->numChannels();
+    const float gain = std::pow(10.0f, c.gainDb / 20.0f);
+    const float chH = (y1 - y0) / float(nch);
+    const ImU32 wcol = col(color, 0.92f);
+    const ImU32 ccol = col(kRed, 0.95f);
+    const float px0 = std::max(std::floor(x0), visL), px1 = std::min(std::ceil(x1), visR);
+    for (int ch = 0; ch < nch; ++ch) {
+        const float mid = y0 + chH * (ch + 0.5f);
+        const float amp = chH * 0.47f;
+        dl->AddLine(ImVec2(px0, mid), ImVec2(px1, mid), col(color, 0.25f));
+        for (float px = px0; px < px1; px += 1.0f) {
+            const double t0 = viewStart + double(px - laneX0) * spp;
+            const double t1 = t0 + spp;
+            const int64_t rel0 = int64_t(std::floor(t0)) - c.start, rel1 = int64_t(std::ceil(t1)) - c.start;
+            if (rel1 <= 0 || rel0 >= c.length) continue;
+            const int64_t s0 = c.offset + std::max<int64_t>(0, rel0);
+            const int64_t s1 = c.offset + std::min<int64_t>(c.length, std::max(rel1, rel0 + 1));
+            float mn, mx;
+            m.peaks->range(ch, s0, s1, mn, mx);
+            const float env = gain * fadeEnv(c, std::clamp<int64_t>((rel0 + rel1) / 2, 0, c.length - 1));
+            const bool clipped = std::max(std::fabs(mn), std::fabs(mx)) * gain >= 0.999f;
+            float ya = mid - std::clamp(mx * env, -1.0f, 1.0f) * amp;
+            float yb = mid - std::clamp(mn * env, -1.0f, 1.0f) * amp;
+            if (yb - ya < 1.0f) yb = ya + 1.0f;
+            dl->AddLine(ImVec2(px + 0.5f, ya), ImVec2(px + 0.5f, yb), clipped ? ccol : wcol);
+        }
+    }
+    (void)clipLeft;
+}
+
+void drawPlaylist(App& app) {
+    const float s = app.uiScale();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    bool open = ImGui::Begin("Playlist###playlist", &app.showPlaylist_, ImGuiWindowFlags_NoScrollbar |
+                                                                            ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (!open) {
+        ImGui::End();
+        return;
+    }
+    Project& P = app.project_;
+    const double sr = P.sampleRate;
+
+    // ---- Barra de herramientas ----
+    // En una ventana acoplada el contenido empieza bajo la pestana.
+    const ImVec2 base = ImGui::GetCursorPos();
+    ImGui::SetCursorPos(ImVec2(base.x + 8 * s, base.y + 6 * s));
+    const float tb = ImGui::GetFrameHeight();
+    if (iconButton("addtrack", Icon::Plus, tb, false, false, "Nueva pista de audio")) app.addTrack(TrackRole::Other);
+    ImGui::SameLine();
+    if (iconButton("addvocal", Icon::Mic, tb, false, false, "Nueva pista vocal")) app.addTrack(TrackRole::LeadVocal, "Voz principal");
+    ImGui::SameLine();
+    if (iconButton("import", Icon::Folder, tb, false, false, "Importar audio (Ctrl+I)")) app.requestImportDialog();
+    ImGui::SameLine();
+    if (iconButton("split", Icon::Scissors, tb, false, app.selectedClip_.empty() && app.selectedTrack_.empty(),
+                   "Dividir en el cursor (S)"))
+        app.splitAtPlayhead();
+    ImGui::SameLine();
+    if (iconButton("dup", Icon::Copy, tb, false, app.selectedClip_.empty() && app.selectedTrack_.empty(),
+                   "Duplicar (Ctrl+D)"))
+        app.duplicateSelection();
+    ImGui::SameLine();
+    if (iconButton("del", Icon::Trash, tb, false, app.selectedClip_.empty() && app.selectedTrack_.empty(),
+                   "Eliminar seleccion (Supr) - reversible"))
+        app.deleteSelection();
+    ImGui::SameLine();
+    ImGui::TextDisabled("  |  ");
+    ImGui::SameLine();
+    if (ImGui::Button("-", ImVec2(tb, tb))) app.spp_ = std::min(app.spp_ * 1.5, sr * 4);
+    ImGui::SetItemTooltip("Alejar (Ctrl + rueda)");
+    ImGui::SameLine();
+    if (ImGui::Button("+", ImVec2(tb, tb))) app.spp_ = std::max(app.spp_ / 1.5, 0.05);
+    ImGui::SetItemTooltip("Acercar (Ctrl + rueda). Se puede llegar a ver muestras individuales.");
+    ImGui::SameLine();
+    if (ImGui::Button("Ajustar", ImVec2(0, tb))) {
+        int64_t end = std::max<int64_t>(P.contentEnd(), int64_t(sr) * 10);
+        app.spp_ = std::max(1.0, double(end) / std::max(200.0f, ImGui::GetWindowWidth() - 230 * s) * 1.05);
+        app.viewStart_ = 0;
+    }
+    ImGui::SetItemTooltip("Ver todo el proyecto (F)");
+    ImGui::SameLine();
+    ImGui::Checkbox("Seguir", &app.followPlayhead_);
+    ImGui::SameLine();
+    ImGui::TextDisabled("  %.1f muestras/px", app.spp_);
+
+    // ---- Lienzo ----
+    ImGui::SetCursorPos(ImVec2(base.x, base.y + 6 * s + tb + 6 * s));
+    ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    if (avail.x < 50 || avail.y < 50) {
+        ImGui::End();
+        return;
+    }
+    const float headerW = 210 * s, rulerH = 30 * s, hbarH = 12 * s;
+    const float laneX0 = origin.x + headerW, laneX1 = origin.x + avail.x;
+    const float laneW = laneX1 - laneX0;
+    const float tracksY0 = origin.y + rulerH, tracksY1 = origin.y + avail.y - hbarH;
+    ImGui::SetNextItemAllowOverlap();  // los botones M/S dibujados encima tienen prioridad
+    ImGui::InvisibleButton("##canvas", avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const bool canvasHovered = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 mouse = io.MousePos;
+
+    auto xOf = [&](double smp) { return float(laneX0 + (smp - app.viewStart_) / app.spp_); };
+    auto smpAt = [&](float x) { return app.viewStart_ + double(x - laneX0) * app.spp_; };
+
+    // Seguimiento del cursor de reproduccion.
+    const int64_t playPos = app.engine_.position();
+    if (app.followPlayhead_ && app.engine_.isPlaying() && g_drag.kind == DragKind::None) {
+        float px = xOf(double(playPos));
+        if (px > laneX0 + laneW * 0.92f || px < laneX0) app.viewStart_ = double(playPos) - laneW * 0.08 * app.spp_;
+    }
+
+    // Rueda: vertical, Mayus = horizontal, Ctrl = zoom en el raton.
+    if (canvasHovered && io.MouseWheel != 0.0f) {
+        if (io.KeyCtrl) {
+            double anchor = smpAt(std::max(mouse.x, laneX0));
+            double factor = std::pow(0.8, io.MouseWheel);
+            app.spp_ = std::clamp(app.spp_ * factor, 0.05, sr * 4);
+            app.viewStart_ = anchor - double(std::max(mouse.x, laneX0) - laneX0) * app.spp_;
+        } else if (io.KeyShift) {
+            app.viewStart_ -= double(io.MouseWheel) * 80.0 * s * app.spp_;
+        } else {
+            app.scrollY_ -= io.MouseWheel * 60.0f * s;
+        }
+    }
+    if (canvasHovered && io.MouseWheelH != 0.0f) app.viewStart_ -= double(io.MouseWheelH) * 80.0 * s * app.spp_;
+    app.viewStart_ = std::max(0.0, app.viewStart_);
+
+    float totalH = 0;
+    for (auto& t : P.tracks) totalH += t.height * s;
+    app.scrollY_ = std::clamp(app.scrollY_, 0.0f, std::max(0.0f, totalH - (tracksY1 - tracksY0) + 40 * s));
+
+    // Fondo.
+    dl->AddRectFilled(origin, ImVec2(laneX1, origin.y + avail.y), col(kBg));
+    dl->AddRectFilled(ImVec2(origin.x, tracksY0), ImVec2(laneX0, tracksY1), col(kBg2));
+
+    // Rejilla.
+    const double spBar = P.samplesPerBar();
+    const double spBeat = P.samplesPerBeat() * (4.0 / std::max(1, P.timeSigDen));
+    const float pxBar = float(spBar / app.spp_), pxBeat = float(spBeat / app.spp_);
+    int barStep = 1;
+    while (pxBar * barStep < 64 * s) barStep *= 2;
+    dl->PushClipRect(ImVec2(laneX0, origin.y), ImVec2(laneX1, tracksY1), true);
+    {
+        int64_t firstBar = int64_t(std::floor(app.viewStart_ / spBar));
+        for (int64_t b = std::max<int64_t>(0, firstBar);; ++b) {
+            float x = xOf(double(b) * spBar);
+            if (x > laneX1) break;
+            bool major = (b % barStep) == 0;
+            if (major || pxBar > 12 * s)
+                dl->AddLine(ImVec2(x, tracksY0), ImVec2(x, tracksY1), col(kBorder, major ? 0.9f : 0.45f));
+            if (pxBeat > 14 * s)
+                for (int k = 1; k < P.timeSigNum; ++k) {
+                    float xb = xOf(double(b) * spBar + k * spBeat);
+                    dl->AddLine(ImVec2(xb, tracksY0), ImVec2(xb, tracksY1), col(kBorder, 0.22f));
+                }
+        }
+    }
+    // Region de loop.
+    if (P.loopEnd > P.loopStart) {
+        float a = xOf(double(P.loopStart)), b = xOf(double(P.loopEnd));
+        dl->AddRectFilled(ImVec2(a, tracksY0), ImVec2(b, tracksY1), col(kCyan, P.loopEnabled ? 0.06f : 0.025f));
+    }
+    dl->PopClipRect();
+
+    // ---- Pistas y clips ----
+    std::string hoverTrack;
+    float y = tracksY0 - app.scrollY_;
+    struct HitClip {
+        std::string clipId, trackId;
+        float x0, x1, y0, y1;
+    };
+    std::vector<HitClip> hits;
+    std::vector<std::pair<std::string, std::pair<float, float>>> rows;
+    for (size_t ti = 0; ti < P.tracks.size(); ++ti) {
+        Track& t = P.tracks[ti];
+        const float h = t.height * s;
+        const float ry0 = y, ry1 = y + h;
+        y += h;
+        rows.push_back({t.id, {ry0, ry1}});
+        if (ry1 < tracksY0 || ry0 > tracksY1) continue;
+        const bool sel = app.selectedTrack_ == t.id;
+        // Cabecera.
+        dl->PushClipRect(ImVec2(origin.x, tracksY0), ImVec2(laneX0, tracksY1), true);
+        dl->AddRectFilled(ImVec2(origin.x, ry0), ImVec2(laneX0, ry1), col(sel ? kPanelHi : kPanel));
+        dl->AddRectFilled(ImVec2(origin.x, ry0), ImVec2(origin.x + 4 * s, ry1), col(t.color));
+        dl->AddLine(ImVec2(origin.x, ry1 - 1), ImVec2(laneX0, ry1 - 1), col(kBorder));
+        ImGui::PushFont(fonts().semibold);
+        // El nombre no se monta sobre los botones M / S.
+        dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(laneX0 - 62 * s, ry1), true);
+        dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 7 * s), col(t.mute ? kTextOff : kText), t.name.c_str());
+        dl->PopClipRect();
+        ImGui::PopFont();
+        dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 8 * s + ImGui::GetTextLineHeight()), col(kText2), trackRoleName(t.role));
+        dl->PopClipRect();
+        // Botones M / S sobre la cabecera.
+        const ImVec2 bsz(22 * s, 18 * s);
+        ImVec2 bp(laneX0 - 2 * bsz.x - 14 * s, ry0 + 7 * s);
+        if (ry0 + 7 * s >= tracksY0 && ry0 + 7 * s + bsz.y <= tracksY1) {
+            ImGui::SetCursorScreenPos(bp);
+            ImGui::PushID(t.id.c_str());
+            if (chipButton("M", t.mute, kYellow, bsz, "Silenciar (M)")) {
+                app.beginEdit("Mute");
+                t.mute = !t.mute;
+                app.endEdit();
+            }
+            ImGui::SameLine(0, 4 * s);
+            if (chipButton("S", t.solo, kGreen, bsz, "Solo")) {
+                app.beginEdit("Solo");
+                t.solo = !t.solo;
+                app.endEdit();
+            }
+            ImGui::PopID();
+        }
+        // Medidor horizontal en la cabecera.
+        int slot = app.slots_.find(t.id);
+        if (slot >= 0 && h > 50 * s) {
+            const MeterState& ms = app.trackMeters_[slot];
+            float db = std::max(ms.db[0], ms.db[1]);
+            float n = std::clamp((db + 60.0f) / 66.0f, 0.0f, 1.0f);
+            float mx0 = origin.x + 12 * s, mx1 = laneX0 - 12 * s, my = ry1 - 9 * s;
+            if (my > tracksY0 && my < tracksY1) {
+                dl->AddRectFilled(ImVec2(mx0, my), ImVec2(mx1, my + 4 * s), col(kBg), 2.0f);
+                dl->AddRectFilled(ImVec2(mx0, my), ImVec2(mx0 + (mx1 - mx0) * n, my + 4 * s),
+                                  col(db > 0 ? kRed : (db > -6 ? kYellow : kGreen)), 2.0f);
+            }
+        }
+
+        // Carril.
+        dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
+        dl->AddLine(ImVec2(laneX0, ry1 - 1), ImVec2(laneX1, ry1 - 1), col(kBorder, 0.6f));
+        if (sel) dl->AddRectFilled(ImVec2(laneX0, ry0), ImVec2(laneX1, ry1 - 1), col(kViolet, 0.035f));
+        for (const Clip& c : t.clips) {
+            float cx0 = xOf(double(c.start)), cx1 = xOf(double(c.end()));
+            if (cx1 < laneX0 || cx0 > laneX1) continue;
+            cx1 = std::max(cx1, cx0 + 2.0f);
+            const float cy0 = ry0 + 2 * s, cy1 = ry1 - 3 * s;
+            hits.push_back({c.id, t.id, cx0, cx1, cy0, cy1});
+            const bool csel = app.selectedClip_ == c.id;
+            auto media = app.pool_.get(c.mediaId);
+            const bool missing = !media || media->missing;
+            const bool loading = media && !media->missing && !media->buffer;
+            unsigned base = missing ? kRed : t.color;
+            unsigned bg = mix(kBg2, base, c.muted ? 0.08f : 0.20f);
+            dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(bg), 3.0f);
+            const float hh = 15 * s;
+            dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy0 + hh), col(mix(kPanelHi, base, c.muted ? 0.2f : 0.55f)),
+                              3.0f, ImDrawFlags_RoundCornersTop);
+            dl->PushClipRect(ImVec2(std::max(cx0, laneX0), cy0), ImVec2(std::min(cx1, laneX1), cy1), true);
+            std::string label = c.name;
+            if (c.gainDb != 0) label += "  " + formatDb(c.gainDb) + " dB";
+            if (c.muted) label += "  (silenciado)";
+            dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + 1 * s), col(kText, c.muted ? 0.5f : 0.95f),
+                        label.c_str());
+            if (missing) {
+                dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kRed),
+                            "Medio ausente: el clip se conserva");
+            } else if (loading) {
+                dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kText2), "Cargando audio...");
+            } else if (media) {
+                drawWaveform(dl, *media, c, cx0, cy0 + hh + 1, cx1, cy1 - 1, cx0, app.spp_, app.viewStart_, laneX0,
+                             laneX0, laneX1, c.muted ? kTextOff : mix(base, 0xFFFFFF, 0.25f));
+            }
+            // Curvas de fundido.
+            if (c.fadeIn > 0) {
+                float fx = xOf(double(c.start + c.fadeIn));
+                dl->AddLine(ImVec2(cx0, cy1), ImVec2(fx, cy0 + hh), col(kText, 0.7f), 1.2f);
+            }
+            if (c.fadeOut > 0) {
+                float fx = xOf(double(c.end() - c.fadeOut));
+                dl->AddLine(ImVec2(fx, cy0 + hh), ImVec2(cx1, cy1), col(kText, 0.7f), 1.2f);
+            }
+            dl->PopClipRect();
+            // Asas de fundido.
+            const float hs = 4 * s;
+            float fiX = xOf(double(c.start + c.fadeIn)), foX = xOf(double(c.end() - c.fadeOut));
+            dl->AddRectFilled(ImVec2(fiX - hs + (c.fadeIn ? 0 : hs), cy0 + 2 * s),
+                              ImVec2(fiX + hs + (c.fadeIn ? 0 : hs), cy0 + 2 * s + 2 * hs), col(kText, 0.8f), 1.0f);
+            dl->AddRectFilled(ImVec2(foX - hs - (c.fadeOut ? 0 : hs), cy0 + 2 * s),
+                              ImVec2(foX + hs - (c.fadeOut ? 0 : hs), cy0 + 2 * s + 2 * hs), col(kText, 0.8f), 1.0f);
+            dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(csel ? kText : mix(base, kBg, 0.2f), csel ? 1.0f : 0.8f),
+                        3.0f, 0, csel ? 2.0f : 1.0f);
+        }
+        dl->PopClipRect();
+        if (canvasHovered && mouse.y >= ry0 && mouse.y < ry1 && mouse.y >= tracksY0) hoverTrack = t.id;
+    }
+
+    // Estado vacio.
+    if (P.tracks.empty()) {
+        const char* msg = "Arrastra aqui archivos de audio o pulsa Importar";
+        ImVec2 ts = ImGui::CalcTextSize(msg);
+        dl->AddText(ImVec2(laneX0 + (laneW - ts.x) / 2, tracksY0 + 80 * s), col(kText2), msg);
+    }
+
+    // ---- Regla ----
+    dl->AddRectFilled(ImVec2(origin.x, origin.y), ImVec2(laneX1, origin.y + rulerH), col(kPanel));
+    dl->AddLine(ImVec2(origin.x, origin.y + rulerH - 1), ImVec2(laneX1, origin.y + rulerH - 1), col(kBorder));
+    dl->PushClipRect(ImVec2(laneX0, origin.y), ImVec2(laneX1, origin.y + rulerH), true);
+    if (P.loopEnd > P.loopStart) {
+        float a = xOf(double(P.loopStart)), b = xOf(double(P.loopEnd));
+        dl->AddRectFilled(ImVec2(a, origin.y + rulerH - 7 * s), ImVec2(b, origin.y + rulerH - 1),
+                          col(kCyan, P.loopEnabled ? 0.8f : 0.3f), 2.0f);
+    }
+    {
+        int64_t firstBar = int64_t(std::floor(app.viewStart_ / spBar));
+        firstBar -= firstBar % barStep;
+        ImGui::PushFont(fonts().mono);
+        for (int64_t b = std::max<int64_t>(0, firstBar);; b += barStep) {
+            float x = xOf(double(b) * spBar);
+            if (x > laneX1) break;
+            dl->AddLine(ImVec2(x, origin.y + rulerH * 0.45f), ImVec2(x, origin.y + rulerH - 1), col(kText2));
+            char lbl[24];
+            std::snprintf(lbl, sizeof lbl, "%lld", (long long)(b + 1));
+            dl->AddText(ImVec2(x + 3 * s, origin.y + 2 * s), col(kText2), lbl);
+        }
+        ImGui::PopFont();
+    }
+    for (auto& mk : P.markers) {
+        float x = xOf(double(mk.position));
+        dl->AddTriangleFilled(ImVec2(x, origin.y + rulerH - 2), ImVec2(x, origin.y + 6 * s),
+                              ImVec2(x + 8 * s, origin.y + 6 * s), col(kYellow));
+        dl->AddText(ImVec2(x + 10 * s, origin.y + 12 * s), col(kYellow), mk.name.c_str());
+    }
+    dl->PopClipRect();
+    // Cabecera de la regla: tiempo bajo el raton.
+    dl->AddRectFilled(origin, ImVec2(laneX0, origin.y + rulerH), col(kPanel));
+    if (canvasHovered && mouse.x > laneX0) {
+        int64_t ms = std::max<int64_t>(0, int64_t(smpAt(mouse.x)));
+        std::string tt = formatTime(double(ms) / sr) + "   " + app.formatBarsBeats(ms);
+        ImGui::PushFont(fonts().mono);
+        dl->AddText(ImVec2(origin.x + 10 * s, origin.y + 7 * s), col(kText2), tt.c_str());
+        ImGui::PopFont();
+    }
+
+    // ---- Cursor de reproduccion ----
+    {
+        float px = xOf(double(playPos));
+        if (px >= laneX0 && px <= laneX1) {
+            dl->AddLine(ImVec2(px, origin.y), ImVec2(px, tracksY1), col(app.engine_.isPlaying() ? kGreen : kText), 1.5f);
+            dl->AddTriangleFilled(ImVec2(px - 6 * s, origin.y), ImVec2(px + 6 * s, origin.y), ImVec2(px, origin.y + 9 * s),
+                                  col(app.engine_.isPlaying() ? kGreen : kText));
+        }
+    }
+
+    // ---- Barra de desplazamiento horizontal ----
+    const double total = std::max<double>(double(P.contentEnd()) * 1.15, app.viewStart_ + laneW * app.spp_) + sr * 5;
+    const float sbY = tracksY1 + 2 * s;
+    dl->AddRectFilled(ImVec2(laneX0, sbY), ImVec2(laneX1, sbY + hbarH - 4 * s), col(kBg2), 3.0f);
+    const float thumb0 = laneX0 + float(app.viewStart_ / total) * laneW;
+    const float thumb1 = laneX0 + float(std::min(1.0, (app.viewStart_ + laneW * app.spp_) / total)) * laneW;
+    const bool sbHover = canvasHovered && mouse.y >= sbY && mouse.x >= laneX0;
+    dl->AddRectFilled(ImVec2(thumb0, sbY), ImVec2(std::max(thumb1, thumb0 + 20 * s), sbY + hbarH - 4 * s),
+                      col(sbHover || g_drag.kind == DragKind::HScroll ? kViolet : kBorder), 3.0f);
+
+    // ---- Interaccion ----
+    auto clipUnderMouse = [&]() -> const HitClip* {
+        for (auto it = hits.rbegin(); it != hits.rend(); ++it)
+            if (mouse.x >= it->x0 && mouse.x <= it->x1 && mouse.y >= it->y0 && mouse.y <= it->y1) return &*it;
+        return nullptr;
+    };
+    const HitClip* hc = (canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1)
+                            ? clipUnderMouse()
+                            : nullptr;
+    const float edge = 6 * s;
+    DragKind hoverKind = DragKind::None;
+    if (hc) {
+        const Clip* c = P.findClip(hc->clipId);
+        float fiX = xOf(double(c->start + c->fadeIn)), foX = xOf(double(c->end() - c->fadeOut));
+        bool inHeader = mouse.y < hc->y0 + 15 * s;
+        if (inHeader && std::fabs(mouse.x - (c->fadeIn ? fiX : fiX + 4 * s)) < 7 * s)
+            hoverKind = DragKind::FadeIn;
+        else if (inHeader && std::fabs(mouse.x - (c->fadeOut ? foX : foX - 4 * s)) < 7 * s)
+            hoverKind = DragKind::FadeOut;
+        else if (mouse.x - hc->x0 < edge)
+            hoverKind = DragKind::TrimL;
+        else if (hc->x1 - mouse.x < edge)
+            hoverKind = DragKind::TrimR;
+        else
+            hoverKind = DragKind::Move;
+    }
+    DragKind cursorKind = g_drag.kind != DragKind::None ? g_drag.kind : hoverKind;
+    if (cursorKind == DragKind::TrimL || cursorKind == DragKind::TrimR || cursorKind == DragKind::FadeIn ||
+        cursorKind == DragKind::FadeOut)
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    else if (cursorKind == DragKind::Move && g_drag.kind == DragKind::Move)
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+
+    // Destino para archivos soltados desde el sistema.
+    if (canvasHovered && mouse.x >= laneX0) {
+        app.dropTrack_ = hoverTrack;
+        app.dropPos_ = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
+        app.dropTime_ = ImGui::GetTime();
+    }
+
+    if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        g_drag = DragState();
+        g_drag.mouseX0 = mouse.x;
+        g_drag.mouseY0 = mouse.y;
+        if (sbHover) {
+            g_drag.kind = DragKind::HScroll;
+            g_drag.viewStart0 = app.viewStart_;
+            if (mouse.x < thumb0 || mouse.x > thumb1) {
+                app.viewStart_ = std::max(0.0, double(mouse.x - laneX0) / laneW * total - laneW * app.spp_ / 2);
+                g_drag.viewStart0 = app.viewStart_;
+            }
+        } else if (mouse.y < origin.y + rulerH && mouse.x >= laneX0) {
+            if (io.KeyShift) {
+                g_drag.kind = DragKind::LoopSel;
+                g_drag.before = P;
+                g_drag.loopAnchor = app.snapPosition(int64_t(smpAt(mouse.x)));
+            } else {
+                g_drag.kind = DragKind::Scrub;
+                app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
+            }
+        } else if (mouse.x < laneX0 && !hoverTrack.empty()) {
+            app.selectedTrack_ = hoverTrack;
+            app.selectedClip_.clear();
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                g_renameTrack = hoverTrack;
+                std::snprintf(g_renameBuf, sizeof g_renameBuf, "%s", P.findTrack(hoverTrack)->name.c_str());
+                ImGui::OpenPopup("##rename");
+            }
+        } else if (hc) {
+            app.selectedClip_ = hc->clipId;
+            app.selectedTrack_ = hc->trackId;
+            g_drag.kind = hoverKind;
+            g_drag.clipId = hc->clipId;
+            g_drag.orig = *P.findClip(hc->clipId);
+            g_drag.origTrack = hc->trackId;
+            g_drag.before = P;
+        } else if (mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1) {
+            app.selectedClip_.clear();
+            if (!hoverTrack.empty()) app.selectedTrack_ = hoverTrack;
+            app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
+        }
+    }
+
+    if (g_drag.kind != DragKind::None && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const float dx = mouse.x - g_drag.mouseX0;
+        const int64_t dSmp = int64_t(std::llround(double(dx) * app.spp_));
+        const bool movedEnough = std::fabs(dx) > 2 || std::fabs(mouse.y - g_drag.mouseY0) > 3;
+        switch (g_drag.kind) {
+            case DragKind::HScroll:
+                app.viewStart_ = std::max(0.0, g_drag.viewStart0 + double(dx) / laneW * total);
+                break;
+            case DragKind::Scrub:
+                if (mouse.x >= laneX0) app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
+                break;
+            case DragKind::LoopSel: {
+                int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
+                if (b != g_drag.loopAnchor) {
+                    if (!g_drag.moved) {
+                        app.history_.push(g_drag.before, "Region de loop");
+                        g_drag.moved = true;
+                    }
+                    P.loopStart = std::min(b, g_drag.loopAnchor);
+                    P.loopEnd = std::max(b, g_drag.loopAnchor);
+                    P.loopEnabled = true;
+                    app.endEdit();
+                }
+                break;
+            }
+            default: {
+                if (!movedEnough && !g_drag.moved) break;
+                Track* owner = nullptr;
+                Clip* c = P.findClip(g_drag.clipId, &owner);
+                if (!c) break;
+                auto media = app.pool_.get(c->mediaId);
+                const int64_t mediaFrames = media && media->buffer ? media->buffer->frames : c->offset + c->length;
+                if (!g_drag.moved) {
+                    const char* lbl = g_drag.kind == DragKind::Move    ? "Mover clip"
+                                      : g_drag.kind == DragKind::TrimL ? "Recortar inicio"
+                                      : g_drag.kind == DragKind::TrimR ? "Recortar final"
+                                                                       : "Fundido";
+                    app.history_.push(g_drag.before, lbl);
+                    g_drag.moved = true;
+                }
+                // Siempre se parte del estado original del clip.
+                Clip saved = g_drag.orig;
+                if (g_drag.kind == DragKind::Move) {
+                    int64_t ns = app.snapPosition(saved.start + dSmp);
+                    std::string dest = hoverTrack.empty() ? owner->id : hoverTrack;
+                    if (dest != owner->id) {
+                        edit::moveClip(P, g_drag.clipId, dest, ns);
+                        app.selectedTrack_ = dest;
+                    } else {
+                        c->start = ns;
+                    }
+                } else if (g_drag.kind == DragKind::TrimL) {
+                    c->start = saved.start;
+                    c->offset = saved.offset;
+                    c->length = saved.length;
+                    c->fadeIn = saved.fadeIn;
+                    c->fadeOut = saved.fadeOut;
+                    edit::trimClipStart(P, g_drag.clipId, app.snapPosition(saved.start + dSmp), mediaFrames);
+                } else if (g_drag.kind == DragKind::TrimR) {
+                    c->length = saved.length;
+                    c->fadeIn = saved.fadeIn;
+                    c->fadeOut = saved.fadeOut;
+                    edit::trimClipEnd(P, g_drag.clipId, app.snapPosition(saved.end() + dSmp), mediaFrames);
+                } else if (g_drag.kind == DragKind::FadeIn) {
+                    c->fadeIn = std::clamp<int64_t>(saved.fadeIn + dSmp, 0, c->length - c->fadeOut);
+                } else if (g_drag.kind == DragKind::FadeOut) {
+                    c->fadeOut = std::clamp<int64_t>(saved.fadeOut - dSmp, 0, c->length - c->fadeIn);
+                }
+                app.endEdit();
+                break;
+            }
+        }
+        if (g_drag.kind == DragKind::Move || g_drag.kind == DragKind::TrimL || g_drag.kind == DragKind::TrimR) {
+            // Desplazamiento automatico al arrastrar cerca de los bordes.
+            if (mouse.x > laneX1 - 20 * s) app.viewStart_ += 8 * s * app.spp_;
+            if (mouse.x < laneX0 + 20 * s) app.viewStart_ = std::max(0.0, app.viewStart_ - 8 * s * app.spp_);
+        }
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        if (g_drag.kind == DragKind::Move && g_drag.moved) {
+            // Reordenar los clips de la pista destino.
+            for (auto& t : P.tracks)
+                std::stable_sort(t.clips.begin(), t.clips.end(),
+                                 [](const Clip& a, const Clip& b) { return a.start < b.start; });
+        }
+        g_drag = DragState();
+    }
+
+    // Menus contextuales.
+    if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        if (hc) {
+            app.selectedClip_ = hc->clipId;
+            app.selectedTrack_ = hc->trackId;
+            ImGui::OpenPopup("##clipctx");
+        } else if (!hoverTrack.empty()) {
+            app.selectedTrack_ = hoverTrack;
+            app.selectedClip_.clear();
+            ImGui::OpenPopup("##trackctx");
+        }
+    }
+    if (ImGui::BeginPopup("##clipctx")) {
+        Clip* c = P.findClip(app.selectedClip_);
+        if (c) {
+            ImGui::TextDisabled("%s", c->name.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem("Dividir en el cursor", "S")) app.splitAtPlayhead();
+            if (ImGui::MenuItem("Duplicar", "Ctrl+D")) app.duplicateSelection();
+            if (ImGui::MenuItem(c->muted ? "Activar clip" : "Silenciar clip", "M")) {
+                app.beginEdit("Silenciar clip");
+                c->muted = !c->muted;
+                app.endEdit();
+            }
+            if (ImGui::MenuItem("Ganancia a 0 dB", nullptr, false, c->gainDb != 0)) {
+                app.beginEdit("Ganancia de clip");
+                c->gainDb = 0;
+                app.endEdit();
+            }
+            if (ImGui::MenuItem("Usar como region de loop")) {
+                app.beginEdit("Region de loop");
+                P.loopStart = c->start;
+                P.loopEnd = c->end();
+                P.loopEnabled = true;
+                app.endEdit();
+            }
+            if (ImGui::MenuItem("Analizar nivel y sonoridad")) {
+                std::string r;
+                app.runCommand("audio.analyze", r);
+                app.toast(r, kCyan, 10);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Eliminar", "Supr")) app.deleteSelection();
+        }
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopup("##trackctx")) {
+        Track* t = P.findTrack(app.selectedTrack_);
+        if (t) {
+            ImGui::TextDisabled("%s", t->name.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem("Renombrar...")) {
+                g_renameTrack = t->id;
+                std::snprintf(g_renameBuf, sizeof g_renameBuf, "%s", t->name.c_str());
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                ImGui::OpenPopup("##rename");
+                goto afterTrackCtx;
+            }
+            if (ImGui::MenuItem("Duplicar pista")) {
+                app.selectedClip_.clear();
+                app.duplicateSelection();
+            }
+            if (ImGui::MenuItem("Subir")) {
+                app.beginEdit("Mover pista");
+                auto it = std::find_if(P.tracks.begin(), P.tracks.end(), [&](const Track& x) { return x.id == t->id; });
+                edit::moveTrack(P, t->id, int(it - P.tracks.begin()) - 1);
+                app.endEdit();
+            }
+            if (ImGui::MenuItem("Bajar")) {
+                app.beginEdit("Mover pista");
+                auto it = std::find_if(P.tracks.begin(), P.tracks.end(), [&](const Track& x) { return x.id == t->id; });
+                edit::moveTrack(P, t->id, int(it - P.tracks.begin()) + 1);
+                app.endEdit();
+            }
+            if (ImGui::BeginMenu("Tipo de pista")) {
+                for (int r = 0; r < int(TrackRole::Count); ++r)
+                    if (ImGui::MenuItem(trackRoleName(TrackRole(r)), nullptr, t->role == TrackRole(r))) {
+                        app.beginEdit("Tipo de pista");
+                        t->role = TrackRole(r);
+                        t->color = trackRoleColor(t->role);
+                        app.endEdit();
+                    }
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("Importar audio en esta pista...")) {
+                std::string tid = t->id;
+                app.selectedTrack_ = tid;
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                app.requestImportDialog();
+                goto afterTrackCtx;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Eliminar pista")) {
+                app.selectedClip_.clear();
+                app.deleteSelection();
+            }
+        }
+        ImGui::EndPopup();
+    }
+afterTrackCtx:
+    if (ImGui::BeginPopup("##rename")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::InputText("##rn", g_renameBuf, sizeof g_renameBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            if (Track* t = P.findTrack(g_renameTrack); t && g_renameBuf[0]) {
+                app.beginEdit("Renombrar pista");
+                t->name = g_renameBuf;
+                app.endEdit();
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    // Arrastrar desde el Navegador.
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(ImVec2(1, 1));
+    if (ImGui::BeginDragDropTargetCustom(ImRect(origin, ImVec2(laneX1, origin.y + avail.y)), ImGui::GetID("##pldrop"))) {
+        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("SURGE_FILE")) {
+            std::string path(static_cast<const char*>(pl->Data), size_t(pl->DataSize));
+            int64_t at = app.snapPosition(int64_t(std::max(0.0, smpAt(std::max(mouse.x, laneX0)))));
+            app.importFiles({path}, hoverTrack, at);
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::End();
+}
+
+}  // namespace surge
