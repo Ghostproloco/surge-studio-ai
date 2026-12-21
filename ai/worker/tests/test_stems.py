@@ -170,7 +170,8 @@ class StemsTests(unittest.TestCase):
         h = os.path.join(HERE, "..", "..", "..", "services", "voice", "voice_engine.h")
         if not os.path.isfile(h):
             self.skipTest("codigo C++ no disponible")
-        src = open(h, encoding="utf-8").read()
+        with open(h, encoding="utf-8") as f:
+            src = f.read()
         spec = stems.MODELS["htdemucs"]
         self.assertIn('kStemsModelFile = "%s"' % spec["file"], src)
         self.assertIn("kStemsModelBytes = %d" % spec["size"], src)

@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.8.0 – 21-12-2026
+Restauración de audio, letras y separación de pistas.
+- Nueva ventana **Restaurar audio** (clic derecho en un clip, botón del Inspector, menú Ventanas o `view.restore`): reducir ruido de fondo (cantidad y sensibilidad; perfil automático o del tramo en bucle), quitar clics y chasquidos, quitar zumbido de 50/60 Hz (botón Detectar) y reparar saturación. Informe de lo reparado, A/B con el original y "Quitar restauración". Se puede deshacer.
+- El original no se modifica: el audio restaurado se calcula en segundo plano y se guarda en `Audio/Edited` al guardar el proyecto; si falta al abrir, se recalcula. SURGE TUNE afina sobre el audio restaurado.
+- Nueva ventana **Letras** (`view.lyrics`): escribir o pegar la letra, importar `.lrc`/`.txt` (también arrastrando el archivo), sincronizar con "Marcar verso" o Intro mientras suena, ajustar o saltar a cada tiempo, exportar `.lrc` y `.txt`. La letra se guarda en el proyecto.
+- Nueva ventana **Apuntador** (`view.prompter`): la letra en grande (verso actual, anterior y dos siguientes) que avanza con la reproducción.
+- Nueva ventana **Separar pistas** (escritorio; clic derecho en un clip o `view.stems`): 4 pistas (voz, batería, bajo, otros) o 2 (voz y acompañamiento) con el modelo HTDemucs en el motor de IA local. Cada parte va a una pista nueva debajo con su tipo y color; el clip original queda en silencio. Progreso y cancelación. La primera vez se descarga el modelo (84 MB) del servidor oficial tras avisar de su licencia.
+- El motor de IA de Voice Lab añade el paquete `einops`: quien lo tenga instalado verá "hay que actualizarlo" (botón Actualizar en Voice Lab; solo baja lo que falta).
+
 ## 0.7.0 – 21-12-2026
 SURGE TUNE: detección de tono, afinación automática y editor de afinación nota a nota.
 - Nuevo efecto **Afinación automática** (inserción de pista): tonalidad y escala, velocidad de corrección (0 ms = salto inmediato, 50–200 ms más natural), cantidad y mezcla. Durante la reproducción muestra la nota que entra (con sus cents) y la que sale.

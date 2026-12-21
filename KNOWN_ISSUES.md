@@ -7,6 +7,7 @@
    o (desde la 0.4) poner un Limitador en el master.
 4. Remuestreo al importar con el filtro lineal de miniaudio (orden 8): correcto para trabajar,
    no de calidad de masterización. Un original que ya llega a 0 dBFS puede superar ligeramente 0 dBFS tras remuestrear.
+   Además retrasa alrededor de 1 muestra (≈ 0,02 ms a 48 kHz; medido al importar 44,1 kHz en un proyecto de 48 kHz).
 5. Guardar un proyecto sin título lo guarda como "Proyecto sin titulo" en la carpeta de proyectos
    (sin preguntar nombre). Usa "Guardar como..." para elegir nombre.
 6. Si el sistema no tiene diálogo nativo (Linux sin zenity), se pide la ruta escrita o se usa el Navegador.
@@ -78,3 +79,15 @@
 55. El nivel puede variar hasta ±1,3 dB en notas desplazadas (comprobado con voces sintéticas).
 56. El editor no cambia la duración ni el inicio o final de las notas, ni divide o une notas.
 57. Cada edición guarda en memoria una versión afinada (se liberan las viejas a partir de 6 sin usar; deshacer hasta ellas las vuelve a calcular).
+
+## Restauración, letras y separación (v0.8)
+58. **Sin probar con grabaciones reales** de ruido, clics o saturación: solo con voces y ruidos sintéticos.
+59. Reducción de ruido por sustracción espectral: con cantidades altas (más de ~15 dB) o sensibilidad alta puede dejar "ruido musical" (pitidos sueltos) y apagar consonantes. El perfil automático supone que hay partes sin voz; si todo el clip tiene voz, usa un tramo de ruido solo (bucle).
+60. Reparar saturación es prudente: en voces sintéticas recortadas al 130 % baja el error 19 dB, y en promedio ~10 dB sobre 36 voces de prueba, pero en voces brillantes con recorte leve puede empeorar un poco (hasta 4 dB peor en el peor caso medido). Escúchalo con A/B antes de quedártelo.
+61. Quitar clics deja pasar los "clics" de más de 2 ms (se tratan como ataques) y puede confundir golpes muy secos de percusión con clics: es para voces.
+62. Un clip afinado con SURGE TUNE no deja cambiar su restauración: hay que quitar la afinación, restaurar y volver a afinar.
+63. Letras: **transcripción automática PENDIENTE** (hay que escribirla o importarla). Los tiempos son por verso, no por palabra. Al exportar, el título `[ti:]` es el nombre del proyecto.
+64. Separar pistas solo funciona en la app de escritorio y necesita el motor de IA de Voice Lab. En CPU tarda unos 0,4 s por segundo de audio (medido en 4 núcleos); sin probar con GPU.
+65. **Licencia de los pesos de HTDemucs no clara**: el autor de Demucs indica que parte de los datos de entrenamiento (MUSDB) solo se podían usar para investigación. El programa no incluye el modelo; avisa antes de descargarlo. Antes de publicar o vender música con pistas separadas, comprueba los derechos.
+66. Separación comprobada con habla real (LibriSpeech) mezclada con bajo y batería sintéticos, no con canciones reales; una voz sintética (tono fijo) la trata como instrumento ("otros").
+67. Los archivos de las pistas separadas de un proyecto sin guardar van a `Proyectos/Pistas separadas`; al guardar el proyecto se copian como el resto del audio importado solo si está activado "Copiar audio importado al proyecto al guardar".

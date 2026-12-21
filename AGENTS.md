@@ -42,6 +42,12 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
 - `services/voice/` lado C++ de Voice Lab: Python, instalación del motor, peticiones al trabajador
   (`voice_engine.*`) y carpetas/peticiones/eventos del entrenamiento (`voice_training.*`).
   La interfaz del entrenamiento está en `ui/voice_lab/voice_train_panel.cpp`.
+- Fase 8: `dsp/restore/` (ruido, clics, zumbido, saturación), `services/restore/` y `ui/restore/`
+  (restauración de clips, derivado como TUNE), `services/lyrics/` y `ui/lyrics/` (letras y apuntador),
+  `ui/stems/` + `ai/worker/surge_voice/stems.py` y `surge_voice/demucs/` (separación de pistas; código MIT
+  de Demucs). El modelo de separación NUNCA se sube al repositorio ni va en el paquete: se descarga en el
+  equipo del usuario con huella fijada (`stems.MODELS` y `kStemsModelFile`/`kStemsModelBytes` deben coincidir;
+  hay prueba). Su licencia no está clara: no quitar el aviso previo a la descarga.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

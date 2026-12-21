@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.7.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.8.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -224,8 +224,63 @@ núcleo.
 NO comprobado: **con una voz real grabada** (solo voces sintéticas), escuchado en altavoces, Windows real, web
 en móvil real.
 
+## v0.8.0 (21-12-2026) — Restauración, letras y separación de pistas
+Hecho:
+- **Restaurar audio** (C++ propio, también en la web): reducción de ruido (sustracción espectral; perfil
+  automático o del tramo en bucle), quitar clics (predicción lineal + interpolación LSAR), quitar zumbido de
+  50/60 Hz (detección y muescas sin desfase) y reparar saturación (polinomio local prudente). Ventana con
+  informe, A/B, "Quitar restauración" y deshacer; los ajustes van en el clip y el audio restaurado es un
+  derivado calculado en segundo plano (como TUNE), escrito en `Audio/Edited` al guardar. TUNE afina sobre lo
+  restaurado; un clip afinado no deja cambiar su restauración (aviso en la ventana).
+- **Letras** (también en la web): editor, importar `.lrc`/`.txt` (botón o arrastrar), sincronizar verso a verso
+  con "Marcar" o Intro, saltar y ajustar tiempos, exportar `.lrc`/`.txt`; se guardan en el `.surge`.
+  **Apuntador**: la letra en grande siguiendo la reproducción.
+- **Separar pistas** (escritorio): comando `separate` del motor de IA con HTDemucs (código MIT incluido; pesos
+  descargados del servidor oficial con huella fijada, carga sin código y aviso de licencia antes de bajar).
+  4 pistas o voz + acompañamiento; cada parte va a una pista nueva con su tipo y color; el clip original se
+  silencia; deshacer; progreso y cancelación.
+Comprobado:
+- **143 pruebas C++, 0 fallos** (15 nuevas): restauración (FFT, ruido 15,7 dB menos conservando la voz, clics
+  20 de 20 con la peor reparación a 49,1 dB y nada tocado en señal limpia, zumbido 13,7 → 35,3 dB de relación,
+  saturación con 440 tramos y 19,1 dB menos de error en una voz con formantes recortada al 130 %, coste); clip
+  restaurado (A/B, quitar, con afinación, guardar/abrir, archivo entero estéreo con progreso y cancelación:
+  fondo 18,1 dB más bajo); letras (LRC con varias marcas, BOM y CRLF, texto plano, línea actual, proyecto);
+  separación (petición, lectura del resultado, colocación de pistas, modelo presente).
+- **Python**: pruebas de separación con un HTDemucs diminuto en el formato oficial (carga segura igual que el
+  original, huella o clase no permitida rechazadas sin ejecutar nada, troceado con solape, mono a 48 kHz,
+  orden `separate` de punta a punta en 4 y 2 pistas, constantes iguales en C++ y Python) y **con el modelo
+  oficial descargado** (huella 8726e21a…, que coincide con el nombre del archivo): habla real de LibriSpeech
+  con bajo y batería sintéticos → voz 16,5 dB (−13,7 dB en la mezcla), bajo 28,4 dB, batería 26,4 dB, suma
+  31,8 dB. Suite completa del trabajador: **45 pruebas, 0 fallos, ninguna saltada** (con los modelos base, el preentrenado de 40k y el modelo oficial de separación).
+- App Linux (Xvfb): **Restaurar** una voz sintética sucia (ruido, 25 clics, zumbido 50 Hz): Detectar → 50 Hz;
+  "25 clics reparados"; frente a la voz limpia la relación señal/ruido pasa de 14,6 a 27,4 dB, el fondo de
+  −35,4 a −55,7 dBFS y el nivel de la voz cambia −0,22 dB; A/B, deshacer/rehacer, guardar (WAV en
+  `Audio/Edited` y bloque `restore` en el `.surge`), reabrir sin el WAV (se recalcula), TUNE sobre lo restaurado
+  y aviso al restaurar un clip afinado. **Letras**: escribir, sincronizar con Intro durante la reproducción
+  (0,87/1,96/3,39/4,42 s), apuntador, exportar `.lrc`, guardar en el proyecto. **Separar pistas**: el motor
+  antiguo se detecta como desactualizado y se actualiza desde Voice Lab (solo baja `einops`); aviso de licencia
+  antes de la primera descarga; descarga real del modelo con progreso (huella correcta); 4 pistas creadas
+  debajo (voz, batería, bajo, otros) con el original silenciado; deshacer y rehacer; segunda separación sin
+  aviso y sin pisar archivos; el WAV temporal se borra. Capturas en `docs/screenshots/v0.8_restaurar.png`, `v0.8_apuntador.png` y `v0.8_separar_pistas.png`. Voz separada medida aparte: 14,5 dB (8,4 dB sin
+  corregir el retraso de 1 muestra del remuestreo al importar 44,1→48 kHz, ver KNOWN_ISSUES 4).
+- Web (Chromium, 1440×900): versión 0.8.0; Restaurar → "25 clics reparados" y "Suena: restaurado"; Letras:
+  importar un `.lrc` (BOM, CRLF, doble marca) → 4 líneas, exportar `.lrc` y descargarlo (contenido correcto);
+  Separar pistas muestra "Solo en la app de escritorio". Sin errores nuevos (siguen los 2 de "AudioContext is
+  closed", KNOWN_ISSUES 44).
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.8.0-Portable-x64.zip` (SHA-256 3ddf72ed…77e3;
+  sin modelos ni audio; incluye el código de Demucs y `licenses/Demucs-MIT.txt`). El empaquetado olvidaba la
+  carpeta `demucs`: corregido, y el trabajador sacado del ZIP separó una canción de prueba en 2 pistas (con el
+  Python de Linux). El .exe NO se ejecutó (Wine no arranca en el contenedor).
+Rendimiento (CPU del contenedor, 4 núcleos): restaurar 60 s estéreo a 48 kHz con todo activado, 2,9 s (21×
+tiempo real); solo ruido 1,5 s; clics 0,9 s; zumbido 0,4 s; saturación 0,02 s. Separar 60 s: 24,3 s (2,5×
+tiempo real). Descarga del modelo: 84 MB una vez.
+NO comprobado: grabaciones reales con ruido/clics/saturación, **canciones reales** para la separación (solo
+habla real con instrumentos sintéticos), GPU, Windows real, móvil real, escuchado en altavoces.
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 0.8, stems y restauración). De la 0.7 queda: probar con voces reales, formantes
+Ver `ROADMAP.md` (siguiente: 0.9, piano roll, MIDI, sampler y VST3). De la 0.8 queda: transcribir letras con
+IA, tiempos por palabra, separación en la web, decidir sobre la licencia de los pesos de HTDemucs (o buscar un
+modelo con licencia comercial clara), restauración con IA, probar con grabaciones y canciones reales. De la 0.7 queda: probar con voces reales, formantes
 independientes del tono, editar la duración y el principio/fin de las notas, dividir y unir notas, voces
 polifónicas, afinación al grabar (monitorización por efectos). De la 0.6 queda: entrenar en GPU, entrenamiento en la web, probar con
 una voz real de 10–30 minutos. De la 0.5 queda: GPU NVIDIA en Windows, conversión en tiempo real, `.onnx`,

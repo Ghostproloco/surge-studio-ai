@@ -17,6 +17,9 @@ mkdir -p "$OUT/ai_worker"
 cp "$BUILD/ai_worker/voice_worker.py" "$BUILD/ai_worker/requirements.txt" "$OUT/ai_worker/"
 mkdir -p "$OUT/ai_worker/surge_voice"
 cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
+# Codigo de Demucs (MIT) para separar pistas, con su licencia. Sin pesos de modelos.
+mkdir -p "$OUT/ai_worker/surge_voice/demucs"
+cp "$BUILD"/ai_worker/surge_voice/demucs/*.py "$BUILD/ai_worker/surge_voice/demucs/LICENSE" "$OUT/ai_worker/surge_voice/demucs/"
 cp -r "$ROOT/licenses" "$OUT/licenses"
 cp "$ROOT/LICENSES.md" "$OUT/licenses/INVENTARIO.md"
 cat > "$OUT/LEEME.txt" <<TXT

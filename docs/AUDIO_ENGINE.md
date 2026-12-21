@@ -1,4 +1,4 @@
-# Motor de audio de SURGE STUDIO AI (v0.4)
+# Motor de audio de SURGE STUDIO AI (v0.8)
 
 ## Capas
 1. **Dispositivo** (`engine/audio/audio_engine.*`): miniaudio. En Windows usa WASAPI (modo
@@ -193,6 +193,41 @@ Código en `dsp/pitch/` (análisis y PSOLA), `services/tune/` (región de un cli
   transición) se guardan en el clip (`ClipTune`, clave `tune` del `.surge`). El audio afinado es un medio
   derivado con id `tune-<FNV-1a de los datos que cambian el sonido>`: deshacer vuelve a un id ya calculado y
   lo que falta se recalcula en segundo plano. Se escribe en float 32 en `Audio/Edited` al guardar.
+
+## Restauración (v0.8)
+Código en `dsp/restore/` (algoritmos, un canal en memoria), `services/restore/` (clip completo) y
+`ui/restore/` (ventana). Implementación propia. Orden por canal: saturación → clics → zumbido → ruido.
+- **Saturación** (`repairClipping`): tramos de ≥ 3 muestras seguidas del mismo signo pegadas al pico
+  (|x| ≥ pico·(1−1e-5)). Cada tramo se rellena con un polinomio de grado 4 ajustado por mínimos cuadrados a
+  K = max(5, 0,3·L) muestras buenas de cada lado (sin cruzar otros tramos recortados). Prudencia: magnitud =
+  min(tope, nivel + 0,85·(ajuste − nivel)), tope = min(1,4·nivel, nivel + 1,5·pendiente del borde·L/4); solo
+  se aplica si es mayor que el original y con su signo. Puede pasar de 1,0: el clip lleva su ganancia.
+- **Clics** (`removeClicks`): predicción lineal (orden 24) por bloques de 2048 con media ventana de contexto.
+  Nivel de detección = mínimo del residuo hacia delante y hacia atrás, cada uno dividido por su escala robusta
+  (mediana), lo que localiza el núcleo del clic. Umbral 10/sensibilidad; 3 pasadas (la primera a 4× el umbral);
+  dentro de cada bloque hasta 8 iteraciones, primero las zonas más fuertes (semilla ≥ 0,75·máximo), recalculando
+  el modelo. Cada zona (±2 muestras, ≤ 2 ms) se rellena por interpolación LSAR con un modelo de orden 32
+  estimado en las 1024 muestras anteriores.
+- **Zumbido** (`detectHum`/`removeHum`): detección comparando la energía en 50/60 Hz y armónicos con su
+  entorno (media de los armónicos 1–3 o la fundamental sola); eliminación con filtros de muesca de 4 Hz de
+  ancho en la fundamental y hasta 8 armónicos, ida y vuelta (sin desfase).
+- **Ruido** (`reduceNoise`): sustracción espectral de potencia con suelo (FFT de 2048 a 44,1/48 kHz, escalada
+  con la frecuencia; salto N/4, ventana raíz de Hann en análisis y síntesis). Perfil por banda: media de un
+  tramo elegido, o percentil 10 de toda la señal × 2,73 (media de un ruido de Rayleigh) en automático.
+  Sobresustracción 2·sensibilidad; la ganancia baja de forma gradual (media con la anterior), se suaviza en
+  frecuencia (1-2-1) y nunca baja de la reducción pedida (12 dB por defecto).
+- **Clip**: los ajustes se guardan en el clip (`ClipRestore`, clave `restore` del `.surge`). El audio restaurado
+  es un medio derivado con id `rest-<FNV-1a del original y los ajustes que cambian el sonido>`, calculado en
+  segundo plano y escrito en float 32 en `Audio/Edited` al guardar. Si el clip además está afinado, TUNE
+  trabaja sobre el restaurado (`tune.sourceMediaId` = id restaurado).
+- Medido (60 s estéreo a 48 kHz, CPU del contenedor): todo junto 2,9 s (21× tiempo real); ruido 1,5 s; clics
+  0,9 s; zumbido 0,4 s; saturación 0,02 s.
+
+## Letras (v0.8)
+`services/lyrics/`: lector de `.lrc` (BOM, CRLF, varias etiquetas `[mm:ss.xx]` por línea, `[offset:]`,
+`[ti:]`/`[ar:]`; los corchetes que no son etiquetas quedan en el texto) y de texto plano; escritura `.lrc`
+(`[mm:ss.cc]`) y `.txt`. Las líneas se guardan en el proyecto (`lyrics`: `[[muestra, texto], ...]`, −1 = sin
+tiempo). El apuntador busca la línea actual con una búsqueda binaria sobre los tiempos.
 
 ## Pendiente
 ASIO, automatización de parámetros de efectos, sidechain, compensación de latencia en envíos a buses,

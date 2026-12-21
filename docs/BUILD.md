@@ -68,5 +68,14 @@ echo '{"base_dir": "/tmp/vbase"}' > /tmp/req.json
 /tmp/vl/bin/python -I voice_worker.py fetch-base /tmp/req.json
 SURGE_VOICE_BASE=/tmp/vbase /tmp/vl/bin/python -m unittest discover -s tests -v
 ```
+
+Separación de pistas (v0.8): las pruebas usan un HTDemucs diminuto creado al vuelo. La prueba con el
+modelo oficial solo corre si `SURGE_STEMS_MODEL` apunta al archivo descargado
+(`htdemucs_955717e8-8726e21a.th`, SHA-256 `8726e21a…faa8b4`); si además `SURGE_STEMS_SPEECH` apunta a
+un WAV de habla real (por ejemplo LibriSpeech, CC BY 4.0; no va en el repositorio), comprueba también la voz:
+```bash
+SURGE_STEMS_MODEL=/ruta/htdemucs_955717e8-8726e21a.th SURGE_STEMS_SPEECH=/ruta/habla.wav \
+  /tmp/vl/bin/python -m unittest tests.test_stems -v
+```
 Las pruebas usan solo señales y modelos sintéticos (pesos aleatorios o un modelo diminuto); ningún
 audio ni modelo real. Tardan unos 4 minutos en 4 núcleos de CPU.

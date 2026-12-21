@@ -186,6 +186,29 @@ huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetens
 - Preentrenados de 32k y 48k: no se han descargado en el contenedor (solo se usó el de 40k).
 - Diálogos nativos para añadir archivos o una carpeta (se probó copiando los WAV a mano).
 
+## Separación de pistas (v0.8, real)
+Comando `separate` del trabajador (`ai_worker/surge_voice/stems.py`): modelo **HTDemucs** (Hybrid
+Transformer Demucs v4) con el código MIT de Demucs 4.0.1 incluido en `surge_voice/demucs/` (reducido a lo
+necesario para inferencia; `openunmix` y `julius` opcionales, no se usan).
+- **Modelo**: `htdemucs_955717e8-8726e21a.th` (84 141 911 bytes, SHA-256
+  `8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4`) de `dl.fbaipublicfiles.com`, servidor
+  oficial de Demucs. Se baja la primera vez a `<motor>/stems/` tras un aviso con la licencia; se comprueban
+  tamaño y huella antes de cargarlo.
+- **Carga segura** (`safe_load.load_pinned_demucs`): huella fijada; el pickle se lee con un deserializador
+  restringido que solo acepta la clase `demucs.htdemucs.HTDemucs` (por nombre; se asigna a la copia incluida),
+  `fractions.Fraction` y tensores; los argumentos deben ser datos simples. Cualquier otra referencia (p. ej.
+  `os.system`) se rechaza sin ejecutarse (hay prueba).
+- **Proceso**: el clip (tramo exacto) se escribe en float 32; se pasa a estéreo, se normaliza
+  (media/desviación de la mezcla), se remuestrea a 44,1 kHz y se trocea en segmentos del modelo (7,8 s) con
+  25 % de solape y pesos triangulares; se deshace la normalización y se vuelve a la frecuencia del proyecto
+  (mono si el clip era mono). Modo 2 pistas = voz y suma del resto.
+- **Resultado**: `<clip> - Voz.wav`, `- Bateria.wav`, `- Bajo.wav`, `- Otros.wav` (o `- Acompanamiento.wav`)
+  en `Audio/Stems` del proyecto (o `Proyectos/Pistas separadas` si no está guardado), sin pisar archivos.
+- **Comprobado con el modelo oficial**: habla real (LibriSpeech, CC BY 4.0, solo para la prueba) con bajo y
+  batería sintéticos, 10 s: voz −13,7 dB en la mezcla → 16,5 dB tras separar; bajo 28,4 dB; batería 26,4 dB;
+  la suma de las partes reproduce la mezcla con 31,8 dB. Velocidad en CPU (4 núcleos): 2,5× tiempo real.
+- **Licencia de los pesos**: no está clara (ver `LICENSES.md`); la app lo dice antes de descargar.
+
 ## Ética y permisos
 Solo voces propias o con autorización expresa: la conversión exige marcar la casilla de
 permiso para cada modelo y el entrenamiento exige una declaración que queda guardada dentro

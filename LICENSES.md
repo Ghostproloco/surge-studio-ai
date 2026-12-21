@@ -1,6 +1,7 @@
 # Inventario de licencias
 
-Todas las dependencias permiten uso comercial y distribución en un programa de código cerrado.
+Todas las dependencias incluidas en el programa permiten uso comercial y distribución en un programa de código cerrado.
+Excepción a revisar: los pesos del modelo de separación HTDemucs, que no se incluyen y cuya licencia no está clara (ver "Separación de pistas").
 Los textos completos están en `licenses/` y se copian junto al ejecutable.
 
 | Componente | Versión | Uso | Licencia | Obligaciones |
@@ -39,12 +40,33 @@ instalador ni del repositorio):
 | NumPy | 2.5.5 | PyPI | BSD-3-Clause |
 | SciPy | 1.18.1 | PyPI | BSD-3-Clause |
 | faiss-cpu | 1.16.1 | PyPI | MIT |
+| einops | 0.8.1 | PyPI | MIT |
 | Pesos HuBERT base (`hubert_base.pt`) | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` | MIT |
 | Pesos RMVPE (`rmvpe.pt`) | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` | MIT |
 | Preentrenados v2 con entonación (`f0G32k/40k/48k.pth`, `f0D32k/40k/48k.pth`), solo al entrenar a esa frecuencia | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` (`pretrained_v2/`) | MIT |
 
 Los modelos de voz (`.pth`, `.surgevoice`) los aporta o entrena la persona usuaria; el programa no incluye ninguno.
 Los preentrenados se verifican por tamaño y SHA-256 fijados y se cargan con `weights_only=True`.
+
+## Separación de pistas (v0.8)
+- **Código de Demucs 4.0.1** (Meta Platforms, Inc.), incluido reducido en `ai_worker/surge_voice/demucs/`:
+  MIT, texto en `licenses/Demucs-MIT.txt` (y `LICENSE` en esa carpeta).
+- **Pesos del modelo HTDemucs** (`htdemucs_955717e8-8726e21a.th`): **NO van en el programa ni en el
+  repositorio**; se descargan en el equipo del usuario del servidor oficial `dl.fbaipublicfiles.com` cuando
+  separa por primera vez y acepta el aviso. **Su licencia no está clara**: el README del repositorio mantenido
+  de Demucs (github.com/adefossez/demucs) dice que el código es MIT pero que "la licencia de los pesos no está
+  clara", porque MUSDB contiene datos solo utilizables para investigación (el modelo se entrenó con MUSDB HQ
+  más 800 canciones adicionales). Por eso la app lo avisa antes de descargar y recomienda comprobar los
+  derechos antes de publicar o vender música hecha con pistas separadas. Decisión pendiente del propietario:
+  mantener la descarga opcional con aviso (actual) o buscar un modelo con licencia comercial clara.
+- Prueba de calidad: se usó habla de LibriSpeech (CC BY 4.0) descargada solo en el entorno de pruebas; no
+  está en el repositorio ni en el programa.
+
+## Restauración y letras (v0.8)
+Implementación propia, sin código de terceros: sustracción espectral (S. Boll, "Suppression of acoustic noise
+in speech using spectral subtraction", IEEE TASSP 1979), detección de clics por predicción lineal e
+interpolación LSAR (S. Godsill y P. Rayner, "Digital Audio Restoration", Springer 1998), Levinson-Durbin,
+filtros de muesca del "Audio EQ Cookbook" (R. Bristow-Johnson) y formato LRC (texto, sin licencia).
 
 ## Algoritmos de los efectos SURGE (v0.4)
 Implementación propia, sin código de terceros. Se usan fórmulas y constantes publicadas:

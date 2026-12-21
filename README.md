@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.7.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Versión actual: **0.8.0** (desarrollo temprano). Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.7)
+## Qué hace (v0.8)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -44,6 +44,14 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
   un clip de voz: ver la altura cantada, mover notas, llevarlas a la escala, aplanar el vibrato,
   detectar la tonalidad y comparar A/B. El original no se toca; el resultado se guarda en
   `Audio/Edited`. Probado con voces sintéticas, todavía no con voces reales.
+- Restauración (v0.8, también en la web): ventana **Restaurar audio** para limpiar un clip: ruido de fondo
+  (perfil automático o de un tramo), clics y chasquidos, zumbido de la red (50/60 Hz, con detección) y picos
+  recortados por saturación. El original no se toca; A/B y deshacer; se guarda en `Audio/Edited`.
+- Letras (v0.8, también en la web): escribir o importar `.lrc`/`.txt`, sincronizar verso a verso mientras suena
+  la canción, exportar `.lrc`/`.txt` y **Apuntador** con la letra en grande para grabar.
+- Separar pistas (v0.8, escritorio): voz, batería, bajo y otros (o voz y acompañamiento) con IA local
+  (HTDemucs); cada parte va a una pista nueva. El modelo se baja la primera vez del servidor oficial, con su
+  huella comprobada; la licencia de sus pesos no está clara (ver `LICENSES.md`).
 
 ## Versión web (navegador y móvil)
 
@@ -83,6 +91,6 @@ el paquete de desarrollo de SDL2 para MSVC (ver `docs/BUILD.md`).
 ## Privacidad
 
 Funciona en local. No envía audio, grabaciones, modelos ni estadísticas a ningún servidor.
-Lo único que se descarga de internet es el motor de voz, solo si se pide instalarlo (la app dice
-antes qué baja y de dónde).
+Lo único que se descarga de internet es el motor de voz, solo si se pide instalarlo, y el modelo de
+separación de pistas la primera vez que se separa (la app dice antes qué baja y de dónde).
 La telemetría está desactivada y no hay claves de API en el código.

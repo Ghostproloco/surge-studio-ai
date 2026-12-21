@@ -54,9 +54,11 @@ struct ClipStats {
     int64_t samples = 0;
     float level = 0.0f;     // nivel al que estaba recortada
 };
-// Detecta tramos pegados al pico (>= 2 muestras seguidas al 99,5 % del maximo) y los
-// reconstruye por interpolacion LSAR. La salida puede superar 1.0: quien llama ajusta
-// la ganancia. Devuelve las estadisticas (runs = -1 si se cancela).
+// Detecta tramos pegados al pico (>= 3 muestras seguidas del mismo signo en el maximo) y
+// los reconstruye con un polinomio de grado 4 ajustado por minimos cuadrados a las muestras
+// buenas de cada lado, con prudencia (se acerca al 85 % de la curva y nunca pasa de 1,4 veces
+// el nivel de recorte). La salida puede superar 1.0: quien llama ajusta la ganancia.
+// Devuelve las estadisticas (runs = -1 si se cancela).
 ClipStats repairClipping(float* x, int64_t n, int sampleRate, const Progress& progress = nullptr);
 
 // ---- Utilidades (expuestas para las pruebas) ----
