@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstring>
 
+#include "dsp/pitch/pitch.h"
+#include "dsp/pitch/psola.h"
+
 namespace surge {
 
 using namespace fxp;
@@ -630,7 +633,146 @@ private:
     float g_ = 1, in_ = 1, ceil_ = 0.89f, rel_ = 0;
 };
 
+// ---------------------------------------------------------------------------
+// Afinacion automatica (estilo auto-tune): YIN + PSOLA con latencia fija.
+// La altura detectada se lleva a la nota mas cercana de la escala; la velocidad
+// suaviza el cambio (0 ms = salto inmediato, efecto robotico; mas lento conserva
+// el vibrato). Detectar y corregir no reservan memoria.
+// ---------------------------------------------------------------------------
+
+class TuneFx final : public FxProcessor {
+public:
+    explicit TuneFx(int sr) : FxProcessor(FxType::Tune, sr), det_(sr), ps_(sr, 2) {
+        hop_ = pitch::hopFor(sr);
+        win_ = det_.windowSize();
+        lat_ = ps_.latency();
+        int m = 1;
+        while (m < win_ + hop_ + 64) m <<= 1;
+        monoMask_ = m - 1;
+        mono_.assign(size_t(m), 0.0f);
+        int d = 1;
+        while (d < lat_ + 4096 + 64) d <<= 1;  // latencia + el bloque mas largo que lee delayedInput()
+        dryMask_ = d - 1;
+        dryL_.assign(size_t(d), 0.0f);
+        dryR_.assign(size_t(d), 0.0f);
+        scratch_.assign(size_t(win_), 0.0f);
+    }
+    int latency() const override { return lat_; }
+    void delayedInput(float* L, float* R, int n) override {
+        for (int j = 0; j < n; ++j) {
+            const int64_t idx = count_ - n + j - lat_;
+            L[j] = idx >= 0 ? dryL_[size_t(idx & dryMask_)] : 0.0f;
+            R[j] = idx >= 0 ? dryR_[size_t(idx & dryMask_)] : 0.0f;
+        }
+    }
+    std::atomic<float> monDetected{0.0f}, monTarget{0.0f};
+
+protected:
+    void onReset() override {
+        ps_.reset();
+        std::fill(mono_.begin(), mono_.end(), 0.0f);
+        std::fill(dryL_.begin(), dryL_.end(), 0.0f);
+        std::fill(dryR_.begin(), dryR_.end(), 0.0f);
+        count_ = 0;
+        curNote_ = -1.0f;
+        curShift_ = 0.0f;
+        prevVoiced_ = false;
+        monDetected.store(0.0f, std::memory_order_relaxed);
+        monTarget.store(0.0f, std::memory_order_relaxed);
+    }
+    void onParams(const float* v, const FxContext&) override {
+        key_ = int(std::lround(v[TuneKey]));
+        scale_ = pitch::Scale(std::clamp(int(std::lround(v[TuneScale])), 0, int(pitch::Scale::Count) - 1));
+        const double ms = v[TuneSpeed];
+        alpha_ = ms <= 0.5 ? 1.0f : float(1.0 - std::exp(-double(hop_) / (ms * 0.001 * fs_)));
+        amount_ = std::clamp(v[TuneAmount] / 100.0f, 0.0f, 1.0f);
+        mix_ = std::clamp(v[TuneMix] / 100.0f, 0.0f, 1.0f);
+    }
+    void run(float* L, float* R, int n) override {
+        int i = 0;
+        while (i < n) {
+            const int k = std::min(n - i, hop_ - int(count_ % hop_));
+            for (int j = 0; j < k; ++j) {
+                const int64_t t = count_ + j;
+                mono_[size_t(t & monoMask_)] = 0.5f * (L[i + j] + R[i + j]);
+                dryL_[size_t(t & dryMask_)] = L[i + j];
+                dryR_[size_t(t & dryMask_)] = R[i + j];
+            }
+            const float* in[2] = {L + i, R + i};
+            float* out[2] = {L + i, R + i};
+            ps_.process(in, out, k);
+            if (mix_ < 1.0f) {
+                for (int j = 0; j < k; ++j) {
+                    const int64_t idx = count_ + j - lat_;
+                    const float dl = idx >= 0 ? dryL_[size_t(idx & dryMask_)] : 0.0f;
+                    const float dr = idx >= 0 ? dryR_[size_t(idx & dryMask_)] : 0.0f;
+                    L[i + j] = dl + (L[i + j] - dl) * mix_;
+                    R[i + j] = dr + (R[i + j] - dr) * mix_;
+                }
+            }
+            count_ += k;
+            i += k;
+            if (count_ % hop_ == 0) analyzeHop();
+        }
+    }
+
+private:
+    void analyzeHop() {
+        for (int j = 0; j < win_; ++j) {
+            const int64_t t = count_ - win_ + j;
+            scratch_[size_t(j)] = t >= 0 ? mono_[size_t(t & monoMask_)] : 0.0f;
+        }
+        const pitch::Detector::Result r = det_.detect(scratch_.data());
+        float ratio = 1.0f;
+        if (r.voiced) {
+            const float midi = float(pitch::hzToMidi(r.hz));
+            const float nn = pitch::nearestInScale(midi, key_, scale_);
+            // Histeresis: solo se cambia de nota si la nueva queda claramente mas cerca.
+            if (curNote_ < 0.0f || (nn != curNote_ && std::fabs(midi - curNote_) - std::fabs(midi - nn) > 0.15f))
+                curNote_ = nn;
+            const float desired = std::clamp((curNote_ - midi) * amount_, -12.0f, 12.0f);
+            if (!prevVoiced_)
+                curShift_ = alpha_ >= 1.0f ? desired : 0.0f;
+            else
+                curShift_ += (desired - curShift_) * alpha_;
+            ratio = float(std::pow(2.0, double(curShift_) / 12.0));
+            monDetected.store(midi, std::memory_order_relaxed);
+            monTarget.store(curNote_, std::memory_order_relaxed);
+        } else {
+            curNote_ = -1.0f;
+            monDetected.store(0.0f, std::memory_order_relaxed);
+            monTarget.store(0.0f, std::memory_order_relaxed);
+        }
+        prevVoiced_ = r.voiced;
+        ps_.pushAnalysis(count_ - win_ / 2, r.voiced ? r.period : 0.0f, ratio);
+    }
+
+    pitch::Detector det_;
+    pitch::PsolaShifter ps_;
+    int hop_ = 240, win_ = 0, lat_ = 0;
+    int monoMask_ = 0, dryMask_ = 0;
+    std::vector<float> mono_, dryL_, dryR_, scratch_;
+    int64_t count_ = 0;
+    int key_ = 9;
+    pitch::Scale scale_ = pitch::Scale::Minor;
+    float alpha_ = 1.0f, amount_ = 1.0f, mix_ = 1.0f;
+    float curNote_ = -1.0f, curShift_ = 0.0f;
+    bool prevVoiced_ = false;
+};
+
 }  // namespace
+
+int fxLatency(FxType t, int sampleRate) {
+    return t == FxType::Tune ? pitch::PsolaShifter::latencyFor(sampleRate) : 0;
+}
+
+bool tuneMonitor(FxProcessor* p, float& detected, float& target) {
+    auto* t = dynamic_cast<TuneFx*>(p);
+    if (!t) return false;
+    detected = t->monDetected.load(std::memory_order_relaxed);
+    target = t->monTarget.load(std::memory_order_relaxed);
+    return true;
+}
 
 std::unique_ptr<FxProcessor> createFxProcessor(FxType t, int sr) {
     switch (t) {
@@ -642,6 +784,7 @@ std::unique_ptr<FxProcessor> createFxProcessor(FxType t, int sr) {
         case FxType::Delay: return std::make_unique<DelayFx>(sr);
         case FxType::Saturation: return std::make_unique<SatFx>(sr);
         case FxType::Limiter: return std::make_unique<LimFx>(sr);
+        case FxType::Tune: return std::make_unique<TuneFx>(sr);
         default: return nullptr;
     }
 }

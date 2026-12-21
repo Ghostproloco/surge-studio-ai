@@ -37,7 +37,7 @@ Renderer::Renderer() : busBuf_(size_t(kMaxBuses) * 2 * kMaxBlock, 0.0f) {
 }
 
 void Renderer::reset() {
-    for (auto& s : slots_) s.init = false;
+    for (auto& s : slots_) s.init = s.primed = false;
     masterInit_ = false;
     if (++epoch_ == 0) epoch_ = 1;
 }
@@ -82,6 +82,21 @@ void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, c
             p.reset();
             p.epoch = epoch_;
             p.bypassMix = target;
+        }
+        if (p.latency() > 0) {
+            // Con latencia: se procesa siempre (la compensacion cuenta con ella) y el puenteo
+            // mezcla con la entrada retrasada lo mismo.
+            p.process(L, R, n, f.params, ctx);
+            if (p.bypassMix >= 1.0f && target == 1.0f) continue;
+            p.delayedInput(dryL_, dryR_, n);
+            float m = p.bypassMix;
+            for (int i = 0; i < n; ++i) {
+                m = target > m ? std::min(1.0f, m + step) : std::max(0.0f, m - step);
+                L[i] = dryL_[i] + (L[i] - dryL_[i]) * m;
+                R[i] = dryR_[i] + (R[i] - dryR_[i]) * m;
+            }
+            p.bypassMix = m;
+            continue;
         }
         if (p.bypassMix <= 0.0f && target == 0.0f) continue;
         if (p.bypassMix >= 1.0f && target == 1.0f) {
@@ -196,10 +211,70 @@ void Renderer::renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos,
     }
 }
 
+void Renderer::accumulateClips(const GTrack& t, int64_t rpos, int n, bool& anyMono, bool& anyStereo) {
+    const int64_t rEnd = rpos + n;
+    for (const GClip& c : t.clips) {
+        if (c.start >= rEnd) break;
+        const int64_t cEnd = c.start + c.length;
+        if (cEnd <= rpos) continue;
+        if (!anyMono && c.srcChannels == 1) {
+            std::fill(mono_, mono_ + n, 0.0f);
+            anyMono = true;
+        }
+        if (!anyStereo && c.srcChannels == 2) {
+            std::fill(stL_, stL_ + n, 0.0f);
+            std::fill(stR_, stR_ + n, 0.0f);
+            anyStereo = true;
+        }
+        const int64_t i0 = std::max(rpos, c.start) - rpos;
+        const int64_t i1 = std::min(rEnd, cEnd) - rpos;
+        const bool fades = c.fadeIn > 0 || c.fadeOut > 0 || c.xfadeIn > 0 || c.xfadeOut > 0;
+        for (int64_t i = i0; i < i1; ++i) {
+            const int64_t rel = rpos + i - c.start;
+            const int64_t si = c.offset + rel;
+            if (si < 0 || si >= c.srcFrames) continue;
+            float env = c.gain;
+            if (fades) {
+                if (rel < c.fadeIn) env *= fadeCurve(float(rel) / float(c.fadeIn));
+                const int64_t fromEnd = c.length - rel;
+                if (fromEnd <= c.fadeOut) env *= fadeCurve(float(fromEnd) / float(c.fadeOut));
+                if (rel < c.xfadeIn) env *= xfadeCurve((float(rel) + 0.5f) / float(c.xfadeIn));
+                if (fromEnd <= c.xfadeOut) env *= xfadeCurve((float(fromEnd) - 0.5f) / float(c.xfadeOut));
+            }
+            if (c.srcChannels == 1) {
+                mono_[i] += c.src[0][si] * env;
+            } else {
+                stL_[i] += c.src[0][si] * env;
+                stR_[i] += c.src[1][si] * env;
+            }
+        }
+    }
+}
+
+void Renderer::primeTrack(const GTrack& t, int64_t from, int64_t len, const FxContext& ctx) {
+    for (int64_t q = 0; q < len;) {
+        const int m = int(std::min<int64_t>(kMaxBlock, len - q));
+        bool aM = false, aS = false;
+        accumulateClips(t, from + q, m, aM, aS);
+        const float pol = t.invert ? -1.0f : 1.0f;
+        for (int i = 0; i < m; ++i) {
+            float l = 0.0f, r = 0.0f;
+            if (aM) l = r = mono_[i];
+            if (aS) {
+                l += stL_[i];
+                r += stR_[i];
+            }
+            preL_[i] = l * pol;
+            preR_[i] = r * pol;
+        }
+        runChain(t.fx, preL_, preR_, m, ctx);
+        q += m;
+    }
+}
+
 void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters) {
     std::fill(outL, outL + n, 0.0f);
     std::fill(outR, outR + n, 0.0f);
-    const int64_t blockEnd = pos + n;
     const float k = smoothK_;
     const int numBuses = std::min<int>(int(g.buses.size()), kMaxBuses);
     for (int b = 0; b < numBuses; ++b) {
@@ -230,44 +305,15 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
             st.init = true;
         }
 
-        // Acumular clips en los buses internos de la pista.
-        bool anyMono = false, anyStereo = false;
-        for (const GClip& c : t.clips) {
-            if (c.start >= blockEnd) break;
-            const int64_t cEnd = c.start + c.length;
-            if (cEnd <= pos) continue;
-            if (!anyMono && c.srcChannels == 1) {
-                std::fill(mono_, mono_ + n, 0.0f);
-                anyMono = true;
-            }
-            if (!anyStereo && c.srcChannels == 2) {
-                std::fill(stL_, stL_ + n, 0.0f);
-                std::fill(stR_, stR_ + n, 0.0f);
-                anyStereo = true;
-            }
-            const int64_t i0 = std::max(pos, c.start) - pos;
-            const int64_t i1 = std::min(blockEnd, cEnd) - pos;
-            const bool fades = c.fadeIn > 0 || c.fadeOut > 0 || c.xfadeIn > 0 || c.xfadeOut > 0;
-            for (int64_t i = i0; i < i1; ++i) {
-                const int64_t rel = pos + i - c.start;
-                const int64_t si = c.offset + rel;
-                if (si < 0 || si >= c.srcFrames) continue;
-                float env = c.gain;
-                if (fades) {
-                    if (rel < c.fadeIn) env *= fadeCurve(float(rel) / float(c.fadeIn));
-                    const int64_t fromEnd = c.length - rel;
-                    if (fromEnd <= c.fadeOut) env *= fadeCurve(float(fromEnd) / float(c.fadeOut));
-                    if (rel < c.xfadeIn) env *= xfadeCurve((float(rel) + 0.5f) / float(c.xfadeIn));
-                    if (fromEnd <= c.xfadeOut) env *= xfadeCurve((float(fromEnd) - 0.5f) / float(c.xfadeOut));
-                }
-                if (c.srcChannels == 1) {
-                    mono_[i] += c.src[0][si] * env;
-                } else {
-                    stL_[i] += c.src[0][si] * env;
-                    stR_[i] += c.src[1][si] * env;
-                }
-            }
+        // Tras un salto, una cadena con latencia se ceba con la entrada que le precede.
+        const int64_t rpos = pos + t.readAhead;
+        if (!st.primed) {
+            st.primed = true;
+            if (t.chainLatency > 0 && !t.fx.empty()) primeTrack(t, rpos - t.chainLatency, t.chainLatency, FxContext{g.bpm});
         }
+        // Acumular clips en los buses internos de la pista (leidos por delante si hay latencia).
+        bool anyMono = false, anyStereo = false;
+        accumulateClips(t, rpos, n, anyMono, anyStereo);
 
         if (!anyMono && !anyStereo && t.fx.empty()) {
             // Nada suena en este bloque (y no hay colas de efectos): las ganancias saltan al objetivo.

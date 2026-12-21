@@ -105,16 +105,17 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     std::vector<std::string> used;
     for (auto& t : p.tracks)
         for (auto& c : t.clips)
-            if (std::find(used.begin(), used.end(), c.mediaId) == used.end()) used.push_back(c.mediaId);
+            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId})
+                if (!id->empty() && std::find(used.begin(), used.end(), *id) == used.end()) used.push_back(*id);
     json media = json::array();
     for (auto& id : used) {
         auto m = pool.get(id);
         if (!m) continue;
-        fs::path abs = pathFromUtf8(m->path);
         json jm;
         jm["id"] = m->id;
         jm["name"] = m->name;
-        jm["path"] = relativeGeneric(abs, projectDir);
+        // Un audio calculado que aun no esta en disco se guarda sin ruta: al abrir se vuelve a calcular.
+        jm["path"] = m->path.empty() ? std::string() : relativeGeneric(pathFromUtf8(m->path), projectDir);
         jm["absolutePath"] = m->path;
         jm["originalSampleRate"] = m->info.sampleRate;
         jm["originalChannels"] = m->info.channels;
@@ -154,6 +155,17 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
             if (!c.takeGroup.empty()) {
                 clips.back()["takeGroup"] = c.takeGroup;
                 clips.back()["takeNo"] = c.takeNo;
+            }
+            if (!c.tune.empty()) {
+                const ClipTune& tu = c.tune;
+                json notes = json::array();
+                for (const TuneNote& n : tu.notes) notes.push_back(json::array({n.first, n.last, n.center, n.target}));
+                clips.back()["tune"] = {{"source", tu.sourceMediaId},   {"tuned", tu.tunedMediaId},
+                                        {"sourceOffset", tu.sourceOffset}, {"length", tu.length},
+                                        {"active", tu.active},          {"key", tu.key},
+                                        {"scale", tu.scale},            {"amount", tu.amount},
+                                        {"flatten", tu.flatten},        {"transitionMs", tu.transitionMs},
+                                        {"notes", notes}};
             }
         }
         jt["clips"] = clips;
@@ -276,6 +288,35 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 c.muted = jc.value("muted", false);
                 c.takeGroup = jc.value("takeGroup", "");
                 c.takeNo = std::max(0, jc.value("takeNo", 0));
+                if (jc.contains("tune") && jc["tune"].is_object()) {
+                    const json& ju = jc["tune"];
+                    ClipTune tu;
+                    tu.sourceMediaId = ju.value("source", "");
+                    tu.tunedMediaId = ju.value("tuned", "");
+                    tu.sourceOffset = std::max<int64_t>(0, ju.value("sourceOffset", int64_t(0)));
+                    tu.length = std::max<int64_t>(0, ju.value("length", int64_t(0)));
+                    tu.active = ju.value("active", true);
+                    tu.key = std::clamp(ju.value("key", 9), 0, 11);
+                    tu.scale = std::clamp(ju.value("scale", 2), 0, 5);
+                    tu.amount = std::clamp(ju.value("amount", 1.0f), 0.0f, 1.0f);
+                    tu.flatten = std::clamp(ju.value("flatten", 0.0f), 0.0f, 1.0f);
+                    tu.transitionMs = std::clamp(ju.value("transitionMs", 40.0f), 0.0f, 1000.0f);
+                    for (auto& jn : ju.value("notes", json::array())) {
+                        if (!jn.is_array() || jn.size() != 4) continue;
+                        bool ok = true;
+                        for (auto& v : jn) ok = ok && v.is_number();
+                        if (!ok) continue;
+                        TuneNote n{jn[0].get<int>(), jn[1].get<int>(), jn[2].get<float>(), jn[3].get<float>()};
+                        if (n.first < 0 || n.last < n.first || !std::isfinite(n.center) || !std::isfinite(n.target))
+                            continue;
+                        n.target = std::clamp(n.target, 0.0f, 127.0f);
+                        tu.notes.push_back(n);
+                    }
+                    // Coherencia: el clip debe usar el medio que dice (afinado u original).
+                    if (!tu.sourceMediaId.empty() && !tu.tunedMediaId.empty() && tu.length > 0 &&
+                        c.mediaId == (tu.active ? tu.tunedMediaId : tu.sourceMediaId))
+                        c.tune = std::move(tu);
+                }
                 if (c.length > 0) t.clips.push_back(c);
             }
             t.inserts = effectsFromJson(jt.value("inserts", json::array()));
@@ -341,7 +382,7 @@ int consolidateMedia(MediaPool& pool, const fs::path& projectDir, std::string& e
     fs::create_directories(dest, ec);
     const fs::path canonDir = fs::weakly_canonical(projectDir, ec);
     for (auto& [id, m] : pool.items()) {
-        if (m->missing) continue;
+        if (m->missing || m->pendingWrite || m->path.empty()) continue;
         fs::path src = pathFromUtf8(m->path);
         fs::path canonSrc = fs::weakly_canonical(src, ec);
         std::string rel = relativeGeneric(canonSrc, canonDir);

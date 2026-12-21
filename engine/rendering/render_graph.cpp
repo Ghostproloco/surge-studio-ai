@@ -115,6 +115,18 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
         }
         return tail;
     };
+    auto chainLatency = [&](const std::vector<Effect>& src) {
+        int lat = 0, count = 0;
+        for (const Effect& e : src) {
+            if (count++ >= kMaxInserts) break;
+            lat += fxLatency(e.type, project.sampleRate);  // activo o no: siempre se procesa
+        }
+        return lat;
+    };
+    const int masterLat = chainLatency(project.masterInserts);
+    std::vector<int> busLat;
+    for (size_t bi = 0; bi < project.buses.size() && int(bi) < kMaxBuses; ++bi)
+        busLat.push_back(chainLatency(project.buses[bi].inserts));
     double busTail = 0.0, trackTail = 0.0;
     for (size_t bi = 0; bi < project.buses.size() && int(bi) < kMaxBuses; ++bi) {
         const Bus& b = project.buses[bi];
@@ -149,6 +161,8 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
             gt.sends.push_back({bi, sd.levelDb <= kAutoMinDb ? 0.0f : dbToLin(sd.levelDb), sd.preFader});
         }
         trackTail = std::max(trackTail, chain(t.inserts, gt.fx));
+        gt.chainLatency = chainLatency(t.inserts);
+        gt.readAhead = gt.chainLatency + (gt.outBus >= 0 ? busLat[size_t(gt.outBus)] : 0) + masterLat;
         for (const Clip& c : t.clips) {
             if (c.muted || c.length <= 0) continue;
             auto m = pool.get(c.mediaId);

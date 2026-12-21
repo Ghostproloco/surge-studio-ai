@@ -60,6 +60,10 @@ struct GTrack {
     bool invert = false;
     bool monoSource = true; // todos los clips son mono (ley de panorama tras los efectos)
     int outBus = -1;        // -1 = master
+    // Compensacion de latencia: los clips se leen 'readAhead' muestras por delante (latencia de
+    // su cadena + la del bus al que sale + la del master) para que la salida quede alineada.
+    int64_t readAhead = 0;
+    int chainLatency = 0;   // latencia de sus propias inserciones (para cebar la cadena tras un salto)
     std::vector<GClip> clips;  // ordenados por inicio
     std::vector<AutoPoint> volumeAuto;  // automatizacion de volumen (vacia = sin automatizacion)
     std::vector<GFx> fx;

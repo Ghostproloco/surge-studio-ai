@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.7.0 – 21-12-2026
+SURGE TUNE: detección de tono, afinación automática y editor de afinación nota a nota.
+- Nuevo efecto **Afinación automática** (inserción de pista): tonalidad y escala, velocidad de corrección (0 ms = salto inmediato, 50–200 ms más natural), cantidad y mezcla. Durante la reproducción muestra la nota que entra (con sus cents) y la que sale.
+- Latencia del efecto (36 ms) compensada al reproducir y exportar: la pista sigue alineada con las demás, también al saltar con el cursor y al puentear el efecto.
+- Nueva ventana **SURGE TUNE** (menú Ventanas, clic derecho en un clip > "Afinar con SURGE TUNE", comando `view.tune`): muestra la altura cantada y las notas detectadas sobre una rejilla con la escala resaltada. Arrastra notas (se ajustan a semitonos; con Alt, libres), doble clic para llevar una nota a la escala, flechas para subir o bajar, "Notas a la escala", "Restablecer", Cantidad, Aplanar vibrato y Transición. Botón Detectar para estimar la tonalidad. A/B con el original y "Quitar afinación". Todo se puede deshacer.
+- El original no se modifica: el audio afinado se calcula en segundo plano y se guarda en `Audio/Edited` del proyecto al guardar. Si falta al abrir, se vuelve a calcular.
+- Escalas: cromática, mayor, menor natural, menor armónica, pentatónica mayor y menor. Nombres de nota en español.
+
 ## 0.6.0 – 21-12-2026
 Voice Lab: dataset y entrenamiento local de modelos de voz (escritorio).
 - Pestaña **Entrenar** en Voice Lab. Cada entrenamiento tiene su carpeta en `Documentos/SURGE STUDIO AI/Entrenamientos de voz/<Nombre>` (fuentes, dataset, punto de control y exportaciones) y su `entrenamiento.json`.

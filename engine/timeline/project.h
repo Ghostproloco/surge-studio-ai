@@ -38,6 +38,28 @@ uint32_t trackRoleColor(TrackRole r);  // 0xRRGGBB
 TrackRole trackRoleFromString(const std::string& s);
 const char* trackRoleKey(TrackRole r);
 
+// SURGE TUNE: afinacion de un clip. El audio afinado es un derivado: se puede volver a
+// calcular a partir del original ('sourceMediaId') y de estos datos.
+struct TuneNote {
+    int first = 0, last = 0;  // analisis (cada pitch::hopFor() muestras) dentro de la region
+    float center = 0.0f;      // altura detectada (MIDI con decimales)
+    float target = 0.0f;      // altura deseada
+};
+struct ClipTune {
+    std::string sourceMediaId;  // vacio = clip sin afinar
+    std::string tunedMediaId;
+    int64_t sourceOffset = 0;   // inicio de la region afinada dentro del original
+    int64_t length = 0;         // duracion de la region (= del medio afinado)
+    bool active = true;         // suena la version afinada (falso = el original, para comparar)
+    int key = 9;                // 0 = Do
+    int scale = 2;              // pitch::Scale
+    float amount = 1.0f;        // 0..1
+    float flatten = 0.0f;       // 0..1
+    float transitionMs = 40.0f;
+    std::vector<TuneNote> notes;
+    bool empty() const { return sourceMediaId.empty(); }
+};
+
 struct Clip {
     std::string id;
     std::string mediaId;
@@ -52,6 +74,7 @@ struct Clip {
     // Tomas: los clips grabados sobre el mismo tramo comparten grupo; solo suena el elegido.
     std::string takeGroup;
     int takeNo = 0;  // 1, 2, 3... en orden de grabacion (0 = no es una toma)
+    ClipTune tune;   // SURGE TUNE (vacio si no esta afinado)
 
     int64_t end() const { return start + length; }
 };
@@ -164,6 +187,10 @@ struct MediaItem {
     std::string name;          // nombre de archivo
     MediaInfo info;            // propiedades del archivo original
     AudioBufferPtr buffer;     // audio a la frecuencia del proyecto
+    // Audio calculado por la app (afinacion) que aun no esta en disco: se escribe al guardar.
+    // Si falta, se vuelve a calcular desde el original.
+    bool derived = false;
+    bool pendingWrite = false;
     PeakCachePtr peaks;
     bool missing = false;
     std::string error;
@@ -176,6 +203,7 @@ public:
         auto it = items_.find(id);
         return it == items_.end() ? nullptr : it->second;
     }
+    void remove(const std::string& id) { items_.erase(id); }
     void clear() { items_.clear(); }
     const std::map<std::string, std::shared_ptr<MediaItem>>& items() const { return items_; }
     std::shared_ptr<MediaItem> findByPath(const std::string& path) const;
@@ -208,6 +236,18 @@ std::string duplicateClip(Project& p, const std::string& clipId);
 // Recorta los bordes; 'mediaFrames' limita la extension a la duracion del medio.
 bool trimClipStart(Project& p, const std::string& clipId, int64_t newStart, int64_t mediaFrames);
 bool trimClipEnd(Project& p, const std::string& clipId, int64_t newEnd, int64_t mediaFrames);
+
+// ---- SURGE TUNE ----
+// Posicion del clip dentro del medio original (aunque suene la version afinada).
+int64_t clipSourceOffset(const Clip& c);
+// Pone en el clip la version afinada 'tunedMediaId' con los datos 'data' (region incluida).
+// Si el clip no estaba afinado, el original pasa a ser su medio actual. false si el clip
+// no existe o no cabe en la region.
+bool applyClipTune(Project& p, const std::string& clipId, const std::string& tunedMediaId, ClipTune data);
+// A/B: suena la version afinada (true) o el original (false).
+bool setClipTuneActive(Project& p, const std::string& clipId, bool active);
+// Vuelve al original y olvida la afinacion.
+bool removeClipTune(Project& p, const std::string& clipId);
 
 // ---- Automatizacion de volumen ----
 // Anade un punto (o sustituye el que ya este en esa posicion). Devuelve su indice.

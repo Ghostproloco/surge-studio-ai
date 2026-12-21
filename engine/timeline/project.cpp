@@ -346,6 +346,59 @@ bool trimClipEnd(Project& p, const std::string& clipId, int64_t newEnd, int64_t 
     return true;
 }
 
+int64_t clipSourceOffset(const Clip& c) {
+    if (c.tune.empty() || !c.tune.active) return c.offset;
+    return c.offset + c.tune.sourceOffset;
+}
+
+bool applyClipTune(Project& p, const std::string& clipId, const std::string& tunedMediaId, ClipTune data) {
+    Clip* c = p.findClip(clipId);
+    if (!c || tunedMediaId.empty() || data.length <= 0) return false;
+    std::string source = c->tune.empty() ? c->mediaId : c->tune.sourceMediaId;
+    int64_t srcOff = clipSourceOffset(*c);
+    if (srcOff < data.sourceOffset || srcOff + c->length > data.sourceOffset + data.length) return false;
+    data.sourceMediaId = source;
+    data.tunedMediaId = tunedMediaId;
+    data.active = true;
+    c->tune = std::move(data);
+    c->mediaId = tunedMediaId;
+    c->offset = srcOff - c->tune.sourceOffset;
+    return true;
+}
+
+bool setClipTuneActive(Project& p, const std::string& clipId, bool active) {
+    Clip* c = p.findClip(clipId);
+    if (!c || c->tune.empty()) return false;
+    if (c->tune.active == active) return true;
+    if (!active) {
+        c->offset = clipSourceOffset(*c);
+        c->mediaId = c->tune.sourceMediaId;
+        c->tune.active = false;
+        return true;
+    }
+    // El clip pudo recortarse sobre el original mas alla de la region afinada: se ajusta a ella.
+    int64_t a = std::max(c->offset, c->tune.sourceOffset);
+    int64_t b = std::min(c->offset + c->length, c->tune.sourceOffset + c->tune.length);
+    if (b <= a) return false;
+    c->start += a - c->offset;
+    c->length = b - a;
+    c->fadeIn = std::min(c->fadeIn, c->length);
+    c->fadeOut = std::min(c->fadeOut, c->length - c->fadeIn);
+    c->offset = a - c->tune.sourceOffset;
+    c->mediaId = c->tune.tunedMediaId;
+    c->tune.active = true;
+    return true;
+}
+
+bool removeClipTune(Project& p, const std::string& clipId) {
+    Clip* c = p.findClip(clipId);
+    if (!c || c->tune.empty()) return false;
+    c->offset = clipSourceOffset(*c);
+    c->mediaId = c->tune.sourceMediaId;
+    c->tune = ClipTune{};
+    return true;
+}
+
 int trackIndexOfClip(const Project& p, const std::string& clipId) {
     for (size_t i = 0; i < p.tracks.size(); ++i)
         for (auto& c : p.tracks[i].clips)

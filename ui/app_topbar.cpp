@@ -413,6 +413,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Editor de efectos", nullptr, &showFxEditor_);
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
+                ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Monitor del sistema", nullptr, &showMonitor_);
                 endSubmenu();
             }

@@ -920,6 +920,8 @@ afterClick:
                 P.loopEnabled = true;
                 app.endEdit();
             }
+            if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion (SURGE TUNE)"))
+                app.tuneOpen(c->id);
             if (ImGui::MenuItem("Analizar nivel y sonoridad")) {
                 std::string r;
                 app.runCommand("audio.analyze", r);

@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.6.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.7.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -181,8 +181,53 @@ de la app (la interfaz con render por software comparte la CPU). Punto de contro
 NO comprobado: **calidad de una voz entrenada con datos reales** (solo voces sintéticas y pocas épocas), GPU
 (CUDA), Windows real, preentrenados 32k/48k (no se descargaron en el contenedor; solo se usó el de 40k), diálogos nativos de abrir archivos/carpeta.
 
+## v0.7.0 (21-12-2026) — SURGE TUNE: detección de tono y afinación
+Hecho (todo en C++ propio, también en la web):
+- Detección de tono YIN (65–1000 Hz, un análisis cada 5 ms) con limpieza de saltos de octava y huecos, división
+  en notas (soporta vibrato y legato), escalas (cromática, mayor, menor natural y armónica, pentatónicas),
+  nombres en español (Do, Re… / "La menor") y estimación de la tonalidad (perfiles de Krumhansl-Kessler).
+- Desplazamiento de tono TD-PSOLA en tiempo real y sin conexión: conserva la duración y la voz (formantes) en
+  saltos pequeños; las partes sin tono pasan intactas.
+- Efecto de inserción **Afinación automática**: tonalidad, escala, velocidad de corrección (0–400 ms), cantidad y
+  mezcla; muestra la nota que entra y la que sale durante la reproducción. Latencia fija de 36 ms a 48 kHz,
+  **compensada** al reproducir y exportar (los clips de esa pista se leen por adelantado y la cadena se ceba al
+  saltar); al puentearlo no se desalinea.
+- Ventana **SURGE TUNE** (menú Ventanas, clic derecho en un clip > "Afinar con SURGE TUNE" o comando
+  `view.tune`): rejilla de notas con las de la escala resaltadas, curva cantada (gris) y corregida (violeta),
+  notas como bloques; arrastrar (ajusta a semitonos; con Alt, libre), doble clic = a la escala, flechas ±1
+  semitono (Alt ±10 cents), "Notas a la escala", "Restablecer", Cantidad, Aplanar vibrato, Transición, detectar
+  tonalidad, A/B con el original y "Quitar afinación". Todo se deshace. Sigue al clip elegido en la Playlist.
+- El audio afinado es un derivado: se calcula en segundo plano a partir de los datos guardados en el clip (el
+  original nunca se toca), se escribe en `Audio/Edited` al guardar y, si falta, se vuelve a calcular al abrir.
+  Mientras se calcula una edición suena la versión anterior.
+Comprobado:
+- 128 pruebas C++, 0 fallos (19 nuevas: detección en senos y voces sintéticas de 70 a 932 Hz, silencio y ruido,
+  notas con vibrato y legato, octavas, escalas y nombres, tonalidad, curva, PSOLA con latencia fija, exacto sin
+  tono, transparente sin cambio, cambio de tono con duración, efecto en escala, velocidad y vibrato,
+  compensación en la mezcla, coste; modelo del clip afinado, guardar/abrir, región alineada).
+- Detección: error ≤ 3 cents (también a 44,1 y 96 kHz). PSOLA sin cambio: 144,7 dB de relación señal/error;
+  cambios de tono exactos a 0,0 cents; nivel ±1,3 dB. Efecto: lleva la nota a la escala con 0,0 cents de error;
+  vibrato de 28 cents → 7,6 (rápido) / 28,9 (lento). Compensación: error máximo 3e-8 con bloques de 1024 y 333;
+  puenteado: 0.
+- App Linux (Xvfb + PulseAudio) con una voz sintética desafinada (+40, +35, +25 y +31 cents): analizar, "Notas a
+  la escala", arrastrar Mi4 a Fa4, deshacer y rehacer, A/B, quitar afinación, reproducir, guardar y volver a
+  abrir sin el WAV afinado (se recalcula). El WAV guardado, medido aparte con un detector independiente:
+  57,42→57,01, 60,33→60,04, 62,26→62,05 y 64,31→64,99 (la nota movida a Fa4). Efecto en la mezcla: muestra
+  "Entra Do4 (+14 cents) -> sale Do4" al reproducir. Captura en `docs/screenshots/v0.7_surge_tune.png`.
+- Web (Chromium, 1440×900): versión 0.7.0; importar la voz con el selector del navegador, clic derecho >
+  "Afinar con SURGE TUNE", "Notas a la escala" → "Suena: afinado". Sin errores nuevos (siguen los 2 de
+  "AudioContext is closed", KNOWN_ISSUES 44).
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.7.0-Portable-x64.zip`
+  (SHA-256 9692d570…27b7). El .exe NO se ejecutó (Wine no arranca en el contenedor).
+Rendimiento: analizar 20 s de voz, 0,10 s; afinar 20 s sin conexión, 0,03 s; efecto en tiempo real, 0,6 % de un
+núcleo.
+NO comprobado: **con una voz real grabada** (solo voces sintéticas), escuchado en altavoces, Windows real, web
+en móvil real.
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 0.7, TUNE). De la 0.6 queda: entrenar en GPU, entrenamiento en la web, probar con
+Ver `ROADMAP.md` (siguiente: 0.8, stems y restauración). De la 0.7 queda: probar con voces reales, formantes
+independientes del tono, editar la duración y el principio/fin de las notas, dividir y unir notas, voces
+polifónicas, afinación al grabar (monitorización por efectos). De la 0.6 queda: entrenar en GPU, entrenamiento en la web, probar con
 una voz real de 10–30 minutos. De la 0.5 queda: GPU NVIDIA en Windows, conversión en tiempo real, `.onnx`,
 probar con un modelo RVC real. De la 0.4 queda: automatización de parámetros de efectos,
 sidechain, bus a bus, preajustes propios, sobremuestreo en la saturación, limitador con anticipación y techo

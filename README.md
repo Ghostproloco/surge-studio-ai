@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.6.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Versión actual: **0.7.0** (desarrollo temprano). Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.6)
+## Qué hace (v0.7)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -39,6 +39,11 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
   (declaración obligatoria): audio desde clips, pistas, archivos o carpetas; dataset con limpieza e
   informe de minutos útiles; entrenamiento con progreso real, pausa y reanudación; exportación a
   `.surgevoice` (y `.pth` + `.index`). En CPU es lento (horas). Sin probar todavía con una voz real.
+- SURGE TUNE (v0.7, también en la web): efecto **Afinación automática** en tiempo real (tonalidad,
+  escala, velocidad, cantidad; latencia compensada) y ventana **SURGE TUNE** para afinar nota a nota
+  un clip de voz: ver la altura cantada, mover notas, llevarlas a la escala, aplanar el vibrato,
+  detectar la tonalidad y comparar A/B. El original no se toca; el resultado se guarda en
+  `Audio/Edited`. Probado con voces sintéticas, todavía no con voces reales.
 
 ## Versión web (navegador y móvil)
 

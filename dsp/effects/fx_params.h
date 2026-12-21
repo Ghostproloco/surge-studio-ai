@@ -15,7 +15,7 @@ constexpr int kMaxInserts = 8;   // efectos por cadena (pista, bus o master)
 constexpr int kMaxSends = 8;     // envios por pista
 constexpr int kMaxBuses = 32;
 
-enum class FxType : int { Eq, Compressor, DeEsser, Gate, Reverb, Delay, Saturation, Limiter, Count };
+enum class FxType : int { Eq, Compressor, DeEsser, Gate, Reverb, Delay, Saturation, Limiter, Tune, Count };
 
 enum class FxScale : unsigned char {
     Linear,
@@ -77,6 +77,8 @@ enum Dly { DlyTime, DlySync, DlyFb, DlyPing, DlyLowCut, DlyHighCut, DlyMix };
 enum Sat { SatDrive, SatType, SatOut, SatMix };
 // Limitador
 enum Lim { LimGain, LimCeil, LimRel };
+// Afinacion automatica
+enum Tune { TuneKey, TuneScale, TuneSpeed, TuneAmount, TuneMix };
 }  // namespace fxp
 
 // Duracion en negras de cada opcion de sincronia del delay (0 = libre).

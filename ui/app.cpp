@@ -581,6 +581,7 @@ static void resetSession(App& a) {
     a.playStartPos_ = 0;
     a.trackMeters_.clear();
     a.dirty_ = false;
+    a.tuneReset();
 }
 
 void App::newUntitledProject() {
@@ -643,6 +644,12 @@ bool App::openProject(const std::string& file) {
     saveSettings(settings_, err);
     platform::persistStorage();
 
+    // Versiones afinadas (SURGE TUNE): si faltan se vuelven a calcular desde el original.
+    std::set<std::string> tunedIds;
+    for (auto& t : project_.tracks)
+        for (auto& c : t.clips)
+            if (!c.tune.empty()) tunedIds.insert(c.tune.tunedMediaId);
+
     // Decodificar medios en segundo plano.
     int missing = 0;
     for (auto& r : refs) {
@@ -650,11 +657,12 @@ bool App::openProject(const std::string& file) {
         item->id = r.id;
         item->name = r.name;
         item->path = r.resolvedPath.empty() ? r.absolutePath : r.resolvedPath;
+        item->derived = tunedIds.count(r.id) > 0;
         if (r.resolvedPath.empty()) {
             item->missing = true;
             item->error = "Archivo no encontrado";
             pool_.add(item);
-            ++missing;
+            if (!item->derived) ++missing;
             continue;
         }
         pool_.add(item);
@@ -696,6 +704,7 @@ bool App::saveProject() {
         if (!err.empty()) toast(err, kYellow, 8);
         if (n > 0) toast(std::to_string(n) + " archivo(s) copiados a Audio/Originals", kText2, 4);
     }
+    tuneFlushPending(pathToUtf8(file.parent_path()));  // audio afinado aun solo en memoria
     if (!saveProjectFile(file, project_, pool_, err)) {
         toast("ERROR al guardar: " + err + ". La version anterior sigue intacta.", kRed, 12);
         return false;
@@ -1171,13 +1180,14 @@ void App::handleShortcuts() {
     if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
     if (ctrl && pressed(ImGuiKey_R) && hasProject_) toggleRecord();
     if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
-    if (!ctrl && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) deleteSelection();
+    // Con SURGE TUNE activo, Supr y las flechas son del editor (no borran ni mueven clips).
+    if (!ctrl && !tuneFocused_ && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) deleteSelection();
     if (ctrl && pressed(ImGuiKey_A)) selectAllClips();
     if (ctrl && pressed(ImGuiKey_C)) copySelection(false);
     if (ctrl && pressed(ImGuiKey_X)) copySelection(true);
     if (ctrl && pressed(ImGuiKey_V)) pasteClipboard();
     if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) clearClipSelection();
-    if (!ctrl && !selectedClipIds().empty()) {
+    if (!ctrl && !tuneFocused_ && !selectedClipIds().empty()) {
         // Flechas: empujar la seleccion un paso de la cuadricula (Mayus: un compas).
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) nudgeSelection(-1, shift);
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) nudgeSelection(1, shift);
@@ -1211,6 +1221,7 @@ void App::frame() {
     engine_.collectGarbage();
     updateMeters();
     recordTick();
+    tuneEnsureRendered();
     autosaveTick();
     handleShortcuts();
 
@@ -1282,6 +1293,7 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
     ImGuiID center = dockId, left = 0, right = 0, bottom = 0;
     // Cada espacio muestra solo sus paneles; los demas se ocultan (no quedan flotando).
     showPlaylist_ = showBrowser_ = showInspector_ = showMixer_ = showVoiceLab_ = showHistory_ = showMonitor_ = false;
+    showTune_ = false;
     if (ws == "Movil") {
         // Pantalla estrecha: playlist arriba y el resto en pestanas abajo.
         bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.42f, nullptr, &center);
@@ -1328,6 +1340,7 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
         ImGui::DockBuilderDockWindow("###playlist", center);
         showBrowser_ = showInspector_ = showMixer_ = showPlaylist_ = true;
     }
+    ImGui::DockBuilderDockWindow("###tune", bottom ? bottom : center);
     ImGui::DockBuilderDockWindow("###monitor", right ? right : center);
     ImGui::DockBuilderFinish(dockId);
     lastWorkspace_ = ws;
@@ -1361,6 +1374,8 @@ void App::drawDockspace() {
     if (showInspector_) drawInspector(*this);
     if (showMixer_) drawMixer(*this);
     if (showVoiceLab_) drawVoiceLab(*this);
+    if (showTune_) drawTune(*this);
+    else tuneFocused_ = false;
     if (showFxEditor_) drawFxEditor(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();

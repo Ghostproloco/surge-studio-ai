@@ -652,7 +652,7 @@ void App::registerCommands() {
              r = lat_.running ? "Midiendo (unos 3 s)..." : "No se pudo medir: revisa la entrada";
              return lat_.running;
          }},
-        {"fx.add", "Anadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter",
+        {"fx.add", "Anadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune",
          [this, needProject](const std::string& arg, std::string& r) {
              if (!needProject(r)) return false;
              Track* t = project_.findTrack(selectedTrack_);
@@ -662,7 +662,7 @@ void App::registerCommands() {
                  return false;
              }
              if (!fxTypeFromKey(arg, type)) {
-                 r = "Efecto desconocido. Usa: eq, compressor, deesser, gate, reverb, delay, saturation o limiter";
+                 r = "Efecto desconocido. Usa: eq, compressor, deesser, gate, reverb, delay, saturation, limiter o tune";
                  return false;
              }
              beginEdit(std::string("Anadir ") + fxInfo(type).name);
@@ -717,6 +717,13 @@ void App::registerCommands() {
         {"view.fx_editor", "Mostrar el editor de efectos", "", [this](const std::string&, std::string& r) {
              showFxEditor_ = focusFxEditor_ = true;
              r = "Editor de efectos";
+             return true;
+         }},
+        {"view.tune", "Mostrar SURGE TUNE (afinacion nota a nota) con el clip seleccionado", "",
+         [this](const std::string&, std::string& r) {
+             showTune_ = true;
+             if (!selectedClip_.empty()) tuneOpen(selectedClip_);
+             r = "SURGE TUNE";
              return true;
          }},
         {"view.voice_lab", "Mostrar Voice Lab (conversion de voz)", "", [this](const std::string&, std::string& r) {

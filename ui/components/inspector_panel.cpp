@@ -95,6 +95,10 @@ static void clipInspector(App& app, Clip& c) {
         }
     }
     ImGui::Separator();
+    // Clip afinado: el archivo que se muestra es el original, no la version calculada.
+    if (!c.tune.empty()) {
+        if (auto src = app.pool_.get(c.tune.sourceMediaId)) media = src;
+    }
     ImGui::TextDisabled("Archivo original (nunca se modifica)");
     if (media) {
         ImGui::PushTextWrapPos(0);
@@ -109,7 +113,11 @@ static void clipInspector(App& app, Clip& c) {
         if (media->missing) ImGui::TextColored(vec(kRed), "No encontrado: %s", media->error.c_str());
     }
     ImGui::Separator();
-    pendingBadge("Tono, estiramiento temporal, formantes y versiones alternativas: fases 7 y 5.");
+    if (!c.tune.empty())
+        ImGui::TextColored(vec(kVioletHi), "Afinado con SURGE TUNE (%zu notas, suena %s)", c.tune.notes.size(),
+                           c.tune.active ? "afinado" : "el original");
+    if (ImGui::Button(c.tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion")) app.tuneOpen(c.id);
+    pendingBadge("Estiramiento temporal y formantes: pendiente.");
 }
 
 static void trackInspector(App& app, Track& t) {

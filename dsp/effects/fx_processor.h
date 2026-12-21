@@ -37,6 +37,12 @@ public:
     // Procesa en el sitio (estereo).
     void process(float* L, float* R, int n, const FxParams& p, const FxContext& ctx);
 
+    // Latencia fija en muestras (0 en casi todos). Un efecto con latencia se procesa siempre
+    // (tambien puenteado) y su puenteo mezcla con delayedInput(): la entrada retrasada igual.
+    virtual int latency() const { return 0; }
+    // Las ultimas 'n' (<= 4096) muestras de entrada del ultimo process(), retrasadas latency() muestras.
+    virtual void delayedInput(float* L, float* R, int n) {}
+
     // Mayor reduccion de ganancia (dB, <= 0) desde la ultima lectura. Hilo de interfaz.
     float takeGainReductionDb() { return grPeak_.exchange(0.0f, std::memory_order_relaxed); }
 
@@ -69,6 +75,13 @@ private:
     double lastBpm_ = 0.0;
     std::atomic<float> grPeak_{0.0f};
 };
+
+// Latencia de un tipo de efecto a esa frecuencia de muestreo (para compensarla).
+int fxLatency(FxType t, int sampleRate);
+
+// Afinacion automatica: ultima nota detectada y nota de destino (MIDI; 0 = sin tono).
+// Hilo de interfaz. Devuelve false si el procesador no es de afinacion.
+bool tuneMonitor(FxProcessor* p, float& detected, float& target);
 
 // Crea el procesador (reserva memoria: solo fuera del hilo de audio).
 std::unique_ptr<FxProcessor> createFxProcessor(FxType t, int sampleRate);

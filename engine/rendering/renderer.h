@@ -44,6 +44,11 @@ private:
     void renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos, int n, bool anyMono, bool anyStereo,
                        bool automated, float* outL, float* outR, Meters* meters);
     void runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx);
+    // Suma los clips de la pista leidos desde 'rpos' en mono_ / stL_, stR_.
+    void accumulateClips(const GTrack& t, int64_t rpos, int n, bool& anyMono, bool& anyStereo);
+    // Tras un salto: pasa por la cadena de la pista la entrada de [from, from + len) y descarta la
+    // salida, para que la cadena con latencia arranque llena (sin hueco al principio).
+    void primeTrack(const GTrack& t, int64_t from, int64_t len, const FxContext& ctx);
     float* busL(int b) { return busBuf_.data() + size_t(b) * 2 * kMaxBlock; }
     float* busR(int b) { return busBuf_.data() + (size_t(b) * 2 + 1) * kMaxBlock; }
 
@@ -62,6 +67,7 @@ private:
         float aud = 1.0f;           // mute/solo suavizado (envios antes del fader)
         float send[kMaxSends] = {};
         bool init = false;
+        bool primed = false;  // cadena con latencia cebada tras el ultimo reset
     };
     SlotState slots_[kMaxTracks];
     float master_ = 1.0f;

@@ -8,8 +8,8 @@
 | 0.4 | Plugins SURGE: EQ paramétrico, compresor, de-esser, puerta, reverb, delay, saturación, limitador; inserciones y envíos, buses | Hecho (21-12-2026). Pendiente de esta fase: automatización de parámetros de efectos, sidechain, bus a bus, preajustes propios, sobremuestreo en saturación, limitador con anticipación y techo true peak |
 | 0.5 | Voice Lab: conversión de voz local sobre clips | Hecho (21-12-2026), sin probar todavía con un modelo RVC real ni en Windows real. Pendiente de esta fase: GPU NVIDIA en Windows, conversión en tiempo real, `.onnx` |
 | 0.6 | Voice Lab: dataset, entrenamiento local con pausa/reanudación y exportación `.surgevoice` | Hecho (21-12-2026), sin probar todavía con una voz real, en Windows real ni con GPU |
-| 0.7 | SURGE TUNE: detección de tono y editor de afinación | Siguiente |
-| 0.8 | Separación de stems, restauración (ruido, clics), letras | Pendiente |
+| 0.7 | SURGE TUNE: detección de tono y editor de afinación | Hecho |
+| 0.8 | Separación de stems, restauración (ruido, clics), letras | Siguiente |
 | 0.9 | Piano roll, MIDI, sampler, alojamiento de VST3 | Pendiente |
 | 1.0 | SURGE PRODUCER (asistente que ejecuta comandos internos), mastering, instalador firmado | Pendiente |
 

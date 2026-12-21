@@ -9,6 +9,7 @@
 //    al hilo de interfaz mediante continuaciones.
 
 #include <algorithm>
+#include <atomic>
 #include <set>
 #include <chrono>
 #include <deque>
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "dsp/analysis/latency.h"
+#include "dsp/pitch/pitch.h"
 #include "engine/audio/audio_engine.h"
 #include "engine/timeline/history.h"
 #include "engine/timeline/project.h"
@@ -384,6 +386,49 @@ public:
     void voiceTrainShutdown();
     void voiceTrainDrainEpochs();
 
+    // SURGE TUNE (fase 7): editor de afinacion nota a nota de un clip. El audio afinado
+    // se calcula en segundo plano a partir de los datos del clip (ver tuneEnsureRendered).
+    struct TuneUi {
+        int session = 0;                 // cambia al cerrar el proyecto (descarta trabajos viejos)
+        std::string clipId;              // clip abierto en el editor
+        // Analisis en cache: region [anOffset, anOffset + anLength) del medio anMedia.
+        std::string anMedia;
+        int64_t anOffset = 0, anLength = 0;
+        std::shared_ptr<const pitch::Track> track;
+        std::vector<pitch::Note> detected;
+        pitch::KeyGuess keyGuess;
+        bool analyzing = false;
+        std::shared_ptr<std::atomic<float>> anProgress;
+        std::string error;
+        ClipTune draft;                  // datos de un clip aun sin afinar
+        ClipTune work;                   // lo que muestra el editor (copia mientras se arrastra)
+        bool interacting = false;
+        std::set<int> sel;               // notas elegidas (indices)
+        // Vista: segundos de la region y notas MIDI.
+        double viewStart = 0, secPerPx = 0.01;
+        float topMidi = 72, rowH = 14;
+        bool fitPending = true;
+        // Arrastre de notas.
+        bool dragging = false;
+        float dragStartY = 0;
+        std::vector<float> dragOrig;
+        // Curva corregida en cache.
+        std::string curveKey;
+        std::vector<float> curve;
+        // Calculo de versiones afinadas.
+        std::set<std::string> rendering, failed, activateOnRender;
+        std::deque<std::string> derivedOrder;  // del mas viejo al mas nuevo
+        std::map<std::string, std::shared_ptr<std::atomic<float>>> renderProgress;
+    } tune_;
+    bool showTune_ = false, tuneFocused_ = false;
+    void tuneOpen(const std::string& clipId, bool show = true);
+    void tuneAnalyze();
+    void tuneEnsureRendered();        // cada fotograma
+    void tuneFlushPending(const std::string& projectDir);  // al guardar
+    void tuneReset();                 // al cerrar el proyecto
+    // Aplica 'next' al clip abierto (deshacer incluido). 'label' para el historial.
+    void tuneCommit(const ClipTune& next, const std::string& label);
+
 private:
     void drawDockspace();
     void drawTopBar();
@@ -432,6 +477,7 @@ void drawBrowser(App& app);
 void drawInspector(App& app);
 void drawVoiceLab(App& app);
 void drawVoiceTrain(App& app);
+void drawTune(App& app);
 void drawFxEditor(App& app);
 // Lista de efectos de una cadena (mezclador e inspector).
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);

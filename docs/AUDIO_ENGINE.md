@@ -157,7 +157,44 @@ reordenar pistas.
 - **Cola en la exportación**: `RenderGraph::tailFrames` estima la cola (reverb: tiempo hasta −60 dB
   del filtro peine más largo; delay: repeticiones hasta −60 dB) y "Proyecto completo" la añade al final.
 
+## Tono y afinación: SURGE TUNE (v0.7)
+Código en `dsp/pitch/` (análisis y PSOLA), `services/tune/` (región de un clip) y `ui/tune/` (ventana).
+- **Detección** (`pitch::Detector`): YIN sobre la señal diezmada a ~11 kHz (paso alto y media de
+  `round(sr/11025)` muestras), umbral 0,15, y refinado del periodo a la frecuencia completa con
+  interpolación parabólica. Rango 65–1000 Hz; ventana ≈ 2 periodos máximos; un análisis cada 5 ms
+  (240 muestras a 48 kHz). Sin tono si la claridad < 0,70 o el nivel RMS < 0,0018. Sin reservas de memoria en
+  `detect()`.
+- **Pista de tono** (`pitch::analyze` + `cleanTrack`): corrige saltos de octava contra la mediana de ±7
+  análisis, rellena huecos de 1–2 análisis si la altura apenas cambia, quita islas de menos de 3 y aplica una
+  mediana de 3.
+- **Notas** (`segmentNotes`): curva mediana de 5 y media móvil de ±15 análisis; una nota termina cuando la media
+  se aparta más de 0,6 semitonos de la mediana de la nota durante 3 análisis; el límite se lleva al mayor salto
+  cercano. Notas de menos de 8 análisis se unen a la vecina más parecida. Así el vibrato no rompe la nota.
+- **Tonalidad**: correlación del histograma de clases de altura (ponderado por duración) con los 24 perfiles
+  de Krumhansl-Kessler; exige ≥ 100 análisis con tono y ≥ 3 clases.
+- **Curva de corrección** (`correctionCurve`): desplazamiento por nota (objetivo − centro)·cantidad,
+  interpolado entre notas y suavizado sin desfase con la constante de "Transición"; dentro de la nota resta
+  aplanar·(altura − centro). Limitada a ±12 semitonos; 0 sin tono.
+- **PSOLA** (`pitch::PsolaShifter`): latencia fija L = 2·periodo máximo + paso + 32 (1734 muestras, 36 ms a
+  48 kHz). Marcas de análisis a un periodo; marcas de salida separadas por periodo/relación. Cada grano
+  (ventana de Hann de semilongitud min(P entrada, P salida)) sale de la marca de entrada anterior a la de
+  salida; normalización por la suma de ventanas (mínimo 0,5). En tramos sin tono las marcas de salida
+  coinciden con las de entrada: reconstrucción exacta. Trabaja en pasos de ≤ 256 muestras, también en el
+  mismo búfer.
+- **Efecto Afinación automática** (`TuneFx`): detecta en mono cada 5 ms, elige la nota de la escala más
+  cercana con histéresis de 0,15 semitonos, suaviza el desplazamiento con `1 − e^(−paso/(velocidad·sr))`
+  y lo entrega al PSOLA. La mezcla usa la señal seca retrasada lo mismo que la húmeda.
+- **Compensación de latencia**: `FxProcessor::latency()`; el grafo suma la latencia de las inserciones de cada
+  pista (activas o no), la del bus de salida y la del master, y lee los clips de esa pista con ese adelanto
+  (`readAhead`). Tras un salto o al empezar, la cadena se "ceba" con las L muestras anteriores. Un efecto con
+  latencia siempre se procesa; puenteado, mezcla con su propia entrada retrasada. Comprobado: error ≤ 3e-8
+  frente a la pista sin efecto.
+- **Editor**: los datos (región del original, notas con centro y objetivo, tonalidad, cantidad, aplanado,
+  transición) se guardan en el clip (`ClipTune`, clave `tune` del `.surge`). El audio afinado es un medio
+  derivado con id `tune-<FNV-1a de los datos que cambian el sonido>`: deshacer vuelve a un id ya calculado y
+  lo que falta se recalcula en segundo plano. Se escribe en float 32 en `Audio/Edited` al guardar.
+
 ## Pendiente
-ASIO, automatización de parámetros de efectos, sidechain, compensación de retardo de plugins
-(los efectos actuales no tienen latencia), congelado de pistas,
+ASIO, automatización de parámetros de efectos, sidechain, compensación de latencia en envíos a buses,
+congelado de pistas,
 remuestreo de alta calidad, pinchazo automático (punch in/out), grabar varias pistas a la vez.

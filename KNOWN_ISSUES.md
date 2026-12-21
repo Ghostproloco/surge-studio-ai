@@ -69,3 +69,12 @@
 51. La primera vez que se entrena a una frecuencia se descargan unos 215 MB de modelos preentrenados (Hugging Face, licencia MIT); sin internet en ese momento no se puede empezar.
 52. "Añadir archivos/carpeta" usa el diálogo del sistema; en Linux sin zenity no hay diálogo (se pueden copiar WAV a la carpeta `fuentes/` del entrenamiento, que la app lista).
 
+## SURGE TUNE (v0.7)
+50. **Sin probar con voces reales**: solo con voces sintéticas (armónicos, vibrato, legato). Respiraciones, consonantes sonoras, voz rota o mucha reverb pueden detectarse peor.
+51. Solo voces solas (monofónicas). Un acorde, un coro o una mezcla no se afinan bien.
+52. El efecto Afinación automática añade 36 ms (a 48 kHz) que se compensan en la reproducción y la exportación, pero **no al grabar**: la monitorización de la entrada no pasa por los efectos.
+53. Compensación de latencia: solo en las inserciones de pista. Un envío a un bus que tenga el efecto no se compensa (el efecto es para pistas de voz).
+54. Desplazamientos grandes (más de ~5 semitonos) cambian el timbre (efecto "ardilla" o voz grave): no hay corrección de formantes independiente.
+55. El nivel puede variar hasta ±1,3 dB en notas desplazadas (comprobado con voces sintéticas).
+56. El editor no cambia la duración ni el inicio o final de las notas, ni divide o une notas.
+57. Cada edición guarda en memoria una versión afinada (se liberan las viejas a partir de 6 sin usar; deshacer hasta ellas las vuelve a calcular).

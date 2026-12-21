@@ -12,6 +12,9 @@ const char* const kSyncChoices[] = {"Libre", "1/32", "1/16", "1/8 tresillo", "1/
                                     "1/4", "1/4 con puntillo", "1/2", "1 compas"};
 const char* const kDeEssModes[] = {"Solo agudos", "Senal completa"};
 const char* const kSatTypes[] = {"Suave", "Cinta", "Valvula", "Dura"};
+const char* const kKeys[] = {"Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"};
+const char* const kScales[] = {"Cromatica", "Mayor", "Menor", "Menor armonica", "Pentatonica mayor",
+                               "Pentatonica menor"};
 
 FxParamInfo P(const char* key, const char* name, const char* unit, float mn, float mx, float def, FxScale sc) {
     FxParamInfo p{};
@@ -116,6 +119,14 @@ const FxParamInfo kLim[] = {
     P("release", "Liberacion", "ms", 1, 1000, 80, S::Log),
 };
 
+const FxParamInfo kTune[] = {
+    C("key", "Tonalidad", 12, 9, kKeys),
+    C("scale", "Escala", 6, 2, kScales),
+    P("speed", "Velocidad de correccion", "ms", 0, 400, 10, S::Linear),
+    P("amount", "Cantidad", "%", 0, 100, 100, S::Linear),
+    P("mix", "Mezcla", "%", 0, 100, 100, S::Linear),
+};
+
 #define N(a) int(sizeof(a) / sizeof((a)[0]))
 const FxInfo kInfos[] = {
     {FxType::Eq, "eq", "EQ parametrico", "EQ", "Filtros de graves y agudos, dos estanterias y tres bandas", N(kEq), kEq,
@@ -129,6 +140,8 @@ const FxInfo kInfos[] = {
     {FxType::Saturation, "saturation", "Saturacion", "Satur", "Distorsion armonica suave a dura", N(kSat), kSat,
      false},
     {FxType::Limiter, "limiter", "Limitador", "Limit", "Techo de pico de muestra sin latencia", N(kLim), kLim, true},
+    {FxType::Tune, "tune", "Afinacion automatica", "Tune", "Lleva la voz a la nota mas cercana de la escala", N(kTune),
+     kTune, false},
 };
 #undef N
 

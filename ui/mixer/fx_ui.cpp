@@ -2,9 +2,11 @@
 // editor de parametros. Todo lo que se ve aqui actua sobre el proyecto real y
 // se escucha (el grafo se vuelve a publicar en cada cambio).
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <string>
 
+#include "dsp/pitch/pitch.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
@@ -511,6 +513,31 @@ void drawFxEditor(App& app) {
         ImGui::TextDisabled("Techo de pico de muestra; no es una medida de true peak.");
     if (e->type == FxType::Saturation)
         ImGui::TextDisabled("Sin sobremuestreo: con mucha saturacion puede haber aliasing.");
+    if (e->type == FxType::Tune) {
+        ImGui::Separator();
+        float det = 0.0f, tgt = 0.0f;
+        FxProcessor* pr = app.fxReg_.find(eid);
+        if (pr && tuneMonitor(pr, det, tgt) && det > 0.0f && app.engine_.isPlaying()) {
+            ImGui::PushFont(fonts().mono);
+            ImGui::Text("Entra %s (%+.0f cents)  ->  sale %s", pitch::noteName(det).c_str(),
+                        100.0 * (det - std::round(det)), pitch::noteName(tgt).c_str());
+            ImGui::PopFont();
+        } else {
+            ImGui::TextDisabled(app.engine_.isPlaying() ? "Sin tono ahora (silencio, consonantes o ruido)"
+                                                        : "La nota detectada se ve durante la reproduccion.");
+        }
+        const double ms = 1000.0 * fxLatency(FxType::Tune, app.project_.sampleRate) / app.project_.sampleRate;
+        char lat[200];
+        std::snprintf(lat, sizeof lat,
+                      "Latencia %.0f ms, compensada al reproducir y exportar. La monitorizacion de la entrada al "
+                      "grabar no pasa por los efectos.",
+                      ms);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", lat);
+        ImGui::TextWrapped("Velocidad 0 ms = salto inmediato (efecto robotico); 50-200 ms suena mas natural.");
+        ImGui::TextWrapped("Para corregir nota a nota usa SURGE TUNE (clic derecho en el clip o menu Ventanas).");
+        ImGui::PopStyleColor();
+    }
     ImGui::End();
 }
 

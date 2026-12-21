@@ -53,6 +53,14 @@ Implementación propia, sin código de terceros. Se usan fórmulas y constantes 
 - Afinación de la reverb (longitudes de los filtros peine y pasatodo, separación estéreo y escalas):
   las de Freeverb, de Jezar at Dreampoint, publicado como dominio público.
 
+## Algoritmos de SURGE TUNE (v0.7)
+Implementación propia, sin código de terceros, a partir de la literatura publicada:
+- Detección de tono: YIN (A. de Cheveigné y H. Kawahara, "YIN, a fundamental frequency estimator for
+  speech and music", JASA 2002).
+- Desplazamiento de tono: TD-PSOLA (E. Moulines y F. Charpentier, "Pitch-synchronous waveform processing
+  techniques for text-to-speech synthesis using diphones", Speech Communication 1990).
+- Estimación de la tonalidad: perfiles de C. Krumhansl y E. Kessler (1982), valores publicados.
+
 ## Contenido propio
 Iconos vectoriales, tema visual y logotipo dibujados en código por el proyecto (sin recursos de terceros).
 
