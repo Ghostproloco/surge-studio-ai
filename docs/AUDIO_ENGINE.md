@@ -1,4 +1,4 @@
-# Motor de audio de SURGE STUDIO AI (v0.9)
+# Motor de audio de SURGE STUDIO AI (v1.0)
 
 ## Capas
 1. **Dispositivo** (`engine/audio/audio_engine.*`): miniaudio. En Windows usa WASAPI (modo
@@ -75,6 +75,40 @@ reordenar pistas.
 - Verificación: se vuelve a abrir el archivo y se comprueban duración, canales, frecuencia,
   que no esté vacío y que el pico coincida con lo renderizado (teniendo en cuenta el recorte).
 - Pistas por separado: se renderiza cada pista en solo, con el mismo master.
+- **MP3** (v1.0, `services/export/mp3_writer.cpp`): LAME 3.100 cargado en tiempo de ejecución
+  (`dlopen`/`LoadLibraryW`; sin cabeceras ni enlace). CBR 320/192 o VBR V0 (`vbr_mtrh`), calidad 2, estéreo
+  conjunto. Entrada en coma flotante recortada a ±1; trozos de 8192 muestras. Frecuencias de MP3: 32/44,1/48 kHz;
+  las demás se convierten (familia de 44,1 → 44,1; resto → 48). Etiqueta ID3v2 (título en ISO-8859-1 y
+  comentario) y **trama Xing/LAME** reescrita al final en su sitio (tras el ID3v2): guarda el retardo y el relleno
+  del codificador, así el decodificador devuelve exactamente las muestras del proyecto (prueba: 144 000 de
+  144 000, desfase 0, SNR 73 dB a 320 kb/s). Verificación con tolerancia: duración ±1 trama, canales,
+  frecuencia y pico ±1,5 dB.
+- **Cebado** (v1.0): si el master o un bus tienen latencia (limitador true peak), la exportación renderiza antes
+  `RenderGraph::prerollFrames` (latencia del master + la mayor de los buses) y lo descarta, para que esas
+  cadenas empiecen llenas: la primera muestra exportada es igual que en la simulación del mastering.
+
+## Limitador true peak y mastering (v1.0)
+- **Limitador true peak** (`FxType::TpLimiter`, `TpLimFx` en `dsp/effects/fx_processor.cpp`): estima el pico
+  entre muestras con el mismo interpolador que el medidor (`truePeakCoeffs`: sinc con ventana de Blackman, 4
+  fases, 24 coeficientes; `dsp/analysis/loudness.*`), así que lo que limita es lo que mide el informe. Por
+  muestra: la ganancia necesaria es techo/pico (techo interno 0,02 dB por debajo); se toma el mínimo en una
+  ventana deslizante de anticipación L = 2 ms (96 muestras a 48 kHz) con liberación exponencial y se suaviza con
+  una media de L muestras (que nunca supera a la ganancia necesaria). Al final, recorte duro de seguridad en el
+  techo. Latencia = 11 + L muestras (107 a 48 kHz), compensada como la de cualquier efecto. Resultado medido:
+  tono de 12 kHz que pasa 3 dB del techo entre muestras → −1,020 dBTP con techo −1; el limitador normal deja
+  +2,0 dBTP.
+- **Mastering automático** (`services/mastering/mastering.*`, ventana en `ui/mastering/`): renderiza la mezcla
+  sin el mastering anterior y con el fader del master a 0 dB; analiza LUFS integrados, true peak, PLR y energía
+  por octavas (125 Hz–8 kHz). Cadena: EQ (paso alto 25 Hz y, si la pendiente se aleja más de 1 dB/oct de
+  −3 dB/oct, estantes de como mucho ±2 dB que corrigen la mitad del exceso), compresor 1,5:1 (30/250 ms, rodilla
+  6 dB, umbral = percentil 90 del RMS en bloques de 400 ms − 2 dB) y limitador true peak. La ganancia de
+  entrada del limitador se busca simulando la cadena (método de la secante sobre los LUFS integrados, ≤ 8
+  pasadas, ±0,1 LU). Las pruebas comprueban que lo exportado desde el proyecto es igual que la simulación (dif.
+  máx. 0) y que todos los objetivos se alcanzan (−14,00 / −9,06 / −16,05 LUFS) sin pasar el techo.
+- **Mezcla automática** (`services/producer/producer.*`): cada pista se renderiza sola (con sus efectos, sin
+  envíos, fader a 0 dB) y se miden sus LUFS; el fader se pone en `objetivo(papel) − medido` (voz −19, beat −20,
+  segunda voz −23, dobles −25, armonías −26, adlibs −24, batería −22, bajo −23); si alguna necesitaría más de
+  0 dB, todas bajan lo mismo para conservar el equilibrio.
 
 ## Grabación (v0.3)
 - **Dispositivo dúplex**: con la entrada activada (`AudioDeviceConfig::inputEnabled`) se abre un
@@ -275,7 +309,7 @@ tiempo). El apuntador busca la línea actual con una búsqueda binaria sobre los
 - **Si falta**: el efecto deja pasar el audio sin procesar, conserva su estado guardado y muestra el error.
 
 ## Pendiente
-ASIO, automatización de parámetros de efectos, sidechain, compensación de latencia en envíos a buses,
+MP3 en la web, mastering con EQ dinámico o multibanda, ASIO, automatización de parámetros de efectos, sidechain, compensación de latencia en envíos a buses,
 congelado de pistas,
 remuestreo de alta calidad, pinchazo automático (punch in/out), grabar varias pistas a la vez.
 VST3: ventana propia del plugin, instrumentos VST3 (eventos MIDI hacia el plugin), aislar los plugins en otro

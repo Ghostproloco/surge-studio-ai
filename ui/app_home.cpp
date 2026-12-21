@@ -69,7 +69,7 @@ void App::drawHome() {
     ImGui::TextColored(vec(kVioletHi), "Tu estudio. Tu voz. Tu sonido.");
     ImGui::SetCursorPosX(x0);
     ImGui::PushTextWrapPos(x0 + contentW);
-    ImGui::TextDisabled("Version %s  -  desarrollo temprano: las funciones aun no disponibles estan marcadas como pendientes.",
+    ImGui::TextDisabled("Version %s  -  RICJURAM STUDIOS. Lo que aun no esta disponible aparece marcado como pendiente.",
                         SURGE_VERSION_STRING);
     if (platform::kIsWeb) {
         ImGui::SetCursorPosX(x0);

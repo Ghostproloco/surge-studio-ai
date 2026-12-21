@@ -1,8 +1,8 @@
-# Problemas conocidos (v0.9)
+# Problemas conocidos (v1.0)
 
 1. **Sin probar en Windows real ni con tarjeta de sonido real.** Es la primera prueba que hay que hacer.
-2. El ejecutable no está firmado: Windows SmartScreen avisará la primera vez.
-3. El master no lleva limitador por defecto: si la suma pasa de 0 dBFS, el WAV PCM sale recortado.
+2. El ejecutable y el instalador no están firmados: Windows SmartScreen avisará la primera vez.
+3. El master no lleva limitador por defecto: si la suma pasa de 0 dBFS, el WAV PCM sale recortado (usa el mastering automático o el limitador true peak).
    La app lo avisa en rojo en el informe de exportación. Solución: bajar el master, activar Normalizar
    o (desde la 0.4) poner un Limitador en el master.
 4. Remuestreo al importar con el filtro lineal de miniaudio (orden 8): correcto para trabajar,
@@ -40,7 +40,7 @@
 
 ## Efectos (v0.4)
 27. La saturación no usa sobremuestreo: con mucha saturación y agudos fuertes aparece aliasing (armónicos que se reflejan por debajo de la frecuencia de Nyquist).
-28. El limitador no tiene anticipación (0 muestras de latencia): garantiza el techo de **pico de muestra**, no de true peak, y con transitorios muy rápidos recorta de golpe (puede distorsionar un poco). Para entregar a plataformas, revisa el True Peak del informe de exportación.
+28. El limitador normal no tiene anticipación (0 muestras de latencia): garantiza el techo de **pico de muestra**, no de true peak, y con transitorios muy rápidos recorta de golpe (puede distorsionar un poco). Desde la 1.0, para entregar a plataformas usa el **Limitador true peak** o el mastering automático.
 29. La reverb es algorítmica (red de filtros peine y pasatodo con la afinación pública de Freeverb), con la entrada sumada a mono. No hay reverbs de convolución.
 30. Los parámetros de los efectos no se pueden automatizar todavía; no hay sidechain; los buses salen siempre al master (sin bus a bus); no hay preajustes guardados por el usuario.
 31. Las colas de reverb y delay se vacían al empezar a reproducir; si se salta a otra posición con la reproducción en marcha, la cola sigue sonando sobre la nueva posición.
@@ -105,4 +105,14 @@
 77. El diálogo de exportación estima en 2 s la cola de un plugin; la exportación real usa la que el plugin declara (hasta 30 s).
 78. La "Cadena de voz básica" aparece también en el menú "+ FX" de las pistas de instrumento.
 79. En la web no hay plugins VST3 (no se pueden cargar bibliotecas nativas en el navegador).
+
+## Mastering, MP3, SURGE PRODUCER e instalador (v1.0)
+80. El mastering automático es una ayuda con reglas fijas (sonoridad, techo, pendiente tonal y compresión suave), no un ingeniero: no corrige una mezcla desequilibrada ni decide el carácter. Revisa siempre el resultado con A/B.
+81. Con un limitador true peak en el master o en un bus, al empezar a reproducir o al saltar con el cursor los primeros ~2 ms salen en silencio (la anticipación se llena). La exportación no lo tiene (se ceba antes de empezar).
+82. El MP3 sube algo los picos al codificar (en una prueba, −1,02 dBTP en la mezcla y −0,77 dBFS releído). Por eso el techo por defecto del mastering es −1 dBTP; con techos más altos el diálogo avisa.
+83. **MP3 solo en la app de PC**: en la web el formato no aparece (PENDIENTE: codificador en WebAssembly). En Linux usa la `libmp3lame` del sistema (paquete `libmp3lame0`).
+84. SURGE PRODUCER entiende órdenes concretas de producción con un intérprete de reglas: frases muy libres ("que suene más profesional") no las entiende y lo dice. Conectar un **modelo de lenguaje externo** (opcional, con clave propia y sin enviar audio) está **PENDIENTE**.
+85. En SURGE PRODUCER, si el cuadro de texto tiene el foco, Ctrl+Z deshace el texto escrito, no el plan: haz clic fuera (o usa el botón Deshacer de arriba o escribe "deshaz").
+86. La mezcla automática solo ajusta volumen, panorama de dobles/armonías, cadena de voz y reverb; no toca el EQ ni la compresión de las pistas que ya tienen efectos. Si alguna voz está grabada muy baja, todas las pistas quedan por debajo de su objetivo (para que ningún fader pase de 0 dB) y el mastering pone el volumen final.
+87. **Instalador sin firma digital**: Windows SmartScreen avisará ("Más información" > "Ejecutar de todas formas"). Firmarlo requiere un certificado de pago (decisión del propietario). El instalador no se ha probado en un Windows real (ver `DEVELOPMENT_STATE.md`).
 

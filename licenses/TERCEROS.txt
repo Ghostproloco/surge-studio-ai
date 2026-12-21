@@ -1,0 +1,21 @@
+SURGE STUDIO AI - RICJURAM STUDIOS
+
+Programa gratuito para uso personal. No envia datos a internet: solo descarga
+algo si instalas el motor de voz desde Voice Lab (antes te dice que y de donde).
+
+COMPONENTES DE TERCEROS INCLUIDOS (textos completos en la carpeta "licenses"):
+
+- Dear ImGui (MIT) - interfaz
+- SDL2 (zlib) - ventana y entrada
+- miniaudio (dominio publico o MIT-0) - audio y lectura de WAV/FLAC/MP3
+- nlohmann/json (MIT) - archivos de proyecto
+- Inter y JetBrains Mono (SIL Open Font License 1.1) - tipografias
+- Interfaces VST 3 de Steinberg (MIT) - plugins. VST es marca de Steinberg Media Technologies GmbH.
+- LAME 3.100 (GNU LGPL 2.0 o posterior) - codificador MP3.
+  Va como biblioteca aparte (libmp3lame-0.dll), que el programa carga al exportar
+  MP3: puedes sustituirla por otra version compatible. Su codigo fuente esta en
+  licenses/lame-3.100.tar.gz (ver licenses/LAME-LEEME.md).
+- Codigo del motor de voz (ai_worker): implementacion propia; codigo de Demucs (MIT).
+  No incluye pesos de modelos.
+
+Al continuar aceptas usar estos componentes segun sus licencias.

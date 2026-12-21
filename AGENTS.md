@@ -56,6 +56,14 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   Normas: la búsqueda de plugins NUNCA ejecuta código (solo lee carpetas y `moduleinfo.json`); un plugin se carga
   solo cuando el usuario lo añade o abre un proyecto que lo usa; no incluir plugins de terceros en el repositorio
   ni en el paquete. El plugin de prueba propio está en `tests/vst3_test_plugin/`.
+- Fase 10 (v1.0): `services/mastering/` (análisis y plan de mastering) + `ui/mastering/`; limitador true peak
+  `TpLimFx` en `dsp/effects/fx_processor.cpp`; `services/export/mp3_writer.*` (LAME cargado en tiempo de
+  ejecución; **nunca enlazarlo**: es LGPL y debe poder sustituirse); `services/producer/` (intérprete de órdenes
+  en español → plan de comandos, y mezcla automática) + `ui/producer/producer_panel.cpp`. Normas de SURGE
+  PRODUCER: solo propone comandos que existen en la paleta (`commands_`), enseña el plan antes de ejecutar y el
+  plan entero es un paso de deshacer (`editGroup_`). Si algún día se conecta un modelo de lenguaje externo, debe
+  ser opcional, desactivado por defecto, con la clave de la persona (nunca en el código) y sin enviar audio.
+  Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo
@@ -63,5 +71,5 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
 - Para comprobar la interfaz: Xvfb + capturas (ver `tools/ui_smoke.sh`).
 - Cada cambio visible: entrada en `CHANGELOG.md`. Estado y pendientes: `DEVELOPMENT_STATE.md`.
 - Idioma de la interfaz: español por defecto; textos preparados para traducción al inglés.
-- Autoría visible: SURGERAPS. No añadir menciones a herramientas de asistencia en commits,
+- Autoría visible: SURGERAPS / RICJURAM STUDIOS. No añadir menciones a herramientas de asistencia en commits,
   textos ni interfaz.

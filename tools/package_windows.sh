@@ -32,7 +32,7 @@ cp "$ROOT/third_party/lame/lame-3.100.tar.gz" "$ROOT/third_party/lame/README.md"
 mv "$OUT/licenses/README.md" "$OUT/licenses/LAME-LEEME.md"
 cp "$ROOT/LICENSES.md" "$OUT/licenses/INVENTARIO.md"
 cat > "$OUT/LEEME.txt" <<TXT
-SURGE STUDIO AI ${VERSION} - version portable para Windows 10/11 x64
+SURGE STUDIO AI ${VERSION} - RICJURAM STUDIOS - Windows 10/11 x64
 
 1. Descomprime esta carpeta donde quieras (por ejemplo en Documentos).
 2. Abre SurgeStudio.exe.

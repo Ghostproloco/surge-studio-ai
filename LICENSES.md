@@ -13,10 +13,14 @@ Los textos completos están en `licenses/` y se copian junto al ejecutable.
 | Inter | 4.1 | Tipografía de la interfaz | SIL OFL 1.1 | No vender la fuente por separado; conservar licencia |
 | JetBrains Mono | 2.304 | Tipografía numérica | SIL OFL 1.1 | Igual que Inter |
 | VST 3 SDK de Steinberg (solo `pluginterfaces`) | 3.8 (commit 3cdf9ca5) | Interfaces para alojar plugins VST3 | MIT | Conservar aviso (`licenses/VST3SDK-MIT.txt`). "VST" es marca de Steinberg: no se usa el logotipo |
+| LAME | 3.100 | Codificador MP3 (v1.0), **biblioteca aparte cargada en tiempo de ejecución** | GNU LGPL 2.0 o posterior | No se enlaza ni se incluyen sus cabeceras; se distribuye `libmp3lame-0.dll` con su licencia (`licenses/LAME-LGPL.txt`) y su código fuente (`licenses/lame-3.100.tar.gz`); se puede sustituir la DLL. Único cambio: de compilación (`third_party/lame/README.md`) |
+| NSIS | 3.09 | Generar el instalador de Windows (v1.0) | zlib/libpng (el código que queda en el instalador) | Ninguna obligatoria |
 | mingw-w64 runtime (libgcc, libstdc++, winpthreads) | del compilador | Ejecutable Windows (enlazado estático) | GPL con excepción de runtime / MIT-ZPL | Sin obligaciones para el programa |
 
 Los decodificadores de MP3 (dr_mp3) y FLAC (dr_flac) van incluidos en miniaudio bajo la misma
-licencia. Las patentes de MP3 expiraron en 2017.
+licencia. Las patentes de MP3 expiraron en 2017 (también para codificar con LAME).
+
+SURGE PRODUCER (v1.0) y el mastering automático son código propio, sin modelos ni servicios externos.
 
 ## Descartados y por qué
 - **JUCE**: AGPLv3 o licencia comercial de pago. No se usa.

@@ -1,8 +1,11 @@
 #include <winver.h>
 
+// Icono del programa (tools/make_icon.py).
+IDI_APP ICON "surge.ico"
+
 1 VERSIONINFO
-FILEVERSION 0,9,0,0
-PRODUCTVERSION 0,9,0,0
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS VOS_NT_WINDOWS32
@@ -14,12 +17,13 @@ BEGIN
         BLOCK "0c0a04b0"
         BEGIN
             VALUE "CompanyName", "SURGERAPS"
+            VALUE "LegalCopyright", "RICJURAM STUDIOS"
             VALUE "FileDescription", "SURGE STUDIO AI"
-            VALUE "FileVersion", "0.9.0"
+            VALUE "FileVersion", "1.0.0"
             VALUE "InternalName", "SurgeStudio"
             VALUE "OriginalFilename", "SurgeStudio.exe"
             VALUE "ProductName", "SURGE STUDIO AI"
-            VALUE "ProductVersion", "0.9.0"
+            VALUE "ProductVersion", "1.0.0"
         END
     END
     BLOCK "VarFileInfo"

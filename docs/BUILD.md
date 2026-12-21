@@ -11,10 +11,28 @@ cmake --preset linux-release && cmake --build --preset linux-release
 ```bash
 sudo apt-get install -y mingw-w64 cmake ninja-build zip
 cmake --preset windows-release && cmake --build --preset windows-release
+tools/build_lame.sh win    # build/lame/win/libmp3lame-0.dll (LAME 3.100, LGPL; descarga y comprueba el SHA-256)
 tools/package_windows.sh   # dist/SurgeStudioAI-<versión>-Portable-x64.zip
+sudo apt-get install -y nsis
+tools/build_installer.sh   # dist/SurgeStudioAI-<versión>-Setup-x64.exe
 ```
 SDL2 2.30.11 para mingw está en `third_party/sdl2/x86_64-w64-mingw32` (solo cabeceras,
 bibliotecas de importación y `SDL2.dll`). El runtime de GCC se enlaza estático.
+El icono (`apps/desktop/surge.ico`) se regenera con `python3 tools/make_icon.py` (necesita Pillow).
+
+### MP3 (LAME)
+El programa **no enlaza** LAME: lo carga al exportar (`services/export/mp3_writer.cpp`) desde
+`SURGE_LAME_PATH`, la carpeta del ejecutable o las rutas del sistema. `tools/build_lame.sh` deja la
+biblioteca en `build/lame/<win|linux>` con un único cambio de compilación documentado en
+`third_party/lame/README.md`. El paquete de Windows lleva la DLL, la licencia y el código fuente.
+Las pruebas MP3 (`surge_tests mp3`) usan `build/lame/linux/libmp3lame.so.0` (`tools/build_lame.sh linux`)
+o `SURGE_LAME_PATH`; **si no la encuentran, fallan** en vez de darse por buenas.
+
+### Instalador
+`tools/installer/surge.nsi` (NSIS 3, en español): instalación por usuario en
+`%LOCALAPPDATA%\Programs\SURGE STUDIO AI` sin permisos de administrador, accesos directos, desinstalador
+en "Aplicaciones instaladas" (borra solo la carpeta del programa). Sin firma: hace falta un certificado
+de firma de código (de pago) y `osslsigncode` o `signtool`.
 
 ## Windows con Visual Studio 2022 (sin probar todavía)
 Descargar `SDL2-devel-2.30.11-VC.zip` de las publicaciones oficiales de SDL, definir

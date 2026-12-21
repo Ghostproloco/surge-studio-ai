@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.9.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Hecho por **RICJURAM STUDIOS**. Versión actual: **1.0.0**. Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.9)
+## Qué hace (v1.0)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -30,7 +30,7 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
 - Exportación WAV 16/24 bits (dither TPDF) o 32 bits float, o FLAC 16/24 bits sin pérdida, mezcla o pistas por separado,
   con verificación posterior (reabre el archivo y comprueba duración, canales, frecuencia y nivel)
   e informe de pico, True Peak (sobremuestreo 4x), LUFS integrados (BS.1770-4) y RMS.
-- Paleta de comandos internos (Ctrl+K), base del futuro asistente SURGE PRODUCER.
+- Paleta de comandos internos (Ctrl+K), los mismos que usa SURGE PRODUCER.
 - Voice Lab (v0.5, escritorio): conversión de voz **local** de un clip con modelos RVC v1/v2 propios o
   autorizados. El motor (Python aislado + PyTorch) se instala desde el panel con confirmación; el
   resultado va a una pista nueva debajo de la original (que no se toca) con comparación A/B. Ningún
@@ -59,6 +59,17 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
 - Plugins VST3 (v0.9, escritorio): efectos VST3 en las inserciones de pista, bus y master, con editor genérico
   de parámetros, estado guardado en el proyecto, deshacer y latencia compensada. La búsqueda no ejecuta los
   plugins. Pendiente: su ventana propia, instrumentos VST3 y aislarlos en otro proceso.
+- Mastering (v1.0, también en la web): **limitador true peak** (techo medido entre muestras, 2 ms de anticipación) y
+  **mastering automático** para Streaming (−14 LUFS), Apple Music (−16), Fuerte (−9) o Podcast (−16) con techo
+  −1 dBTP: EQ de subgraves y corrección tonal suave, compresor de pegamento y limitador; tabla antes/después y A/B.
+- Exportar **MP3** (v1.0, escritorio): 320 kb/s, V0 o 192 kb/s con el codificador LAME (LGPL, biblioteca aparte),
+  verificado tras escribir.
+- **SURGE PRODUCER** (v1.0, también en la web): pídelo con palabras en español ("produce la canción", "sube la voz
+  2 dB y ponle reverb", "masteriza para Spotify", "exporta en mp3"). Enseña el plan, lo ejecuta al confirmar con los
+  comandos internos y se deshace de una vez. **Mezcla automática**: cadena de voz, bus de reverb y nivel de cada
+  pista según su papel medido en LUFS, y después mastering. Sin internet: intérprete propio, nada sale del equipo.
+- Instalador de Windows (v1.0): por usuario, sin permisos de administrador, con desinstalador que no toca tus
+  proyectos. Sin firma digital todavía.
 
 ## Versión web (navegador y móvil)
 
@@ -80,7 +91,9 @@ cmake --build --preset linux-release
 # Windows x64 desde Linux (mingw-w64; SDL2 incluido en third_party)
 cmake --preset windows-release
 cmake --build --preset windows-release
-tools/package_windows.sh           # crea dist/SurgeStudioAI-0.9.0-Portable-x64.zip
+tools/build_lame.sh win            # codificador MP3 (LGPL), biblioteca aparte
+tools/package_windows.sh           # crea dist/SurgeStudioAI-1.0.0-Portable-x64.zip
+tools/build_installer.sh           # crea dist/SurgeStudioAI-1.0.0-Setup-x64.exe (necesita nsis)
 ```
 
 En Windows con Visual Studio 2022 también se puede abrir la carpeta con CMake; hace falta
@@ -89,7 +102,7 @@ el paquete de desarrollo de SDL2 para MSVC (ver `docs/BUILD.md`).
 ## Documentación
 
 - `DEVELOPMENT_STATE.md` – estado real: qué está hecho, comprobado y pendiente.
-- `ROADMAP.md` – fases hasta la 1.0.
+- `ROADMAP.md` – fases hasta la 1.0 y lo que queda.
 - `CHANGELOG.md`, `KNOWN_ISSUES.md`.
 - `docs/AUDIO_ENGINE.md` – diseño del motor; `docs/VOICE_LAB.md` – Voice Lab: estado, seguridad y plan.
 - `LICENSES.md` – inventario de dependencias y licencias.
@@ -100,4 +113,5 @@ el paquete de desarrollo de SDL2 para MSVC (ver `docs/BUILD.md`).
 Funciona en local. No envía audio, grabaciones, modelos ni estadísticas a ningún servidor.
 Lo único que se descarga de internet es el motor de voz, solo si se pide instalarlo, y el modelo de
 separación de pistas la primera vez que se separa (la app dice antes qué baja y de dónde).
-La telemetría está desactivada y no hay claves de API en el código.
+La telemetría está desactivada y no hay claves de API en el código. SURGE PRODUCER funciona sin
+internet (no usa ningún servicio de inteligencia artificial externo).

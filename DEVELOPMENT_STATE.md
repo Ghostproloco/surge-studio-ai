@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.9.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 1.0.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -321,8 +321,67 @@ Rendimiento: SURGE Synth con 16 voces, 10 s de audio en 0,17 s (61× tiempo real
 NO comprobado: **VST3 en Windows real**, plugins comerciales (con su ventana propia, protección anticopia o
 instaladores), teclado MIDI por hardware (no implementado), escuchar el resultado en altavoces, móvil real.
 
+## v1.0.0 (21-12-2026) — Mastering, MP3, SURGE PRODUCER e instalador
+Hecho:
+- **Limitador true peak** (`FxType::TpLimiter`): mismo interpolador 4x que el medidor, 2 ms de anticipación,
+  latencia compensada; cebado de las cadenas del master y de los buses al exportar (`prerollFrames`).
+- **Mastering automático** (ventana Mastering y comandos `view.master`, `master.auto`, `master.remove`): análisis
+  (LUFS, true peak, pendiente por octavas), EQ de subgraves y corrección tonal suave, compresor de pegamento y
+  limitador con la ganancia buscada simulando la cadena; objetivos Streaming −14, Apple −16, Fuerte −9, Podcast
+  −16 LUFS, techo −1 dBTP ajustable; tabla antes/después, notas, A/B, rehacer y quitar, con deshacer. Proyecto
+  formato 4.
+- **MP3** (escritorio): LAME 3.100 cargado en tiempo de ejecución (LGPL, sin enlazar), 320/192 kb/s CBR o V0,
+  etiqueta Xing/LAME (duración exacta) e ID3v2; verificación tras escribir; `tools/build_lame.sh`.
+- **SURGE PRODUCER**: intérprete local de órdenes en español → plan de comandos internos → confirmación →
+  ejecución en cola (espera a mezcla, mastering y exportación) → un solo paso de deshacer. Explica lo que no
+  entiende o no puede (sin proyecto, pista inexistente, MP3 en la web...). Comandos nuevos `track.select`,
+  `track.send_reverb`, `render.run`, `producer.auto`, `view.producer` y formatos en `render.export`.
+- **Mezcla automática** (`producer.auto`, tarjeta "Producir automáticamente"): papel deducido del nombre si falta,
+  cadena de voz en voces sin efectos, bus de reverb con envíos, dobles y armonías abiertos, nivel por papel
+  medido en LUFS; después mastering.
+- **Instalador NSIS** en español por usuario (sin administrador), accesos directos, desinstalador que no borra
+  datos de la persona; icono propio; versión 1.0.0 y "RICJURAM STUDIOS" en el .exe y la pantalla de inicio.
+Comprobado:
+- **194 pruebas C++, 0 fallos** (23 nuevas): limitador true peak (tono de 12 kHz → −1,020 dBTP con techo −1
+  y una canción sintética → −1,018; el limitador normal deja +2,0 dBTP; igual con cualquier tamaño de bloque;
+  transparente bajo el techo con retardo exacto de 107 muestras), mastering (los cuatro objetivos: −14,00 /
+  −9,06 / −16,05 / −14,00 LUFS sin pasar el techo; ruido rosa sin corrección tonal y canción brillante corregida
+  −2/+2 dB; silencio → error; **exportación desde el proyecto idéntica a la simulación**, diferencia máxima 0;
+  guardar/abrir), MP3 con la biblioteca real (CBR 320: 144 000 de 144 000 muestras, desfase 0, SNR 73,4 dB;
+  V0 a 44,1 kHz: SNR 60,1 dB; 96 kHz → 48 kHz; mono; exportación de un proyecto verificada; error claro en carpeta
+  inexistente), SURGE PRODUCER (48 frases: volumen relativo/absoluto y varias pistas, efectos, reverb por envío,
+  crear pistas con nombre y seguir con ellas, "bajo" instrumento frente a "bajar", master, exportar, tempo,
+  tonalidad en solfeo y cifrado, transporte, mute ya aplicado, renombrar, producción completa y combinaciones,
+  mensajes de lo que no puede) y mezcla automática (cadenas, bus, envíos, paneo, papel deducido; tras ajustar,
+  voz − beat = +1,0 LU y armonías − beat = −6,0 LU medidos; ningún fader por encima de 0 dB; aplicar a un
+  proyecto con una pista borrada).
+- **ffmpeg** (decodificador independiente) lee los MP3 sin errores: título con "ñ", comentario, codificador
+  "LAME3.100"; el MP3 masterizado mide −14,0 LUFS y −1,0 dBTP con `ebur128`.
+- App Linux (Xvfb): `master.auto streaming` en un proyecto (−19,2 → −14,0 LUFS, −5,4 → −1,0 dBTP); exportar MP3
+  desde el diálogo: "Verificado" con las 6 comprobaciones. **SURGE PRODUCER** con un beat y una voz sintéticos:
+  "produce la cancion y exporta en mp3" → plan de 3 pasos → Ejecutar → cadena de voz, bus Reverb, envío,
+  faders (−16,1 / 0,0 dB), mastering (−26,2 → −14,0 LUFS, −10,9 → −1,0 dBTP) y **después** el MP3 (−14,0 LUFS
+  integrados, verificado), y un solo "Deshacer" vuelve al estado inicial. Capturas
+  `docs/screenshots/v1.0_producer.png` y `v1.0_mastering_mp3.png`.
+- Web (Chromium 1440×900): versión 1.0.0; importar dos WAV, SURGE PRODUCER avisa de que el MP3 es solo de PC y
+  "produce la cancion" da el mismo resultado que el escritorio (−26,2 → −14,0 LUFS, −1,0 dBTP). Sin errores
+  nuevos (siguen los 2 de "AudioContext is closed", KNOWN_ISSUES 44). Captura `v1.0_web_mastering.png`.
+- Windows: compila sin avisos; `SurgeStudioAI-1.0.0-Portable-x64.zip` (SHA-256 ae466326…75fe4) con
+  `libmp3lame-0.dll` (solo depende de KERNEL32 y msvcrt), su licencia y su código fuente; instalador
+  `SurgeStudioAI-1.0.0-Setup-x64.exe` (SHA-256 4f12817b…e7c1a2, 4,5 MB): 7-Zip lista sus 49 archivos y el
+  desinstalador; el .exe lleva icono y versión 1.0.0. **Ni el .exe ni el instalador se han ejecutado en
+  Windows** (Wine no arranca en el contenedor).
+Rendimiento (CPU del contenedor, 4 núcleos): plan de mastering de 12 s de audio ≈ 0,45 s; mezcla automática +
+mastering + exportación MP3 de 13,7 s en la app: el MP3 se calcula, escribe y verifica en 0,96 s.
+NO comprobado: instalador y MP3 en **Windows real**, escuchar los resultados en altavoces, mastering con canciones
+reales (solo señales sintéticas), SURGE PRODUCER con personas reales escribiendo a su manera, móvil real. Las
+pruebas del trabajador de Python no se han vuelto a ejecutar (no ha cambiado).
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 1.0, SURGE PRODUCER, mastering e instalador). De la 0.9 queda: ventana propia de
+Firma digital del instalador (certificado de pago: decisión del propietario). De la 1.0 queda: modelo de lenguaje
+externo opcional en SURGE PRODUCER (desactivado por defecto, clave propia, sin audio), MP3 en la web, mezcla
+automática con EQ/compresión por pista según el análisis, probar el instalador en Windows real. Ver `ROADMAP.md`.
+De la 0.9 queda: ventana propia de
 los plugins, instrumentos VST3, aislar los plugins en otro proceso, automatización de parámetros de plugins,
 entrada MIDI por hardware, cambios de tempo en `.mid`, mover las notas al cambiar el BPM, probar VST3 en Windows
 real y con plugins comerciales. De la 0.8 queda: transcribir letras con
