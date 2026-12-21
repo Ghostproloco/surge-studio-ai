@@ -186,6 +186,23 @@ huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetens
 - Preentrenados de 32k y 48k: no se han descargado en el contenedor (solo se usó el de 40k).
 - Diálogos nativos para añadir archivos o una carpeta (se probó copiando los WAV a mano).
 
+## GPU NVIDIA (1.1.0-alpha.1, en desarrollo)
+- **Detección**: la pantalla de inicio lista las tarjetas (DXGI en Windows). En Voice Lab, con el motor instalado,
+  "Volver a detectar" pregunta al trabajador (`hw`): CUDA sí/no, nombre, VRAM, controlador (`nvidia-smi`), capacidad
+  y lote recomendado según la VRAM (<4 GB → 2, <6 → 4, <8 → 6, <12 → 8, <16 → 12, más → 16).
+- **Ajustes**: dispositivo Automático / CPU / GPU NVIDIA; precisión al entrenar Automática (en GPU, BF16 si la tarjeta lo admite y si no FP16;
+  en CPU, FP32), FP32, FP16 (solo GPU), BF16; VRAM máxima (10–100 %, `set_per_process_memory_fraction`). Se aplican a
+  convertir, preparar el dataset, entrenar y separar. Pedir GPU sin GPU da un error claro (no pasa a CPU a escondidas).
+- **Falta de memoria (OOM)** al entrenar: se libera memoria, se duplica la acumulación de gradiente (mismo lote
+  efectivo, trozos más pequeños) y se sigue, como mucho 3 veces, con un aviso en pantalla cada vez. Si no basta,
+  se para con un mensaje y el último punto de control no se toca. Convertir y separar reintentan una vez en CPU.
+- **Acumulación exacta**: los trozos repiten la misma semilla aleatoria que el lote completo, así que el resultado
+  es el mismo (hay prueba que compara los gradientes).
+- **Motor GPU en Windows**: segunda lista de dependencias `ai_worker/requirements-cuda.txt` con PyTorch CUDA.
+  PENDIENTE de fijar (el sitio de descargas de PyTorch no es accesible desde el entorno de desarrollo); sin ese
+  archivo la app solo ofrece el motor de CPU.
+- **NO verificado**: nada de esto se ha ejecutado en una GPU real; ver `docs/WINDOWS_TEST_PLAN.md`, punto 5.
+
 ## Separación de pistas (v0.8, real)
 Comando `separate` del trabajador (`ai_worker/surge_voice/stems.py`): modelo **HTDemucs** (Hybrid
 Transformer Demucs v4) con el código MIT de Demucs 4.0.1 incluido en `surge_voice/demucs/` (reducido a lo

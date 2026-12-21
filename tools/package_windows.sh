@@ -5,6 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/build/win"
 VERSION="$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
+LABEL="$(sed -n 's/^set(SURGE_VERSION_LABEL "\(.*\)")$/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
+[ -n "$LABEL" ] && VERSION="${VERSION}-${LABEL}"
 NAME="SurgeStudioAI-${VERSION}-Portable-x64"
 OUT="$ROOT/dist/$NAME"
 rm -rf "$OUT" "$ROOT/dist/$NAME.zip"
@@ -15,6 +17,8 @@ cp -r "$BUILD/assets" "$OUT/assets"
 # Trabajador de voz: solo el codigo (sin pruebas ni caches de Python)
 mkdir -p "$OUT/ai_worker"
 cp "$BUILD/ai_worker/voice_worker.py" "$BUILD/ai_worker/requirements.txt" "$OUT/ai_worker/"
+# Motor GPU (NVIDIA CUDA): lista aparte con las ruedas CUDA de PyTorch. Solo se descarga si se elige.
+[ -f "$BUILD/ai_worker/requirements-cuda.txt" ] && cp "$BUILD/ai_worker/requirements-cuda.txt" "$OUT/ai_worker/"
 mkdir -p "$OUT/ai_worker/surge_voice"
 cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
 # Codigo de Demucs (MIT) para separar pistas, con su licencia. Sin pesos de modelos.

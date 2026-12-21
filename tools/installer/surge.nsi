@@ -32,7 +32,10 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "${COMPANY}"
 
-VIProductVersion "${VERSION}.0"
+!ifndef NUMVERSION
+  !define NUMVERSION "${VERSION}"
+!endif
+VIProductVersion "${NUMVERSION}.0"
 VIAddVersionKey /LANG=3082 "ProductName" "${APPNAME}"
 VIAddVersionKey /LANG=3082 "CompanyName" "${COMPANY}"
 VIAddVersionKey /LANG=3082 "LegalCopyright" "${COMPANY}"

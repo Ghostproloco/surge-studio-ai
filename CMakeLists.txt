@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.0.0
+    VERSION 1.1.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -81,6 +81,9 @@ add_library(surge_core STATIC
     services/library/file_index.cpp
     services/util/paths.cpp
     services/util/sysinfo.cpp
+    services/util/gpu_detect.cpp
+    services/diagnostics/diagnostics.cpp
+    services/voice/voice_compute.cpp
     services/voice/voice_engine.cpp
     services/tune/clip_tune.cpp
     services/restore/clip_restore.cpp
@@ -102,8 +105,15 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(surge_core PUBLIC ${CMAKE_DL_LIBS})
 endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
+# Etiqueta de desarrollo (alpha/beta/rc). Vacia solo en las versiones estables publicadas.
+set(SURGE_VERSION_LABEL "alpha.1")
+if(SURGE_VERSION_LABEL)
+    set(SURGE_VERSION_FULL "${PROJECT_VERSION}-${SURGE_VERSION_LABEL}")
+else()
+    set(SURGE_VERSION_FULL "${PROJECT_VERSION}")
+endif()
 target_compile_definitions(surge_core PUBLIC
-    SURGE_VERSION_STRING="${PROJECT_VERSION}")
+    SURGE_VERSION_STRING="${SURGE_VERSION_FULL}")
 if(WIN32)
     target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(surge_core PUBLIC psapi)
@@ -158,6 +168,7 @@ if(SURGE_BUILD_APP)
         ui/app.cpp
         ui/app_topbar.cpp
         ui/app_home.cpp
+        ui/app_diagnostics.cpp
         ui/app_dialogs.cpp
         ui/app_record.cpp
         ui/timeline/playlist_view.cpp
@@ -242,8 +253,12 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_vst3.cpp
         tests/unit/test_master.cpp
         tests/unit/test_mp3.cpp
-        tests/unit/test_producer.cpp)
-    target_link_libraries(surge_tests PRIVATE surge_core)
+        tests/unit/test_producer.cpp
+        tests/unit/test_shortcuts.cpp
+        tests/unit/test_compute.cpp
+        tests/unit/test_theme.cpp
+        ui/theme/theme.cpp)
+    target_link_libraries(surge_tests PRIVATE surge_core surge_imgui)
 
     # Plugin VST3 de prueba (solo para las pruebas; no se distribuye).
     add_library(surge_test_vst3 MODULE

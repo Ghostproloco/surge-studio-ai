@@ -112,7 +112,13 @@
 82. El MP3 sube algo los picos al codificar (en una prueba, −1,02 dBTP en la mezcla y −0,77 dBFS releído). Por eso el techo por defecto del mastering es −1 dBTP; con techos más altos el diálogo avisa.
 83. **MP3 solo en la app de PC**: en la web el formato no aparece (PENDIENTE: codificador en WebAssembly). En Linux usa la `libmp3lame` del sistema (paquete `libmp3lame0`).
 84. SURGE PRODUCER entiende órdenes concretas de producción con un intérprete de reglas: frases muy libres ("que suene más profesional") no las entiende y lo dice. Conectar un **modelo de lenguaje externo** (opcional, con clave propia y sin enviar audio) está **PENDIENTE**.
-85. En SURGE PRODUCER, si el cuadro de texto tiene el foco, Ctrl+Z deshace el texto escrito, no el plan: haz clic fuera (o usa el botón Deshacer de arriba o escribe "deshaz").
+85. Resuelto en 1.1.0-alpha.1: Ctrl+Alt+Z deshace el proyecto también mientras escribes (Ctrl+Z sigue siendo del texto).
 86. La mezcla automática solo ajusta volumen, panorama de dobles/armonías, cadena de voz y reverb; no toca el EQ ni la compresión de las pistas que ya tienen efectos. Si alguna voz está grabada muy baja, todas las pistas quedan por debajo de su objetivo (para que ningún fader pase de 0 dB) y el mastering pone el volumen final.
 87. **Instalador sin firma digital**: Windows SmartScreen avisará ("Más información" > "Ejecutar de todas formas"). Firmarlo requiere un certificado de pago (decisión del propietario). El instalador no se ha probado en un Windows real (ver `DEVELOPMENT_STATE.md`).
 
+## Desarrollo 2.0 (1.1.0-alpha.1)
+88. **Voice Lab en GPU sin probar en una GPU real.** El entorno de desarrollo no tiene GPU: la precisión mixta, la acumulación y la recuperación de falta de memoria se han probado en CPU y con fallos de memoria simulados.
+89. El motor GPU para Windows necesita `ai_worker/requirements-cuda.txt` con las versiones CUDA de PyTorch fijadas; todavía no existe, así que la opción no aparece.
+90. La detección de tarjetas por DXGI y el nombre de Windows 10/11 solo están compilados, no ejecutados en Windows.
+91. En Linux sin controlador NVIDIA propietario el nombre de la tarjeta puede salir como "AMD/Intel/NVIDIA (sin nombre)" y sin memoria.
+92. Algunas ventanas secundarias todavía usan colores fijos de marca (naranja de SURGE PRODUCER en tarjetas, colores de pista): se leen en todos los temas pero no siguen el acento.

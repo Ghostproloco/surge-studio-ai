@@ -1,0 +1,72 @@
+# Plan de pruebas en Windows real
+
+Todo lo de la rama 2.0 está compilado con MinGW en Linux. **Una compilación cruzada no demuestra que funcione en
+Windows.** Este plan dice qué probar en un PC con Windows 10/11 x64 y qué anotar. Usa una compilación de
+desarrollo (`SurgeStudioAI-1.1.0-alpha.1-Portable-x64.zip`), no la 1.0 publicada.
+
+No uses tus proyectos originales: copia antes la carpeta del proyecto. La app nunca modifica los audios originales,
+pero las pruebas deben hacerse sobre copias.
+
+## 0. Informe de diagnóstico (lo primero)
+
+1. Abre `SurgeStudio.exe`.
+2. Menú principal (logo SURGE, arriba a la izquierda) > **Diagnóstico del sistema...** (o Ctrl+K y escribe `diag`).
+3. Se crea `Documentos\SURGE STUDIO AI\SURGE_WINDOWS_DIAGNOSTICS.txt` y se abre la carpeta.
+4. Comprueba que no aparece tu nombre de usuario ni tu carpeta personal (deben salir `<usuario>` y `%USERPROFILE%`).
+5. Las 6 autopruebas deben salir OK. Si "ruta larga" falla, el informe dice si `LongPathsEnabled` está desactivado.
+6. Guarda ese archivo: es lo que hay que enviar para revisar (no contiene audio ni datos privados).
+
+## 1. Arranque e interfaz
+
+| Prueba | Qué debe pasar |
+|---|---|
+| SmartScreen | Avisa (sin firma): "Más información" > "Ejecutar de todas formas" |
+| Pantalla de inicio | "Tarjetas gráficas" lista tu GPU real con su memoria; "Sistema" dice Windows 10 u 11 con la compilación |
+| Menú principal > Apariencia | Los 6 temas cambian al instante y se mantienen al reiniciar; en Studio Light el reloj y los faders se leen bien |
+| Escala 100/125/150 % de Windows | Textos nítidos, nada cortado |
+
+## 2. Atajos
+
+1. Importa un audio, súbele el volumen 3 dB.
+2. Abre SURGE PRODUCER y escribe algo en el cuadro.
+3. Ctrl+Z: solo borra lo escrito. Ctrl+Alt+Z: deshace el cambio de volumen. Ctrl+S guarda.
+
+## 3. Audio
+
+- WASAPI: reproducir, grabar, medir la latencia (botón "Medir latencia" de la ventana de grabación). Anota la latencia **medida** que da el informe
+  (sin medir, el informe dice "sin medir").
+- Exportar WAV, FLAC y MP3 a una carpeta con ñ y espacios; abrir los archivos en otro reproductor.
+
+## 4. Voice Lab en CPU
+
+1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.
+2. Comprobar entorno: debe decir "CPU". Convierte un clip corto con un modelo propio.
+
+## 5. Voice Lab en GPU NVIDIA
+
+Requisito: tarjeta NVIDIA con controlador reciente. **Bloqueado** hasta que exista
+`ai_worker/requirements-cuda.txt` en la compilación (la app solo enseña la opción si existe).
+
+1. Voice Lab > "Instalar motor GPU...": se descarga PyTorch CUDA (varios GB).
+2. "Volver a detectar": debe mostrar la tarjeta, la VRAM, el controlador y la capacidad CUDA.
+3. Dispositivo = GPU NVIDIA. Convertir un clip: anota el tiempo frente a CPU.
+4. Entrenar un modelo corto (5 épocas) con precisión Automática, luego FP16 y BF16 (BF16 solo en RTX 30 o
+   posteriores). Anota tiempo por época y VRAM (Administrador de tareas > Rendimiento > GPU).
+5. Baja "VRAM máxima" al 30 % y entrena con un lote grande: debe salir el aviso de falta de memoria, dividir el
+   lote y seguir (como mucho 3 veces). Si no basta, para con un mensaje y el último punto de control queda intacto.
+6. Pausa y reanuda el entrenamiento: debe seguir desde el último punto de control.
+
+**Una inferencia en CPU no demuestra la GPU**: el informe y "Comprobar entorno" deben decir CUDA.
+
+## 6. Canción real "DA OTRA VUELTA"
+
+Solo en tu ordenador, con una copia. Separar, afinar, mezclar automáticamente, masterizar para streaming y exportar.
+Anota LUFS y true peak del informe. Nunca la subas al repositorio ni la incluyas en el instalador.
+
+## 7. Instalador
+
+Instalar, abrir desde Inicio, desinstalar: tus proyectos, grabaciones, modelos y ajustes deben quedarse.
+
+## Qué devolver
+
+`SURGE_WINDOWS_DIAGNOSTICS.txt` y una lista con cada punto: OK / falla (qué pasó) / no probado.

@@ -64,6 +64,11 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   plan entero es un paso de deshacer (`editGroup_`). Si algún día se conecta un modelo de lenguaje externo, debe
   ser opcional, desactivado por defecto, con la clave de la persona (nunca en el código) y sin enviar audio.
   Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
+- Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
+  `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),
+  `services/voice/voice_compute.*` (dispositivo, precisión, VRAM, sabor CPU/CUDA del motor),
+  `ui/app_diagnostics.cpp`; temas en `ui/theme/` (los colores `k*` son variables: no escribir colores fijos, usar
+  las del tema o `mix`). Progreso real: `SURGE_2_PROGRESS.md` (solo los estados permitidos, sin porcentajes).
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo
