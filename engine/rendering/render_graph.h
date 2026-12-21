@@ -28,7 +28,14 @@ struct GClip {
     int64_t start = 0, length = 0, offset = 0;
     float gain = 1.0f;
     int64_t fadeIn = 0, fadeOut = 0;
+    // Fundido cruzado automatico con el clip vecino (curva de potencia constante).
+    int64_t xfadeIn = 0, xfadeOut = 0;
 };
+
+// Calcula los fundidos cruzados de clips solapados en una pista (ordenados por inicio).
+// Solo hay fundido cuando el solape es parcial: un clip contenido entero dentro de otro
+// suena encima sin fundido.
+void computeAutoCrossfades(std::vector<GClip>& clips);
 
 struct GTrack {
     int slot = 0;           // indice estable para estado de suavizado y medidores

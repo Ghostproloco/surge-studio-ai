@@ -33,6 +33,7 @@ static Project sampleProject(MediaPool& pool, const fs::path& audioFile) {
     edit::addTrack(p, "Instrumental", TrackRole::Instrumental);
     p.markers.push_back({newId(), "Estribillo", 480000});
     p.loopEnabled = true;
+    p.autoCrossfades = false;
     p.loopStart = 10;
     p.loopEnd = 9999;
     return p;
@@ -65,6 +66,7 @@ TEST(proyecto_guardar_y_abrir_conserva_todo) {
     CHECK(q.tracks[0].clips[0].fadeIn == 100);
     CHECK(q.markers.size() == 1 && q.markers[0].name == "Estribillo");
     CHECK(q.loopEnabled && q.loopEnd == 9999);
+    CHECK(!q.autoCrossfades);
     CHECK(media.size() == 1);
     CHECK(!media.empty() && !media[0].resolvedPath.empty());
     CHECK(!media.empty() && media[0].relativePath == "Audio/Originals/voz ñ.wav");

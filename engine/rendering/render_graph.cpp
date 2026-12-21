@@ -47,6 +47,18 @@ void panGainsStereo(float pan, float& l, float& r) {
     r = pan >= 0.0f ? 1.0f : 1.0f + pan;
 }
 
+void computeAutoCrossfades(std::vector<GClip>& clips) {
+    for (size_t k = 0; k + 1 < clips.size(); ++k) {
+        GClip& a = clips[k];
+        GClip& b = clips[k + 1];
+        const int64_t aEnd = a.start + a.length, bEnd = b.start + b.length;
+        if (b.start >= aEnd || bEnd <= aEnd || b.start <= a.start) continue;  // sin solape parcial
+        const int64_t ov = aEnd - b.start;
+        a.xfadeOut = std::max(a.xfadeOut, ov);
+        b.xfadeIn = std::max(b.xfadeIn, ov);
+    }
+}
+
 std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const MediaPool& pool, TrackSlots& slots) {
     auto g = std::make_unique<RenderGraph>();
     g->sampleRate = project.sampleRate;
@@ -84,6 +96,7 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
             g->keepAlive.push_back(m->buffer);
         }
         std::sort(gt.clips.begin(), gt.clips.end(), [](const GClip& a, const GClip& b) { return a.start < b.start; });
+        if (project.autoCrossfades) computeAutoCrossfades(gt.clips);
         g->tracks.push_back(std::move(gt));
     }
     return g;

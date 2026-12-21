@@ -57,6 +57,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     j["key"] = p.key;
     j["masterVolumeDb"] = p.masterVolumeDb;
     j["loop"] = {{"enabled", p.loopEnabled}, {"start", p.loopStart}, {"end", p.loopEnd}};
+    j["autoCrossfades"] = p.autoCrossfades;
 
     // Solo se guardan los medios usados por algun clip.
     std::vector<std::string> used;
@@ -156,6 +157,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             p.loopStart = std::max<int64_t>(0, j["loop"].value("start", int64_t(0)));
             p.loopEnd = std::max<int64_t>(0, j["loop"].value("end", int64_t(0)));
         }
+        p.autoCrossfades = j.value("autoCrossfades", true);
         media.clear();
         for (auto& jm : j.value("media", json::array())) {
             MediaRef r;

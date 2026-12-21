@@ -43,7 +43,7 @@
 ## v0.2 en desarrollo (21-12-2026)
 Hecho: selección múltiple (Ctrl/Mayús + clic, recuadro, Ctrl+A, Esc), mover en grupo, copiar/cortar/pegar,
 empujar con flechas, borrar/dividir/duplicar/silenciar en grupo, menú "Edición de clips", pulsación larga
-táctil = menú contextual, submenús desplegables en táctil/pantalla estrecha, exportar FLAC 16/24 bits.
+táctil = menú contextual, submenús desplegables en táctil/pantalla estrecha, exportar FLAC 16/24 bits, crossfades automáticos.
 Comprobado: 46 pruebas unitarias (4 nuevas de edición en grupo) sin fallos; en Linux (Xvfb) Ctrl+A, recuadro,
 Ctrl+clic, mover en grupo un compás, flechas, copiar y pegar en el cursor; en la web con emulación de iPhone 13
 la pulsación larga abre el menú del clip, Copiar, y Pegar desde el menú "Edición de clips".
@@ -53,5 +53,5 @@ STREAMINFO; exportación real desde la app (3 pistas, 21,3 s, FLAC 24 bits: 2,56
 NO comprobado: móvil real, Windows real.
 
 ## Pendiente inmediato (v0.2)
-Ver `ROADMAP.md`. Falta: crossfades automáticos, automatización de volumen,
+Ver `ROADMAP.md`. Falta: automatización de volumen,
 remuestreador de alta calidad, prueba en Windows real.

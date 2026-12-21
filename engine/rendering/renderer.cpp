@@ -58,6 +58,13 @@ static inline float fadeCurve(float x) {
     return 0.5f - 0.5f * std::cos(x * 3.14159265358979f);
 }
 
+// Fundido cruzado de potencia constante: in^2 + out^2 = 1 en todo el solape.
+static inline float xfadeCurve(float x) {
+    if (x <= 0.0f) return 0.0f;
+    if (x >= 1.0f) return 1.0f;
+    return std::sin(x * 1.57079632679490f);
+}
+
 void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters) {
     std::fill(outL, outL + n, 0.0f);
     std::fill(outR, outR + n, 0.0f);
@@ -97,7 +104,7 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
             }
             const int64_t i0 = std::max(pos, c.start) - pos;
             const int64_t i1 = std::min(blockEnd, cEnd) - pos;
-            const bool fades = c.fadeIn > 0 || c.fadeOut > 0;
+            const bool fades = c.fadeIn > 0 || c.fadeOut > 0 || c.xfadeIn > 0 || c.xfadeOut > 0;
             for (int64_t i = i0; i < i1; ++i) {
                 const int64_t rel = pos + i - c.start;
                 const int64_t si = c.offset + rel;
@@ -107,6 +114,8 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
                     if (rel < c.fadeIn) env *= fadeCurve(float(rel) / float(c.fadeIn));
                     const int64_t fromEnd = c.length - rel;
                     if (fromEnd <= c.fadeOut) env *= fadeCurve(float(fromEnd) / float(c.fadeOut));
+                    if (rel < c.xfadeIn) env *= xfadeCurve((float(rel) + 0.5f) / float(c.xfadeIn));
+                    if (fromEnd <= c.xfadeOut) env *= xfadeCurve((float(fromEnd) - 0.5f) / float(c.xfadeOut));
                 }
                 if (c.srcChannels == 1) {
                     mono_[i] += c.src[0][si] * env;

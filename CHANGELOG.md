@@ -11,6 +11,7 @@ Edición avanzada de clips.
 - Táctil: mantener el dedo quieto abre el menú contextual (como el clic derecho).
 - Táctil y pantallas estrechas: los submenús se despliegan dentro del menú (los flotantes no se abrían al tocar).
 - El inspector indica cuántos clips hay seleccionados.
+- Crossfades automáticos: donde dos clips de una pista se solapan en parte, el primero baja y el segundo sube con curva de potencia constante a lo largo del solape (se ve como una X). Se puede desactivar por proyecto (menú Edición de clips) y se guarda en el proyecto.
 - Exportar a FLAC (16 o 24 bits, sin pérdida) con un codificador propio sin dependencias: predictores fijos, código Rice por particiones, decorrelación estéreo, CRC por trama y MD5 del audio. Mismo dither que el WAV; se vuelve a abrir y se verifica como el WAV. En la web se descarga el .flac.
 
 ## 0.1.0-web – 21-12-2026

@@ -24,6 +24,6 @@
 17. Web: importar dos veces el mismo archivo guarda otra copia en el navegador ("nombre (2).wav", "(3)"...). Ocupa espacio en el navegador; todavía no hay forma de borrar esas copias desde la app.
 
 ## Edición (v0.2 en desarrollo)
-18. Los clips pueden solaparse en la misma pista al pegar o mover: suenan los dos a la vez (todavía no hay crossfade automático).
+18. Un clip contenido entero dentro de otro en la misma pista suena encima sin fundido (el crossfade automático solo actúa en solapes parciales). La curva es siempre de potencia constante: con dos tomas casi idénticas sube ~3 dB en el centro del solape.
 19. En el táctil, tras soltar el dedo el puntero se queda donde se tocó y puede dejar visible una ayuda emergente.
 20. El FLAC propio comprime algo menos que el programa `flac` oficial (no usa LPC). Es FLAC estándar y sin pérdida.

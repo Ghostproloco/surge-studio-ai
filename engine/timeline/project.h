@@ -86,6 +86,7 @@ struct Project {
     std::string key;           // tonalidad declarada por el usuario
     float masterVolumeDb = 0.0f;
     bool loopEnabled = false;
+    bool autoCrossfades = true;  // fundido cruzado automatico donde se solapan clips de una pista
     int64_t loopStart = 0;
     int64_t loopEnd = 0;
     std::vector<Track> tracks;

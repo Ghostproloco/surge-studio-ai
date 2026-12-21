@@ -51,6 +51,12 @@ reordenar pistas.
 - Mono se mantiene mono; más de 2 canales se reduce a estéreo.
 - Valores no finitos se sustituyen por 0.
 
+## Crossfades automáticos
+- `computeAutoCrossfades` (render_graph.cpp): para cada par de clips consecutivos de una pista con
+  solape parcial, el anterior recibe un fundido de salida y el siguiente uno de entrada de la longitud
+  del solape. Curva sen/cos (potencia constante); se multiplica con los fundidos manuales del clip.
+- `Project::autoCrossfades` (por defecto activado, se guarda en el `.surge`).
+
 ## Exportación
 - WAV PCM 16/24 bits (dither TPDF opcional) o float 32. Escala simétrica 2^(N-1) con recorte
   en el máximo positivo.

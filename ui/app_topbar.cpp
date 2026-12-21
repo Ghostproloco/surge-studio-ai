@@ -338,6 +338,11 @@ void App::drawTopBar() {
                 if (ImGui::MenuItem("Empujar a la derecha", "Derecha", false, sel)) nudgeSelection(1, false);
                 ImGui::Separator();
                 if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) selectAllClips();
+                if (ImGui::MenuItem("Crossfades automaticos al solapar", nullptr, project_.autoCrossfades)) {
+                    beginEdit(project_.autoCrossfades ? "Desactivar crossfades" : "Activar crossfades");
+                    project_.autoCrossfades = !project_.autoCrossfades;
+                    endEdit();
+                }
                 if (ImGui::MenuItem("Quitar seleccion", "Esc", false, sel)) clearClipSelection();
                 endSubmenu();
             }

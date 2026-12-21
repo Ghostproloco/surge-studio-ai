@@ -356,6 +356,23 @@ void drawPlaylist(App& app) {
             dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(csel ? kText : mix(base, kBg, 0.2f), csel ? 1.0f : 0.8f),
                         3.0f, 0, csel ? 2.0f : 1.0f);
         }
+        // Fundidos cruzados automaticos: una X sobre la zona solapada (misma regla que el render).
+        if (P.autoCrossfades) {
+            const Clip* prev = nullptr;
+            for (const Clip& c : t.clips) {
+                if (c.muted || c.length <= 0) continue;
+                if (prev && c.start < prev->end() && c.end() > prev->end() && c.start > prev->start) {
+                    const float x0 = xOf(double(c.start)), x1 = xOf(double(prev->end()));
+                    const float y0 = ry0 + 2 * s + 15 * s, y1 = ry1 - 3 * s;
+                    if (x1 >= laneX0 && x0 <= laneX1) {
+                        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col(kBg, 0.35f));
+                        dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), col(kCyan, 0.9f), 1.5f);
+                        dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y0), col(kCyan, 0.9f), 1.5f);
+                    }
+                }
+                prev = &c;
+            }
+        }
         dl->PopClipRect();
         if (canvasHovered && mouse.y >= ry0 && mouse.y < ry1 && mouse.y >= tracksY0) hoverTrack = t.id;
     }

@@ -261,3 +261,39 @@ TEST(edicion_mover_duplicar_recortar) {
     CHECK(r.p.findClip(cid)->start == 500);  // no antes del inicio del medio
     CHECK(r.p.findClip(cid)->offset == 0);
 }
+
+TEST(crossfade_automatico_en_clips_solapados) {
+    // Dos clips constantes en la misma pista, solapados 1000 muestras.
+    Rig r;
+    std::string tid = r.addTrackWith(constant(1, 3000, 48000, 0.5f), 0, "a");
+    auto m = mediaFrom(constant(1, 3000, 48000, 0.5f), "b.wav");
+    r.pool.add(m);
+    edit::addClip(r.p, tid, *m, 2000);  // a: 0..3000, b: 2000..5000
+    r.render(0, 5000);
+    const float v0 = r.L[1000];                     // solo a
+    CHECK(v0 > 0.1f);
+    CHECK(std::fabs(r.L[4000] - v0) < 1e-5f);       // solo b
+    // Potencia constante: en el centro del solape cada clip vale cos/sen(45 grados).
+    CHECK(std::fabs(r.L[2500] - v0 * 1.41421356f) < 1e-3f);
+    // Sin saltos al entrar y salir del solape.
+    CHECK(std::fabs(r.L[2000] - r.L[1999]) < 0.01f);
+    CHECK(std::fabs(r.L[3000] - r.L[2999]) < 0.01f);
+    // Desactivado: los clips simplemente se suman.
+    r.p.autoCrossfades = false;
+    r.render(0, 5000);
+    CHECK(std::fabs(r.L[2500] - 2 * v0) < 1e-5f);
+}
+
+TEST(crossfade_solo_con_solape_parcial) {
+    std::vector<GClip> c(3);
+    c[0].start = 0;    c[0].length = 1000;
+    c[1].start = 200;  c[1].length = 100;   // contenido dentro de c[0]: sin fundido
+    c[2].start = 1500; c[2].length = 100;   // separado: sin fundido
+    computeAutoCrossfades(c);
+    CHECK(c[0].xfadeOut == 0 && c[1].xfadeIn == 0 && c[1].xfadeOut == 0 && c[2].xfadeIn == 0);
+    std::vector<GClip> d(2);
+    d[0].start = 0;   d[0].length = 1000;
+    d[1].start = 900; d[1].length = 500;
+    computeAutoCrossfades(d);
+    CHECK(d[0].xfadeOut == 100 && d[1].xfadeIn == 100);
+}
