@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 0.8.0
+    VERSION 0.9.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -67,6 +67,8 @@ add_library(surge_core STATIC
     dsp/instruments/instrument.cpp
     engine/timeline/midi_edit.cpp
     services/midi/smf.cpp
+    services/plugins/vst3_host.cpp
+    services/plugins/plugin_fx.cpp
     services/projects/project_io.cpp
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
@@ -85,6 +87,17 @@ add_library(surge_core STATIC
 target_include_directories(surge_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${SURGE_TP}/nlohmann)
+# Interfaces VST3 oficiales de Steinberg (MIT). Solo en escritorio.
+if(NOT EMSCRIPTEN)
+    target_sources(surge_core PRIVATE
+        services/plugins/vst3_iids.cpp
+        ${SURGE_TP}/vst3sdk/pluginterfaces/base/funknown.cpp
+        ${SURGE_TP}/vst3sdk/pluginterfaces/base/coreiids.cpp)
+    target_include_directories(surge_core PRIVATE ${SURGE_TP}/vst3sdk)
+    # Codigo de terceros sin cambios: sus avisos de formato en MinGW no son nuestros.
+    set_source_files_properties(${SURGE_TP}/vst3sdk/pluginterfaces/base/funknown.cpp PROPERTIES COMPILE_OPTIONS "-w")
+    target_link_libraries(surge_core PUBLIC ${CMAKE_DL_LIBS})
+endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
 target_compile_definitions(surge_core PUBLIC
     SURGE_VERSION_STRING="${PROJECT_VERSION}")
@@ -155,6 +168,7 @@ if(SURGE_BUILD_APP)
         ui/restore/restore_panel.cpp
         ui/stems/stems_panel.cpp
         ui/pianoroll/piano_roll.cpp
+        ui/mixer/plugin_ui.cpp
         ui/lyrics/lyrics_panel.cpp
         ui/voice_lab/voice_train_panel.cpp
         ui/theme/theme.cpp
@@ -219,8 +233,30 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_clip_restore.cpp
         tests/unit/test_lyrics.cpp
         tests/unit/test_stems.cpp
-        tests/unit/test_midi.cpp)
+        tests/unit/test_midi.cpp
+        tests/unit/test_vst3.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
+
+    # Plugin VST3 de prueba (solo para las pruebas; no se distribuye).
+    add_library(surge_test_vst3 MODULE
+        tests/vst3_test_plugin/surge_test_gain.cpp
+        ${SURGE_TP}/vst3sdk/pluginterfaces/base/funknown.cpp
+        ${SURGE_TP}/vst3sdk/pluginterfaces/base/coreiids.cpp)
+    target_include_directories(surge_test_vst3 PRIVATE ${SURGE_TP}/vst3sdk)
+    set_target_properties(surge_test_vst3 PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden)
+    set(SURGE_TEST_VST3_BUNDLE ${CMAKE_BINARY_DIR}/test_plugins/SurgeTestGain.vst3)
+    if(WIN32)
+        set_target_properties(surge_test_vst3 PROPERTIES OUTPUT_NAME SurgeTestGain SUFFIX ".vst3"
+            LIBRARY_OUTPUT_DIRECTORY ${SURGE_TEST_VST3_BUNDLE}/Contents/x86_64-win)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_link_options(surge_test_vst3 PRIVATE -static-libgcc -static-libstdc++ -static)
+        endif()
+    else()
+        set_target_properties(surge_test_vst3 PROPERTIES OUTPUT_NAME SurgeTestGain SUFFIX ".so"
+            LIBRARY_OUTPUT_DIRECTORY ${SURGE_TEST_VST3_BUNDLE}/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux)
+    endif()
+    add_dependencies(surge_tests surge_test_vst3)
+    target_compile_definitions(surge_tests PRIVATE SURGE_TEST_VST3="${SURGE_TEST_VST3_BUNDLE}")
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)
     endif()

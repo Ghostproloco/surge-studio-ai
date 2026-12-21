@@ -15,7 +15,9 @@ constexpr int kMaxInserts = 8;   // efectos por cadena (pista, bus o master)
 constexpr int kMaxSends = 8;     // envios por pista
 constexpr int kMaxBuses = 32;
 
-enum class FxType : int { Eq, Compressor, DeEsser, Gate, Reverb, Delay, Saturation, Limiter, Tune, Count };
+// Count marca el final de los efectos SURGE. Plugin (fuera de ese rango) es un plugin VST3
+// externo: no tiene parametros propios (los suyos viven en su estado, ver Effect::plugin).
+enum class FxType : int { Eq, Compressor, DeEsser, Gate, Reverb, Delay, Saturation, Limiter, Tune, Count, Plugin = 64 };
 
 enum class FxScale : unsigned char {
     Linear,

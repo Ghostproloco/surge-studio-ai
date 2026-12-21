@@ -96,6 +96,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.recentProjects = j.value("recentProjects", s.recentProjects);
         s.lastBrowseDir = j.value("lastBrowseDir", s.lastBrowseDir);
         s.libraryFolders = j.value("libraryFolders", s.libraryFolders);
+        s.vst3Folders = j.value("vst3Folders", s.vst3Folders);
         s.projectsDir = j.value("projectsDir", s.projectsDir);
         s.firstRunDone = j.value("firstRunDone", s.firstRunDone);
         s.copyMediaIntoProject = j.value("copyMediaIntoProject", s.copyMediaIntoProject);
@@ -133,6 +134,7 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["recentProjects"] = s.recentProjects;
     j["lastBrowseDir"] = s.lastBrowseDir;
     j["libraryFolders"] = s.libraryFolders;
+    j["vst3Folders"] = s.vst3Folders;
     j["projectsDir"] = s.projectsDir;
     j["firstRunDone"] = s.firstRunDone;
     j["copyMediaIntoProject"] = s.copyMediaIntoProject;

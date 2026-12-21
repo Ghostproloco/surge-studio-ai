@@ -148,11 +148,18 @@ const FxInfo kInfos[] = {
 }  // namespace
 
 const FxInfo& fxInfo(FxType t) {
+    static const FxInfo kPlugin{FxType::Plugin, "vst3", "Plugin VST3", "VST3", "Efecto de otro fabricante", 0, nullptr,
+                                false};
+    if (t == FxType::Plugin) return kPlugin;
     int i = std::clamp(int(t), 0, int(FxType::Count) - 1);
     return kInfos[i];
 }
 
 bool fxTypeFromKey(const std::string& key, FxType& out) {
+    if (key == "vst3") {
+        out = FxType::Plugin;
+        return true;
+    }
     for (const FxInfo& f : kInfos)
         if (key == f.key) {
             out = f.type;
@@ -230,6 +237,7 @@ double delaySyncBeats(int choice) {
 double fxTailSeconds(FxType t, const FxParams& p, double bpm) {
     using namespace fxp;
     switch (t) {
+        case FxType::Plugin: return 2.0;  // la cola real la conoce el plugin (ver PluginFx)
         case FxType::Reverb: {
             // Tiempo hasta -60 dB del filtro peine mas largo (aproximacion por arriba).
             const double fb = 0.7 + 0.28 * double(std::clamp(p[RevSize], 0.0f, 100.0f)) / 100.0;

@@ -124,6 +124,11 @@ private:
 class FxRegistry {
 public:
     std::shared_ptr<FxProcessor> get(const std::string& effectId, FxType type, int sampleRate);
+    // Igual, y para un plugin VST3 lo carga (o reutiliza si es el mismo paquete y clase) y le
+    // aplica el estado guardado en el efecto si cambio (deshacer, abrir proyecto).
+    std::shared_ptr<FxProcessor> get(const std::string& key, const Effect& e, int sampleRate);
+    // Registra un procesador ya creado (un plugin recien cargado desde la interfaz).
+    void adopt(const std::string& effectId, std::shared_ptr<FxProcessor> p) { map_[effectId] = std::move(p); }
     // Suelta los procesadores que ya no usa ningun efecto (el grafo vivo los mantiene
     // mientras los necesite).
     void retainOnly(const std::vector<std::string>& ids);

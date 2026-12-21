@@ -37,6 +37,7 @@ struct Settings {
     std::vector<std::string> recentProjects;
     std::string lastBrowseDir;
     std::vector<std::string> libraryFolders;
+    std::vector<std::string> vst3Folders;  // carpetas de plugins VST3 anadidas a las estandar
     std::string projectsDir;           // carpeta por defecto para proyectos nuevos
     bool firstRunDone = false;
 #ifdef __EMSCRIPTEN__

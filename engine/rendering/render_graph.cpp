@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "engine/timeline/midi_edit.h"
+#include "services/plugins/plugin_fx.h"
 
 namespace surge {
 
@@ -70,6 +71,31 @@ std::shared_ptr<FxProcessor> FxRegistry::get(const std::string& id, FxType type,
     return p;
 }
 
+namespace {
+// Cola (segundos) de un efecto activo. Un plugin declara la suya (infinita: 30 s).
+double effectTail(const Effect& e, FxProcessor* proc) {
+    if (e.type != FxType::Plugin) return 0.0;
+    PluginFx* pf = asPluginFx(proc);
+    if (!pf || !pf->plugin()) return 0.0;
+    const int64_t t = pf->plugin()->tailSamples();
+    return t < 0 ? 30.0 : std::min(30.0, double(t) / double(std::max(1, proc->sampleRate())));
+}
+}  // namespace
+
+std::shared_ptr<FxProcessor> FxRegistry::get(const std::string& key, const Effect& e, int sr) {
+    if (e.type != FxType::Plugin) return get(key, e.type, sr);
+    auto it = map_.find(key);
+    if (it != map_.end() && it->second && it->second->sampleRate() == sr) {
+        if (PluginFx* pf = asPluginFx(it->second.get()); pf && pf->sameIdentity(e.plugin)) {
+            pf->syncState(e.plugin.state);
+            return it->second;
+        }
+    }
+    std::shared_ptr<FxProcessor> p = std::make_shared<PluginFx>(e.plugin, sr);
+    map_[key] = p;
+    return p;
+}
+
 void FxRegistry::retainOnly(const std::vector<std::string>& ids) {
     for (auto it = map_.begin(); it != map_.end();) {
         if (std::find(ids.begin(), ids.end(), it->first) == ids.end())
@@ -131,7 +157,7 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
             std::string key = e.id;
             while (std::find(usedFx.begin(), usedFx.end(), key) != usedFx.end()) key += "#";
             usedFx.push_back(key);
-            auto proc = reg.get(key, e.type, project.sampleRate);
+            auto proc = reg.get(key, e, project.sampleRate);
             if (!proc) continue;
             GFx f;
             f.proc = proc.get();
@@ -139,7 +165,7 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
             for (int i = 0; i < kFxMaxParams; ++i) f.params[size_t(i)] = fxClampParam(e.type, i, e.params[size_t(i)]);
             dst.push_back(f);
             g->keepAliveFx.push_back(std::move(proc));
-            if (e.enabled) tail += fxTailSeconds(e.type, f.params, project.bpm);
+            if (e.enabled) tail += e.type == FxType::Plugin ? effectTail(e, f.proc) : fxTailSeconds(e.type, f.params, project.bpm);
         }
         return tail;
     };
@@ -147,7 +173,9 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
         int lat = 0, count = 0;
         for (const Effect& e : src) {
             if (count++ >= kMaxInserts) break;
-            lat += fxLatency(e.type, project.sampleRate);  // activo o no: siempre se procesa
+            // Activo o no: siempre se procesa. La de un plugin la dice el propio plugin.
+            lat += e.type == FxType::Plugin ? reg.get(e.id, e, project.sampleRate)->latency()
+                                            : fxLatency(e.type, project.sampleRate);
         }
         return lat;
     };

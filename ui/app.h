@@ -28,6 +28,7 @@
 #include "services/export/exporter.h"
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
+#include "services/plugins/vst3_host.h"
 #include "services/library/file_index.h"
 #include "services/restore/clip_restore.h"
 #include "services/settings/settings.h"
@@ -505,6 +506,11 @@ public:
     void exportMidi(const std::string& clipId, const std::string& trackId = "");
     void loadSamplerSample(const std::string& trackId);
 
+    // Plugins VST3 encontrados (solo nombres y moduleinfo.json: nada se carga al buscar).
+    std::vector<vst3::BundleInfo> vst3Bundles_;
+    std::map<std::string, std::vector<vst3::ClassInfo>> vst3Classes_;
+    bool vst3Scanned_ = false;
+
 private:
     void drawDockspace();
     void drawTopBar();
@@ -564,6 +570,13 @@ void drawInstrumentEditor(App& app, Track& t);
 void drawLyrics(App& app);
 void drawPrompter(App& app);
 void drawFxEditor(App& app);
+// Plugins VST3 (ui/mixer/plugin_ui.cpp).
+void drawPluginMenu(App& app, std::vector<Effect>& chain);
+void drawPluginParams(App& app, Effect& e);
+void resetPluginParams(App& app, Effect& e);
+bool addPluginToChain(App& app, const std::string& owner, const std::string& path, const std::string& cls);
+// Copia al proyecto el estado actual de los plugins cargados (antes de guardar o exportar).
+void syncPluginStates(App& app);
 // Lista de efectos de una cadena (mezclador e inspector).
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);
 // Salida y envios de una pista.

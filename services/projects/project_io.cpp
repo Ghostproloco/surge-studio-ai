@@ -43,13 +43,68 @@ static uint32_t parseColor(const std::string& s, uint32_t fallback) {
     return fallback;
 }
 
+static std::string base64Encode(const std::string& in) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        const uint32_t v = uint32_t(uint8_t(in[i])) << 16 | uint32_t(uint8_t(in[i + 1])) << 8 | uint8_t(in[i + 2]);
+        out += t[v >> 18];
+        out += t[(v >> 12) & 63];
+        out += t[(v >> 6) & 63];
+        out += t[v & 63];
+    }
+    if (i < in.size()) {
+        uint32_t v = uint32_t(uint8_t(in[i])) << 16;
+        if (i + 1 < in.size()) v |= uint32_t(uint8_t(in[i + 1])) << 8;
+        out += t[v >> 18];
+        out += t[(v >> 12) & 63];
+        out += i + 1 < in.size() ? t[(v >> 6) & 63] : '=';
+        out += '=';
+    }
+    return out;
+}
+
+// Devuelve false si el texto no es base64 valido.
+static bool base64Decode(const std::string& in, std::string& out) {
+    out.clear();
+    uint32_t acc = 0;
+    int bits = 0;
+    for (char c : in) {
+        int v;
+        if (c >= 'A' && c <= 'Z') v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') v = c - '0' + 52;
+        else if (c == '+') v = 62;
+        else if (c == '/') v = 63;
+        else if (c == '=') break;
+        else return false;
+        acc = (acc << 6) | uint32_t(v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out += char((acc >> bits) & 0xFF);
+        }
+    }
+    return true;
+}
+
 static json effectsToJson(const std::vector<Effect>& chain) {
     json arr = json::array();
     for (const Effect& e : chain) {
         const FxInfo& info = fxInfo(e.type);
         json params = json::object();
         for (int i = 0; i < info.numParams; ++i) params[info.params[i].key] = e.params[size_t(i)];
-        arr.push_back({{"id", e.id}, {"type", info.key}, {"enabled", e.enabled}, {"params", params}});
+        json je = {{"id", e.id}, {"type", info.key}, {"enabled", e.enabled}, {"params", params}};
+        if (e.type == FxType::Plugin)
+            je["plugin"] = {{"format", "vst3"},
+                            {"path", e.plugin.path},
+                            {"uid", e.plugin.uid},
+                            {"name", e.plugin.name},
+                            {"vendor", e.plugin.vendor},
+                            {"state", base64Encode(e.plugin.state)}};
+        arr.push_back(std::move(je));
     }
     return arr;
 }
@@ -76,6 +131,18 @@ static std::vector<Effect> effectsFromJson(const json& arr) {
                 if (it != jp.end() && it->is_number())
                     e.params[size_t(i)] = fxClampParam(e.type, i, it->get<float>());
             }
+        if (e.type == FxType::Plugin) {
+            // Un plugin sin ruta no se puede volver a cargar: se descarta.
+            if (!je.contains("plugin") || !je["plugin"].is_object()) continue;
+            const json& jp = je["plugin"];
+            auto str = [&](const char* k) { return (jp.contains(k) && jp[k].is_string()) ? jp[k].get<std::string>() : std::string(); };
+            e.plugin.path = str("path");
+            e.plugin.uid = str("uid");
+            e.plugin.name = str("name");
+            e.plugin.vendor = str("vendor");
+            if (e.plugin.path.empty() || !base64Decode(str("state"), e.plugin.state)) continue;
+            if (e.plugin.name.empty()) e.plugin.name = "Plugin VST3";
+        }
         out.push_back(e);
     }
     return out;
@@ -88,7 +155,14 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     bool usesV2 = !p.buses.empty() || !p.masterInserts.empty();
     for (auto& t : p.tracks) usesV2 = usesV2 || !t.inserts.empty() || !t.sends.empty() || !t.outputBus.empty();
     // Igual con el 3: solo si hay pistas de instrumento (las versiones 0.8 y anteriores no las abren).
-    const bool usesV3 = std::any_of(p.tracks.begin(), p.tracks.end(), [](const Track& t) { return t.isInstrument(); });
+    bool usesV3 = std::any_of(p.tracks.begin(), p.tracks.end(), [](const Track& t) { return t.isInstrument(); });
+    // Los plugins VST3 tambien piden el 3: la 0.8 los descartaria sin avisar al abrir.
+    auto hasPlugin = [](const std::vector<Effect>& c) {
+        return std::any_of(c.begin(), c.end(), [](const Effect& e) { return e.type == FxType::Plugin; });
+    };
+    usesV3 = usesV3 || hasPlugin(p.masterInserts);
+    for (auto& b : p.buses) usesV3 = usesV3 || hasPlugin(b.inserts);
+    for (auto& t : p.tracks) usesV3 = usesV3 || hasPlugin(t.inserts);
     j["version"] = usesV3 ? 3 : (usesV2 ? 2 : 1);
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;

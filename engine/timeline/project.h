@@ -132,12 +132,23 @@ float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos);
 // Ganancia lineal de un valor de automatizacion.
 float automationGain(float db);
 
+// Plugin VST3 de un efecto de tipo FxType::Plugin.
+struct PluginRef {
+    std::string path;    // paquete .vst3 (UTF-8)
+    std::string uid;     // clase dentro del paquete (32 cifras hexadecimales)
+    std::string name;    // para mostrar aunque el plugin no este instalado
+    std::string vendor;
+    std::string state;   // estado binario del plugin (ver vst3::Plugin::getState)
+    bool operator==(const PluginRef&) const = default;
+};
+
 // Efecto insertado en una cadena (pista, bus o master).
 struct Effect {
     std::string id;
     FxType type = FxType::Eq;
     bool enabled = true;
     FxParams params{};
+    PluginRef plugin;  // solo FxType::Plugin
 };
 
 // Envio de una pista a un bus (retorno de efectos).
@@ -385,6 +396,8 @@ bool chooseTake(Project& p, const std::string& clipId);
 // Anade un efecto con sus valores por defecto al final de la cadena. Devuelve su id
 // ("" si la cadena ya tiene kMaxInserts efectos).
 std::string addEffect(std::vector<Effect>& chain, FxType type);
+// Anade un plugin VST3 (FxType::Plugin). Vacio si la cadena esta llena.
+std::string addPluginEffect(std::vector<Effect>& chain, const PluginRef& ref);
 bool removeEffect(Project& p, const std::string& effectId);
 // Mueve el efecto 'delta' posiciones dentro de su cadena.
 bool moveEffect(Project& p, const std::string& effectId, int delta);

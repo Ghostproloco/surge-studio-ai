@@ -82,7 +82,9 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));
         const ImVec2 nb(std::max(10.0f, width - tb.x - 3 * s), rowH);
-        if (ImGui::Button(compact ? fi.shortName : fi.name, nb)) {
+        const bool isPlugin = e.type == FxType::Plugin;
+        const char* shown = isPlugin ? e.plugin.name.c_str() : (compact ? fi.shortName : fi.name);
+        if (ImGui::Button(shown, nb)) {
             app.selectedFx_ = e.id;
             app.showFxEditor_ = true;
             app.focusFxEditor_ = true;
@@ -99,7 +101,12 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
                 ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(mx.x - w, mx.y - 3 * s), mx, col(kRed, 0.85f));
             }
         }
-        ImGui::SetItemTooltip("%s: %s\nClic: editar. Clic derecho o pulsacion larga: mas opciones.", fi.name, fi.description);
+        if (isPlugin)
+            ImGui::SetItemTooltip("Plugin VST3: %s\n%s\nClic: editar. Clic derecho o pulsacion larga: mas opciones.",
+                                  e.plugin.name.c_str(), e.plugin.vendor.c_str());
+        else
+            ImGui::SetItemTooltip("%s: %s\nClic: editar. Clic derecho o pulsacion larga: mas opciones.", fi.name,
+                                  fi.description);
         if (ImGui::BeginPopupContextItem("ctx")) {
             if (ImGui::MenuItem("Editar")) {
                 app.selectedFx_ = e.id;
@@ -171,6 +178,8 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
                 }
                 ImGui::SetItemTooltip("%s", fi.description);
             }
+            ImGui::Separator();
+            drawPluginMenu(app, chain);
             if (allowVocal) {
                 ImGui::Separator();
                 if (ImGui::MenuItem("Cadena de voz basica", nullptr, false, int(chain.size()) + 4 <= kMaxInserts)) {
@@ -376,13 +385,14 @@ void drawFxEditor(App& app) {
     }
     const FxInfo& fi = fxInfo(e->type);
     const std::string eid = e->id;
+    const bool isPlugin = e->type == FxType::Plugin;
     ImGui::PushFont(fonts().semibold);
-    ImGui::TextUnformatted(fi.name);
+    ImGui::TextUnformatted(isPlugin ? e->plugin.name.c_str() : fi.name);
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::TextDisabled("en %s", ownerName(app.project_, eid).c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", fi.description);
+    ImGui::TextWrapped("%s", isPlugin ? "Plugin VST3 de otro fabricante" : fi.description);
     ImGui::PopStyleColor();
 
     bool en = e->enabled;
@@ -393,9 +403,13 @@ void drawFxEditor(App& app) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Restablecer")) {
-        app.beginEdit(std::string("Restablecer ") + fi.name);
-        e->params = fxDefaults(e->type);
-        app.endEdit();
+        if (isPlugin) {
+            resetPluginParams(app, *e);
+        } else {
+            app.beginEdit(std::string("Restablecer ") + fi.name);
+            e->params = fxDefaults(e->type);
+            app.endEdit();
+        }
     }
     ImGui::SetItemTooltip("Volver a los valores por defecto");
     const int idx = int(e - chain->data());
@@ -455,6 +469,11 @@ void drawFxEditor(App& app) {
     }
     if (e->type == FxType::Eq) eqCurve(app, *e, 140 * s);
     ImGui::Separator();
+    if (isPlugin) {
+        drawPluginParams(app, *e);
+        ImGui::End();
+        return;
+    }
 
     const float labelW = std::min(170 * s, ImGui::GetContentRegionAvail().x * 0.45f);
     for (int k = 0; k < fi.numParams; ++k) {

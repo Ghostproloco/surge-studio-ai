@@ -35,7 +35,7 @@ public:
     // Vacia colas y envolventes. Los parametros se aplican sin rampa en el siguiente bloque.
     void reset();
     // Procesa en el sitio (estereo).
-    void process(float* L, float* R, int n, const FxParams& p, const FxContext& ctx);
+    virtual void process(float* L, float* R, int n, const FxParams& p, const FxContext& ctx);
 
     // Latencia fija en muestras (0 en casi todos). Un efecto con latencia se procesa siempre
     // (tambien puenteado) y su puenteo mezcla con delayedInput(): la entrada retrasada igual.

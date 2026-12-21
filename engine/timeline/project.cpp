@@ -727,6 +727,16 @@ std::string addEffect(std::vector<Effect>& chain, FxType type) {
     return e.id;
 }
 
+std::string addPluginEffect(std::vector<Effect>& chain, const PluginRef& ref) {
+    if (int(chain.size()) >= kMaxInserts || ref.path.empty()) return {};
+    Effect e;
+    e.id = newId();
+    e.type = FxType::Plugin;
+    e.plugin = ref;
+    chain.push_back(e);
+    return e.id;
+}
+
 bool removeEffect(Project& p, const std::string& effectId) {
     std::vector<Effect>* chain = nullptr;
     if (!p.findEffect(effectId, &chain)) return false;

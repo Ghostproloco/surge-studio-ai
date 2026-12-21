@@ -710,6 +710,7 @@ bool App::saveProject() {
         if (n > 0) toast(std::to_string(n) + " archivo(s) copiados a Audio/Originals", kText2, 4);
     }
     tuneFlushPending(pathToUtf8(file.parent_path()));  // audio afinado aun solo en memoria
+    syncPluginStates(*this);
     if (!saveProjectFile(file, project_, pool_, err)) {
         toast("ERROR al guardar: " + err + ". La version anterior sigue intacta.", kRed, 12);
         return false;
@@ -1034,6 +1035,7 @@ void App::browseTo(const std::string& dir) {
 
 void App::startExport() {
     if (export_.running) return;
+    syncPluginStates(*this);  // la exportacion carga sus propias copias de los plugins
     int64_t start = 0, end = project_.contentEnd();
     if (export_.range == 1) {
         start = project_.loopStart;
