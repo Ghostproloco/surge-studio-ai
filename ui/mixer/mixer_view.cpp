@@ -137,6 +137,7 @@ void drawMixer(App& app) {
             const float rowH = 17 * s + ImGui::GetStyle().ItemSpacing.y * 0.5f;
             int rows = int(chain->size()) + (int(chain->size()) < kMaxInserts ? 1 : 0);
             if (track) rows += 1 + int(track->sends.size()) + (int(track->sends.size()) < kMaxSends ? 1 : 0);
+            if (bus) rows += 1;
             // El fader conserva al menos 100 px; si no cabe todo, la lista se desplaza con la rueda.
             const float faderRoom = p0.y + stripH - (ImGui::GetFrameHeight() + 12 * s) - y - 6 * s;
             const float areaH = std::min(rows * (rowH + 2 * s) + 4 * s, std::max(36 * s, faderRoom - 100 * s));
@@ -149,6 +150,10 @@ void drawMixer(App& app) {
             if (track) {
                 ImGui::Dummy(ImVec2(1, 2 * s));
                 drawTrackRouting(app, *track, true);
+            }
+            if (bus) {
+                ImGui::Dummy(ImVec2(1, 2 * s));
+                drawBusRouting(app, *bus, true);
             }
             ImGui::EndChild();
             ImGui::PopStyleVar(3);

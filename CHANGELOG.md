@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.5.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
+Mezcla: bus a bus, sidechain, saturación sin aliasing, preajustes propios y automatización de cualquier parámetro.
+- **Bus a bus**: un bus puede salir a otro bus (por ejemplo Voces y Coros a un bus "Grupo vocal") desde el selector de salida de su tira en el Mezclador o con `bus.output Coros > Voces`. Los buses que harían un ciclo salen en gris y el comando lo rechaza. La latencia de todo el camino se compensa. Al borrar un bus, los que salían a él vuelven al master. Comando nuevo `track.output Voces` (o `master`).
+- **Sidechain** en el compresor y la puerta: en el editor del efecto, "Sidechain" elige la pista que manda (el bombo baja el bajo, la voz baja la base...). Cuenta su señal tras sus efectos y antes de su fader, así que aunque la silencies sigue mandando. Comando `fx.sidechain Bombo` (o `ninguna`).
+- **Saturación con sobremuestreo** (parámetro nuevo "Sobremuestreo": No, 2x, 4x): con 18 dB de saturación el aliasing baja de −18 dB a −39 dB (2x) y −86 dB (4x) en la curva suave. Los efectos nuevos usan 2x. Los proyectos guardados antes se abren sin sobremuestreo para que suenen igual. La saturación tiene ahora una latencia fija de 46 muestras (compensada).
+- **Preajustes propios**: botón "Preajustes" en el editor de efecto (guardar con nombre, cargar, borrar) y, en "+ FX", "Cadenas guardadas" y "Guardar esta cadena". Se guardan en este ordenador (carpeta de configuración, `Preajustes`), nunca en el proyecto. Comandos `preset.save_fx`, `preset.load_fx`, `preset.save_chain`, `preset.load_chain`.
+- **Automatización de parámetros**: el carril de automatización de una pista ya no es solo el volumen. En el Inspector (o con clic derecho en el carril > Parámetro) eliges **Panorama** o cualquier parámetro continuo de los efectos SURGE de la pista (Umbral del compresor, frecuencia del EQ, Salida de la saturación...). Se dibuja y edita igual que el volumen. Comando `auto.target panorama`.
+- Proyectos: formato 5 cuando se usa algo de lo anterior (los proyectos sin estas funciones se siguen guardando en el formato de antes).
+
 ## 1.3.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
 Grabación profesional: pinchazo automático, varias pistas a la vez y comping por carriles.
 - **Pinchazo automático**: marca la región con **Alt + arrastrar en la regla**, con "Usar como región de pinchazo" (clic derecho en un clip), con Grabación > "Región de pinchazo = región de loop" o con `punch.set 5-9` (compases). Al grabar, suena antes un compás de **preroll** (0, 1 o 2, en el menú Grabación) y solo se cambia lo que hay dentro de la región, con un fundido cruzado de 10 ms en cada borde; lo de fuera sigue sonando. Lo que había dentro se conserva como toma anterior. Sin loop, la grabación se para sola al terminar la región. La región se guarda en el proyecto. Comandos `punch.toggle`, `punch.from_loop` y `punch.set`.

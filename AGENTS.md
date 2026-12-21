@@ -72,7 +72,11 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   estilo y comprobación sobre la toma; `vocal_parts.*` dobles y armonías) + `ui/vocal/vocal_panel.cpp`. Grabación profesional (1.3): entrada multicanal
   en `engine/audio/audio_engine.*`, pinchazo y comping en `engine/timeline/project.*` (`punchSegments`,
   `addPunchTakes`, `compRange`, `trackInputRoute`), app en `ui/app_record.cpp` y carriles de tomas en
-  `ui/timeline/playlist_view.cpp`. Progreso real: `SURGE_2_PROGRESS.md` (solo los estados permitidos, sin porcentajes).
+  `ui/timeline/playlist_view.cpp`. Mezcla (1.5): bus a bus (`Bus::outputBus`, `edit::setBusOutput`, `GBus::outBus`,
+  `RenderGraph::busOrder`), sidechain (`Effect::sidechain`, `edit::setSidechain`, `FxContext::scL/scR`, buferes
+  `scBuf_` del renderer), sobremuestreo de la saturación (`SatFx`, `kSatLatency`), preajustes en
+  `services/projects/fx_presets.h` y automatización genérica (`ParamLane`, `automationTargets`, `edit::setLanePoint`,
+  `Renderer::processFx`). Pruebas en `tests/unit/test_mix.cpp`. Progreso real: `SURGE_2_PROGRESS.md` (solo los estados permitidos, sin porcentajes).
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

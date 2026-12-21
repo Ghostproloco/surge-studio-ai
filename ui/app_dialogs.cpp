@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "services/projects/fx_presets.h"
 #include "dsp/analysis/loudness.h"
 #include "services/projects/project_io.h"
 #include "services/util/sysinfo.h"
@@ -820,6 +821,177 @@ void App::registerCommands() {
              endEdit();
              r = id.empty() ? "No caben mas buses" : "Bus creado: " + project_.findBus(id)->name;
              return !id.empty();
+         }},
+        {"bus.output", "Salida de un bus: al master o a otro bus", "Coros > Voces",
+         [this, needProject](const std::string& arg, std::string& r) {
+             if (!needProject(r)) return false;
+             const size_t gt = arg.find('>');
+             auto trim = [](std::string x) {
+                 while (!x.empty() && x.front() == ' ') x.erase(x.begin());
+                 while (!x.empty() && x.back() == ' ') x.pop_back();
+                 return x;
+             };
+             if (gt == std::string::npos) {
+                 r = "Formato: Coros > Voces (o Coros > master)";
+                 return false;
+             }
+             auto find = [&](const std::string& n) -> Bus* {
+                 for (auto& b : project_.buses)
+                     if (b.name == n || b.id == n) return &b;
+                 return nullptr;
+             };
+             Bus* src = find(trim(arg.substr(0, gt)));
+             const std::string dn = trim(arg.substr(gt + 1));
+             Bus* dst = (dn == "master" || dn == "Master") ? nullptr : find(dn);
+             if (!src || (!dst && dn != "master" && dn != "Master")) {
+                 r = "No hay ningun bus con ese nombre";
+                 return false;
+             }
+             const std::string sid = src->id, did = dst ? dst->id : std::string(), sname = src->name;
+             const std::string dname = dst ? dst->name : std::string("Master");
+             Project probe = project_;
+             if (!edit::setBusOutput(probe, sid, did)) {
+                 r = "No se puede: " + dname + " ya sale a " + sname + " (seria un ciclo)";
+                 return false;
+             }
+             beginEdit("Salida de bus");
+             edit::setBusOutput(project_, sid, did);
+             endEdit();
+             r = sname + " sale a " + dname;
+             return true;
+         }},
+        {"track.output", "Salida de la pista seleccionada: master o un bus", "Voces",
+         [this, needTrack](const std::string& arg, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             std::string bid;
+             if (arg != "master" && arg != "Master") {
+                 for (auto& b : project_.buses)
+                     if (b.name == arg || b.id == arg) bid = b.id;
+                 if (bid.empty()) {
+                     r = "No hay ningun bus '" + arg + "'";
+                     return false;
+                 }
+             }
+             beginEdit("Salida de pista");
+             edit::setTrackOutput(project_, t->id, bid);
+             endEdit();
+             r = t->name + " sale a " + (bid.empty() ? std::string("Master") : project_.findBus(bid)->name);
+             return true;
+         }},
+        {"fx.sidechain", "Sidechain del compresor o puerta seleccionado: otra pista lo controla", "Bombo|ninguna",
+         [this, needProject](const std::string& arg, std::string& r) {
+             if (!needProject(r)) return false;
+             Effect* e = edit::findEffect(project_, selectedFx_);
+             if (!e || !edit::fxSupportsSidechain(e->type)) {
+                 r = "Selecciona un compresor o una puerta (pulsa su nombre en la cadena)";
+                 return false;
+             }
+             std::string src;
+             if (arg != "ninguna" && !arg.empty()) {
+                 for (auto& t : project_.tracks)
+                     if (t.name == arg || t.id == arg) src = t.id;
+                 if (src.empty()) {
+                     r = "No hay ninguna pista '" + arg + "'";
+                     return false;
+                 }
+             }
+             Project probe = project_;
+             if (!edit::setSidechain(probe, selectedFx_, src)) {
+                 r = "No se puede: es la misma pista o haria un ciclo";
+                 return false;
+             }
+             beginEdit("Sidechain");
+             edit::setSidechain(project_, selectedFx_, src);
+             endEdit();
+             r = src.empty() ? "Sidechain quitado" : "Sidechain: " + project_.findTrack(src)->name;
+             return true;
+         }},
+        {"preset.save_fx", "Guardar el efecto seleccionado como preajuste", "Nombre",
+         [this, needProject](const std::string& arg, std::string& r) {
+             if (!needProject(r)) return false;
+             const Effect* e = edit::findEffect(project_, selectedFx_);
+             if (!e) {
+                 r = "Selecciona un efecto (pulsa su nombre en la cadena)";
+                 return false;
+             }
+             if (!saveEffectPreset(presetsDirectory(), arg, *e, r)) return false;
+             r = "Preajuste guardado: " + arg;
+             return true;
+         }},
+        {"preset.load_fx", "Cargar un preajuste en el efecto seleccionado", "Nombre",
+         [this, needProject](const std::string& arg, std::string& r) {
+             if (!needProject(r)) return false;
+             Effect* e = edit::findEffect(project_, selectedFx_);
+             if (!e) {
+                 r = "Selecciona un efecto (pulsa su nombre en la cadena)";
+                 return false;
+             }
+             for (const PresetEntry& pe : listPresets(presetsDirectory())) {
+                 if (pe.chain || pe.name != arg || pe.type != e->type) continue;
+                 PresetEntry info;
+                 std::vector<Effect> fx;
+                 if (!loadPreset(pe.path, info, fx, r)) return false;
+                 beginEdit("Preajuste " + info.name);
+                 const bool ok = applyEffectPreset(*e, fx[0]);
+                 endEdit();
+                 r = ok ? "Preajuste aplicado: " + info.name : "Ese preajuste es de otro plugin";
+                 return ok;
+             }
+             r = "No hay ningun preajuste '" + arg + "' de este efecto";
+             return false;
+         }},
+        {"preset.save_chain", "Guardar la cadena de la pista seleccionada como preajuste", "Nombre",
+         [this, needTrack](const std::string& arg, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             if (!saveChainPreset(presetsDirectory(), arg, t->inserts, r)) return false;
+             r = "Cadena guardada: " + arg + " (" + std::to_string(t->inserts.size()) + " efectos)";
+             return true;
+         }},
+        {"preset.load_chain", "Anadir una cadena guardada a la pista seleccionada", "Nombre",
+         [this, needTrack](const std::string& arg, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             for (const PresetEntry& pe : listPresets(presetsDirectory())) {
+                 if (!pe.chain || pe.name != arg) continue;
+                 PresetEntry info;
+                 std::vector<Effect> fx;
+                 if (!loadPreset(pe.path, info, fx, r)) return false;
+                 if (int(t->inserts.size() + fx.size()) > kMaxInserts) {
+                     r = "No caben los " + std::to_string(fx.size()) + " efectos en la cadena";
+                     return false;
+                 }
+                 beginEdit("Cargar cadena " + info.name);
+                 t->inserts.insert(t->inserts.end(), fx.begin(), fx.end());
+                 endEdit();
+                 r = "Cadena anadida a " + t->name + ": " + info.name;
+                 return true;
+             }
+             r = "No hay ninguna cadena guardada '" + arg + "'";
+             return false;
+         }},
+        {"auto.target", "Parametro del carril de automatizacion de la pista seleccionada", "volumen|panorama|Compresor · Umbral",
+         [this, needTrack](const std::string& arg, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             auto low = [](std::string x) {
+                 for (char& c : x) c = char(std::tolower((unsigned char)c));
+                 return x;
+             };
+             const std::string want = low(arg);
+             for (const AutoTargetInfo& ti : automationTargets(*t)) {
+                 if (low(ti.label) == want || ti.target == arg || (want == "pan" && ti.target == "pan") ||
+                     (want == "volumen" && ti.target.empty())) {
+                     autoTarget_[t->id] = ti.target;
+                     autoLanes_.insert(t->id);
+                     r = "Automatizacion de " + t->name + ": " + ti.label;
+                     return true;
+                 }
+             }
+             r = "Parametros de " + t->name + ":";
+             for (const AutoTargetInfo& ti : automationTargets(*t)) r += " " + ti.label + ";";
+             return false;
          }},
         {"view.fx_editor", "Mostrar el editor de efectos", "", [this](const std::string&, std::string& r) {
              showFxEditor_ = focusFxEditor_ = true;

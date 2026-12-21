@@ -7,6 +7,7 @@
 #include <string>
 
 #include "dsp/pitch/pitch.h"
+#include "services/projects/fx_presets.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
@@ -56,6 +57,112 @@ std::string createFxBus(App& app, int kind) {
         b->color = 0xF28C38;
     }
     return id;
+}
+
+// Preajustes del usuario: lista leida del disco (se vuelve a leer al abrir cada menu).
+static std::vector<PresetEntry>& presetCache() {
+    static std::vector<PresetEntry> c;
+    return c;
+}
+static void refreshPresets() { presetCache() = listPresets(presetsDirectory()); }
+
+static void chainPresetMenu(App& app, std::vector<Effect>& chain) {
+    static char name[96] = "";
+    if (ImGui::BeginMenu("Cadenas guardadas")) {
+        bool any = false;
+        for (const PresetEntry& pe : presetCache()) {
+            if (!pe.chain) continue;
+            any = true;
+            ImGui::PushID(pe.path.string().c_str());
+            if (ImGui::MenuItem(pe.name.c_str())) {
+                PresetEntry info;
+                std::vector<Effect> fx;
+                std::string err;
+                if (!loadPreset(pe.path, info, fx, err)) {
+                    app.toast(err, kRed);
+                } else if (int(chain.size() + fx.size()) > kMaxInserts) {
+                    app.toast("No caben los " + std::to_string(fx.size()) + " efectos de la cadena", kRed);
+                } else {
+                    app.beginEdit("Cargar cadena " + info.name);
+                    chain.insert(chain.end(), fx.begin(), fx.end());
+                    app.endEdit();
+                    app.toast("Cadena \"" + info.name + "\" anadida");
+                }
+            }
+            ImGui::PopID();
+        }
+        if (!any) ImGui::TextDisabled("Todavia no hay cadenas guardadas");
+        ImGui::EndMenu();
+    }
+    if (!chain.empty() && ImGui::BeginMenu("Guardar esta cadena")) {
+        ImGui::SetNextItemWidth(180 * app.uiScale());
+        const bool enter = ImGui::InputTextWithHint("##chainname", "Nombre", name, sizeof(name),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if ((ImGui::Button("Guardar") || enter) && name[0]) {
+            std::string err;
+            if (saveChainPreset(presetsDirectory(), name, chain, err)) {
+                app.toast(std::string("Cadena guardada: ") + name);
+                name[0] = 0;
+                refreshPresets();
+                ImGui::CloseCurrentPopup();
+            } else {
+                app.toast(err, kRed);
+            }
+        }
+        ImGui::EndMenu();
+    }
+}
+
+static void effectPresetPopup(App& app, const std::string& eid) {
+    static char name[96] = "";
+    Effect* e = app.project_.findEffect(eid);
+    if (!e) return;
+    bool any = false;
+    const std::string uid = e->type == FxType::Plugin ? e->plugin.uid : std::string();
+    for (const PresetEntry& pe : presetCache()) {
+        if (pe.chain || pe.type != e->type || pe.pluginUid != uid) continue;
+        any = true;
+        ImGui::PushID(pe.path.string().c_str());
+        if (ImGui::Selectable(pe.name.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x - 60 * app.uiScale(), 0))) {
+            PresetEntry info;
+            std::vector<Effect> fx;
+            std::string err;
+            if (!loadPreset(pe.path, info, fx, err)) {
+                app.toast(err, kRed);
+            } else {
+                app.beginEdit("Preajuste " + info.name);
+                applyEffectPreset(*e, fx[0]);
+                app.endEdit();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Borrar")) {
+            std::string err;
+            if (deletePreset(pe.path, err)) app.toast("Preajuste borrado: " + pe.name);
+            else app.toast(err, kRed);
+            ImGui::PopID();
+            refreshPresets();
+            return;
+        }
+        ImGui::PopID();
+    }
+    if (!any) ImGui::TextDisabled("Sin preajustes guardados de este efecto");
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(180 * app.uiScale());
+    const bool enter = ImGui::InputTextWithHint("##fxname", "Nombre del preajuste", name, sizeof(name),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if ((ImGui::Button("Guardar") || enter) && name[0]) {
+        std::string err;
+        if (saveEffectPreset(presetsDirectory(), name, *e, err)) {
+            app.toast(std::string("Preajuste guardado: ") + name);
+            name[0] = 0;
+            refreshPresets();
+        } else {
+            app.toast(err, kRed);
+        }
+    }
 }
 
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal) {
@@ -162,7 +269,10 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
     }
     if (int(chain.size()) < kMaxInserts) {
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-        if (ImGui::Button(compact ? "+ FX" : "+ Anadir efecto", ImVec2(width, rowH))) ImGui::OpenPopup("add");
+        if (ImGui::Button(compact ? "+ FX" : "+ Anadir efecto", ImVec2(width, rowH))) {
+            refreshPresets();
+            ImGui::OpenPopup("add");
+        }
         ImGui::PopStyleColor();
         ImGui::SetItemTooltip("Anadir un efecto SURGE al final de la cadena");
         if (ImGui::BeginPopup("add")) {
@@ -180,6 +290,8 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
             }
             ImGui::Separator();
             drawPluginMenu(app, chain);
+            ImGui::Separator();
+            chainPresetMenu(app, chain);
             if (allowVocal) {
                 ImGui::Separator();
                 if (ImGui::MenuItem("Cadena de voz basica", nullptr, false, int(chain.size()) + 4 <= kMaxInserts)) {
@@ -194,6 +306,44 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
     } else {
         ImGui::TextDisabled("Cadena llena (%d)", kMaxInserts);
     }
+    ImGui::PopID();
+}
+
+void drawBusRouting(App& app, Bus& b, bool compact) {
+    Project& P = app.project_;
+    const float s = app.uiScale();
+    const float rowH = (compact ? 17.0f : 22.0f) * s;
+    ImGui::PushID("busrouting");
+    const Bus* ob = P.findBus(b.outputBus);
+    const std::string outName = ob ? ob->name : "Master";
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
+    if (ImGui::BeginCombo("##bout", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("Master", !ob)) {
+            app.beginEdit("Salida de bus");
+            edit::setBusOutput(P, b.id, "");
+            app.endEdit();
+        }
+        for (const Bus& o : P.buses) {
+            if (o.id == b.id) continue;
+            ImGui::PushID(o.id.c_str());
+            // Los buses que harian un ciclo (que ya salen, directa o indirectamente, a este) no se ofrecen.
+            Project probe = P;
+            const bool ok = edit::setBusOutput(probe, b.id, o.id);
+            ImGui::BeginDisabled(!ok);
+            if (ImGui::Selectable(o.name.c_str(), ob == &o)) {
+                app.beginEdit("Salida de bus");
+                edit::setBusOutput(P, b.id, o.id);
+                app.endEdit();
+            }
+            ImGui::EndDisabled();
+            if (!ok) ImGui::SetItemTooltip("Haria un ciclo: ese bus ya sale a este");
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopStyleVar();
+    ImGui::SetItemTooltip("Salida del bus: el master u otro bus (por ejemplo, Voces y Coros a un bus de Grupo vocal)");
     ImGui::PopID();
 }
 
@@ -412,6 +562,21 @@ void drawFxEditor(App& app) {
         }
     }
     ImGui::SetItemTooltip("Volver a los valores por defecto");
+    ImGui::SameLine();
+    if (ImGui::Button("Preajustes")) {
+        refreshPresets();
+        ImGui::OpenPopup("presets");
+    }
+    ImGui::SetItemTooltip("Guardar estos ajustes con un nombre o cargar uno guardado (en este ordenador)");
+    if (ImGui::BeginPopup("presets")) {
+        effectPresetPopup(app, eid);
+        ImGui::EndPopup();
+    }
+    e = app.project_.findEffect(eid, &chain);
+    if (!e) {
+        ImGui::End();
+        return;
+    }
     const int idx = int(e - chain->data());
     ImGui::SameLine();
     ImGui::BeginDisabled(idx == 0);
@@ -466,6 +631,46 @@ void drawFxEditor(App& app) {
         ImGui::Text("Reduccion de ganancia: %s dB", gr > -0.05f ? "0,0" : formatDb(gr).c_str());
         ImGui::PopFont();
         if (!app.engine_.isPlaying()) ImGui::TextDisabled("(se mide durante la reproduccion)");
+    }
+    if (edit::fxSupportsSidechain(e->type)) {
+        // Sidechain: otra pista controla el detector (bombo que baja el bajo, voz que baja la base...).
+        const Track* src = app.project_.findTrack(e->sidechain);
+        std::string owner;
+        edit::findEffect(app.project_, eid, &owner);
+        ImGui::TextUnformatted("Sidechain");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##sc", src ? src->name.c_str() : "Su propia senal")) {
+            if (ImGui::Selectable("Su propia senal", !src)) {
+                app.beginEdit("Sidechain");
+                edit::setSidechain(app.project_, eid, "");
+                app.endEdit();
+            }
+            for (const Track& t : app.project_.tracks) {
+                if (t.id == owner) continue;
+                ImGui::PushID(t.id.c_str());
+                Project probe = app.project_;
+                const bool ok = edit::setSidechain(probe, eid, t.id);
+                ImGui::BeginDisabled(!ok);
+                if (ImGui::Selectable(t.name.c_str(), src == &t)) {
+                    app.beginEdit("Sidechain");
+                    edit::setSidechain(app.project_, eid, t.id);
+                    app.endEdit();
+                }
+                ImGui::EndDisabled();
+                if (!ok) ImGui::SetItemTooltip("Haria un ciclo: esa pista ya escucha a esta");
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("La senal de esa pista, tras sus efectos y antes de su fader, decide cuanto se reduce. "
+                              "Aunque la silencies sigue mandando.");
+        // El efecto puede haber cambiado de sitio al deshacer: se vuelve a buscar.
+        e = app.project_.findEffect(eid, &chain);
+        if (!e) {
+            ImGui::End();
+            return;
+        }
     }
     if (e->type == FxType::Eq) eqCurve(app, *e, 140 * s);
     ImGui::Separator();

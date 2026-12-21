@@ -80,6 +80,8 @@ void FxProcessor::process(float* L, float* R, int n, const FxParams& p, const Fx
             onSubBlock();
         }
         const int m = std::min(n - i, kSub - phase_);
+        scL_ = ctx.scL ? ctx.scL + i : nullptr;
+        scR_ = ctx.scR ? ctx.scR + i : nullptr;
         run(L + i, R + i, m);
         i += m;
         phase_ = (phase_ + m) % kSub;
@@ -196,7 +198,8 @@ protected:
     void run(float* L, float* R, int n) override {
         float minG = 0.0f;
         for (int i = 0; i < n; ++i) {
-            const float x = std::max(std::fabs(L[i]), std::fabs(R[i]));
+            const float x = scL_ ? std::max(std::fabs(scL_[i]), std::fabs(scR_[i]))
+                                 : std::max(std::fabs(L[i]), std::fabs(R[i]));
             det_ = std::max(x, det_ * detRel_);
             const float gc = gainComputer(linDb(det_));
             gs_ = gc < gs_ ? atk_ * gs_ + (1.0f - atk_) * gc : rel_ * gs_ + (1.0f - rel_) * gc;
@@ -329,7 +332,8 @@ protected:
     void run(float* L, float* R, int n) override {
         float minG = 1.0f;
         for (int i = 0; i < n; ++i) {
-            const float x = std::max(std::fabs(L[i]), std::fabs(R[i]));
+            const float x = scL_ ? std::max(std::fabs(scL_[i]), std::fabs(scR_[i]))
+                                 : std::max(std::fabs(L[i]), std::fabs(R[i]));
             det_ = std::max(x, det_ * detRel_);
             const float lvl = linDb(det_);
             if (lvl >= thr_) {
@@ -552,53 +556,219 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Saturacion (sin sobremuestreo: ver KNOWN_ISSUES)
+// Saturacion con sobremuestreo (1.5): la curva se aplica a 2x o 4x entre filtros de media banda
+// (FIR de fase lineal, Kaiser: 79 coeficientes a -99 dB y 27 a -92 dB) para que los armonicos por
+// encima de Nyquist no vuelvan como aliasing. La latencia es fija (kSatLatency) en los tres modos:
+// cambiar de modo no mueve el audio en el tiempo y la compensacion es siempre la misma.
 // ---------------------------------------------------------------------------
+
+constexpr float kHb1[79] = {
+    -2.898653697e-06f, 0.000000000e+00f, 1.700865785e-05f, 0.000000000e+00f,
+    -5.223469843e-05f, 0.000000000e+00f, 1.253927504e-04f, 0.000000000e+00f,
+    -2.608317911e-04f, 0.000000000e+00f, 4.919071844e-04f, 0.000000000e+00f,
+    -8.623460063e-04f, 0.000000000e+00f, 1.427563869e-03f, 0.000000000e+00f,
+    -2.256187514e-03f, 0.000000000e+00f, 3.432375758e-03f, 0.000000000e+00f,
+    -5.060132551e-03f, 0.000000000e+00f, 7.271950965e-03f, 0.000000000e+00f,
+    -1.024652369e-02f, 0.000000000e+00f, 1.424583258e-02f, 0.000000000e+00f,
+    -1.969650089e-02f, 0.000000000e+00f, 2.738391272e-02f, 0.000000000e+00f,
+    -3.898339160e-02f, 0.000000000e+00f, 5.886952185e-02f, 0.000000000e+00f,
+    -1.031627827e-01f, 0.000000000e+00f, 3.173185028e-01f, 4.999997219e-01f,
+    3.173185028e-01f, 0.000000000e+00f, -1.031627827e-01f, 0.000000000e+00f,
+    5.886952185e-02f, 0.000000000e+00f, -3.898339160e-02f, 0.000000000e+00f,
+    2.738391272e-02f, 0.000000000e+00f, -1.969650089e-02f, 0.000000000e+00f,
+    1.424583258e-02f, 0.000000000e+00f, -1.024652369e-02f, 0.000000000e+00f,
+    7.271950965e-03f, 0.000000000e+00f, -5.060132551e-03f, 0.000000000e+00f,
+    3.432375758e-03f, 0.000000000e+00f, -2.256187514e-03f, 0.000000000e+00f,
+    1.427563869e-03f, 0.000000000e+00f, -8.623460063e-04f, 0.000000000e+00f,
+    4.919071844e-04f, 0.000000000e+00f, -2.608317911e-04f, 0.000000000e+00f,
+    1.253927504e-04f, 0.000000000e+00f, -5.223469843e-05f, 0.000000000e+00f,
+    1.700865785e-05f, 0.000000000e+00f, -2.898653697e-06f};
+constexpr float kHb2[27] = {
+    2.239026639e-05f, 0.000000000e+00f, -6.012483534e-04f, 0.000000000e+00f,
+    3.420083830e-03f, 0.000000000e+00f, -1.205614698e-02f, 0.000000000e+00f,
+    3.320299784e-02f, 0.000000000e+00f, -8.440482292e-02f, 0.000000000e+00f,
+    3.104130838e-01f, 5.000073251e-01f, 3.104130838e-01f, 0.000000000e+00f,
+    -8.440482292e-02f, 0.000000000e+00f, 3.320299784e-02f, 0.000000000e+00f,
+    -1.205614698e-02f, 0.000000000e+00f, 3.420083830e-03f, 0.000000000e+00f,
+    -6.012483534e-04f, 0.000000000e+00f, 2.239026639e-05f};
+
+constexpr int kSatLatency = 46;  // muestras: 4x = (39 + 1 + 13 + 39) / 2 a 96 kHz; 2x = 39 + 7; sin sobremuestreo = 46
+
+// Filtro de media banda para doblar o dividir la frecuencia (historial en espejo: lectura contigua).
+template <int N>
+struct HalfbandUp {
+    const float* h;
+    float hist[2 * N] = {};
+    int pos = 0;
+    void reset() { std::fill(hist, hist + 2 * N, 0.0f); pos = 0; }
+    // x[n] -> (y[2n], y[2n+1]), ganancia 2 por los ceros intercalados.
+    inline void push(float x, float& y0, float& y1) {
+        pos = (pos + N - 1) % N;
+        hist[pos] = hist[pos + N] = x;  // hist[pos + k] = x[n - k]
+        float a = 0.0f, b = 0.0f;
+        for (int j = 0; j < N; j += 2) a += h[j] * hist[pos + j / 2];
+        for (int j = 1; j < N; j += 2) b += h[j] * hist[pos + (j - 1) / 2];
+        y0 = 2.0f * a;
+        y1 = 2.0f * b;
+    }
+};
+
+template <int N>
+struct HalfbandDown {
+    const float* h;
+    float hist[2 * N] = {};
+    int pos = 0;
+    void reset() { std::fill(hist, hist + 2 * N, 0.0f); pos = 0; }
+    inline void put(float u) {
+        pos = (pos + N - 1) % N;
+        hist[pos] = hist[pos + N] = u;  // hist[pos + j] = u[m - j]
+    }
+    inline float out() const {
+        float y = 0.0f;
+        for (int j = 0; j < N; ++j) y += h[j] * hist[pos + j];
+        return y;
+    }
+    // (u[2n], u[2n+1]) -> y[n], decimando en el indice par (retardo entero).
+    inline float push(float u0, float u1) {
+        put(u0);
+        const float y = out();
+        put(u1);
+        return y;
+    }
+};
 
 class SatFx final : public FxProcessor {
 public:
     explicit SatFx(int sr) : FxProcessor(FxType::Saturation, sr) {
         dcR_ = float(1.0 - 2.0 * 3.14159265358979 * 10.0 / fs_);
+        int d = 1;
+        while (d < kSatLatency + 4096 + 64) d <<= 1;
+        dMask_ = d - 1;
+        for (int c = 0; c < 2; ++c) {
+            in_[c].assign(size_t(d), 0.0f);
+            wet2_[c].assign(64, 0.0f);
+            up1_[c].h = dn1_[c].h = kHb1;
+            up2_[c].h = dn2_[c].h = kHb2;
+        }
+    }
+    int latency() const override { return kSatLatency; }
+    void delayedInput(float* L, float* R, int n) override {
+        for (int j = 0; j < n; ++j) {
+            const int64_t idx = count_ - n + j - kSatLatency;
+            L[j] = idx >= 0 ? in_[0][size_t(idx & dMask_)] : 0.0f;
+            R[j] = idx >= 0 ? in_[1][size_t(idx & dMask_)] : 0.0f;
+        }
     }
 
 protected:
     void onReset() override {
-        x1_[0] = x1_[1] = y1_[0] = y1_[1] = 0.0f;
+        for (int c = 0; c < 2; ++c) {
+            std::fill(in_[c].begin(), in_[c].end(), 0.0f);
+            std::fill(wet2_[c].begin(), wet2_[c].end(), 0.0f);
+            up1_[c].reset();
+            dn1_[c].reset();
+            up2_[c].reset();
+            dn2_[c].reset();
+            mid_[c] = 0.0f;
+            x1_[c] = y1_[c] = 0.0f;
+        }
+        count_ = 0;
+        w2_ = 0;
     }
     void onParams(const float* v, const FxContext&) override {
         drive_ = dbLin(v[SatDrive]);
         curve_ = int(std::lround(v[SatType]));
         out_ = dbLin(v[SatOut]);
         mix_ = v[SatMix] / 100.0f;
+        const int os = std::clamp(int(std::lround(v[SatOs])), 0, 2);
+        if (os != os_) {
+            // Al cambiar de modo, los filtros empiezan vacios (evita mezclar estados de otro modo).
+            for (int c = 0; c < 2; ++c) {
+                up1_[c].reset();
+                dn1_[c].reset();
+                up2_[c].reset();
+                dn2_[c].reset();
+                mid_[c] = 0.0f;
+                std::fill(wet2_[c].begin(), wet2_[c].end(), 0.0f);
+            }
+            os_ = os;
+        }
     }
-    inline float shape(float x, int c) {
+    inline float shape(float x) const {
         switch (curve_) {
             case 1: return x / (1.0f + std::fabs(x));  // cinta: rodilla mas abierta
             case 2: {                                   // valvula: asimetrica (armonicos pares)
                 static const float k = std::tanh(0.2f);
-                const float y = std::tanh(x + 0.2f) - k;
-                // Bloqueo de continua (10 Hz).
-                const float o = y - x1_[c] + dcR_ * y1_[c];
-                x1_[c] = y;
-                y1_[c] = flushDenormal(o);
-                return o;
+                return std::tanh(x + 0.2f) - k;
             }
             case 3: return std::clamp(x, -1.0f, 1.0f);  // dura
             default: return std::tanh(x);                // suave
         }
     }
+    // Una muestra de un canal por el camino del modo actual; sale con kSatLatency de retraso.
+    inline float wet(int c, float x) {
+        x *= drive_;
+        if (os_ == 0) {
+            const int64_t idx = count_ - kSatLatency;
+            return idx >= 0 ? shape(in_[c][size_t(idx & dMask_)] * drive_) : 0.0f;
+        }
+        float a, b;
+        up1_[c].push(x, a, b);
+        float y;
+        if (os_ == 1) {
+            y = dn1_[c].push(shape(a), shape(b));
+            // 39 muestras de los filtros + 7 de linea de retardo = kSatLatency.
+            wet2_[c][size_t(w2_)] = y;
+            return wet2_[c][size_t((w2_ + 64 - 7) & 63)];
+        }
+        // 4x: cada muestra a 2x se dobla otra vez. Una muestra de retardo a 2x deja la latencia entera.
+        float u[2] = {a, b}, o[2];
+        for (int k = 0; k < 2; ++k) {
+            const float in2 = mid_[c];
+            mid_[c] = u[k];
+            float p, q;
+            up2_[c].push(in2, p, q);
+            o[k] = dn2_[c].push(shape(p), shape(q));
+        }
+        return dn1_[c].push(o[0], o[1]);
+    }
     void run(float* L, float* R, int n) override {
         for (int i = 0; i < n; ++i) {
-            const float wl = shape(L[i] * drive_, 0), wr = shape(R[i] * drive_, 1);
-            L[i] = (L[i] * (1.0f - mix_) + wl * mix_) * out_;
-            R[i] = (R[i] * (1.0f - mix_) + wr * mix_) * out_;
+            const size_t w = size_t(count_ & dMask_);
+            in_[0][w] = L[i];
+            in_[1][w] = R[i];
+            float wl = wet(0, L[i]), wr = wet(1, R[i]);
+            if (curve_ == 2) {  // valvula: bloqueo de continua (10 Hz) a la frecuencia base
+                const float ol = wl - x1_[0] + dcR_ * y1_[0];
+                x1_[0] = wl;
+                y1_[0] = flushDenormal(ol);
+                const float orr = wr - x1_[1] + dcR_ * y1_[1];
+                x1_[1] = wr;
+                y1_[1] = flushDenormal(orr);
+                wl = ol;
+                wr = orr;
+            }
+            const int64_t di = count_ - kSatLatency;
+            const float dl = di >= 0 ? in_[0][size_t(di & dMask_)] : 0.0f;
+            const float dr = di >= 0 ? in_[1][size_t(di & dMask_)] : 0.0f;
+            L[i] = (dl * (1.0f - mix_) + wl * mix_) * out_;
+            R[i] = (dr * (1.0f - mix_) + wr * mix_) * out_;
+            ++count_;
+            w2_ = (w2_ + 1) & 63;
         }
     }
 
 private:
     float drive_ = 1, out_ = 1, mix_ = 1, dcR_ = 0.999f;
-    int curve_ = 0;
-    float x1_[2] = {0, 0}, y1_[2] = {0, 0};
+    int curve_ = 0, os_ = 1;
+    float x1_[2] = {0, 0}, y1_[2] = {0, 0}, mid_[2] = {0, 0};
+    std::vector<float> in_[2], wet2_[2];
+    int64_t count_ = 0;
+    int dMask_ = 0, w2_ = 0;
+    HalfbandUp<79> up1_[2];
+    HalfbandDown<79> dn1_[2];
+    HalfbandUp<27> up2_[2];
+    HalfbandDown<27> dn2_[2];
 };
 
 // ---------------------------------------------------------------------------
@@ -904,6 +1074,7 @@ private:
 
 int fxLatency(FxType t, int sampleRate) {
     if (t == FxType::TpLimiter) return tpLatency(sampleRate);
+    if (t == FxType::Saturation) return kSatLatency;
     return t == FxType::Tune ? pitch::PsolaShifter::latencyFor(sampleRate) : 0;
 }
 

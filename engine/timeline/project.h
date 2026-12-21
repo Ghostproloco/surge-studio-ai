@@ -132,6 +132,26 @@ float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos);
 // Ganancia lineal de un valor de automatizacion.
 float automationGain(float db);
 
+// Automatizacion de otros parametros (1.5). El objetivo es "pan" o "fx/<id del efecto>/<clave del
+// parametro>"; los puntos guardan el valor en las unidades del parametro (AutoPoint::db = valor).
+struct ParamLane {
+    std::string target;
+    std::vector<AutoPoint> points;  // ordenados por posicion
+};
+// Que se puede automatizar en una pista y como se dibuja: "" = volumen (dB), "pan", parametros de efecto.
+struct AutoTargetInfo {
+    std::string target;
+    std::string label;  // "Volumen", "Panorama", "Compresor · Umbral"
+    std::string unit;
+    float min = 0, max = 1, def = 0;
+    bool log = false;
+};
+// Valor en 'pos' de una lista de puntos (interpolacion lineal; fuera, el extremo). Sin puntos: def.
+float automationValueAt(const std::vector<AutoPoint>& pts, int64_t pos, float def);
+// Posicion vertical (0..1) de un valor y al reves, segun la escala del objetivo.
+float autoNormOf(const AutoTargetInfo& ti, float v);
+float autoValueOfNorm(const AutoTargetInfo& ti, float n);
+
 // Plugin VST3 de un efecto de tipo FxType::Plugin.
 struct PluginRef {
     std::string path;    // paquete .vst3 (UTF-8)
@@ -149,6 +169,9 @@ struct Effect {
     bool enabled = true;
     FxParams params{};
     PluginRef plugin;  // solo FxType::Plugin
+    // Sidechain (1.5, compresor y puerta): pista cuya senal (tras su fader) controla el efecto.
+    // Vacio = la propia senal.
+    std::string sidechain;
 };
 
 // Envio de una pista a un bus (retorno de efectos).
@@ -158,10 +181,11 @@ struct Send {
     bool preFader = false;   // antes del fader (no le afectan el volumen ni la automatizacion)
 };
 
-// Bus: suma de pistas (por su salida o por envios). Sale siempre al master.
+// Bus: suma de pistas (por su salida o por envios). Sale al master o a otro bus (1.5).
 struct Bus {
     std::string id;
     std::string name;
+    std::string outputBus;  // vacio = master
     uint32_t color = 0x3FB8FF;
     float volumeDb = 0.0f;
     float pan = 0.0f;
@@ -196,6 +220,7 @@ struct Track {
     float height = 84.0f;   // altura en pixeles logicos en la Playlist
     std::vector<Clip> clips;
     std::vector<AutoPoint> volumeAuto;  // ordenados por posicion
+    std::vector<ParamLane> paramAuto;   // panorama y parametros de efectos (1.5)
     std::vector<Effect> inserts;        // en orden de procesado, antes del fader
     std::vector<Send> sends;
     std::string outputBus;              // vacio = master
@@ -203,6 +228,14 @@ struct Track {
     Instrument instrument;
     bool isInstrument() const { return kind == TrackKind::Instrument; }
 };
+
+// Objetivos automatizables de una pista: volumen, panorama y los parametros continuos de sus efectos
+// SURGE (los plugins de otros fabricantes y los selectores de opciones no).
+std::vector<AutoTargetInfo> automationTargets(const Track& t);
+bool automationTargetInfo(const Track& t, const std::string& target, AutoTargetInfo& out);
+std::vector<AutoPoint>* automationPoints(Track& t, const std::string& target, bool create = false);
+const std::vector<AutoPoint>* automationPoints(const Track& t, const std::string& target);
+
 
 struct Marker {
     std::string id;
@@ -230,8 +263,9 @@ struct MasteringInfo {
 };
 
 struct Project {
-    // 2: efectos, envios y buses; 3: instrumentos y MIDI; 4: mastering y limitador true peak
-    static constexpr int kFormatVersion = 4;
+    // 2: efectos, envios y buses; 3: instrumentos y MIDI; 4: mastering y limitador true peak;
+    // 5: bus a bus, sidechain y automatizacion de parametros
+    static constexpr int kFormatVersion = 5;
 
     std::string id;
     std::string name = "Proyecto sin titulo";
@@ -379,6 +413,10 @@ bool removeClipRestore(Project& p, const std::string& clipId);
 // Anade un punto (o sustituye el que ya este en esa posicion). Devuelve su indice.
 int setAutoPoint(Track& t, int64_t pos, float db);
 bool removeAutoPoint(Track& t, int index);
+// Automatizacion generica: target "" = volumen. Devuelve el indice del punto (-1 si el objetivo no existe).
+int setLanePoint(Track& t, const std::string& target, int64_t pos, float value);
+bool removeLanePoint(Track& t, const std::string& target, int index);
+bool clearLane(Track& t, const std::string& target);
 
 // ---- Varios clips a la vez ----
 // Mueve los clips 'delta' muestras y 'trackDelta' pistas. Ningun clip puede quedar
@@ -464,6 +502,14 @@ bool removeBus(Project& p, const std::string& busId);
 bool setSend(Project& p, const std::string& trackId, const std::string& busId, float levelDb, bool preFader);
 bool removeSend(Project& p, const std::string& trackId, const std::string& busId);
 bool setTrackOutput(Project& p, const std::string& trackId, const std::string& busId);
+// Bus a bus (1.5): false si el destino no existe o haria un ciclo (un bus que acaba saliendo a si mismo).
+bool setBusOutput(Project& p, const std::string& busId, const std::string& targetBusId);
+// Sidechain (1.5): 'sourceTrackId' controla el compresor o la puerta 'effectId' (vacio = quitarlo). false si
+// el efecto no lo admite, la fuente no existe, es la misma pista o haria un ciclo entre pistas.
+bool setSidechain(Project& p, const std::string& effectId, const std::string& sourceTrackId);
+bool fxSupportsSidechain(FxType t);
+// Pista, bus o master ("") donde esta un efecto; false si no existe.
+Effect* findEffect(Project& p, const std::string& effectId, std::string* ownerTrackId = nullptr);
 }  // namespace edit
 
 }  // namespace surge

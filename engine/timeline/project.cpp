@@ -147,6 +147,82 @@ float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos) {
     return float(a.db + (b.db - a.db) * f);
 }
 
+float automationValueAt(const std::vector<AutoPoint>& pts, int64_t pos, float def) {
+    return pts.empty() ? def : automationDbAt(pts, pos);
+}
+
+float autoNormOf(const AutoTargetInfo& ti, float v) {
+    if (ti.target.empty()) return v <= kAutoMinDb ? 0.0f : std::clamp((v - kAutoMinDb) / (kAutoMaxDb - kAutoMinDb), 0.0f, 1.0f);
+    if (ti.log && ti.min > 0.0f) return std::clamp(std::log(std::max(v, ti.min) / ti.min) / std::log(ti.max / ti.min), 0.0f, 1.0f);
+    return ti.max > ti.min ? std::clamp((v - ti.min) / (ti.max - ti.min), 0.0f, 1.0f) : 0.0f;
+}
+
+float autoValueOfNorm(const AutoTargetInfo& ti, float n) {
+    n = std::clamp(n, 0.0f, 1.0f);
+    if (ti.target.empty()) return n <= 0.001f ? kAutoMinDb : kAutoMinDb + n * (kAutoMaxDb - kAutoMinDb);
+    if (ti.log && ti.min > 0.0f) return ti.min * std::pow(ti.max / ti.min, n);
+    return ti.min + n * (ti.max - ti.min);
+}
+
+std::vector<AutoTargetInfo> automationTargets(const Track& t) {
+    std::vector<AutoTargetInfo> out;
+    AutoTargetInfo v;
+    v.label = "Volumen";
+    v.unit = "dB";
+    v.min = kAutoMinDb;
+    v.max = kAutoMaxDb;
+    out.push_back(v);
+    AutoTargetInfo p;
+    p.target = "pan";
+    p.label = "Panorama";
+    p.min = -1.0f;
+    p.max = 1.0f;
+    p.def = t.pan;
+    out.push_back(p);
+    for (const Effect& e : t.inserts) {
+        if (e.type == FxType::Plugin) continue;
+        const FxInfo& fi = fxInfo(e.type);
+        for (int i = 0; i < fi.numParams; ++i) {
+            const FxParamInfo& pi = fi.params[i];
+            if (pi.scale == FxScale::Choice || pi.scale == FxScale::Toggle) continue;
+            AutoTargetInfo a;
+            a.target = "fx/" + e.id + "/" + pi.key;
+            a.label = std::string(fi.name) + " · " + pi.name;
+            a.unit = pi.unit;
+            a.min = pi.min;
+            a.max = pi.max;
+            a.def = e.params[size_t(i)];
+            a.log = pi.scale == FxScale::Log;
+            out.push_back(a);
+        }
+    }
+    return out;
+}
+
+bool automationTargetInfo(const Track& t, const std::string& target, AutoTargetInfo& out) {
+    for (auto& a : automationTargets(t))
+        if (a.target == target) {
+            out = a;
+            return true;
+        }
+    return false;
+}
+
+std::vector<AutoPoint>* automationPoints(Track& t, const std::string& target, bool create) {
+    if (target.empty()) return &t.volumeAuto;
+    for (auto& l : t.paramAuto)
+        if (l.target == target) return &l.points;
+    if (!create) return nullptr;
+    AutoTargetInfo ti;
+    if (!automationTargetInfo(t, target, ti)) return nullptr;
+    t.paramAuto.push_back(ParamLane{target, {}});
+    return &t.paramAuto.back().points;
+}
+
+const std::vector<AutoPoint>* automationPoints(const Track& t, const std::string& target) {
+    return automationPoints(const_cast<Track&>(t), target, false);
+}
+
 float automationGain(float db) { return db <= kAutoMinDb ? 0.0f : std::pow(10.0f, db / 20.0f); }
 
 void trackInputRoute(const Track& t, int globalMode, int available, int& first, int& count) {
@@ -193,6 +269,14 @@ bool removeTrack(Project& p, const std::string& trackId) {
     auto it = std::find_if(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return t.id == trackId; });
     if (it == p.tracks.end()) return false;
     p.tracks.erase(it);
+    // Los efectos que escuchaban esta pista por sidechain vuelven a su propia senal.
+    auto clearSc = [&](std::vector<Effect>& chain) {
+        for (auto& e : chain)
+            if (e.sidechain == trackId) e.sidechain.clear();
+    };
+    for (auto& t : p.tracks) clearSc(t.inserts);
+    for (auto& b : p.buses) clearSc(b.inserts);
+    clearSc(p.masterInserts);
     return true;
 }
 
@@ -572,6 +656,47 @@ int setAutoPoint(Track& t, int64_t pos, float db) {
     return int(it - t.volumeAuto.begin());
 }
 
+int setLanePoint(Track& t, const std::string& target, int64_t pos, float value) {
+    if (target.empty()) return setAutoPoint(t, pos, value);
+    AutoTargetInfo ti;
+    if (!automationTargetInfo(t, target, ti)) return -1;
+    auto* pts = automationPoints(t, target, true);
+    if (!pts) return -1;
+    pos = std::max<int64_t>(0, pos);
+    value = std::clamp(value, ti.min, ti.max);
+    auto it = std::lower_bound(pts->begin(), pts->end(), pos, [](const AutoPoint& a, int64_t v) { return a.pos < v; });
+    if (it != pts->end() && it->pos == pos)
+        it->db = value;
+    else
+        it = pts->insert(it, AutoPoint{pos, value});
+    return int(it - pts->begin());
+}
+
+bool removeLanePoint(Track& t, const std::string& target, int index) {
+    if (target.empty()) return removeAutoPoint(t, index);
+    auto* pts = automationPoints(t, target, false);
+    if (!pts || index < 0 || index >= int(pts->size())) return false;
+    pts->erase(pts->begin() + index);
+    if (pts->empty())
+        t.paramAuto.erase(std::remove_if(t.paramAuto.begin(), t.paramAuto.end(),
+                                         [&](const ParamLane& l) { return l.target == target; }),
+                          t.paramAuto.end());
+    return true;
+}
+
+bool clearLane(Track& t, const std::string& target) {
+    if (target.empty()) {
+        const bool any = !t.volumeAuto.empty();
+        t.volumeAuto.clear();
+        return any;
+    }
+    const size_t before = t.paramAuto.size();
+    t.paramAuto.erase(std::remove_if(t.paramAuto.begin(), t.paramAuto.end(),
+                                     [&](const ParamLane& l) { return l.target == target; }),
+                      t.paramAuto.end());
+    return t.paramAuto.size() != before;
+}
+
 bool removeAutoPoint(Track& t, int index) {
     if (index < 0 || index >= int(t.volumeAuto.size())) return false;
     t.volumeAuto.erase(t.volumeAuto.begin() + index);
@@ -900,6 +1025,12 @@ bool removeEffect(Project& p, const std::string& effectId) {
     if (!p.findEffect(effectId, &chain)) return false;
     chain->erase(std::remove_if(chain->begin(), chain->end(), [&](const Effect& e) { return e.id == effectId; }),
                  chain->end());
+    // Su automatizacion se va con el.
+    const std::string prefix = "fx/" + effectId + "/";
+    for (Track& t : p.tracks)
+        t.paramAuto.erase(std::remove_if(t.paramAuto.begin(), t.paramAuto.end(),
+                                         [&](const ParamLane& l) { return l.target.rfind(prefix, 0) == 0; }),
+                          t.paramAuto.end());
     return true;
 }
 
@@ -969,6 +1100,72 @@ bool removeBus(Project& p, const std::string& busId) {
                       t.sends.end());
         if (t.outputBus == busId) t.outputBus.clear();
     }
+    for (auto& b : p.buses)
+        if (b.outputBus == busId) b.outputBus.clear();
+    return true;
+}
+
+bool setBusOutput(Project& p, const std::string& busId, const std::string& targetBusId) {
+    Bus* b = p.findBus(busId);
+    if (!b) return false;
+    if (!targetBusId.empty()) {
+        if (targetBusId == busId || !p.findBus(targetBusId)) return false;
+        // Siguiendo las salidas desde el destino no se puede volver a este bus.
+        std::string cur = targetBusId;
+        for (size_t hops = 0; !cur.empty() && hops <= p.buses.size(); ++hops) {
+            if (cur == busId) return false;
+            const Bus* c = p.findBus(cur);
+            cur = c ? c->outputBus : std::string();
+        }
+    }
+    b->outputBus = targetBusId;
+    return true;
+}
+
+bool fxSupportsSidechain(FxType t) { return t == FxType::Compressor || t == FxType::Gate; }
+
+Effect* findEffect(Project& p, const std::string& effectId, std::string* owner) {
+    for (auto& t : p.tracks)
+        for (auto& e : t.inserts)
+            if (e.id == effectId) {
+                if (owner) *owner = t.id;
+                return &e;
+            }
+    for (auto& b : p.buses)
+        for (auto& e : b.inserts)
+            if (e.id == effectId) {
+                if (owner) *owner = b.id;
+                return &e;
+            }
+    for (auto& e : p.masterInserts)
+        if (e.id == effectId) {
+            if (owner) owner->clear();
+            return &e;
+        }
+    return nullptr;
+}
+
+// Pistas de las que depende 'trackId' por sidechain (directa o indirectamente) contiene 'target'.
+static bool sidechainReaches(const Project& p, const std::string& from, const std::string& target, int depth) {
+    if (from == target) return true;
+    if (depth > int(p.tracks.size())) return true;  // por seguridad: se trata como ciclo
+    const Track* t = p.findTrack(from);
+    if (!t) return false;
+    for (const Effect& e : t->inserts)
+        if (!e.sidechain.empty() && sidechainReaches(p, e.sidechain, target, depth + 1)) return true;
+    return false;
+}
+
+bool setSidechain(Project& p, const std::string& effectId, const std::string& sourceTrackId) {
+    std::string owner;
+    Effect* e = findEffect(p, effectId, &owner);
+    if (!e || !fxSupportsSidechain(e->type)) return false;
+    if (!sourceTrackId.empty()) {
+        if (!p.findTrack(sourceTrackId) || sourceTrackId == owner) return false;
+        // En una pista: la fuente no puede depender (por su propio sidechain) de esta pista.
+        if (p.findTrack(owner) && sidechainReaches(p, sourceTrackId, owner, 0)) return false;
+    }
+    e->sidechain = sourceTrackId;
     return true;
 }
 

@@ -26,7 +26,8 @@ static inline void atomicMax(std::atomic<float>& a, float v) {
     if (v > cur) a.store(v, std::memory_order_relaxed);
 }
 
-Renderer::Renderer() : busBuf_(size_t(kMaxBuses) * 2 * kMaxBlock, 0.0f) {
+Renderer::Renderer()
+    : busBuf_(size_t(kMaxBuses) * 2 * kMaxBlock, 0.0f), scBuf_(size_t(kMaxSidechains) * 2 * kMaxBlock, 0.0f) {
     std::memset(mono_, 0, sizeof mono_);
     std::memset(stL_, 0, sizeof stL_);
     std::memset(stR_, 0, sizeof stR_);
@@ -72,13 +73,50 @@ static inline float xfadeCurve(float x) {
     return std::sin(x * 1.57079632679490f);
 }
 
-void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx) {
+// Panorama: ganancias objetivo de las ley mono y de balance (con el volumen ya aplicado).
+static inline void panTargets(float pan, float v, float* target) {
+    float pl, pr, sl, sr;
+    panGainsMono(pan, pl, pr);
+    panGainsStereo(pan, sl, sr);
+    target[0] = pl * v;
+    target[1] = pr * v;
+    target[2] = sl * v;
+    target[3] = sr * v;
+}
+
+// Un efecto; con automatizacion, en tramos de 32 muestras con el valor de cada tramo (el procesador
+// suaviza los cambios en 30 ms, asi que no hay escalones audibles).
+void Renderer::processFx(const GFx& f, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos) {
+    if (f.autos.empty() || autoPos < 0) {
+        f.proc->process(L, R, n, f.params, ctx);
+        return;
+    }
+    constexpr int kAutoSub = 32;
+    for (int off = 0; off < n; off += kAutoSub) {
+        const int m = std::min(kAutoSub, n - off);
+        FxParams local = f.params;
+        for (const GFx::Auto& a : f.autos) local[size_t(a.param)] = automationDbAt(a.pts, autoPos + off);
+        FxContext c = ctx;
+        if (c.scL) {
+            c.scL += off;
+            c.scR += off;
+        }
+        f.proc->process(L + off, R + off, m, local, c);
+    }
+}
+
+void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos) {
     if (fx.empty()) return;
     // Activar o puentear un efecto funde en 10 ms (sin clics).
     const float step = 1.0f / (0.010f * float(sampleRate_));
     for (const GFx& f : fx) {
         FxProcessor& p = *f.proc;
         const float target = f.enabled ? 1.0f : 0.0f;
+        FxContext fctx = ctx;
+        if (f.sidechain >= 0 && f.sidechain < kMaxSidechains) {
+            fctx.scL = scL(f.sidechain);
+            fctx.scR = scR(f.sidechain);
+        }
         if (p.epoch != epoch_) {
             p.reset();
             p.epoch = epoch_;
@@ -87,7 +125,7 @@ void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, c
         if (p.latency() > 0) {
             // Con latencia: se procesa siempre (la compensacion cuenta con ella) y el puenteo
             // mezcla con la entrada retrasada lo mismo.
-            p.process(L, R, n, f.params, ctx);
+            processFx(f, L, R, n, fctx, autoPos);
             if (p.bypassMix >= 1.0f && target == 1.0f) continue;
             p.delayedInput(dryL_, dryR_, n);
             float m = p.bypassMix;
@@ -101,13 +139,13 @@ void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, c
         }
         if (p.bypassMix <= 0.0f && target == 0.0f) continue;
         if (p.bypassMix >= 1.0f && target == 1.0f) {
-            p.process(L, R, n, f.params, ctx);
+            processFx(f, L, R, n, fctx, autoPos);
             continue;
         }
         if (p.bypassMix <= 0.0f) p.reset();  // se activa: sin colas antiguas
         std::memcpy(dryL_, L, sizeof(float) * size_t(n));
         std::memcpy(dryR_, R, sizeof(float) * size_t(n));
-        p.process(L, R, n, f.params, ctx);
+        processFx(f, L, R, n, fctx, autoPos);
         float m = p.bypassMix;
         for (int i = 0; i < n; ++i) {
             m = target > m ? std::min(1.0f, m + step) : std::max(0.0f, m - step);
@@ -158,22 +196,23 @@ void Renderer::renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos,
             preL_[i] *= st.pol;
             preR_[i] *= st.pol;
         }
-    runChain(t.fx, preL_, preR_, n, FxContext{g.bpm});
+    runChain(t.fx, preL_, preR_, n, FxContext{g.bpm}, pos + t.readAhead);
+    // Fuente de sidechain: su senal tras los efectos y antes del fader (aunque este silenciada).
+    if (t.scOut >= 0 && t.scOut < kMaxSidechains) {
+        std::memcpy(scL(t.scOut), preL_, sizeof(float) * size_t(n));
+        std::memcpy(scR(t.scOut), preR_, sizeof(float) * size_t(n));
+    }
 
     // Fader y panorama (ley mono si todas las fuentes son mono; si no, balance).
     float target[4];
-    float pl, pr, sl, sr;
-    panGainsMono(t.pan, pl, pr);
-    panGainsStereo(t.pan, sl, sr);
     const float v = t.audible ? t.volume : 0.0f;
-    target[0] = pl * v;
-    target[1] = pr * v;
-    target[2] = sl * v;
-    target[3] = sr * v;
+    const bool panAuto = !t.panAuto.empty();
+    panTargets(t.pan, v, target);
     const int base = t.monoSource ? 0 : 2;
     const float audT = t.audible ? 1.0f : 0.0f;
     float peakL = 0.0f, peakR = 0.0f;
     for (int i = 0; i < n; ++i) {
+        if (panAuto && (i & 31) == 0) panTargets(automationDbAt(t.panAuto, pos + i), v, target);
         for (int j = 0; j < 4; ++j) smoothTo(st.c[j], target[j], k);
         smoothTo(st.aud, audT, k);
         mono_[i] = st.aud;  // reutilizado: mute/solo por muestra para los envios previos al fader
@@ -268,7 +307,7 @@ void Renderer::primeTrack(const GTrack& t, int64_t from, int64_t len, const FxCo
             preL_[i] = l * pol;
             preR_[i] = r * pol;
         }
-        runChain(t.fx, preL_, preR_, m, ctx);
+        runChain(t.fx, preL_, preR_, m, ctx, from + q);
         q += m;
     }
 }
@@ -283,6 +322,11 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
         std::fill(busL(b), busL(b) + n, 0.0f);
         std::fill(busR(b), busR(b) + n, 0.0f);
     }
+    for (const GTrack& t : g.tracks)
+        if (t.scOut >= 0 && t.scOut < kMaxSidechains) {
+            std::fill(scL(t.scOut), scL(t.scOut) + n, 0.0f);
+            std::fill(scR(t.scOut), scR(t.scOut) + n, 0.0f);
+        }
 
     for (const GTrack& t : g.tracks) {
         // Parado: solo las pistas de instrumento que estan sonando.
@@ -291,16 +335,11 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
         float* dstL = (t.outBus >= 0 && t.outBus < numBuses) ? busL(t.outBus) : outL;
         float* dstR = (t.outBus >= 0 && t.outBus < numBuses) ? busR(t.outBus) : outR;
         float target[4];
-        float pl, pr, sl, sr;
-        panGainsMono(t.pan, pl, pr);
-        panGainsStereo(t.pan, sl, sr);
-        const bool fxPath = !t.fx.empty() || !t.sends.empty();
+        const bool fxPath = !t.fx.empty() || !t.sends.empty() || t.scOut >= 0;
         // En la ruta con efectos la polaridad se aplica a la entrada de la cadena.
         const float v = t.audible ? t.volume * ((t.invert && !fxPath) ? -1.0f : 1.0f) : 0.0f;
-        target[0] = pl * v;
-        target[1] = pr * v;
-        target[2] = sl * v;
-        target[3] = sr * v;
+        const bool panAuto = !t.panAuto.empty();
+        panTargets(panAuto ? automationDbAt(t.panAuto, pos) : t.pan, v, target);
         if (!st.init) {
             for (int i = 0; i < 4; ++i) st.c[i] = target[i];
             st.pol = t.invert ? -1.0f : 1.0f;
@@ -366,6 +405,7 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
         }
         float peakL = 0.0f, peakR = 0.0f;
         for (int i = 0; i < n; ++i) {
+            if (panAuto && (i & 31) == 0) panTargets(automationDbAt(t.panAuto, pos + i), v, target);
             for (int j = 0; j < 4; ++j) {
                 float d = target[j] - st.c[j];
                 st.c[j] = std::fabs(d) < 1e-6f ? target[j] : st.c[j] + d * k;
@@ -394,10 +434,16 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
         }
     }
 
-    // Buses: inserciones, fader y panorama (balance), y suma al master.
+    // Buses: inserciones, fader y panorama (balance), y suma al master o al bus de salida. Primero los
+    // que salen a otro bus (busOrder), para que ese bus ya tenga su suma completa.
     const FxContext ctx{g.bpm};
-    for (int b = 0; b < numBuses; ++b) {
+    for (int oi = 0; oi < numBuses; ++oi) {
+        const int b = oi < int(g.busOrder.size()) ? g.busOrder[size_t(oi)] : oi;
+        if (b < 0 || b >= numBuses) continue;
         const GBus& gb = g.buses[size_t(b)];
+        const bool toBus = gb.outBus >= 0 && gb.outBus < numBuses && gb.outBus != b;
+        float* oL = toBus ? busL(gb.outBus) : outL;
+        float* oR = toBus ? busR(gb.outBus) : outR;
         if (gb.slot < 0 || gb.slot >= kMaxTracks) continue;
         float* bl = busL(b);
         float* br = busR(b);
@@ -416,8 +462,8 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
             smoothTo(st.c[2], sl * v, k);
             smoothTo(st.c[3], sr * v, k);
             const float l = bl[i] * st.c[2], r = br[i] * st.c[3];
-            outL[i] += l;
-            outR[i] += r;
+            oL[i] += l;
+            oR[i] += r;
             peakL = std::max(peakL, std::fabs(l));
             peakR = std::max(peakR, std::fabs(r));
         }

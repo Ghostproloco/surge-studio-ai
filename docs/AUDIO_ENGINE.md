@@ -110,6 +110,30 @@ reordenar pistas.
   segunda voz −23, dobles −25, armonías −26, adlibs −24, batería −22, bajo −23); si alguna necesitaría más de
   0 dB, todas bajan lo mismo para conservar el equilibrio.
 
+## Mezcla (1.5)
+- **Bus a bus** (`Bus::outputBus`, vacío = master): `edit::setBusOutput` rechaza el propio bus, buses que no
+  existen y ciclos (sigue las salidas). En el grafo, `GBus::outBus` y `RenderGraph::busOrder` (de más profundo a
+  menos: un bus se procesa después de todos los que le llegan). La latencia de un camino es la suma de las
+  cadenas de los buses hasta el master: `readAhead` de cada pista = su cadena + camino de su bus + master, y el
+  `prerollFrames` usa el camino más largo.
+- **Sidechain** (`Effect::sidechain` = id de una pista; compresor y puerta): cada pista fuente deja en un bufer
+  (`scBuf_`, hasta 16) su señal tras sus efectos y antes del fader (aunque esté silenciada) y se renderiza antes
+  que quien la escucha (orden topológico en `buildRenderGraph`; los ciclos los impide `edit::setSidechain`).
+  El detector usa `FxContext::scL/scR`, desplazado en cada sub-bloque.
+- **Saturación con sobremuestreo** (`SatOs`: 0 = no, 1 = 2x, 2 = 4x): FIR de media banda de fase lineal
+  (Kaiser; 79 coeficientes, −99 dB, y 27 para el paso de 4x, −92 dB), con la curva aplicada a 96 o 192 kHz.
+  Latencia fija `kSatLatency` = 46 muestras en los tres modos (sin sobremuestreo, la entrada se retrasa lo mismo),
+  así cambiar de modo no mueve el audio ni la compensación. La válvula filtra la continua a la frecuencia base.
+  Un efecto guardado sin la clave `oversample` se abre en "No".
+- **Automatización de parámetros** (`Track::paramAuto`, `ParamLane{target, points}`; target `pan` o
+  `fx/<id>/<clave>`; los puntos llevan el valor en las unidades del parámetro). En el render, `GTrack::panAuto`
+  se evalúa cada 32 muestras en el bucle del fader, y `GFx::autos` hace que `Renderer::processFx` procese el
+  efecto en tramos de 32 muestras con el valor de cada tramo (posición = la del audio que entra a la cadena).
+  El suavizado propio del efecto (30 ms) evita escalones. Al quitar un efecto se quita su automatización.
+- **Preajustes** (`services/projects/fx_presets.h`): JSON `surge-preset` v1 en `<config>/Preajustes`, uno por
+  archivo (`<tipo> - <nombre>.surgepreset` o `cadena - <nombre>.surgepreset`), escritura atómica. Al cargar se
+  dan ids nuevos y se quita el sidechain.
+
 ## Grabación profesional (1.3)
 - **Varias pistas a la vez**: se graban todas las pistas armadas. Cada una toma sus canales de la
   captura (`Track::inputChannel` / `inputStereo`, o el modo global de Ajustes con -1;
@@ -325,8 +349,8 @@ tiempo). El apuntador busca la línea actual con una búsqueda binaria sobre los
 - **Si falta**: el efecto deja pasar el audio sin procesar, conserva su estado guardado y muestra el error.
 
 ## Pendiente
-MP3 en la web, mastering con EQ dinámico o multibanda, ASIO, automatización de parámetros de efectos, sidechain, compensación de latencia en envíos a buses,
-congelado de pistas,
-remuestreo de alta calidad, pinchazo automático (punch in/out), grabar varias pistas a la vez.
+MP3 en la web, mastering con EQ dinámico o multibanda, ASIO, automatización en buses, master y plugins,
+sidechain desde buses o entradas externas, compensación de latencia en envíos a buses y en la fuente del sidechain,
+congelado de pistas, remuestreo de alta calidad.
 VST3: ventana propia del plugin, instrumentos VST3 (eventos MIDI hacia el plugin), aislar los plugins en otro
 proceso, automatización de sus parámetros. MIDI: entrada por hardware, cambios de tempo.

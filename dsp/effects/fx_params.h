@@ -76,7 +76,7 @@ enum Rev { RevSize, RevDamp, RevPre, RevWidth, RevLowCut, RevHighCut, RevMix };
 // Delay
 enum Dly { DlyTime, DlySync, DlyFb, DlyPing, DlyLowCut, DlyHighCut, DlyMix };
 // Saturacion
-enum Sat { SatDrive, SatType, SatOut, SatMix };
+enum Sat { SatDrive, SatType, SatOut, SatMix, SatOs };
 // Limitador
 enum Lim { LimGain, LimCeil, LimRel };
 // Afinacion automatica

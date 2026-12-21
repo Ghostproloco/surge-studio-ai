@@ -127,6 +127,11 @@ public:
     std::vector<bool> submenuInline_;
     bool cancelClick_ = false;
     std::set<std::string> takeLanes_;  // pistas con los carriles de tomas abiertos (comping, solo interfaz)
+    std::map<std::string, std::string> autoTarget_;  // parametro que muestra el carril de automatizacion ("" = volumen)
+    std::string autoTargetOf(const std::string& trackId) const {
+        auto it = autoTarget_.find(trackId);
+        return it == autoTarget_.end() ? std::string() : it->second;
+    }
     std::set<std::string> autoLanes_;  // pistas con la automatizacion de volumen visible (solo interfaz)  // pulsacion larga tactil: el clic izquierdo no cuenta
     std::string glRenderer_;
 
@@ -706,6 +711,7 @@ void syncPluginStates(App& app);
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);
 // Salida y envios de una pista.
 void drawTrackRouting(App& app, Track& t, bool compact);
+void drawBusRouting(App& app, Bus& b, bool compact);
 // Crea un bus vacio (0), con reverb (1) o con delay (2). Entre beginEdit/endEdit.
 std::string createFxBus(App& app, int kind);
 

@@ -20,6 +20,9 @@ namespace surge {
 
 struct FxContext {
     double bpm = 120.0;
+    // Sidechain (1.5): senal que controla el detector del compresor o la puerta (nullptr = la propia).
+    const float* scL = nullptr;
+    const float* scR = nullptr;
 };
 
 class FxProcessor {
@@ -58,6 +61,9 @@ protected:
     virtual void run(float* L, float* R, int n) = 0;
     // Al principio de cada tramo de kSub muestras (para control que depende de la senal).
     virtual void onSubBlock() {}
+    // Sidechain del tramo que se esta procesando en run() (nullptr = la propia senal).
+    const float* scL_ = nullptr;
+    const float* scR_ = nullptr;
     void reportGr(float db) {
         if (db < grPeak_.load(std::memory_order_relaxed)) grPeak_.store(db, std::memory_order_relaxed);
     }

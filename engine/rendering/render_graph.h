@@ -22,6 +22,7 @@
 namespace surge {
 
 constexpr int kMaxTracks = 256;
+constexpr int kMaxSidechains = 16;  // pistas fuente de sidechain distintas
 
 struct GClip {
     const float* src[2] = {nullptr, nullptr};
@@ -45,6 +46,13 @@ struct GFx {
     FxProcessor* proc = nullptr;
     bool enabled = true;
     FxParams params{};
+    int sidechain = -1;  // indice del bufer de sidechain (-1 = la propia senal)
+    std::string id;      // efecto del proyecto (para enlazar su automatizacion)
+    struct Auto {
+        int param = 0;
+        std::vector<AutoPoint> pts;
+    };
+    std::vector<Auto> autos;  // automatizacion de parametros (1.5), en posicion de la linea de tiempo
 };
 
 struct GSend {
@@ -61,12 +69,14 @@ struct GTrack {
     bool invert = false;
     bool monoSource = true; // todos los clips son mono (ley de panorama tras los efectos)
     int outBus = -1;        // -1 = master
+    int scOut = -1;         // fuente de sidechain: bufer donde deja su senal (tras efectos, antes del fader)
     // Compensacion de latencia: los clips se leen 'readAhead' muestras por delante (latencia de
     // su cadena + la del bus al que sale + la del master) para que la salida quede alineada.
     int64_t readAhead = 0;
     int chainLatency = 0;   // latencia de sus propias inserciones (para cebar la cadena tras un salto)
     std::vector<GClip> clips;  // ordenados por inicio
     std::vector<AutoPoint> volumeAuto;  // automatizacion de volumen (vacia = sin automatizacion)
+    std::vector<AutoPoint> panAuto;     // automatizacion de panorama (1.5)
     std::vector<GFx> fx;
     std::vector<GSend> sends;
     // Pista de instrumento: el procesador (con sus voces) vive fuera del grafo.
@@ -78,6 +88,7 @@ struct GTrack {
 
 struct GBus {
     int slot = 0;
+    int outBus = -1;  // -1 = master; otro bus (1.5)
     float volume = 1.0f;
     float pan = 0.0f;
     bool audible = true;
@@ -95,8 +106,9 @@ struct RenderGraph {
     // Latencia de las cadenas de buses y master (las pistas leen por delante). Al exportar se
     // renderiza antes este tramo y se descarta, asi esas cadenas empiezan cebadas.
     int prerollFrames = 0;
-    std::vector<GTrack> tracks;
+    std::vector<GTrack> tracks;   // en orden de render: las fuentes de sidechain antes que quien las escucha
     std::vector<GBus> buses;
+    std::vector<int> busOrder;    // orden de render de los buses: primero los que salen a otro bus
     std::vector<GFx> masterFx;
     std::vector<AudioBufferPtr> keepAlive;
     std::vector<std::shared_ptr<FxProcessor>> keepAliveFx;

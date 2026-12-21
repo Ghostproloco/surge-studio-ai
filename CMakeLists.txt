@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.3.0
+    VERSION 1.5.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -245,6 +245,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_flac.cpp
         tests/unit/test_record.cpp
         tests/unit/test_fx.cpp
+        tests/unit/test_mix.cpp
         tests/unit/test_voice.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp

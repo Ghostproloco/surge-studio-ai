@@ -12,6 +12,7 @@ const char* const kSyncChoices[] = {"Libre", "1/32", "1/16", "1/8 tresillo", "1/
                                     "1/4", "1/4 con puntillo", "1/2", "1 compas"};
 const char* const kDeEssModes[] = {"Solo agudos", "Senal completa"};
 const char* const kSatTypes[] = {"Suave", "Cinta", "Valvula", "Dura"};
+const char* const kSatOs[] = {"No", "2x", "4x"};
 const char* const kKeys[] = {"Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"};
 const char* const kScales[] = {"Cromatica", "Mayor", "Menor", "Menor armonica", "Pentatonica mayor",
                                "Pentatonica menor"};
@@ -111,6 +112,7 @@ const FxParamInfo kSat[] = {
     C("type", "Tipo", 4, 0, kSatTypes),
     P("output", "Salida", "dB", -24, 12, 0, S::Linear),
     P("mix", "Mezcla", "%", 0, 100, 100, S::Linear),
+    C("oversample", "Sobremuestreo", 3, 1, kSatOs),
 };
 
 const FxParamInfo kLim[] = {

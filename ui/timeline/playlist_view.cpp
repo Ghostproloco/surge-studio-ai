@@ -273,16 +273,9 @@ void drawPlaylist(App& app) {
     struct AutoLane {
         std::string trackId;
         float y0, y1;
+        AutoTargetInfo ti;  // parametro del carril ("" = volumen)
     };
     std::vector<AutoLane> autoLanes;
-    // Escala vertical de la automatizacion: arriba +6 dB, abajo silencio (curva tipo fader).
-    auto autoNorm = [](float db) {
-        return db <= kAutoMinDb ? 0.0f : std::clamp((db - kAutoMinDb) / (kAutoMaxDb - kAutoMinDb), 0.0f, 1.0f);
-    };
-    auto autoDbFromNorm = [](float n) {
-        n = std::clamp(n, 0.0f, 1.0f);
-        return n <= 0.001f ? kAutoMinDb : kAutoMinDb + n * (kAutoMaxDb - kAutoMinDb);
-    };
     std::vector<std::pair<std::string, std::pair<float, float>>> rows;
     for (size_t ti = 0; ti < P.tracks.size(); ++ti) {
         Track& t = P.tracks[ti];
@@ -349,7 +342,7 @@ void drawPlaylist(App& app) {
             ImGui::SetCursorScreenPos(bp);
             ImGui::PushID(t.id.c_str());
             const bool autoOn = app.autoLanes_.count(t.id) > 0;
-            if (chipButton("A", autoOn || !t.volumeAuto.empty(), autoOn ? kCyan : kTextOff, bsz,
+            if (chipButton("A", autoOn || !t.volumeAuto.empty() || !t.paramAuto.empty(), autoOn ? kCyan : kTextOff, bsz,
                            "Automatizacion de volumen: mostrar/ocultar y editar")) {
                 if (autoOn)
                     app.autoLanes_.erase(t.id);
@@ -523,18 +516,21 @@ void drawPlaylist(App& app) {
         // Automatizacion de volumen visible: capa sobre el carril, encima de los clips.
         if (app.autoLanes_.count(t.id)) {
             const float ay0 = ry0 + 4 * s, ay1 = ry1 - 5 * s;
-            autoLanes.push_back({t.id, ay0, ay1});
+            AutoTargetInfo ti;
+            if (!automationTargetInfo(t, app.autoTargetOf(t.id), ti)) automationTargetInfo(t, "", ti);
+            autoLanes.push_back({t.id, ay0, ay1, ti});
             dl->AddRectFilled(ImVec2(laneX0, ry0), ImVec2(laneX1, ry1 - 1), col(kBg, 0.55f));
-            auto yOf = [&](float db) { return ay1 - autoNorm(db) * (ay1 - ay0); };
-            const float y0db = yOf(0.0f);
+            auto yOf = [&](float v) { return ay1 - autoNormOf(ti, v) * (ay1 - ay0); };
+            const float y0db = yOf(ti.target.empty() ? 0.0f : ti.def);
             dl->AddLine(ImVec2(laneX0, y0db), ImVec2(laneX1, y0db), col(kText2, 0.25f));
-            const unsigned ac = kYellow;
-            if (t.volumeAuto.empty()) {
+            const unsigned ac = ti.target.empty() ? kYellow : kCyan;
+            const std::vector<AutoPoint>* lanePts = automationPoints(t, ti.target);
+            if (!lanePts || lanePts->empty()) {
                 dl->AddLine(ImVec2(laneX0, y0db), ImVec2(laneX1, y0db), col(ac, 0.6f), 1.5f);
                 dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
-                            "Volumen: toca o haz clic para anadir puntos");
+                            (ti.label + ": toca o haz clic para anadir puntos (parametro: Inspector)").c_str());
             } else {
-                const auto& pts = t.volumeAuto;
+                const auto& pts = *lanePts;
                 float px = laneX0, py = yOf(pts.front().db);
                 for (const AutoPoint& a : pts) {
                     const float x = xOf(double(a.pos)), yy = yOf(a.db);
@@ -550,7 +546,8 @@ void drawPlaylist(App& app) {
                     dl->AddCircleFilled(ImVec2(x, yOf(a.db)), 4.5f * s, col(ac));
                     dl->AddCircle(ImVec2(x, yOf(a.db)), 4.5f * s, col(kBg), 0, 1.5f);
                 }
-                dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2), "Volumen (automatizacion)");
+                dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
+                            (ti.label + " (automatizacion)").c_str());
             }
         }
         dl->PopClipRect();
@@ -637,12 +634,27 @@ void drawPlaylist(App& app) {
         for (const AutoLane& al : autoLanes)
             if (mouse.y >= al.y0 - 4 * s && mouse.y <= al.y1 + 4 * s) autoLane = &al;
     }
-    auto autoYOf = [&](const AutoLane& al, float db) { return al.y1 - autoNorm(db) * (al.y1 - al.y0); };
+    auto autoYOf = [&](const AutoLane& al, float v) { return al.y1 - autoNormOf(al.ti, v) * (al.y1 - al.y0); };
+    auto laneValue = [&](const AutoLane& al, float y) { return autoValueOfNorm(al.ti, (al.y1 - y) / (al.y1 - al.y0)); };
+    auto laneText = [&](const AutoLane& al, float v) -> std::string {
+        if (al.ti.target.empty()) return v <= kAutoMinDb ? "Silencio" : formatDb(v) + " dB";
+        char b[64];
+        if (al.ti.target == "pan") {
+            const int pc = int(std::lround(std::fabs(v) * 100.0f));
+            if (pc == 0) return "Centro";
+            std::snprintf(b, sizeof b, "%s %d", v < 0 ? "Izquierda" : "Derecha", pc);
+        } else {
+            std::snprintf(b, sizeof b, std::fabs(v) >= 100.0f ? "%.0f %s" : "%.2f %s", v, al.ti.unit.c_str());
+        }
+        return al.ti.label + ": " + b;
+    };
     if (autoLane) {
-        if (const Track* at = P.findTrack(autoLane->trackId)) {
+        const Track* at0 = P.findTrack(autoLane->trackId);
+        const std::vector<AutoPoint>* hp = at0 ? automationPoints(*at0, autoLane->ti.target) : nullptr;
+        if (at0 && hp) {
             float bestD = 9 * s;
-            for (size_t i = 0; i < at->volumeAuto.size(); ++i) {
-                const AutoPoint& a = at->volumeAuto[i];
+            for (size_t i = 0; i < hp->size(); ++i) {
+                const AutoPoint& a = (*hp)[i];
                 const float d = std::hypot(xOf(double(a.pos)) - mouse.x, autoYOf(*autoLane, a.db) - mouse.y);
                 if (d < bestD) {
                     bestD = d;
@@ -652,10 +664,9 @@ void drawPlaylist(App& app) {
         }
         if (autoHoverPt >= 0 || g_drag.kind == DragKind::AutoPoint) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (g_drag.kind == DragKind::None) {
-            const float db = autoDbFromNorm((autoLane->y1 - mouse.y) / (autoLane->y1 - autoLane->y0));
-            const Track* at = P.findTrack(autoLane->trackId);
-            const float shown = autoHoverPt >= 0 && at ? at->volumeAuto[size_t(autoHoverPt)].db : db;
-            ImGui::SetTooltip("%s", shown <= kAutoMinDb ? "Silencio" : (formatDb(shown) + " dB").c_str());
+            const float v = laneValue(*autoLane, mouse.y);
+            const float shown = autoHoverPt >= 0 && hp ? (*hp)[size_t(autoHoverPt)].db : v;
+            ImGui::SetTooltip("%s", laneText(*autoLane, shown).c_str());
         }
     }
     auto clipUnderMouse = [&]() -> const HitClip* {
@@ -749,8 +760,8 @@ void drawPlaylist(App& app) {
             if (at) {
                 app.selectedTrack_ = at->id;
                 if (autoHoverPt >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    app.beginEdit("Borrar punto de volumen");
-                    edit::removeAutoPoint(*at, autoHoverPt);
+                    app.beginEdit("Borrar punto de automatizacion");
+                    edit::removeLanePoint(*at, autoLane->ti.target, autoHoverPt);
                     app.endEdit();
                 } else {
                     g_drag.kind = DragKind::AutoPoint;
@@ -824,7 +835,7 @@ afterClick:
                 if (!at) break;
                 if (!movedEnough && !g_drag.moved) break;
                 if (!g_drag.moved) {
-                    app.history_.push(g_drag.before, g_drag.autoIndex == -2 ? "Punto de volumen" : "Mover punto de volumen");
+                    app.history_.push(g_drag.before, g_drag.autoIndex == -2 ? "Punto de automatizacion" : "Mover punto de automatizacion");
                     g_drag.moved = true;
                 }
                 const AutoLane* al = nullptr;
@@ -832,18 +843,19 @@ afterClick:
                     if (l.trackId == at->id) al = &l;
                 if (!al) break;
                 if (g_drag.autoIndex == -2)
-                    g_drag.autoIndex = edit::setAutoPoint(*at, app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))),
-                                                          autoDbFromNorm((al->y1 - mouse.y) / (al->y1 - al->y0)));
-                if (g_drag.autoIndex < 0 || g_drag.autoIndex >= int(at->volumeAuto.size())) break;
-                auto& pts = at->volumeAuto;
+                    g_drag.autoIndex = edit::setLanePoint(*at, al->ti.target, app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))),
+                                                          laneValue(*al, mouse.y));
+                std::vector<AutoPoint>* lp = automationPoints(*at, al->ti.target, false);
+                if (!lp || g_drag.autoIndex < 0 || g_drag.autoIndex >= int(lp->size())) break;
+                auto& pts = *lp;
                 const size_t i = size_t(g_drag.autoIndex);
                 int64_t pos = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
                 // El punto no adelanta a sus vecinos (el orden se conserva).
                 if (i > 0) pos = std::max(pos, pts[i - 1].pos + 1);
                 if (i + 1 < pts.size()) pos = std::min(pos, pts[i + 1].pos - 1);
                 pts[i].pos = std::max<int64_t>(0, pos);
-                pts[i].db = autoDbFromNorm((al->y1 - mouse.y) / (al->y1 - al->y0));
-                ImGui::SetTooltip("%s", pts[i].db <= kAutoMinDb ? "Silencio" : (formatDb(pts[i].db) + " dB").c_str());
+                pts[i].db = laneValue(*al, mouse.y);
+                ImGui::SetTooltip("%s", laneText(*al, pts[i].db).c_str());
                 app.endEdit();
                 break;
             }
@@ -979,9 +991,9 @@ afterClick:
             for (const AutoLane& l : autoLanes)
                 if (at && l.trackId == at->id) al = &l;
             if (at && al) {
-                app.beginEdit("Punto de volumen");
-                edit::setAutoPoint(*at, app.snapPosition(int64_t(std::max(0.0, smpAt(g_drag.mouseX0)))),
-                                   autoDbFromNorm((al->y1 - g_drag.mouseY0) / (al->y1 - al->y0)));
+                app.beginEdit("Punto de automatizacion");
+                edit::setLanePoint(*at, al->ti.target, app.snapPosition(int64_t(std::max(0.0, smpAt(g_drag.mouseX0)))),
+                                   laneValue(*al, g_drag.mouseY0));
                 app.endEdit();
             }
         }
@@ -1027,8 +1039,8 @@ afterClick:
     if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && autoLane) {
         Track* at = P.findTrack(autoLane->trackId);
         if (at && autoHoverPt >= 0) {
-            app.beginEdit("Borrar punto de volumen");
-            edit::removeAutoPoint(*at, autoHoverPt);
+            app.beginEdit("Borrar punto de automatizacion");
+            edit::removeLanePoint(*at, autoLane->ti.target, autoHoverPt);
             app.endEdit();
         } else if (at) {
             app.selectedTrack_ = at->id;
@@ -1049,12 +1061,25 @@ afterClick:
     if (ImGui::BeginPopup("##autoctx")) {
         Track* at = P.findTrack(app.selectedTrack_);
         if (at) {
-            ImGui::TextDisabled("Volumen de %s", at->name.c_str());
+            AutoTargetInfo cur;
+            if (!automationTargetInfo(*at, app.autoTargetOf(at->id), cur)) automationTargetInfo(*at, "", cur);
+            ImGui::TextDisabled("%s de %s", cur.label.c_str(), at->name.c_str());
             ImGui::Separator();
             ImGui::TextDisabled("Clic: anadir o arrastrar puntos. Doble clic o clic derecho: borrar.");
-            if (ImGui::MenuItem("Borrar toda la automatizacion", nullptr, false, !at->volumeAuto.empty())) {
+            if (ImGui::BeginMenu("Parametro")) {
+                // Con punto: ya tiene automatizacion.
+                for (const AutoTargetInfo& ti : automationTargets(*at)) {
+                    const auto* pts = automationPoints(*at, ti.target);
+                    const bool has = pts && !pts->empty();
+                    if (ImGui::MenuItem((ti.label + (has ? "  *" : "")).c_str(), nullptr, ti.target == cur.target))
+                        app.autoTarget_[at->id] = ti.target;
+                }
+                ImGui::EndMenu();
+            }
+            const auto* cp = automationPoints(*at, cur.target);
+            if (ImGui::MenuItem(("Borrar la automatizacion de " + cur.label).c_str(), nullptr, false, cp && !cp->empty())) {
                 app.beginEdit("Borrar automatizacion");
-                at->volumeAuto.clear();
+                edit::clearLane(*at, cur.target);
                 app.endEdit();
             }
             if (ImGui::MenuItem("Ocultar automatizacion")) app.autoLanes_.erase(at->id);

@@ -239,7 +239,10 @@ static void trackInspector(App& app, Track& t) {
         ImGui::TextDisabled("Automatizacion");
         ImGui::SameLine(130 * s);
         const bool shown = app.autoLanes_.count(t.id) > 0;
-        ImGui::Text("%zu puntos", t.volumeAuto.size());
+        AutoTargetInfo cur;
+        if (!automationTargetInfo(t, app.autoTargetOf(t.id), cur)) automationTargetInfo(t, "", cur);
+        const auto* cp = automationPoints(t, cur.target);
+        ImGui::Text("%zu puntos", cp ? cp->size() : size_t(0));
         ImGui::SameLine();
         if (ImGui::SmallButton(shown ? "Ocultar##auto" : "Editar##auto")) {
             if (shown)
@@ -247,18 +250,33 @@ static void trackInspector(App& app, Track& t) {
             else
                 app.autoLanes_.insert(t.id);
         }
-        if (!t.volumeAuto.empty()) {
+        if (cp && !cp->empty()) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Borrar##auto")) {
                 app.beginEdit("Borrar automatizacion");
-                t.volumeAuto.clear();
+                edit::clearLane(t, cur.target);
                 app.endEdit();
             }
         }
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##autotarget", cur.label.c_str(), ImGuiComboFlags_HeightLarge)) {
+            for (const AutoTargetInfo& ti : automationTargets(t)) {
+                const auto* pts = automationPoints(t, ti.target);
+                const bool has = pts && !pts->empty();
+                if (ImGui::Selectable((ti.label + (has ? "  *" : "") + "##" + ti.target).c_str(), ti.target == cur.target)) {
+                    app.autoTarget_[t.id] = ti.target;
+                    app.autoLanes_.insert(t.id);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Que dibuja el carril de automatizacion: volumen, panorama o un parametro de un efecto "
+                              "de la pista (* = ya tiene puntos)");
         if (ImGui::IsItemHovered() || shown)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("Volumen: clic para anadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.");
+            ImGui::TextWrapped("%s: clic para anadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.",
+                               cur.label.c_str());
             ImGui::PopStyleColor();
         }
     }

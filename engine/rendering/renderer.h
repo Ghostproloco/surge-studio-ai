@@ -47,7 +47,9 @@ private:
     // Pista con efectos o envios: suma estereo antes del fader, inserciones, fader/panorama.
     void renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos, int n, bool anyMono, bool anyStereo,
                        bool automated, float* outL, float* outR, Meters* meters);
-    void runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx);
+    // autoPos: posicion en la linea de tiempo de la primera muestra (para la automatizacion; -1 = sin ella).
+    void runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos = -1);
+    void processFx(const GFx& f, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos);
     // Suma los clips de la pista leidos desde 'rpos' en mono_ / stL_, stR_.
     void accumulateClips(const GTrack& t, int64_t rpos, int n, bool& anyMono, bool& anyStereo);
     // Tras un salto: pasa por la cadena de la pista la entrada de [from, from + len) y descarta la
@@ -65,6 +67,9 @@ private:
     float dryL_[kMaxBlock];
     float dryR_[kMaxBlock];
     std::vector<float> busBuf_;  // kMaxBuses x 2 x kMaxBlock (en el monton)
+    std::vector<float> scBuf_;   // kMaxSidechains x 2 x kMaxBlock
+    float* scL(int i) { return scBuf_.data() + size_t(i) * 2 * kMaxBlock; }
+    float* scR(int i) { return scBuf_.data() + (size_t(i) * 2 + 1) * kMaxBlock; }
     struct SlotState {
         float c[4] = {0, 0, 0, 0};  // monoL, monoR, stereoL, stereoR
         float pol = 1.0f;           // polaridad suavizada (pistas con efectos)

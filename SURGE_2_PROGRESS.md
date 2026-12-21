@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.3.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.5.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -75,6 +75,19 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
+## 1.5 · DSP y mezcla
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Bus a bus: salida de un bus a otro bus, sin ciclos, latencia del camino compensada, guardado (formato 5) | Probada manualmente | Pruebas `bus_a_bus_suma_y_sin_ciclos` (−6 dB + −6 dB = −12 dB exactos, silenciar el bus de destino silencia el otro, borrar el destino lo devuelve al master) y `bus_a_bus_compensa_la_latencia_del_camino` (impulso por bus A → bus B con limitador true peak y otro directo: los dos en la muestra 3000); en la app: Bajo → Bus 1 → Bus 2 → Master desde el selector de la tira, "Bus 1" en gris en Bus 2 y `bus.output Bus 2 > Bus 1` rechazado ("sería un ciclo") |
+| Sidechain en compresor y puerta (pista fuente tras sus efectos y antes de su fader), orden de render automático, sin ciclos | Probada manualmente | Prueba `sidechain_el_bombo_baja_el_bajo`: bajo −13,5 dB, con el bombo −31,5 dB, después −13,5 dB (con el bombo silenciado); el bajo va antes que el bombo en la lista y aun así funciona; se rechazan la propia pista y el ciclo; se guarda y se quita al borrar la fuente. En la app, exportado: el bajo baja ~6,5 dB en cada golpe de bombo (bombo silenciado) |
+| Saturación con sobremuestreo 2x/4x (FIR de media banda), latencia fija compensada, proyectos antiguos sin sobremuestreo | Probada automáticamente | Prueba `saturacion_sobremuestreo_reduce_el_aliasing` (seno de 7 kHz, 18 dB: suave −18,3 / −38,6 / −85,5 dB; dura −15,2 / −33,7 / −45,3 dB de aliasing); `saturacion_misma_latencia...` (impulso en la muestra 146 = 100 + 46 en los tres modos; un proyecto sin la clave se abre en "No") |
+| Rendimiento de la saturación | Probada automáticamente | 10 s estéreo: 12 ms sin sobremuestreo, 114 ms en 2x, 162 ms en 4x (Release, un núcleo del contenedor; 87 y 62 veces tiempo real) |
+| Preajustes propios de efecto y de cadena (guardar, cargar, borrar), fuera del proyecto | Probada manualmente | Prueba `preajustes_de_efecto_y_de_cadena` (ids nuevos, sin sidechain, mismo nombre sustituye, archivos ajenos ignorados); en la app `preset.save_chain` creó el archivo, "+ FX > Cadenas guardadas" lo añadió y un deshacer lo quitó |
+| Automatización de panorama y de parámetros de efectos (carril con selector de parámetro), guardada (formato 5) | Probada manualmente | Prueba `automatizacion_de_panorama_y_de_parametros` (panorama de izquierda a derecha; Salida de la saturación de −24 a 0 dB: −18,7 dB donde la rampa vale −18, −6,7 donde vale −6, por el suavizado de 30 ms); en la app: puntos dibujados con el ratón en el carril de Panorama; exportado: izquierda sola al principio (R −30 dB), centro a los 3 s, derecha al final (L −34 dB) |
+| Automatización de parámetros en buses, en el master y en plugins VST3 | Pendiente | Solo pistas y efectos SURGE |
+| En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
+
 ## 1.4 · Identidad visual (inicio)
 
 | Función | Estado | Comprobación real |
@@ -89,7 +102,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Fase | Estado |
 |---|---|
-| 1.5 DSP y mezcla | Pendiente |
+| 1.5 DSP y mezcla | En desarrollo (1.5.0-alpha.1: ver arriba) |
 | 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | Pendiente |
 | 1.7 Composición | Pendiente |
 | 1.8 Edición inteligente | Pendiente |
@@ -100,9 +113,9 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 234 pruebas, 0 fallos |
+| C++ `surge_tests` (Linux) | 242 pruebas, 0 fallos |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar en la 1.2 ni en la 1.3 (no cambia Python) |
+| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar desde la 1.1 (no cambia Python) |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

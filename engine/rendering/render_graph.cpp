@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "engine/timeline/midi_edit.h"
 #include "services/plugins/plugin_fx.h"
@@ -148,6 +149,17 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
     InstrumentRegistry& ireg = instReg ? *instReg : localInst;
     std::vector<std::string> usedInst;
     std::vector<std::string> usedFx;
+    // Sidechain: un bufer por pista fuente (como mucho kMaxSidechains).
+    std::map<std::string, int> scIndex;
+    auto scFor = [&](const std::string& trackId) {
+        if (trackId.empty() || !project.findTrack(trackId)) return -1;
+        auto it = scIndex.find(trackId);
+        if (it != scIndex.end()) return it->second;
+        if (int(scIndex.size()) >= kMaxSidechains) return -1;
+        const int i = int(scIndex.size());
+        scIndex[trackId] = i;
+        return i;
+    };
     // Convierte una cadena del proyecto; devuelve la cola (segundos) de sus efectos activos.
     auto chain = [&](const std::vector<Effect>& src, std::vector<GFx>& dst) {
         double tail = 0.0;
@@ -162,6 +174,8 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
             GFx f;
             f.proc = proc.get();
             f.enabled = e.enabled;
+            f.id = e.id;
+            if (!e.sidechain.empty()) f.sidechain = scFor(e.sidechain);
             for (int i = 0; i < kFxMaxParams; ++i) f.params[size_t(i)] = fxClampParam(e.type, i, e.params[size_t(i)]);
             dst.push_back(f);
             g->keepAliveFx.push_back(std::move(proc));
@@ -180,18 +194,44 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
         return lat;
     };
     const int masterLat = chainLatency(project.masterInserts);
-    std::vector<int> busLat;
-    for (size_t bi = 0; bi < project.buses.size() && int(bi) < kMaxBuses; ++bi)
-        busLat.push_back(chainLatency(project.buses[bi].inserts));
-    {
-        int maxBus = 0;
-        for (int l : busLat) maxBus = std::max(maxBus, l);
-        g->prerollFrames = masterLat + maxBus;
+    const int nb = std::min<int>(int(project.buses.size()), kMaxBuses);
+    // Salida de cada bus (bus a bus, 1.5): -1 = master. Un ciclo (no deberia haberlo) sale al master.
+    std::vector<int> busOut(size_t(nb), -1);
+    for (int bi = 0; bi < nb; ++bi) {
+        const std::string& o = project.buses[size_t(bi)].outputBus;
+        const int oi = o.empty() ? -1 : project.busIndex(o);
+        busOut[size_t(bi)] = (oi >= 0 && oi < nb && oi != bi) ? oi : -1;
     }
+    std::vector<int> depth(size_t(nb), 0);  // saltos hasta el master
+    for (int bi = 0; bi < nb; ++bi) {
+        int d = 0;
+        for (int c = busOut[size_t(bi)]; c >= 0 && d <= nb; c = busOut[size_t(c)]) ++d;
+        if (d > nb) {
+            busOut[size_t(bi)] = -1;
+            d = 0;
+        }
+        depth[size_t(bi)] = d;
+    }
+    // Latencia del camino de cada bus hasta el master (la suya y la de los buses a los que sale).
+    std::vector<int> busLat(size_t(nb), 0), pathLat(size_t(nb), 0);
+    for (int bi = 0; bi < nb; ++bi) busLat[size_t(bi)] = chainLatency(project.buses[size_t(bi)].inserts);
+    int maxPath = 0;
+    for (int bi = 0; bi < nb; ++bi) {
+        int l = 0, hops = 0;
+        for (int c = bi; c >= 0 && hops <= nb; c = busOut[size_t(c)], ++hops) l += busLat[size_t(c)];
+        pathLat[size_t(bi)] = l;
+        maxPath = std::max(maxPath, l);
+    }
+    g->prerollFrames = masterLat + maxPath;
+    g->busOrder.resize(size_t(nb));
+    for (int bi = 0; bi < nb; ++bi) g->busOrder[size_t(bi)] = bi;
+    std::stable_sort(g->busOrder.begin(), g->busOrder.end(),
+                     [&](int a, int b) { return depth[size_t(a)] > depth[size_t(b)]; });
     double busTail = 0.0, trackTail = 0.0;
     for (size_t bi = 0; bi < project.buses.size() && int(bi) < kMaxBuses; ++bi) {
         const Bus& b = project.buses[bi];
         GBus gb;
+        gb.outBus = bi < size_t(nb) ? busOut[bi] : -1;
         gb.slot = slots.slotFor(b.id);
         gb.volume = dbToLin(b.volumeDb);
         gb.pan = b.pan;
@@ -222,8 +262,31 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
             gt.sends.push_back({bi, sd.levelDb <= kAutoMinDb ? 0.0f : dbToLin(sd.levelDb), sd.preFader});
         }
         trackTail = std::max(trackTail, chain(t.inserts, gt.fx));
+        // Automatizacion de panorama y de parametros de efectos (1.5).
+        for (const ParamLane& lane : t.paramAuto) {
+            if (lane.points.empty()) continue;
+            if (lane.target == "pan") {
+                gt.panAuto = lane.points;
+                continue;
+            }
+            if (lane.target.rfind("fx/", 0) != 0) continue;
+            const size_t sl = lane.target.find('/', 3);
+            if (sl == std::string::npos) continue;
+            const std::string fid = lane.target.substr(3, sl - 3), key = lane.target.substr(sl + 1);
+            for (GFx& f : gt.fx) {
+                if (f.id != fid) continue;
+                const Effect* e = nullptr;
+                for (const Effect& x : t.inserts)
+                    if (x.id == fid) e = &x;
+                if (!e || e->type == FxType::Plugin) break;
+                const FxInfo& fi = fxInfo(e->type);
+                for (int i = 0; i < fi.numParams; ++i)
+                    if (key == fi.params[i].key) f.autos.push_back({i, lane.points});
+                break;
+            }
+        }
         gt.chainLatency = chainLatency(t.inserts);
-        gt.readAhead = gt.chainLatency + (gt.outBus >= 0 ? busLat[size_t(gt.outBus)] : 0) + masterLat;
+        gt.readAhead = gt.chainLatency + (gt.outBus >= 0 ? pathLat[size_t(gt.outBus)] : 0) + masterLat;
         if (t.isInstrument()) {
             auto proc = ireg.get(t.id, t.instrument.type, project.sampleRate);
             usedInst.push_back(t.id);
@@ -288,6 +351,37 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
         std::sort(gt.clips.begin(), gt.clips.end(), [](const GClip& a, const GClip& b) { return a.start < b.start; });
         if (project.autoCrossfades) computeAutoCrossfades(gt.clips);
         g->tracks.push_back(std::move(gt));
+    }
+    // Fuentes de sidechain: dejan su senal en su bufer y se renderizan antes de quien las escucha.
+    {
+        std::vector<std::string> ids;
+        for (const Track& t : project.tracks)
+            if (slots.find(t.id) >= 0) ids.push_back(t.id);
+        // ids[i] corresponde a g->tracks[i] (mismo orden y mismas pistas omitidas).
+        for (size_t i = 0; i < g->tracks.size() && i < ids.size(); ++i) {
+            auto it = scIndex.find(ids[i]);
+            if (it != scIndex.end()) g->tracks[i].scOut = it->second;
+        }
+        if (!scIndex.empty() && ids.size() == g->tracks.size()) {
+            // Orden topologico: cada pista despues de las pistas que escucha (sin ciclos: los impide la edicion).
+            std::vector<int> order, state(g->tracks.size(), 0);
+            std::function<void(int)> visit = [&](int i) {
+                if (state[size_t(i)]) return;
+                state[size_t(i)] = 1;
+                const Track* t = project.findTrack(ids[size_t(i)]);
+                if (t)
+                    for (const Effect& e : t->inserts)
+                        if (!e.sidechain.empty())
+                            for (size_t j = 0; j < ids.size(); ++j)
+                                if (ids[j] == e.sidechain) visit(int(j));
+                order.push_back(i);
+            };
+            for (size_t i = 0; i < g->tracks.size(); ++i) visit(int(i));
+            std::vector<GTrack> sorted;
+            sorted.reserve(g->tracks.size());
+            for (int i : order) sorted.push_back(std::move(g->tracks[size_t(i)]));
+            g->tracks = std::move(sorted);
+        }
     }
     // Buses sin slot (mas de kMaxTracks entre pistas y buses): no suenan.
     for (auto& gb : g->buses)

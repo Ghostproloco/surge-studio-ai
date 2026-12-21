@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 1.0.0 publicada; en desarrollo 1.3.0-alpha.1 (rama `development/surge-2.0`, ver `SURGE_2_PROGRESS.md`) · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 1.0.0 publicada; en desarrollo 1.5.0-alpha.1 (rama `development/surge-2.0`, ver `SURGE_2_PROGRESS.md`) · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -390,7 +390,8 @@ modelo con licencia comercial clara), restauración con IA, probar con grabacion
 independientes del tono, editar la duración y el principio/fin de las notas, dividir y unir notas, voces
 polifónicas, afinación al grabar (monitorización por efectos). De la 0.6 queda: entrenar en GPU, entrenamiento en la web, probar con
 una voz real de 10–30 minutos. De la 0.5 queda: GPU NVIDIA en Windows, conversión en tiempo real, `.onnx`,
-probar con un modelo RVC real. De la 0.4 queda: automatización de parámetros de efectos,
-sidechain, bus a bus, preajustes propios, sobremuestreo en la saturación, limitador con anticipación y techo
-true peak. De la 0.3: ASIO, punch in/out con región, grabar
+probar con un modelo RVC real. De la 0.4 quedaba: automatización de parámetros de efectos,
+sidechain, bus a bus, preajustes propios y sobremuestreo en la saturación (hechos en la 1.5.0-alpha.1, en la rama
+de desarrollo; falta automatizar buses, master y plugins), limitador con anticipación y techo true peak (hecho en
+la 1.0). De la 0.3: ASIO, punch in/out con región, grabar
 varias pistas a la vez. Además: remuestreador de alta calidad, prueba en Windows real.

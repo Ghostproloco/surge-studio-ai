@@ -39,7 +39,7 @@
 26. Al deshacer una toma el archivo queda en la carpeta de grabaciones (a propósito: nunca se borran grabaciones); no hay todavía un gestor para limpiarlas.
 
 ## Efectos (v0.4)
-27. La saturación no usa sobremuestreo: con mucha saturación y agudos fuertes aparece aliasing (armónicos que se reflejan por debajo de la frecuencia de Nyquist).
+27. Resuelto en 1.5.0-alpha.1: la saturación tiene sobremuestreo 2x/4x (los proyectos antiguos se abren sin él para sonar igual; actívalo en el efecto).
 28. El limitador normal no tiene anticipación (0 muestras de latencia): garantiza el techo de **pico de muestra**, no de true peak, y con transitorios muy rápidos recorta de golpe (puede distorsionar un poco). Desde la 1.0, para entregar a plataformas usa el **Limitador true peak** o el mastering automático.
 29. La reverb es algorítmica (red de filtros peine y pasatodo con la afinación pública de Freeverb), con la entrada sumada a mono. No hay reverbs de convolución.
 30. Los parámetros de los efectos no se pueden automatizar todavía; no hay sidechain; los buses salen siempre al master (sin bus a bus); no hay preajustes guardados por el usuario.
@@ -136,3 +136,13 @@
 102. El pinchazo no cambia en mitad de la grabación: si se mueve la región mientras se graba, vale la de cuando se pulsó Grabar.
 103. El comping corta en los puntos exactos que se arrastran (con el ajuste a la rejilla activo): no busca cruces por cero ni silencios. El fundido cruzado es fijo de 10 ms.
 104. Las entradas de más de 2 canales solo se han probado con una tarjeta virtual de PulseAudio, no con una interfaz real ni en Windows.
+
+## Mezcla (1.5.0-alpha.1)
+105. La automatización de parámetros solo está en las **pistas** (volumen, panorama y efectos SURGE de la pista). Los buses, el master y los plugins VST3 no se automatizan todavía, ni los selectores (tipo de saturación, sobremuestreo).
+106. Los parámetros automatizados se aplican cada 32 muestras y pasan por el suavizado del efecto (30 ms): un cambio brusco tarda unos 30 ms en llegar. El panorama sigue la curva con 5 ms de suavizado.
+107. El sidechain escucha a **una pista** (no a un bus ni a una entrada externa). Si hay más de 16 pistas distintas haciendo de fuente, las demás se ignoran.
+108. El sidechain no compensa la latencia de la pista fuente: si el bombo lleva efectos con latencia (afinación, limitador true peak, saturación), el compresor reacciona ese tiempo tarde.
+109. La saturación añade 46 muestras de latencia (~1 ms a 48 kHz) en los tres modos: está compensada en la mezcla y al exportar, pero se nota al monitorizar en directo con ella puesta.
+110. Con el recorte duro ("Dura") el sobremuestreo reduce el aliasing pero no lo quita del todo (−45 dB en 4x): la curva genera armónicos muy altos.
+111. Los preajustes guardan solo parámetros. Un preajuste de un plugin VST3 solo se aplica al mismo plugin; si el plugin no está instalado, la cadena carga el efecto sin sonido (como al abrir un proyecto).
+112. Los proyectos que usan bus a bus, sidechain o automatización de parámetros se guardan en el formato 5: las versiones anteriores a la 1.5 no los abren.

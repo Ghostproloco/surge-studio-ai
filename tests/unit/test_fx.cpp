@@ -332,14 +332,20 @@ TEST(saturacion_suave_casi_lineal_con_poca_senal) {
     FxParams p = fxDefaults(FxType::Saturation);
     p[SatDrive] = 0;
     Sig in = sineSig(440, 0.01f, 4800);
-    Sig o = run(FxType::Saturation, p, in);
-    for (size_t i = 0; i < in.L.size(); ++i) CHECK_NEAR(o.L[i], in.L[i], 1e-6);
+    // Con cualquier sobremuestreo: misma senal, retrasada la latencia fija del efecto.
+    const size_t lat = size_t(fxLatency(FxType::Saturation, 48000));
+    for (int os = 0; os < 3; ++os) {
+        p[SatOs] = float(os);
+        Sig o = run(FxType::Saturation, p, in);
+        for (size_t i = 0; i + lat < in.L.size(); ++i) CHECK_NEAR(o.L[i + lat], in.L[i], 1e-5);
+    }
 }
 
 TEST(saturacion_dura_recorta_y_crea_armonicos) {
     FxParams p = fxDefaults(FxType::Saturation);
     p[SatType] = 3;
     p[SatDrive] = 12;
+    p[SatOs] = 0;  // sin sobremuestreo el recorte es exacto (con filtros, el pico pasa un poco de 0 dB)
     Sig o = run(FxType::Saturation, p, sineSig(1000, 1.0f, 48000));
     CHECK_NEAR(peakDb(o.L, 0, 48000), 0.0, 1e-4);
     // Tercer armonico claramente presente.

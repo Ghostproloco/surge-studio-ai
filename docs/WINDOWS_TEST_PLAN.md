@@ -50,6 +50,20 @@ pero las pruebas deben hacerse sobre copias.
    de la toma 1 y pulsa un trozo de la 2; escucha las uniones.
 5. Anota la latencia medida y si la toma queda en su sitio con la base.
 
+### Mezcla (1.5)
+
+1. Crea dos buses ("Voces" y "Grupo"). Pon la salida de una pista a "Voces" y la de "Voces" a "Grupo" (selector
+   bajo "+ FX" en la tira del bus). En "Grupo", "Voces" debe salir en gris. Escucha que suena y que silenciar
+   "Grupo" la silencia.
+2. Sidechain: un bajo y un bombo. En el bajo pon un compresor (umbral −30, ratio 8) y en su editor Sidechain =
+   Bombo. Al reproducir el bajo debe bajar con cada golpe, también con el bombo silenciado.
+3. Saturación con 24 dB y un sonido agudo (platos): compara Sobremuestreo No / 2x / 4x. En "No" se oye un
+   chirrido metálico que en 2x y 4x desaparece. Mira que la CPU del indicador no se dispara.
+4. Guarda un preajuste del compresor, ábrelo en otra pista y borra el preajuste. Guarda una cadena y cárgala en
+   otra pista con "+ FX > Cadenas guardadas".
+5. Automatización: en el Inspector elige Panorama y dibuja de izquierda a derecha; luego el Umbral del compresor.
+   Exporta y escucha. Guarda, cierra y abre: los carriles deben seguir igual.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.

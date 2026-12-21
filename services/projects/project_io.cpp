@@ -1,6 +1,9 @@
 #include "services/projects/project_io.h"
+#include "services/projects/fx_presets.h"
+#include "services/settings/settings.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "json.hpp"
@@ -104,6 +107,7 @@ static json effectsToJson(const std::vector<Effect>& chain) {
                             {"name", e.plugin.name},
                             {"vendor", e.plugin.vendor},
                             {"state", base64Encode(e.plugin.state)}};
+        if (!e.sidechain.empty()) je["sidechain"] = e.sidechain;
         arr.push_back(std::move(je));
     }
     return arr;
@@ -122,6 +126,7 @@ static std::vector<Effect> effectsFromJson(const json& arr) {
         e.id = je.value("id", newId());
         if (e.id.empty()) e.id = newId();
         e.enabled = je.value("enabled", true);
+        if (je.contains("sidechain") && je["sidechain"].is_string()) e.sidechain = je["sidechain"].get<std::string>();
         e.params = fxDefaults(e.type);
         const FxInfo& info = fxInfo(e.type);
         if (je.contains("params") && je["params"].is_object())
@@ -131,6 +136,10 @@ static std::vector<Effect> effectsFromJson(const json& arr) {
                 if (it != jp.end() && it->is_number())
                     e.params[size_t(i)] = fxClampParam(e.type, i, it->get<float>());
             }
+        // Saturacion de antes de la 1.5 (sin el parametro): sin sobremuestreo, como sonaba.
+        if (e.type == FxType::Saturation &&
+            !(je.contains("params") && je["params"].is_object() && je["params"].contains("oversample")))
+            e.params[size_t(fxp::SatOs)] = 0.0f;
         if (e.type == FxType::Plugin) {
             // Un plugin sin ruta no se puede volver a cargar: se descarta.
             if (!je.contains("plugin") || !je["plugin"].is_object()) continue;
@@ -170,7 +179,14 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     bool usesV4 = p.mastering.active || hasTp(p.masterInserts);
     for (auto& b : p.buses) usesV4 = usesV4 || hasTp(b.inserts);
     for (auto& t : p.tracks) usesV4 = usesV4 || hasTp(t.inserts);
-    j["version"] = usesV4 ? 4 : (usesV3 ? 3 : (usesV2 ? 2 : 1));
+    bool usesV5 = false;
+    auto hasSc = [](const std::vector<Effect>& c) {
+        return std::any_of(c.begin(), c.end(), [](const Effect& e) { return !e.sidechain.empty(); });
+    };
+    for (auto& b : p.buses) usesV5 = usesV5 || !b.outputBus.empty() || hasSc(b.inserts);
+    for (auto& t : p.tracks) usesV5 = usesV5 || hasSc(t.inserts) || !t.paramAuto.empty();
+    usesV5 = usesV5 || hasSc(p.masterInserts);
+    j["version"] = usesV5 ? 5 : (usesV4 ? 4 : (usesV3 ? 3 : (usesV2 ? 2 : 1)));
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;
     j["name"] = p.name;
@@ -230,6 +246,16 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         json va = json::array();
         for (const AutoPoint& a : t.volumeAuto) va.push_back(json::array({a.pos, a.db}));
         jt["volumeAutomation"] = va;
+        if (!t.paramAuto.empty()) {
+            json pa = json::array();
+            for (const ParamLane& l : t.paramAuto) {
+                if (l.points.empty()) continue;
+                json pts = json::array();
+                for (const AutoPoint& a : l.points) pts.push_back(json::array({a.pos, a.db}));
+                pa.push_back({{"target", l.target}, {"points", pts}});
+            }
+            jt["paramAutomation"] = pa;
+        }
         json clips = json::array();
         for (auto& c : t.clips) {
             clips.push_back({{"id", c.id},
@@ -309,6 +335,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                              {"pan", b.pan},
                              {"mute", b.mute},
                              {"inserts", effectsToJson(b.inserts)}});
+        for (size_t bi = 0; bi < p.buses.size(); ++bi)
+            if (!p.buses[bi].outputBus.empty()) buses[bi]["output"] = p.buses[bi].outputBus;
         j["buses"] = buses;
     }
     if (!p.masterInserts.empty()) j["masterInserts"] = effectsToJson(p.masterInserts);
@@ -505,6 +533,18 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 if (c.length > 0) t.clips.push_back(c);
             }
             t.inserts = effectsFromJson(jt.value("inserts", json::array()));
+            // Automatizacion de panorama y efectos (formato 5): se descarta la de objetivos que no existen.
+            for (auto& jl : jt.value("paramAutomation", json::array())) {
+                if (!jl.is_object() || !jl.contains("target") || !jl["target"].is_string()) continue;
+                const std::string target = jl["target"].get<std::string>();
+                if (target.empty()) continue;
+                for (auto& ja : jl.value("points", json::array())) {
+                    if (!ja.is_array() || ja.size() != 2 || !ja[0].is_number() || !ja[1].is_number()) continue;
+                    const float v = ja[1].get<float>();
+                    if (!std::isfinite(v)) continue;
+                    if (edit::setLanePoint(t, target, ja[0].get<int64_t>(), v) < 0) break;
+                }
+            }
             for (auto& js : jt.value("sends", json::array())) {
                 if (!js.is_object() || int(t.sends.size()) >= kMaxSends) continue;
                 Send sd;
@@ -547,7 +587,14 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             b.pan = std::clamp(jb.value("pan", 0.0f), -1.0f, 1.0f);
             b.mute = jb.value("mute", false);
             b.inserts = effectsFromJson(jb.value("inserts", json::array()));
+            if (jb.contains("output") && jb["output"].is_string()) b.outputBus = jb["output"].get<std::string>();
             p.buses.push_back(std::move(b));
+        }
+        // Salidas de bus: a un bus que exista y sin ciclos (si no, al master).
+        for (auto& b : p.buses) {
+            const std::string want = b.outputBus;
+            b.outputBus.clear();
+            if (!want.empty()) edit::setBusOutput(p, b.id, want);
         }
         p.masterInserts = effectsFromJson(j.value("masterInserts", json::array()));
         // Envios y salidas a buses que no existen: se quitan.
@@ -556,6 +603,21 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                                          [&](const Send& sd) { return !p.findBus(sd.busId); }),
                           t.sends.end());
             if (!t.outputBus.empty() && !p.findBus(t.outputBus)) t.outputBus.clear();
+        }
+        // Sidechains a pistas que no existen o que harian un ciclo: se quitan.
+        {
+            std::vector<std::pair<std::string, std::string>> sc;
+            auto collect = [&](std::vector<Effect>& chain) {
+                for (auto& e : chain)
+                    if (!e.sidechain.empty()) {
+                        sc.push_back({e.id, e.sidechain});
+                        e.sidechain.clear();
+                    }
+            };
+            for (auto& t : p.tracks) collect(t.inserts);
+            for (auto& b : p.buses) collect(b.inserts);
+            collect(p.masterInserts);
+            for (auto& [eid, src] : sc) edit::setSidechain(p, eid, src);
         }
         for (auto& jm : j.value("markers", json::array()))
             p.markers.push_back({jm.value("id", newId()), jm.value("name", ""), jm.value("position", int64_t(0))});
@@ -667,6 +729,120 @@ bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& 
     std::string text;
     if (!readFileToString(file, text, error)) return false;
     return deserializeProject(text, file.parent_path(), out, media, error);
+}
+
+}  // namespace surge
+
+// ---------------------------------------------------------------------------
+// Preajustes del usuario
+// ---------------------------------------------------------------------------
+
+namespace surge {
+
+fs::path presetsDirectory() { return configDirectory() / "Preajustes"; }
+
+static std::string presetFileStem(const std::string& name, bool chain, const std::string& typeKey) {
+    std::string s;
+    for (unsigned char c : name) {
+        if (std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c >= 0x80) s += char(c);
+        else s += '_';
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
+    if (s.size() > 80) s.resize(80);
+    return (chain ? std::string("cadena - ") : typeKey + " - ") + s;
+}
+
+static bool writePreset(const fs::path& dir, const std::string& name, bool chain, const std::vector<Effect>& fx,
+                        std::string& error) {
+    std::string n = name;
+    while (!n.empty() && n.front() == ' ') n.erase(n.begin());
+    while (!n.empty() && n.back() == ' ') n.pop_back();
+    if (n.empty()) {
+        error = "Escribe un nombre para el preajuste";
+        return false;
+    }
+    if (fx.empty()) {
+        error = "No hay ningun efecto que guardar";
+        return false;
+    }
+    std::vector<Effect> clean = fx;
+    for (Effect& e : clean) e.sidechain.clear();  // el sidechain apunta a una pista de este proyecto
+    json j = {{"format", "surge-preset"}, {"version", 1}, {"name", n}, {"kind", chain ? "chain" : "effect"},
+              {"effects", effectsToJson(clean)}};
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const fs::path file = dir / pathFromUtf8(presetFileStem(n, chain, fxInfo(fx[0].type).key) + ".surgepreset");
+    return writeFileAtomic(file, j.dump(2), error);
+}
+
+bool saveEffectPreset(const fs::path& dir, const std::string& name, const Effect& e, std::string& error) {
+    return writePreset(dir, name, false, {e}, error);
+}
+
+bool saveChainPreset(const fs::path& dir, const std::string& name, const std::vector<Effect>& chain, std::string& error) {
+    return writePreset(dir, name, true, chain, error);
+}
+
+bool loadPreset(const fs::path& file, PresetEntry& info, std::vector<Effect>& effects, std::string& error) {
+    std::string text;
+    if (!readFileToString(file, text, error)) return false;
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object() || j.value("format", "") != "surge-preset") {
+        error = "No es un preajuste de SURGE STUDIO AI";
+        return false;
+    }
+    effects = effectsFromJson(j.value("effects", json::array()));
+    if (effects.empty()) {
+        error = "El preajuste no tiene efectos que esta version conozca";
+        return false;
+    }
+    for (Effect& e : effects) {
+        e.id = newId();
+        e.sidechain.clear();
+    }
+    info.name = j.value("name", pathToUtf8(file.stem()));
+    info.path = file;
+    info.chain = j.value("kind", "") == "chain";
+    info.type = effects[0].type;
+    info.pluginUid = effects[0].type == FxType::Plugin ? effects[0].plugin.uid : std::string();
+    return true;
+}
+
+std::vector<PresetEntry> listPresets(const fs::path& dir) {
+    std::vector<PresetEntry> out;
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return out;
+    for (const auto& de : fs::directory_iterator(dir, ec)) {
+        if (!de.is_regular_file(ec) || de.path().extension() != ".surgepreset") continue;
+        PresetEntry e;
+        std::vector<Effect> fx;
+        std::string err;
+        if (loadPreset(de.path(), e, fx, err)) out.push_back(std::move(e));
+    }
+    std::sort(out.begin(), out.end(), [](const PresetEntry& a, const PresetEntry& b) {
+        return a.chain != b.chain ? !a.chain : a.name < b.name;
+    });
+    return out;
+}
+
+bool deletePreset(const fs::path& file, std::string& error) {
+    std::error_code ec;
+    if (file.extension() != ".surgepreset" || !fs::remove(file, ec)) {
+        error = "No se pudo borrar el preajuste";
+        return false;
+    }
+    return true;
+}
+
+bool applyEffectPreset(Effect& target, const Effect& preset) {
+    if (target.type != preset.type) return false;
+    if (target.type == FxType::Plugin) {
+        if (target.plugin.uid != preset.plugin.uid) return false;
+        target.plugin.state = preset.plugin.state;
+    }
+    target.params = preset.params;
+    target.enabled = preset.enabled;
+    return true;
 }
 
 }  // namespace surge
