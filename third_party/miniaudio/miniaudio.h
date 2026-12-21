@@ -32151,7 +32151,11 @@ static ma_result ma_device_init__pulse(ma_device* pDevice, const ma_device_confi
         }
 
         /* Use a default channel map. */
-        ((ma_pa_channel_map_init_extend_proc)pDevice->pContext->pulse.pa_channel_map_init_extend)(&cmap, ss.channels, (ma_pa_channel_map_def_t)pConfig->pulse.channelMap);
+        /* SURGE STUDIO PATCH: con los mismos canales que la fuente se usa su propio mapa, para que cada entrada de la
+           interfaz llegue tal cual (con otro mapa PulseAudio remezcla por posiciones: 4 canales = L C R S). */
+        if (ss.channels != sourceInfo.sample_spec.channels || ss.channels <= 2) {
+            ((ma_pa_channel_map_init_extend_proc)pDevice->pContext->pulse.pa_channel_map_init_extend)(&cmap, ss.channels, (ma_pa_channel_map_def_t)pConfig->pulse.channelMap);
+        }
 
         /* Use the requested sample rate if one was specified. */
         if (pDescriptorCapture->sampleRate != 0) {

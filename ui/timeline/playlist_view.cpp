@@ -16,7 +16,7 @@ using namespace surge::ui;
 
 namespace {
 
-enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, HScroll, Marquee, AutoPoint };
+enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, PunchSel, HScroll, Marquee, AutoPoint, Comp };
 
 struct DragState {
     DragKind kind = DragKind::None;
@@ -37,6 +37,7 @@ struct DragState {
     float marqueeY0 = 0, scrollY0 = 0;
     std::vector<std::string> selBefore;
     int autoIndex = -1;  // punto de automatizacion arrastrado
+    int takeNo = 0;      // comping: carril de toma pulsado
 };
 
 DragState g_drag;
@@ -207,7 +208,11 @@ void drawPlaylist(App& app) {
     app.viewStart_ = std::max(0.0, app.viewStart_);
 
     float totalH = 0;
-    for (auto& t : P.tracks) totalH += t.height * s;
+    const float takeLaneH = 26 * s;
+    for (auto& t : P.tracks) {
+        totalH += t.height * s;
+        if (app.takeLanes_.count(t.id)) totalH += float(edit::trackTakeNumbers(t).size()) * takeLaneH;
+    }
     app.scrollY_ = std::clamp(app.scrollY_, 0.0f, std::max(0.0f, totalH - (tracksY1 - tracksY0) + 40 * s));
 
     // Fondo.
@@ -241,6 +246,13 @@ void drawPlaylist(App& app) {
         float a = xOf(double(P.loopStart)), b = xOf(double(P.loopEnd));
         dl->AddRectFilled(ImVec2(a, tracksY0), ImVec2(b, tracksY1), col(kCyan, P.loopEnabled ? 0.06f : 0.025f));
     }
+    // Region de pinchazo (1.3): bordes rojos sobre las pistas armadas.
+    if (P.punchEnabled && P.punchOut > P.punchIn) {
+        float a = xOf(double(P.punchIn)), b = xOf(double(P.punchOut));
+        dl->AddRectFilled(ImVec2(a, tracksY0), ImVec2(b, tracksY1), col(kRed, 0.045f));
+        dl->AddLine(ImVec2(a, tracksY0), ImVec2(a, tracksY1), col(kRed, 0.55f), 1.0f);
+        dl->AddLine(ImVec2(b, tracksY0), ImVec2(b, tracksY1), col(kRed, 0.55f), 1.0f);
+    }
     dl->PopClipRect();
 
     // ---- Pistas y clips ----
@@ -251,6 +263,13 @@ void drawPlaylist(App& app) {
         float x0, x1, y0, y1;
     };
     std::vector<HitClip> hits;
+    // Carriles de tomas (comping): uno por numero de toma, debajo de la pista.
+    struct TakeLaneHit {
+        std::string trackId;
+        int takeNo;
+        float y0, y1;
+    };
+    std::vector<TakeLaneHit> takeHits;
     struct AutoLane {
         std::string trackId;
         float y0, y1;
@@ -271,6 +290,38 @@ void drawPlaylist(App& app) {
         const float ry0 = y, ry1 = y + h;
         y += h;
         rows.push_back({t.id, {ry0, ry1}});
+        if (app.takeLanes_.count(t.id)) {
+            const auto nums = edit::trackTakeNumbers(t);
+            for (size_t li = 0; li < nums.size(); ++li) {
+                const float ly0 = y, ly1 = y + takeLaneH;
+                y += takeLaneH;
+                takeHits.push_back({t.id, nums[li], ly0, ly1});
+                if (ly1 < tracksY0 || ly0 > tracksY1) continue;
+                dl->PushClipRect(ImVec2(origin.x, tracksY0), ImVec2(laneX1, tracksY1), true);
+                dl->AddRectFilled(ImVec2(origin.x, ly0), ImVec2(laneX0, ly1), col(kBg2));
+                dl->AddRectFilled(ImVec2(origin.x, ly0), ImVec2(origin.x + 4 * s, ly1), col(t.color, 0.5f));
+                const std::string lt = "Toma " + std::to_string(nums[li]);
+                dl->AddText(ImVec2(origin.x + 22 * s, ly0 + (takeLaneH - ImGui::GetTextLineHeight()) / 2),
+                            col(kText2), lt.c_str());
+                dl->AddRectFilled(ImVec2(laneX0, ly0), ImVec2(laneX1, ly1), col(kBg, 0.6f));
+                dl->AddLine(ImVec2(origin.x, ly1 - 1), ImVec2(laneX1, ly1 - 1), col(kBorder, 0.6f));
+                dl->PopClipRect();
+                dl->PushClipRect(ImVec2(laneX0, std::max(tracksY0, ly0)), ImVec2(laneX1, std::min(tracksY1, ly1)), true);
+                for (const Clip& c : t.clips) {
+                    if (c.takeGroup.empty() || c.takeNo != nums[li] || c.length <= 0) continue;
+                    const float cx0 = xOf(double(c.start)), cx1 = xOf(double(c.end()));
+                    if (cx1 < laneX0 || cx0 > laneX1) continue;
+                    const float cy0 = ly0 + 2 * s, cy1 = ly1 - 3 * s;
+                    dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy1), c.muted ? col(kPanel) : col(t.color, 0.55f), 2.0f);
+                    if (auto media = app.pool_.get(c.mediaId); media && !c.midi)
+                        drawWaveform(dl, *media, c, cx0, cy0, cx1, cy1, cx0, app.spp_, app.viewStart_, laneX0, laneX0,
+                                     laneX1, c.muted ? kTextOff : mix(t.color, 0xFFFFFF, 0.45f));
+                    dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), c.muted ? col(kBorder) : col(kText, 0.85f), 2.0f, 0,
+                                c.muted ? 1.0f : 1.5f);
+                }
+                dl->PopClipRect();
+            }
+        }
         if (ry1 < tracksY0 || ry0 > tracksY1) continue;
         const bool sel = app.selectedTrack_ == t.id;
         // Cabecera.
@@ -318,14 +369,14 @@ void drawPlaylist(App& app) {
                 app.endEdit();
             }
             ImGui::SameLine(0, 4 * s);
-            if (chipButton("R", t.armed, kRed, bsz, "Armar para grabar (solo una pista a la vez)"))
+            if (chipButton("R", t.armed, kRed, bsz, "Armar para grabar (puedes armar varias: cada una graba su entrada)"))
                 app.armTrack(t.id, !t.armed);
             ImGui::PopID();
         }
         // Medidor horizontal en la cabecera (pista armada con entrada: nivel de entrada, en rojo).
         int slot = app.slots_.find(t.id);
         if (t.armed && app.engine_.inputActive() && h > 50 * s) {
-            const float db = std::max(app.inputMeter_.db[0], app.inputMeter_.db[1]);
+            const float db = app.trackInputDb(t);
             const float n = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
             const float mx0 = origin.x + 12 * s, mx1 = laneX0 - 12 * s, my = ry1 - 9 * s;
             if (my > tracksY0 && my < tracksY1) {
@@ -437,12 +488,14 @@ void drawPlaylist(App& app) {
                         3.0f, 0, csel ? 2.0f : 1.0f);
         }
         // Grabacion en curso: zona roja desde el inicio de la toma hasta el cursor.
-        if (app.rec_.active && t.id == app.rec_.trackId) {
+        if (app.isRecordingTrack(t.id)) {
             const int64_t rs = app.engine_.recordStartPosition();
             const int64_t cur = app.engine_.position();
             if (rs >= 0) {
-                const int64_t from = (app.rec_.loop && cur < rs) ? app.rec_.loopStart : rs;
-                const float rx0 = std::max(laneX0, xOf(double(from))), rx1 = std::min(laneX1, xOf(double(cur)));
+                int64_t from = (app.rec_.loop && cur < rs) ? app.rec_.loopStart : rs;
+                if (app.rec_.punch) from = std::max(from, app.rec_.punchIn);
+                const int64_t to = app.rec_.punch ? std::min(cur, app.rec_.punchOut) : cur;
+                const float rx0 = std::max(laneX0, xOf(double(from))), rx1 = std::min(laneX1, xOf(double(to)));
                 if (rx1 > rx0) {
                     dl->AddRectFilled(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx1, ry1 - 3 * s), col(kRed, 0.22f), 3.0f);
                     dl->AddRect(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx1, ry1 - 3 * s), col(kRed, 0.8f), 3.0f);
@@ -519,6 +572,11 @@ void drawPlaylist(App& app) {
         float a = xOf(double(P.loopStart)), b = xOf(double(P.loopEnd));
         dl->AddRectFilled(ImVec2(a, origin.y + rulerH - 7 * s), ImVec2(b, origin.y + rulerH - 1),
                           col(kCyan, P.loopEnabled ? 0.8f : 0.3f), 2.0f);
+    }
+    if (P.punchOut > P.punchIn) {
+        float a = xOf(double(P.punchIn)), b = xOf(double(P.punchOut));
+        dl->AddRectFilled(ImVec2(a, origin.y + 1), ImVec2(b, origin.y + 6 * s), col(kRed, P.punchEnabled ? 0.85f : 0.3f),
+                          2.0f);
     }
     {
         int64_t firstBar = int64_t(std::floor(app.viewStart_ / spBar));
@@ -655,10 +713,27 @@ void drawPlaylist(App& app) {
                 g_drag.kind = DragKind::LoopSel;
                 g_drag.before = P;
                 g_drag.loopAnchor = app.snapPosition(int64_t(smpAt(mouse.x)));
+            } else if (io.KeyAlt) {
+                g_drag.kind = DragKind::PunchSel;
+                g_drag.before = P;
+                g_drag.loopAnchor = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
             } else {
                 g_drag.kind = DragKind::Scrub;
                 app.seek(app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x)))));
             }
+        } else if (const TakeLaneHit* th = [&]() -> const TakeLaneHit* {
+                       for (auto& l : takeHits)
+                           if (mouse.y >= l.y0 && mouse.y < l.y1 && mouse.y >= tracksY0 && mouse.y < tracksY1) return &l;
+                       return nullptr;
+                   }();
+                   th && mouse.x >= laneX0) {
+            // Comping: clic en un trozo = esa toma en ese trozo; arrastrar = esa toma en el tramo marcado.
+            g_drag.kind = DragKind::Comp;
+            g_drag.trackId = th->trackId;
+            g_drag.takeNo = th->takeNo;
+            g_drag.marqueeY0 = th->y0;
+            g_drag.scrollY0 = th->y1;
+            app.selectedTrack_ = th->trackId;
         } else if (mouse.x < laneX0 && !hoverTrack.empty()) {
             app.selectedTrack_ = hoverTrack;
             app.selectedClip_.clear();
@@ -805,6 +880,31 @@ afterClick:
                 }
                 break;
             }
+            case DragKind::Comp: {
+                if (std::fabs(mouse.x - g_drag.mouseX0) > 4 * s) g_drag.moved = true;
+                if (g_drag.moved) {
+                    const float x0 = std::min(mouse.x, g_drag.mouseX0), x1 = std::max(mouse.x, g_drag.mouseX0);
+                    dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
+                    dl->AddRectFilled(ImVec2(x0, g_drag.marqueeY0), ImVec2(x1, g_drag.scrollY0), col(kCyan, 0.18f));
+                    dl->AddRect(ImVec2(x0, g_drag.marqueeY0), ImVec2(x1, g_drag.scrollY0), col(kCyan, 0.9f));
+                    dl->PopClipRect();
+                }
+                break;
+            }
+            case DragKind::PunchSel: {
+                int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
+                if (b != g_drag.loopAnchor) {
+                    if (!g_drag.moved) {
+                        app.history_.push(g_drag.before, "Region de pinchazo");
+                        g_drag.moved = true;
+                    }
+                    P.punchIn = std::min(b, g_drag.loopAnchor);
+                    P.punchOut = std::max(b, g_drag.loopAnchor);
+                    P.punchEnabled = true;
+                    app.endEdit();
+                }
+                break;
+            }
             default: {
                 if (!movedEnough && !g_drag.moved) break;
                 Track* owner = nullptr;
@@ -885,6 +985,35 @@ afterClick:
                 app.endEdit();
             }
         }
+        if (g_drag.kind == DragKind::Comp && !cancelled) {
+            int64_t from = 0, to = 0;
+            if (g_drag.moved) {
+                const double a = std::max(0.0, smpAt(g_drag.mouseX0)), b = std::max(0.0, smpAt(mouse.x));
+                from = app.snapPosition(int64_t(std::min(a, b)));
+                to = app.snapPosition(int64_t(std::max(a, b)));
+                if (to <= from) {
+                    from = int64_t(std::min(a, b));
+                    to = int64_t(std::max(a, b));
+                }
+            } else if (const Track* tt = P.findTrack(g_drag.trackId)) {
+                const int64_t at = int64_t(std::max(0.0, smpAt(g_drag.mouseX0)));
+                for (const Clip& c : tt->clips)
+                    if (!c.takeGroup.empty() && c.takeNo == g_drag.takeNo && c.start <= at && at < c.end()) {
+                        from = c.start;
+                        to = c.end();
+                    }
+            }
+            if (to > from) {
+                app.beginEdit("Comping: toma " + std::to_string(g_drag.takeNo));
+                auto chosen = edit::compRange(P, g_drag.trackId, g_drag.takeNo, from, to, P.sampleRate / 100);
+                if (!chosen.empty()) {
+                    app.selectedClip_ = chosen.front();
+                    app.multiSel_.clear();
+                }
+                app.endEdit();
+                if (chosen.empty()) app.toast("La toma " + std::to_string(g_drag.takeNo) + " no tiene audio en ese tramo", kText2, 3);
+            }
+        }
         if (g_drag.kind == DragKind::Move && g_drag.moved) {
             // Reordenar los clips de la pista destino.
             for (auto& t : P.tracks)
@@ -963,6 +1092,20 @@ afterClick:
                 P.loopEnd = c->end();
                 P.loopEnabled = true;
                 app.endEdit();
+            }
+            if (ImGui::MenuItem("Usar como region de pinchazo")) app.setPunchRange(c->start, c->end(), true);
+            if (!c->takeGroup.empty()) {
+                Track* ow = nullptr;
+                P.findClip(c->id, &ow);
+                if (ow) {
+                    const bool on = app.takeLanes_.count(ow->id) > 0;
+                    if (ImGui::MenuItem("Carriles de tomas (comping)", nullptr, on)) {
+                        if (on)
+                            app.takeLanes_.erase(ow->id);
+                        else
+                            app.takeLanes_.insert(ow->id);
+                    }
+                }
             }
             if (c->midi) {
                 if (ImGui::MenuItem("Abrir piano roll")) app.pianoOpen(c->id);

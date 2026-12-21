@@ -188,6 +188,10 @@ struct Track {
     bool mute = false;
     bool solo = false;
     bool armed = false;
+    // Entrada que graba (1.3): -1 = la de Ajustes (Entrada y grabacion); si no, primer canal (0 = entrada 1)
+    // y si son dos canales seguidos (estereo).
+    int inputChannel = -1;
+    bool inputStereo = false;
     bool polarityInvert = false;
     float height = 84.0f;   // altura en pixeles logicos en la Playlist
     std::vector<Clip> clips;
@@ -238,6 +242,9 @@ struct Project {
     int timeSigDen = 4;
     std::string key;           // tonalidad declarada por el usuario
     float masterVolumeDb = 0.0f;
+    // Pinchazo automatico (1.3): al grabar solo se cambia [punchIn, punchOut); antes suena el preroll.
+    bool punchEnabled = false;
+    int64_t punchIn = 0, punchOut = 0;
     bool loopEnabled = false;
     bool autoCrossfades = true;  // fundido cruzado automatico donde se solapan clips de una pista
     int64_t loopStart = 0;
@@ -295,6 +302,13 @@ public:
 private:
     std::map<std::string, std::shared_ptr<MediaItem>> items_;
 };
+
+// Canales de entrada que graba una pista: [first, first + count) de los 'available' que da la interfaz.
+// Con inputChannel < 0 se usa el modo global (0 = estereo 1+2, 1 = entrada 1, 2 = entrada 2). Si la
+// interfaz tiene menos canales, se ajusta (un microfono mono graba siempre su unico canal).
+void trackInputRoute(const Track& t, int globalMode, int available, int& first, int& count);
+// "Entrada 3", "Entradas 1-2 (estereo)".
+std::string inputRouteName(int first, int count);
 
 // Operaciones de edicion puras (validan y devuelven false si no aplican).
 namespace edit {
@@ -406,11 +420,29 @@ std::vector<TakeSegment> recordSegments(int64_t startPos, int64_t latency, int64
 // Devuelve los ids creados en orden de grabacion.
 std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId, const MediaItem& media,
                                           const std::vector<TakeSegment>& segs, const std::string& baseName);
+// Pinchazo (1.3): recorta las tomas a la region [in, out) con 'xfade' muestras de mas a cada lado (si la
+// captura las tiene) para el fundido cruzado con lo que queda fuera. Descarta lo que no llega a 'minLength'
+// dentro de la region.
+std::vector<TakeSegment> punchSegments(const std::vector<TakeSegment>& segs, int64_t in, int64_t out, int64_t xfade,
+                                       int64_t minLength);
+// Pone las tomas de un pinchazo: divide en 'in' y 'out' los clips de la pista que cruzan esos bordes (lo de
+// fuera sigue sonando) y anade las tomas con addRecordedTakes (lo de dentro pasa a ser una toma anterior).
+std::vector<std::string> addPunchTakes(Project& p, const std::string& trackId, const MediaItem& media,
+                                       const std::vector<TakeSegment>& segs, const std::string& baseName, int64_t in,
+                                       int64_t out);
 // Tomas alternativas a un clip: los del mismo grupo y pista que se solapan con el en el tiempo
 // (incluido el propio), ordenadas por numero de toma.
 std::vector<std::string> takeAlternatives(const Project& p, const std::string& clipId);
 // Hace sonar esa toma y silencia sus alternativas. false si el clip no es de ningun grupo.
 bool chooseTake(Project& p, const std::string& clipId);
+// Comping (1.3): en [from, to) suena la toma 'takeNo' y el resto de tomas de su grupo se silencia; fuera no
+// cambia nada. Corta los clips del grupo en los bordes y deja un fundido cruzado de 'xfade' muestras en cada
+// union entre tomas distintas (la de la derecha empieza antes, si el archivo tiene audio ahi). Devuelve los
+// clips que suenan en el tramo (vacio si esa toma no tiene audio ahi).
+std::vector<std::string> compRange(Project& p, const std::string& trackId, int takeNo, int64_t from, int64_t to,
+                                   int64_t xfade);
+// Numeros de toma presentes en la pista (ordenados), para los carriles de tomas.
+std::vector<int> trackTakeNumbers(const Track& t);
 
 // ---- Efectos, envios y buses ----
 // Anade un efecto con sus valores por defecto al final de la cadena. Devuelve su id

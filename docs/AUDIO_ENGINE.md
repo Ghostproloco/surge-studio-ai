@@ -110,10 +110,26 @@ reordenar pistas.
   segunda voz −23, dobles −25, armonías −26, adlibs −24, batería −22, bajo −23); si alguna necesitaría más de
   0 dB, todas bajan lo mismo para conservar el equilibrio.
 
+## Grabación profesional (1.3)
+- **Varias pistas a la vez**: se graban todas las pistas armadas. Cada una toma sus canales de la
+  captura (`Track::inputChannel` / `inputStereo`, o el modo global de Ajustes con -1;
+  `trackInputRoute` lo ajusta a los canales que hay). Un WAV por pista y un solo paso de deshacer.
+- **Pinchazo automático** (`Project::punchEnabled`, `punchIn`, `punchOut`, guardados en el proyecto):
+  la reproducción empieza `preRollBars` compases antes, la captura se recorta a la región con
+  `edit::punchSegments` (10 ms más a cada lado para el fundido cruzado) y `edit::addPunchTakes` corta
+  los clips que cruzan los bordes: fuera sigue sonando lo de antes y lo de dentro pasa a ser una toma
+  anterior. Sin loop, la grabación se para sola un pulso después de `punchOut`.
+- **Comping** (`edit::compRange`): en un tramo suena la toma elegida y el resto del grupo se silencia.
+  Los clips del grupo se cortan en los bordes y la toma de la derecha de cada unión empieza 10 ms
+  antes (fundido cruzado automático de igual potencia). Antes de cortar se quitan esos 10 ms de las
+  uniones anteriores, así que repetir el comping en el mismo sitio no acumula solapes.
+
 ## Grabación (v0.3)
 - **Dispositivo dúplex**: con la entrada activada (`AudioDeviceConfig::inputEnabled`) se abre un
-  `ma_device_type_duplex` (captura f32 estéreo, misma frecuencia que la salida; una entrada mono
-  llega duplicada). Si falla con la entrada elegida se prueba la predeterminada y, si tampoco, se
+  `ma_device_type_duplex` (captura f32 con **todos los canales del dispositivo**, hasta 16, misma
+  frecuencia que la salida; desde la 1.3). `inputChannels()` dice cuántos llegan; la captura va
+  intercalada con ese número de canales y hay un pico por canal (`takeInputPeaksAll`). La
+  monitorización usa las entradas 1 y 2 (la 1 en los dos lados si es mono). Si falla con la entrada elegida se prueba la predeterminada y, si tampoco, se
   abre solo la salida y `AudioEngineStats::inputError` explica por qué. En duplex miniaudio entrega
   la entrada y pide la salida en el mismo *callback*, con la misma cuenta de muestras.
 - **Captura sin bloqueos**: `SpscFloatRing` (un productor, un consumidor, potencia de 2,

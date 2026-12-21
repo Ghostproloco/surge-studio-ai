@@ -28,6 +28,7 @@ struct Settings {
     float monitorGainDb = 0.0f;
     bool metronome = false;
     float metronomeGainDb = -6.0f;
+    int preRollBars = 1;               // compases que suenan antes del pinchazo (0, 1 o 2)
     int countInBars = 1;               // 0, 1 o 2 compases de cuenta previa al grabar
     // Latencia de ida y vuelta MEDIDA (-1 = sin medir). Solo vale para la configuracion indicada.
     int64_t measuredLatency = -1;

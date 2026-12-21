@@ -90,6 +90,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.metronome = j.value("metronome", s.metronome);
         s.metronomeGainDb = std::clamp(j.value("metronomeGainDb", s.metronomeGainDb), -40.0f, 6.0f);
         s.countInBars = std::clamp(j.value("countInBars", s.countInBars), 0, 2);
+        s.preRollBars = std::clamp(j.value("preRollBars", s.preRollBars), 0, 2);
         s.measuredLatency = std::clamp<int64_t>(j.value("measuredLatency", s.measuredLatency), -1, 192000);
         s.measuredLatencyKey = j.value("measuredLatencyKey", s.measuredLatencyKey);
         s.compensateLatency = j.value("compensateLatency", s.compensateLatency);
@@ -136,6 +137,7 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["metronome"] = s.metronome;
     j["metronomeGainDb"] = s.metronomeGainDb;
     j["countInBars"] = s.countInBars;
+    j["preRollBars"] = s.preRollBars;
     j["measuredLatency"] = s.measuredLatency;
     j["measuredLatencyKey"] = s.measuredLatencyKey;
     j["compensateLatency"] = s.compensateLatency;

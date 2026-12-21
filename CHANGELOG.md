@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.3.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
+Grabación profesional: pinchazo automático, varias pistas a la vez y comping por carriles.
+- **Pinchazo automático**: marca la región con **Alt + arrastrar en la regla**, con "Usar como región de pinchazo" (clic derecho en un clip), con Grabación > "Región de pinchazo = región de loop" o con `punch.set 5-9` (compases). Al grabar, suena antes un compás de **preroll** (0, 1 o 2, en el menú Grabación) y solo se cambia lo que hay dentro de la región, con un fundido cruzado de 10 ms en cada borde; lo de fuera sigue sonando. Lo que había dentro se conserva como toma anterior. Sin loop, la grabación se para sola al terminar la región. La región se guarda en el proyecto. Comandos `punch.toggle`, `punch.from_loop` y `punch.set`.
+- **Varias pistas a la vez**: se pueden armar varias pistas (botón R) y cada una graba su **entrada** (Inspector > Entrada: "Según Ajustes", Entrada 1, 2, 3... o un par estéreo como "Entradas 3-4"; comando `track.input 3`, `track.input 3-4` o `track.input auto`). Se abren todos los canales de la interfaz (hasta 16). Un archivo por pista y un solo paso de deshacer. El medidor de cada pista armada muestra el nivel de su entrada.
+- **Carriles de tomas (comping)**: debajo de la pista, un carril por toma (se abren solos al grabar varias vueltas de loop; también desde el Inspector, el clic derecho en una toma o `takes.lanes`). Arrastra sobre un carril para que esa toma suene en ese tramo, o pulsa un trozo para elegirlo. Las uniones llevan un fundido cruzado de 10 ms. Comando `takes.comp 2 1.5-3` (toma 2 de 1,5 s a 3 s).
+- Al grabar en loop empezando antes del loop, suena la **última vuelta completa** (antes ganaba la primera porque era más larga).
+- Linux (PulseAudio): las interfaces de más de 2 entradas daban los canales mezclados; ahora llega cada entrada tal cual.
+- ASIO: no incluido. Necesita el acuerdo de licencia del SDK de Steinberg, que decide el propietario; en Windows se sigue usando WASAPI.
+
 ## 1.2.0-alpha.2 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
 Dobles y armonías automáticas: completa la fase 1.2.
 - En **Voz inteligente**, sección "Dobles y armonías": doble izquierda y derecha, armonía a la tercera arriba o abajo, a la quinta y octava abajo. Cada voz va a una **pista nueva debajo** de la voz, con los mismos efectos, el volumen más bajo y abierta a los lados. El audio se guarda en WAV (carpeta `Audio/Voces` del proyecto). Se deshace en un paso.

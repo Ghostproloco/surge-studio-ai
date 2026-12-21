@@ -33,16 +33,15 @@ LatencyTestSignal makeLatencyTestSignal(int sampleRate, int bursts) {
     return t;
 }
 
-std::vector<float> strongestChannel(const std::vector<float>& x) {
-    const size_t n = x.size() / 2;
-    double e0 = 0, e1 = 0;
-    for (size_t i = 0; i < n; ++i) {
-        e0 += double(x[2 * i]) * x[2 * i];
-        e1 += double(x[2 * i + 1]) * x[2 * i + 1];
-    }
-    const int c = e1 > e0 ? 1 : 0;
+std::vector<float> strongestChannel(const std::vector<float>& x, int channels) {
+    const size_t ch = size_t(std::max(1, channels));
+    const size_t n = x.size() / ch;
+    std::vector<double> e(ch, 0.0);
+    for (size_t i = 0; i < n; ++i)
+        for (size_t c = 0; c < ch; ++c) e[c] += double(x[i * ch + c]) * x[i * ch + c];
+    const size_t c = size_t(std::max_element(e.begin(), e.end()) - e.begin());
     std::vector<float> out(n);
-    for (size_t i = 0; i < n; ++i) out[i] = x[2 * i + size_t(c)];
+    for (size_t i = 0; i < n; ++i) out[i] = x[i * ch + c];
     return out;
 }
 

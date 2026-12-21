@@ -37,6 +37,19 @@ pero las pruebas deben hacerse sobre copias.
   (sin medir, el informe dice "sin medir").
 - Exportar WAV, FLAC y MP3 a una carpeta con ñ y espacios; abrir los archivos en otro reproductor.
 
+### Grabación profesional (1.3)
+
+1. Con una interfaz de 2 o más entradas: abre Audio y dispositivos y comprueba en el Inspector de una pista que pone
+   "N canales" (los de tu interfaz).
+2. Crea dos pistas, pon a una Entrada 1 y a otra Entrada 2 (o un par estéreo), ármalas las dos y graba 10 s
+   hablando por cada micrófono. Cada pista debe tener solo su micrófono. Un Ctrl+Alt+Z quita las dos tomas.
+3. Pinchazo: graba 8 compases, marca con Alt+arrastrar en la regla los compases 3-5, activa Grabación > Pinchazo
+   automático y graba encima. Debe sonar un compás antes, cambiar solo 3-5 y pararse sola. Escucha los bordes: no
+   debe haber chasquido.
+4. Comping: activa el loop en 4 compases, graba 3 vueltas. Se abren los carriles de tomas. Arrastra sobre un trozo
+   de la toma 1 y pulsa un trozo de la 2; escucha las uniones.
+5. Anota la latencia medida y si la toma queda en su sitio con la base.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.

@@ -6,9 +6,11 @@
 #include <deque>
 #include <vector>
 
+#include "services/projects/project_io.h"
 #include "dsp/analysis/latency.h"
 #include "engine/audio/audio_engine.h"
 #include "engine/audio/media_decoder.h"
+#include "engine/rendering/renderer.h"
 #include "services/export/wav_writer.h"
 #include "test_framework.h"
 #include "test_helpers.h"
@@ -347,4 +349,255 @@ TEST(toma_por_bucle_simulado_queda_en_el_tiempo_exacto) {
             firstPeak = std::max(firstPeak, std::fabs(cap[2 * size_t(segs[0].offset + j)]));
         CHECK(firstPeak > 0.3f);
     }
+}
+
+TEST(pinchazo_recorta_tomas_a_la_region) {
+    // Captura desde 3000 (1000 de preroll) hasta 7000; region 4000..6000; fundido de 100.
+    auto segs = edit::recordSegments(3000, 0, 4000, false, 0, 0, 1);
+    auto ps = edit::punchSegments(segs, 4000, 6000, 100, 10);
+    CHECK(ps.size() == 1);
+    CHECK(ps[0].start == 3900 && ps[0].offset == 900 && ps[0].length == 2200);
+    // Con latencia, el desplazamiento en el archivo la incluye.
+    ps = edit::punchSegments(edit::recordSegments(3000, 50, 4050, false, 0, 0, 1), 4000, 6000, 100, 10);
+    CHECK(ps.size() == 1 && ps[0].start == 3900 && ps[0].offset == 950);
+    // Si la captura empieza tarde (sin preroll) no se inventa audio antes.
+    ps = edit::punchSegments(edit::recordSegments(4200, 0, 4000, false, 0, 0, 1), 4000, 6000, 100, 10);
+    CHECK(ps.size() == 1 && ps[0].start == 4200 && ps[0].offset == 0 && ps[0].length == 1900);
+    // Loop alrededor del pinchazo: una toma por vuelta, todas recortadas a la region.
+    ps = edit::punchSegments(edit::recordSegments(3000, 0, 4000 * 3, true, 3000, 7000, 1), 4000, 6000, 100, 10);
+    CHECK(ps.size() == 3);
+    for (auto& s : ps) CHECK(s.start == 3900 && s.length == 2200);
+    CHECK(ps[1].offset == 4900 && ps[2].offset == 8900);
+    // Toma que no llega a la region: nada.
+    CHECK(edit::punchSegments(edit::recordSegments(1000, 0, 2000, false, 0, 0, 1), 4000, 6000, 100, 10).empty());
+}
+
+TEST(pinchazo_cambia_solo_la_region_y_conserva_la_anterior) {
+    Project p;
+    p.sampleRate = 48000;
+    MediaPool pool;
+    auto old = mediaFrom(constant(1, 10000, 48000, 0.1f), "vieja.wav");
+    auto rec = mediaFrom(constant(1, 4000, 48000, 0.2f), "toma.wav");
+    pool.add(old);
+    pool.add(rec);
+    const std::string tid = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    edit::addClip(p, tid, *old, 0);
+    auto ps = edit::punchSegments(edit::recordSegments(3000, 0, 4000, false, 0, 0, 1), 4000, 6000, 100, 10);
+    auto ids = edit::addPunchTakes(p, tid, *rec, ps, "Voz", 4000, 6000);
+    CHECK(ids.size() == 1);
+    const Track* t = p.findTrack(tid);
+    // Antes, dentro (toma anterior, en silencio), despues y la toma nueva.
+    int sounding = 0, muted = 0;
+    const Clip* inner = nullptr;
+    for (auto& c : t->clips) {
+        if (c.muted) {
+            ++muted;
+            inner = &c;
+        } else {
+            ++sounding;
+        }
+    }
+    CHECK(t->clips.size() == 4 && sounding == 3 && muted == 1);
+    CHECK(inner && inner->start == 4000 && inner->end() == 6000 && inner->mediaId == old->id);
+    const Clip* n = p.findClip(ids[0]);
+    CHECK(n && inner && n->takeGroup == inner->takeGroup && n->takeNo == 2 && inner->takeNo == 1);
+    // Lo que suena: 0,1 fuera, 0,2 dentro (ley de panorama al centro: x 0,7071), y un fundido en los bordes.
+    TrackSlots slots;
+    auto g = buildRenderGraph(p, pool, slots);
+    Renderer r;
+    r.setSampleRate(48000);
+    std::vector<float> L(10000), R(10000);
+    r.render(*g, 0, 10000, L.data(), R.data(), nullptr);
+    const float k = 0.70710678f;
+    CHECK_NEAR(L[2000], 0.1f * k, 1e-4);
+    CHECK_NEAR(L[5000], 0.2f * k, 1e-4);
+    CHECK_NEAR(L[8000], 0.1f * k, 1e-4);
+    // En pleno fundido (de igual potencia): ni lo de antes solo ni la suma de los dos sin fundir.
+    CHECK(L[3950] > 0.1f * k + 1e-3 && L[3950] < 0.3f * k - 1e-2);
+    // Elegir la toma anterior vuelve a dejar el audio original.
+    CHECK(edit::chooseTake(p, inner->id));
+    g = buildRenderGraph(p, pool, slots);
+    r.render(*g, 0, 10000, L.data(), R.data(), nullptr);
+    CHECK_NEAR(L[5000], 0.1f * k, 1e-4);
+    CHECK_NEAR(L[3950], 0.1f * k, 1e-4);
+}
+
+TEST(grabacion_entrada_de_cuatro_canales) {
+    // Interfaz de 4 entradas: la captura trae los 4 intercalados, picos por canal y la monitorizacion
+    // usa las entradas 1 y 2.
+    AudioEngine e;
+    e.setInputChannels(4);
+    CHECK(e.inputChannels() == 4);
+    e.setRecording(true);
+    e.play();
+    const int n = 512;
+    std::vector<float> out(2 * n), in(4 * n);
+    int64_t fed = 0;
+    for (int b = 0; b < 6; ++b) {
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 4; ++c) in[size_t(i) * 4 + size_t(c)] = rampAt(fed + i, c) * (c == 3 ? 0.5f : 1.0f);
+        e.audioCallback(out.data(), in.data(), n);
+        fed += n;
+    }
+    std::vector<float> cap;
+    e.drainCapture(cap);
+    CHECK(cap.size() == size_t(fed) * 4);
+    bool ok = true;
+    for (int64_t i = 0; i < fed && ok; ++i)
+        for (int c = 0; c < 4; ++c)
+            ok = ok && cap[size_t(i) * 4 + size_t(c)] == rampAt(i, c) * (c == 3 ? 0.5f : 1.0f);
+    CHECK(ok);
+    float pk[AudioEngine::kMaxInputChannels] = {};
+    CHECK(e.takeInputPeaksAll(pk, AudioEngine::kMaxInputChannels) == 4);
+    CHECK(pk[0] > 0.45f && pk[3] > 0.2f && pk[3] < 0.26f);
+    // Monitorizacion: entrada 1 a la izquierda y 2 a la derecha.
+    e.setRecording(false);
+    e.pause();
+    for (int i = 0; i < n; ++i)
+        for (int c = 0; c < 4; ++c) in[size_t(i) * 4 + size_t(c)] = 0.1f * float(c + 1);
+    e.setMonitoring(true, 0.0f);
+    std::fill(out.begin(), out.end(), 0.0f);
+    e.audioCallback(out.data(), in.data(), n);
+    CHECK_NEAR(out[200], 0.1f, 1e-5);
+    CHECK_NEAR(out[201], 0.2f, 1e-5);
+    // Un microfono mono (1 canal) se oye por los dos lados.
+    AudioEngine m;
+    m.setInputChannels(1);
+    m.setMonitoring(true, 0.0f);
+    std::vector<float> in1(n, 0.3f), out1(2 * n, 0.0f);
+    m.audioCallback(out1.data(), in1.data(), n);
+    CHECK_NEAR(out1[100], 0.3f, 1e-5);
+    CHECK_NEAR(out1[101], 0.3f, 1e-5);
+    float l = 0, r = 0;
+    m.takeInputPeaks(l, r);
+    CHECK_NEAR(l, 0.3f, 1e-6);
+    CHECK_NEAR(r, 0.3f, 1e-6);
+}
+
+TEST(entrada_de_cada_pista) {
+    Track t;
+    int f = 0, n = 0;
+    // Segun Ajustes: estereo, entrada 1, entrada 2.
+    trackInputRoute(t, 0, 2, f, n);
+    CHECK(f == 0 && n == 2);
+    trackInputRoute(t, 1, 2, f, n);
+    CHECK(f == 0 && n == 1);
+    trackInputRoute(t, 2, 8, f, n);
+    CHECK(f == 1 && n == 1);
+    // Propia de la pista.
+    t.inputChannel = 5;
+    trackInputRoute(t, 0, 8, f, n);
+    CHECK(f == 5 && n == 1);
+    t.inputStereo = true;
+    t.inputChannel = 6;
+    trackInputRoute(t, 0, 8, f, n);
+    CHECK(f == 6 && n == 2);
+    // La interfaz tiene menos canales de los que pide: se ajusta al final.
+    trackInputRoute(t, 0, 4, f, n);
+    CHECK(f == 2 && n == 2);
+    // Microfono mono: su unico canal.
+    trackInputRoute(t, 0, 1, f, n);
+    CHECK(f == 0 && n == 1);
+    CHECK(inputRouteName(2, 1) == "Entrada 3");
+    CHECK(inputRouteName(0, 2) == "Entradas 1-2 (estereo)");
+}
+
+TEST(comping_elige_toma_por_tramos) {
+    // Tres vueltas de loop grabadas (0,1 / 0,2 / 0,3): por defecto suena la ultima.
+    const int64_t L = 12000;
+    Project p;
+    p.sampleRate = 48000;
+    MediaPool pool;
+    auto b = std::make_shared<AudioBuffer>();
+    b->allocate(1, 3 * L, 48000);
+    for (int64_t i = 0; i < 3 * L; ++i) b->channels[0][size_t(i)] = 0.1f * float(1 + i / L);
+    auto media = mediaFrom(b, "vueltas.wav");
+    pool.add(media);
+    const std::string tid = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    auto ids = edit::addRecordedTakes(p, tid, *media, edit::recordSegments(0, 0, 3 * L, true, 0, L, 10), "Voz");
+    CHECK(ids.size() == 3);
+    CHECK(edit::trackTakeNumbers(*p.findTrack(tid)) == std::vector<int>({1, 2, 3}));
+    const float k = 0.70710678f;
+    TrackSlots slots;
+    Renderer r;
+    r.setSampleRate(48000);
+    std::vector<float> Lb(static_cast<size_t>(L)), Rb(static_cast<size_t>(L));
+    auto render = [&] {
+        auto g = buildRenderGraph(p, pool, slots);
+        r.render(*g, 0, L, Lb.data(), Rb.data(), nullptr);
+    };
+    auto sounding = [&](int64_t pos) {
+        int n = 0;
+        for (auto& c : p.findTrack(tid)->clips)
+            if (!c.muted && c.start <= pos && pos < c.end()) ++n;
+        return n;
+    };
+    render();
+    CHECK_NEAR(Lb[4500], 0.3f * k, 1e-4);
+
+    // Tramo 3000-6000 de la toma 1.
+    auto chosen = edit::compRange(p, tid, 1, 3000, 6000, 100);
+    CHECK(chosen.size() == 1);
+    render();
+    CHECK_NEAR(Lb[1000], 0.3f * k, 1e-4);
+    CHECK_NEAR(Lb[4500], 0.1f * k, 1e-4);
+    CHECK_NEAR(Lb[8000], 0.3f * k, 1e-4);
+    // Fundidos cruzados de 100 muestras en las dos uniones (nunca tres clips a la vez).
+    CHECK(sounding(2950) == 2 && sounding(5950) == 2 && sounding(3000) == 1 && sounding(6000) == 1);
+    CHECK(Lb[2950] > 0.1f * k + 1e-3 && Lb[2950] < 0.3f * k * 1.42f);
+    // Alternativas del tramo: las tres tomas, no los vecinos del fundido.
+    CHECK(edit::takeAlternatives(p, chosen[0]).size() == 3);
+
+    // Otro tramo pegado (6000-9000, toma 2): la union de 6000 se rehace, sin solapes de mas.
+    CHECK(edit::compRange(p, tid, 2, 6000, 9000, 100).size() == 1);
+    render();
+    CHECK_NEAR(Lb[4500], 0.1f * k, 1e-4);
+    CHECK_NEAR(Lb[7500], 0.2f * k, 1e-4);
+    CHECK_NEAR(Lb[10000], 0.3f * k, 1e-4);
+    CHECK(sounding(5950) == 2 && sounding(5899) == 1 && sounding(8950) == 2);
+
+    // Volver a elegir el mismo tramo es estable.
+    edit::compRange(p, tid, 2, 6000, 9000, 100);
+    CHECK(sounding(5950) == 2 && sounding(5899) == 1 && sounding(6000) == 1);
+    // Una toma que no existe no cambia nada.
+    CHECK(edit::compRange(p, tid, 7, 0, 1000, 100).empty());
+}
+
+TEST(loop_empezado_antes_suena_la_ultima_vuelta_completa) {
+    // Se graba desde 0 con loop 1000-3000: la primera toma es mas larga (incluye lo de antes del loop) y la
+    // ultima queda a medias. Debe sonar la ultima vuelta completa (toma 3).
+    Project p;
+    p.sampleRate = 48000;
+    auto media = mediaFrom(constant(1, 7500, 48000, 0.1f), "vueltas.wav");
+    const std::string tid = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    auto segs = edit::recordSegments(0, 0, 7500, true, 1000, 3000, 10);
+    CHECK(segs.size() == 4);
+    auto ids = edit::addRecordedTakes(p, tid, *media, segs, "Voz");
+    CHECK(ids.size() == 4);
+    const Clip* c3 = p.findClip(ids[2]);
+    CHECK(c3 && !c3->muted && c3->takeNo == 3);
+    for (size_t i = 0; i < ids.size(); ++i)
+        if (i != 2) CHECK(p.findClip(ids[i])->muted);
+}
+
+TEST(pinchazo_y_entrada_se_guardan_en_el_proyecto) {
+    Project p;
+    p.sampleRate = 48000;
+    p.punchEnabled = true;
+    p.punchIn = 96000;
+    p.punchOut = 192000;
+    Track& a = edit::addTrack(p, "Voz", TrackRole::LeadVocal);
+    a.inputChannel = 2;
+    a.inputStereo = true;
+    edit::addTrack(p, "Coros", TrackRole::Other);  // sin entrada propia: segun Ajustes
+    MediaPool pool;
+    const std::string txt = serializeProject(p, pool, "/tmp");
+    Project q;
+    std::vector<MediaRef> media;
+    std::string err;
+    CHECK(deserializeProject(txt, "/tmp", q, media, err));
+    CHECK(q.punchEnabled && q.punchIn == 96000 && q.punchOut == 192000);
+    CHECK(q.tracks.size() == 2);
+    CHECK(q.tracks[0].inputChannel == 2 && q.tracks[0].inputStereo);
+    CHECK(q.tracks[1].inputChannel == -1 && !q.tracks[1].inputStereo);
 }

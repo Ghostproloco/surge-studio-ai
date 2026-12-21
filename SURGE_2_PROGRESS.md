@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.2.0-alpha.2** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.3.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -61,6 +61,20 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Prueba con una voz real (p. ej. "DA OTRA VUELTA") | Pendiente | Solo en el ordenador del propietario |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
+## 1.3 · Grabación profesional
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Entrada multicanal: se abren todos los canales de la interfaz (hasta 16), picos por canal, monitorización con las entradas 1 y 2 | Probada manualmente | Prueba `grabacion_entrada_de_cuatro_canales`; en la app, tarjeta virtual de PulseAudio de 4 canales: "4 canales" en el Inspector |
+| Linux: cada entrada llega tal cual (parche en la captura de PulseAudio de miniaudio) | Probada manualmente | Antes la entrada 2 traía la 1 a −15 dB y la 3-4 venían mezcladas; después: 1 = 440 Hz −6,0 dB, 2 = silencio, 3 = 880 Hz −12,0 dB, 4 = 220 Hz −20,0 dB (medido en los WAV grabados) |
+| Varias pistas armadas a la vez, cada una con su entrada (Inspector > Entrada, `track.input`), guardada en el proyecto | Probada manualmente | Pruebas `entrada_de_cada_pista` y `pinchazo_y_entrada_se_guardan_en_el_proyecto`; en la app 3 pistas (entrada 1, entradas 3-4, entrada 2) grabaron a la vez con los valores de arriba; un deshacer quitó las 3 |
+| Pinchazo automático: región (Alt+arrastrar, clic derecho, desde el loop, `punch.set`), preroll, fundido de 10 ms, parada sola al terminar | Probada manualmente | Pruebas `pinchazo_recorta_tomas_a_la_region` y `pinchazo_cambia_solo_la_region_y_conserva_la_anterior` (render: fuera suena lo de antes, dentro la toma, fundido de igual potencia); en la app el pinchazo 2-4 se paró solo a los 6,5 s y otro 3-4 dejó intacto el compás 2-3 |
+| Carriles de tomas y comping (arrastrar = tramo, clic = trozo, `takes.comp`), fundidos cruzados en las uniones | Probada manualmente | Prueba `comping_elige_toma_por_tramos` (niveles por tramo, 2 clips en cada unión y nunca 3, repetir no acumula solapes); en la app 4 vueltas: arrastrar sobre la toma 2 y pulsar un trozo de la 4 dejó "toma 4 / toma 2 / toma 3"; deshacer vuelve atrás |
+| Loop empezado antes del loop: suena la última vuelta completa | Probada automáticamente | Prueba `loop_empezado_antes_suena_la_ultima_vuelta_completa`; en la app suena la toma 3 de 4 |
+| Interfaz de audio real con varias entradas, micrófonos reales | Pendiente | Solo se ha usado una tarjeta virtual; ver plan de pruebas de Windows |
+| ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
+| En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
+
 ## 1.4 · Identidad visual (inicio)
 
 | Función | Estado | Comprobación real |
@@ -75,7 +89,6 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Fase | Estado |
 |---|---|
-| 1.3 Grabación profesional | Pendiente |
 | 1.5 DSP y mezcla | Pendiente |
 | 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | Pendiente |
 | 1.7 Composición | Pendiente |
@@ -87,9 +100,9 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 227 pruebas, 0 fallos |
+| C++ `surge_tests` (Linux) | 234 pruebas, 0 fallos |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar en la 1.2 (no cambia Python) |
+| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar en la 1.2 ni en la 1.3 (no cambia Python) |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

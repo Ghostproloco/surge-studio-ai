@@ -8,7 +8,7 @@ Los textos completos están en `licenses/` y se copian junto al ejecutable.
 |---|---|---|---|---|
 | Dear ImGui (rama docking) | 1.91.9 | Interfaz | MIT | Conservar aviso de copyright |
 | SDL2 | 2.30.11 | Ventana, entrada, OpenGL | zlib | Ninguna obligatoria (se agradece mención) |
-| miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Parche propio en el backend Web Audio (ver abajo) |
+| miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Parches propios en Web Audio y en la captura de PulseAudio (ver abajo) |
 | nlohmann/json | 3.11.3 | Proyecto y ajustes JSON | MIT | Conservar aviso |
 | Inter | 4.1 | Tipografía de la interfaz | SIL OFL 1.1 | No vender la fuente por separado; conservar licencia |
 | JetBrains Mono | 2.304 | Tipografía numérica | SIL OFL 1.1 | Igual que Inter |
@@ -99,4 +99,9 @@ la salida desde el principio (antes, sin permiso de micrófono no sonaba nada), 
 sin cancelación de eco, supresión de ruido ni control automático de ganancia, el estado del permiso
 queda en `window.miniaudioCaptureState` y al cerrar el dispositivo se libera el micrófono. La
 licencia de miniaudio permite modificarlo sin condiciones.
+
+Desde la 1.3.0-alpha.1 hay un segundo cambio con la misma marca, en la captura de PulseAudio (Linux):
+si se abre la entrada con tantos canales como tiene la fuente, se usa el mapa de canales de la propia
+fuente. Antes se pedía el mapa AIFF y PulseAudio remezclaba por posiciones (con 4 entradas, la 2 traía
+parte de la 1 y la 3 y la 4 se mezclaban): ahora cada entrada de la interfaz llega tal cual.
 

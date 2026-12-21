@@ -47,12 +47,35 @@ void App::armTrack(const std::string& id, bool on) {
         }
     }
     if (rec_.active) {
-        toast("No se puede cambiar la pista armada mientras se graba", kYellow, 3);
+        toast("No se pueden armar ni desarmar pistas mientras se graba", kYellow, 3);
         return;
     }
-    for (auto& t : project_.tracks) t.armed = on && t.id == id;
+    // Varias pistas armadas graban a la vez, cada una de su entrada (Inspector > Entrada).
+    if (Track* t = project_.findTrack(id)) t->armed = on;
     // Armar no es una edicion del proyecto (no entra en el historial ni marca cambios).
     if (on && !settings_.inputEnabled) ensureInput();
+}
+
+float App::trackInputDb(const Track& t) const {
+    int first = 0, count = 1;
+    trackInputRoute(t, settings_.inputMode, engine_.inputChannels(), first, count);
+    float db = -120.0f;
+    for (int c = first; c < first + count && c < 16; ++c) db = std::max(db, inputChDb_[c]);
+    return db;
+}
+
+void App::setPunchRange(int64_t in, int64_t out, bool enable) {
+    if (in > out) std::swap(in, out);
+    in = std::max<int64_t>(0, in);
+    if (out - in < project_.sampleRate / 10) {
+        toast("La region de pinchazo es demasiado corta", kYellow, 4);
+        return;
+    }
+    beginEdit("Region de pinchazo");
+    project_.punchIn = in;
+    project_.punchOut = out;
+    project_.punchEnabled = enable;
+    endEdit();
 }
 
 bool App::ensureInput() {
@@ -110,20 +133,21 @@ bool App::startRecording() {
         }
     }
 
-    // Pista: la armada; si no hay, la seleccionada; si tampoco, una nueva.
-    std::string tid = armedTrackId();
-    if (tid.empty() && project_.findTrack(selectedTrack_) && !project_.findTrack(selectedTrack_)->isInstrument())
-        tid = selectedTrack_;
-    if (tid.empty()) {
+    // Pistas: las armadas (de audio); si no hay, la seleccionada; si tampoco, una nueva.
+    std::vector<std::string> tids;
+    for (auto& t : project_.tracks)
+        if (t.armed && !t.isInstrument()) tids.push_back(t.id);
+    if (tids.empty() && project_.findTrack(selectedTrack_) && !project_.findTrack(selectedTrack_)->isInstrument())
+        tids.push_back(selectedTrack_);
+    if (tids.empty()) {
         beginEdit("Nueva pista de grabacion");
-        tid = edit::addTrack(project_, "Grabacion", TrackRole::LeadVocal).id;
+        tids.push_back(edit::addTrack(project_, "Grabacion", TrackRole::LeadVocal).id);
         endEdit();
     }
-    for (auto& t : project_.tracks) t.armed = t.id == tid;
-    const Track* track = project_.findTrack(tid);
-    if (!track) return false;
+    for (auto& id : tids)
+        if (Track* t = project_.findTrack(id)) t->armed = true;
 
-    // Archivo de la toma (nunca se borra: si se deshace, el archivo sigue en disco).
+    // Archivos de las tomas (nunca se borran: si se deshace, el archivo sigue en disco).
     fs::path dir;
     if (!projectDir().empty())
         dir = pathFromUtf8(projectDir()) / "Audio" / "Recordings";
@@ -132,47 +156,77 @@ bool App::startRecording() {
               "Grabaciones";
     std::error_code ec;
     fs::create_directories(dir, ec);
-    const std::string base = sanitizeFileName(track->name.empty() ? "Toma" : track->name);
-    fs::path file = dir / pathFromUtf8(base + "_" + timestampForFilename() + ".wav");
-    for (int i = 2; fs::exists(file, ec); ++i)
-        file = dir / pathFromUtf8(base + "_" + timestampForFilename() + "_" + std::to_string(i) + ".wav");
+    const std::string stamp = timestampForFilename();
 
     rec_ = RecordState();
-    rec_.mode = settings_.inputMode;
-    rec_.channels = rec_.mode == 0 ? 2 : 1;
-    rec_.trackId = tid;
-    rec_.trackName = track->name;
-    rec_.file = std::make_unique<WavStreamWriter>();
-    std::string err;
-    if (!rec_.file->open(file, rec_.channels, project_.sampleRate, err)) {
-        toast(err + ": " + pathToUtf8(file), kRed, 10);
-        rec_ = RecordState();
-        return false;
+    rec_.inCh = std::max(1, engine_.inputChannels());
+    for (auto& id : tids) {
+        const Track* track = project_.findTrack(id);
+        if (!track) continue;
+        RecordLane lane;
+        lane.trackId = id;
+        lane.trackName = track->name;
+        trackInputRoute(*track, settings_.inputMode, rec_.inCh, lane.first, lane.channels);
+        const std::string base = sanitizeFileName(track->name.empty() ? "Toma" : track->name);
+        fs::path file = dir / pathFromUtf8(base + "_" + stamp + ".wav");
+        for (int i = 2; fs::exists(file, ec); ++i)
+            file = dir / pathFromUtf8(base + "_" + stamp + "_" + std::to_string(i) + ".wav");
+        lane.file = std::make_unique<WavStreamWriter>();
+        std::string err;
+        if (!lane.file->open(file, lane.channels, project_.sampleRate, err)) {
+            toast(err + ": " + pathToUtf8(file), kRed, 10);
+            for (auto& l : rec_.lanes) {  // no se empieza a medias
+                std::string e2;
+                fs::path p = l.file->path();
+                l.file->close(e2);
+                fs::remove(p, ec);
+            }
+            rec_ = RecordState();
+            return false;
+        }
+        rec_.lanes.push_back(std::move(lane));
     }
+    if (rec_.lanes.empty()) return false;
     rec_.latency = latencyCompensation(rec_.latencyMeasured);
+    rec_.loop = project_.loopEnabled && project_.loopEnd > project_.loopStart;
+    rec_.loopStart = project_.loopStart;
+    rec_.loopEnd = project_.loopEnd;
+    rec_.punch = project_.punchEnabled && project_.punchOut > project_.punchIn;
+    rec_.punchIn = project_.punchIn;
+    rec_.punchOut = project_.punchOut;
 
     std::vector<float> stale;
     engine_.drainCapture(stale);
     engine_.setRecording(true);
     rec_.active = true;
 
-    if (!engine_.playRequested()) {
+    const bool wasPlaying = engine_.playRequested();
+    if (!wasPlaying) {
         playStartPos_ = engine_.position();
-        rec_.loop = project_.loopEnabled && project_.loopEnd > project_.loopStart;
-        rec_.loopStart = project_.loopStart;
-        rec_.loopEnd = project_.loopEnd;
-        const int64_t countIn =
-            settings_.countInBars > 0 ? int64_t(std::llround(project_.samplesPerBar() * settings_.countInBars)) : 0;
-        engine_.playWithCountIn(countIn);
-    } else {
-        // Pinchazo durante la reproduccion: el loop activo tambien reparte tomas.
-        rec_.loop = project_.loopEnabled && project_.loopEnd > project_.loopStart;
-        rec_.loopStart = project_.loopStart;
-        rec_.loopEnd = project_.loopEnd;
+        if (rec_.punch) {
+            // Pinchazo: empieza unos compases antes (preroll) para entrar a tiempo; sin cuenta previa.
+            const int64_t pre = int64_t(std::llround(project_.samplesPerBar() * settings_.preRollBars));
+            engine_.seek(std::max<int64_t>(0, rec_.punchIn - pre));
+            engine_.playWithCountIn(settings_.preRollBars > 0 || settings_.countInBars <= 0
+                                        ? 0
+                                        : int64_t(std::llround(project_.samplesPerBar() * settings_.countInBars)));
+        } else {
+            const int64_t countIn = settings_.countInBars > 0
+                                        ? int64_t(std::llround(project_.samplesPerBar() * settings_.countInBars))
+                                        : 0;
+            engine_.playWithCountIn(countIn);
+        }
     }
-    toast(settings_.countInBars > 0 && !engine_.isPlaying() ? "Cuenta previa... luego graba en " + track->name
-                                                              : "Grabando en " + track->name,
-          kRed, 3);
+    // Parada automatica un pulso despues del pinchazo (con loop se graba vuelta tras vuelta).
+    if (rec_.punch && !rec_.loop && engine_.position() < rec_.punchOut) rec_.stopAt = rec_.punchOut + int64_t(std::llround(project_.samplesPerBeat()));
+
+    std::string names;
+    for (auto& l : rec_.lanes) names += (names.empty() ? "" : ", ") + l.trackName;
+    std::string msg = rec_.lanes.size() > 1 ? "Grabando " + std::to_string(rec_.lanes.size()) + " pistas: " + names
+                                            : "Grabando en " + names;
+    if (rec_.punch) msg = "Pinchazo " + formatBarsBeats(rec_.punchIn) + " - " + formatBarsBeats(rec_.punchOut) + ". " + msg;
+    else if (settings_.countInBars > 0 && !wasPlaying) msg = "Cuenta previa... " + msg;
+    toast(msg, kRed, 4);
     return true;
 }
 
@@ -187,12 +241,17 @@ void App::recordTick() {
         engine_.setMetronome(false, 120.0, 4, settings_.metronomeGainDb);
     }
 
-    // Medidor de entrada.
+    // Medidores de entrada: por canal (pistas armadas) y el general de Ajustes.
     {
-        float l = 0, r = 0;
-        engine_.takeInputPeaks(l, r);
+        float pk[16] = {};
+        const int n = engine_.takeInputPeaksAll(pk, 16);
         const double now = ImGui::GetTime();
         const float dt = ImGui::GetIO().DeltaTime;
+        for (int c = 0; c < 16; ++c) {
+            const float db = c < n && pk[c] > 1e-6f ? 20.0f * std::log10(pk[c]) : -120.0f;
+            inputChDb_[c] = std::max(db, inputChDb_[c] - 26.0f * dt);
+        }
+        const float l = pk[0], r = n > 1 ? pk[1] : pk[0];
         auto upd = [&](int ch, float lin) {
             const float db = lin > 1e-6f ? 20.0f * std::log10(lin) : -120.0f;
             inputMeter_.db[ch] = std::max(db, inputMeter_.db[ch] - 26.0f * dt);
@@ -205,26 +264,29 @@ void App::recordTick() {
         upd(1, r);
     }
 
-    // Captura de la toma.
+    // Captura de las tomas: se reparte la entrada intercalada entre las pistas que graban.
     if (rec_.active) {
-        rec_.scratch.clear();
         engine_.drainCapture(rec_.scratch);
-        const size_t frames = rec_.scratch.size() / 2;
+        const size_t inCh = size_t(std::max(1, rec_.inCh));
+        const size_t frames = rec_.scratch.size() / inCh;
         if (frames) {
-            const size_t before = rec_.data.size();
-            if (rec_.channels == 2) {
-                rec_.data.insert(rec_.data.end(), rec_.scratch.begin(), rec_.scratch.begin() + long(frames * 2));
-            } else {
-                const size_t c = rec_.mode == 2 ? 1 : 0;
-                rec_.data.resize(before + frames);
-                for (size_t i = 0; i < frames; ++i) rec_.data[before + i] = rec_.scratch[2 * i + c];
+            for (auto& l : rec_.lanes) {
+                const size_t before = l.data.size(), lc = size_t(l.channels);
+                l.data.resize(before + frames * lc);
+                for (size_t i = 0; i < frames; ++i)
+                    for (size_t c = 0; c < lc; ++c)
+                        l.data[before + i * lc + c] = rec_.scratch[i * inCh + size_t(l.first) + c];
+                if (l.file && !l.writeFailed && !l.file->append(l.data.data() + before, frames)) {
+                    l.writeFailed = true;
+                    toast("No se puede escribir la toma de " + l.trackName +
+                              " en el disco (lleno o sin permiso). La grabacion sigue en memoria.",
+                          kRed, 12);
+                }
             }
-            if (rec_.file && !rec_.writeFailed && !rec_.file->append(rec_.data.data() + before, frames)) {
-                rec_.writeFailed = true;
-                toast("No se puede escribir la toma en el disco (lleno o sin permiso). La grabacion sigue en memoria.",
-                      kRed, 12);
-            }
+            rec_.scratch.erase(rec_.scratch.begin(), rec_.scratch.begin() + long(frames * inCh));
         }
+        if (rec_.stopAt >= 0 && engine_.isPlaying() && !engine_.inCountIn() && engine_.position() >= rec_.stopAt)
+            stopTransport();  // fin del pinchazo
         if (!engine_.playRequested() && !engine_.isPlaying()) finishRecording();
     }
 
@@ -241,7 +303,7 @@ void App::recordTick() {
                 lat_.result = LatencyResult();
                 lat_.result.message = "El dispositivo no proceso audio a tiempo (¿audio en pausa o sin permiso?).";
             } else {
-                lat_.result = measureLatency(*lat_.sig, strongestChannel(lat_.cap));
+                lat_.result = measureLatency(*lat_.sig, strongestChannel(lat_.cap, engine_.inputChannels()));
             }
             lat_.cap.clear();
             lat_.cap.shrink_to_fit();
@@ -264,65 +326,128 @@ void App::recordTick() {
 
 void App::finishRecording() {
     engine_.setRecording(false);
-    rec_.scratch.clear();
-    engine_.drainCapture(rec_.scratch);  // lo que quedase (el motor ya no anade nada)
+    if (!rec_.active) return;
+    // Lo que quedase en la cola (el motor ya no anade nada).
+    rec_.active = true;
+    {
+        std::vector<float> rest;
+        engine_.drainCapture(rest);
+        rec_.scratch.insert(rec_.scratch.end(), rest.begin(), rest.end());
+        const size_t inCh = size_t(std::max(1, rec_.inCh));
+        const size_t frames = rec_.scratch.size() / inCh;
+        for (auto& l : rec_.lanes) {
+            const size_t before = l.data.size(), lc = size_t(l.channels);
+            l.data.resize(before + frames * lc);
+            for (size_t i = 0; i < frames; ++i)
+                for (size_t c = 0; c < lc; ++c) l.data[before + i * lc + c] = rec_.scratch[i * inCh + size_t(l.first) + c];
+            if (l.file && !l.writeFailed && frames) l.writeFailed = !l.file->append(l.data.data() + before, frames);
+        }
+        rec_.scratch.clear();
+    }
     rec_.active = false;
     const int64_t startPos = engine_.recordStartPosition();
     const uint64_t dropped = engine_.droppedCaptureFrames();
-    std::string err;
-    fs::path filePath = rec_.file ? rec_.file->path() : fs::path();
-    if (rec_.file && !rec_.file->close(err)) toast(err, kRed, 12);
-    const int64_t frames = int64_t(rec_.data.size()) / std::max(1, rec_.channels);
-    if (startPos < 0 || frames == 0) {
-        std::error_code ec;
-        if (!filePath.empty() && fs::file_size(filePath, ec) <= 64) fs::remove(filePath, ec);  // archivo vacio
+    const int sr = project_.sampleRate;
+
+    struct Done {
+        std::string trackId, trackName;
+        std::shared_ptr<MediaItem> item;
+        std::vector<edit::TakeSegment> segs;
+    };
+    std::vector<Done> done;
+    int64_t frames = 0;
+    bool anyEmpty = false, missedPunch = false;
+    for (auto& l : rec_.lanes) {
+        std::string err;
+        fs::path filePath = l.file ? l.file->path() : fs::path();
+        if (l.file && !l.file->close(err)) toast(err, kRed, 12);
+        const int64_t lf = int64_t(l.data.size()) / std::max(1, l.channels);
+        frames = std::max(frames, lf);
+        if (startPos < 0 || lf == 0) {
+            std::error_code ec;
+            if (!filePath.empty() && fs::file_size(filePath, ec) <= 64) fs::remove(filePath, ec);  // archivo vacio
+            anyEmpty = true;
+            continue;
+        }
+        auto buf = std::make_shared<AudioBuffer>();
+        buf->allocate(l.channels, lf, sr);
+        for (int64_t i = 0; i < lf; ++i)
+            for (int c = 0; c < l.channels; ++c)
+                buf->channels[size_t(c)][size_t(i)] = l.data[size_t(i) * size_t(l.channels) + size_t(c)];
+        l.data.clear();
+        l.data.shrink_to_fit();
+
+        auto item = std::make_shared<MediaItem>();
+        item->id = newId();
+        item->path = pathToUtf8(filePath);
+        item->name = pathToUtf8(filePath.filename());
+        item->info.ok = true;
+        item->info.sampleRate = sr;
+        item->info.channels = l.channels;
+        item->info.frames = lf;
+        item->info.format = "wav";
+        item->buffer = buf;
+        item->peaks = std::make_shared<PeakCache>(buf);
+        pool_.add(item);
+
+        auto segs = edit::recordSegments(startPos, rec_.latency, lf, rec_.loop, rec_.loopStart, rec_.loopEnd,
+                                         rec_.loop ? sr / 5 : 1);
+        if (segs.empty())
+            segs = edit::recordSegments(startPos, rec_.latency, lf, rec_.loop, rec_.loopStart, rec_.loopEnd, 1);
+        if (rec_.punch) {
+            // 10 ms de fundido cruzado a cada lado; lo que no llega a 0,1 s dentro de la region no cuenta.
+            segs = edit::punchSegments(segs, rec_.punchIn, rec_.punchOut, sr / 100, sr / 10);
+            if (segs.empty()) missedPunch = true;
+        }
+        Done d;
+        d.trackId = l.trackId;
+        d.trackName = l.trackName;
+        d.item = item;
+        d.segs = std::move(segs);
+        done.push_back(std::move(d));
+    }
+
+    if (done.empty()) {
         toast("No se grabo nada (se detuvo antes de empezar)", kText2, 4);
         rec_ = RecordState();
         return;
     }
+    if (anyEmpty) toast("Alguna pista no recibio audio", kYellow, 6);
 
-    auto buf = std::make_shared<AudioBuffer>();
-    buf->allocate(rec_.channels, frames, project_.sampleRate);
-    for (int64_t i = 0; i < frames; ++i)
-        for (int c = 0; c < rec_.channels; ++c)
-            buf->channels[size_t(c)][size_t(i)] = rec_.data[size_t(i) * size_t(rec_.channels) + size_t(c)];
-    rec_.data.clear();
-    rec_.data.shrink_to_fit();
-
-    const int sr = project_.sampleRate;
-    auto segs = edit::recordSegments(startPos, rec_.latency, frames, rec_.loop, rec_.loopStart, rec_.loopEnd,
-                                     rec_.loop ? sr / 5 : 1);
-    if (segs.empty()) segs = edit::recordSegments(startPos, rec_.latency, frames, rec_.loop, rec_.loopStart, rec_.loopEnd, 1);
-
-    auto item = std::make_shared<MediaItem>();
-    item->id = newId();
-    item->path = pathToUtf8(filePath);
-    item->name = pathToUtf8(filePath.filename());
-    item->info.ok = true;
-    item->info.sampleRate = sr;
-    item->info.channels = rec_.channels;
-    item->info.frames = frames;
-    item->info.format = "wav";
-    item->buffer = buf;
-    item->peaks = std::make_shared<PeakCache>(buf);
-    pool_.add(item);
-
-    if (segs.empty() || !project_.findTrack(rec_.trackId)) {
-        toast("Toma guardada en " + item->path + ", pero era demasiado corta para crear un clip", kYellow, 10);
-        rec_ = RecordState();
-        return;
+    beginEdit(done.size() > 1 ? "Grabar tomas (" + std::to_string(done.size()) + " pistas)" : std::string("Grabar toma"));
+    size_t clips = 0, maxTakes = 0, placed = 0;
+    std::string lastTrack;
+    for (auto& d : done) {
+        if (d.segs.empty() || !project_.findTrack(d.trackId)) continue;
+        auto ids = rec_.punch ? edit::addPunchTakes(project_, d.trackId, *d.item, d.segs, d.trackName, rec_.punchIn,
+                                                    rec_.punchOut)
+                              : edit::addRecordedTakes(project_, d.trackId, *d.item, d.segs, d.trackName);
+        if (ids.empty()) continue;
+        ++placed;
+        if (ids.size() > 1) takeLanes_.insert(d.trackId);  // varias vueltas: carriles de tomas abiertos para el comping
+        clips += ids.size();
+        maxTakes = std::max(maxTakes, ids.size());
+        for (auto& id : ids)
+            if (const Clip* c = project_.findClip(id); c && !c->muted) selectedClip_ = id;
+        lastTrack = d.trackId;
     }
-    beginEdit("Grabar toma");
-    auto ids = edit::addRecordedTakes(project_, rec_.trackId, *item, segs, rec_.trackName);
-    for (auto& id : ids)
-        if (const Clip* c = project_.findClip(id); c && !c->muted) selectedClip_ = id;
-    selectedTrack_ = rec_.trackId;
+    if (!lastTrack.empty()) selectedTrack_ = lastTrack;
     multiSel_.clear();
     endEdit();
     platform::persistStorage();
 
-    std::string msg = "Toma grabada: " + formatTime(double(frames) / sr);
-    if (ids.size() > 1) msg += " - " + std::to_string(ids.size()) + " tomas (una por vuelta del loop)";
+    if (placed == 0) {
+        toast(missedPunch ? "La toma no llego a la region de pinchazo: el archivo se guardo, pero no cambia nada "
+                            "del proyecto"
+                          : "Toma guardada en " + done.front().item->path + ", pero era demasiado corta para crear un clip",
+              kYellow, 10);
+        rec_ = RecordState();
+        return;
+    }
+    std::string msg = (placed > 1 ? std::to_string(placed) + " pistas grabadas: " : std::string("Toma grabada: ")) +
+                      formatTime(double(frames) / sr);
+    if (rec_.punch) msg += " (pinchazo " + formatBarsBeats(rec_.punchIn) + " - " + formatBarsBeats(rec_.punchOut) + ")";
+    if (maxTakes > 1) msg += " - " + std::to_string(maxTakes) + " tomas (una por vuelta del loop)";
     char b[96];
     if (rec_.latencyMeasured && settings_.compensateLatency) {
         std::snprintf(b, sizeof b, ". Latencia compensada: %.1f ms (medida)", 1000.0 * double(rec_.latency) / sr);

@@ -714,6 +714,41 @@ void App::registerCommands() {
              r = "Pista armada";
              return true;
          }},
+        {"punch.toggle", "Activar/desactivar el pinchazo automatico", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             if (project_.punchOut <= project_.punchIn) {
+                 r = "Marca antes la region (Alt + arrastrar en la regla o punch.set 5-9)";
+                 return false;
+             }
+             beginEdit("Pinchazo");
+             project_.punchEnabled = !project_.punchEnabled;
+             endEdit();
+             r = project_.punchEnabled ? "Pinchazo activado" : "Pinchazo desactivado";
+             return true;
+         }},
+        {"punch.from_loop", "Region de pinchazo = region de loop", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             if (project_.loopEnd <= project_.loopStart) {
+                 r = "No hay region de loop";
+                 return false;
+             }
+             setPunchRange(project_.loopStart, project_.loopEnd, true);
+             r = "Pinchazo en " + formatBarsBeats(project_.punchIn) + " - " + formatBarsBeats(project_.punchOut);
+             return project_.punchEnabled;
+         }},
+        {"punch.set", "Region de pinchazo en compases (inicio-fin, el fin no se incluye)", "5-9",
+         [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             double b0 = 0, b1 = 0;
+             if (std::sscanf(a.c_str(), "%lf-%lf", &b0, &b1) != 2 || b0 < 1 || b1 <= b0) {
+                 r = "Formato: 5-9 (del compas 5 al 9)";
+                 return false;
+             }
+             const double bar = project_.samplesPerBar();
+             setPunchRange(int64_t(std::llround((b0 - 1) * bar)), int64_t(std::llround((b1 - 1) * bar)), true);
+             r = "Pinchazo en " + formatBarsBeats(project_.punchIn) + " - " + formatBarsBeats(project_.punchOut);
+             return project_.punchEnabled;
+         }},
         {"record.metronome", "Activar/desactivar metronomo", "", [this](const std::string&, std::string& r) {
              settings_.metronome = !settings_.metronome;
              r = settings_.metronome ? "Metronomo activado" : "Metronomo desactivado";
@@ -1000,6 +1035,71 @@ void App::registerCommands() {
              selectedTrack_ = found->id;
              r = "Pista seleccionada: " + found->name;
              return true;
+         }},
+        {"track.input", "Entrada que graba la pista seleccionada: 3, 3-4 (estereo) o auto", "1",
+         [this, needTrack](const std::string& a, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             if (rec_.active) {
+                 r = "No se puede cambiar mientras se graba";
+                 return false;
+             }
+             int c0 = 0, c1 = 0;
+             int ch = -1;
+             bool st = false;
+             if (a == "auto" || a.empty()) {
+             } else if (std::sscanf(a.c_str(), "%d-%d", &c0, &c1) == 2 && c1 == c0 + 1 && c0 >= 1 && c0 <= 63) {
+                 ch = c0 - 1;
+                 st = true;
+             } else if (std::sscanf(a.c_str(), "%d", &c0) == 1 && c0 >= 1 && c0 <= 64 && a.find('-') == std::string::npos) {
+                 ch = c0 - 1;
+             } else {
+                 r = "Formato: 3 (entrada 3), 3-4 (estereo) o auto";
+                 return false;
+             }
+             beginEdit("Entrada de la pista");
+             t->inputChannel = ch;
+             t->inputStereo = st;
+             endEdit();
+             int f = 0, n = 1;
+             trackInputRoute(*t, settings_.inputMode, std::max(1, engine_.inputChannels()), f, n);
+             r = t->name + ": " + (ch < 0 ? "segun Ajustes, " : "") + inputRouteName(f, n);
+             return true;
+         }},
+        {"takes.lanes", "Mostrar u ocultar los carriles de tomas (comping) de la pista seleccionada", "",
+         [this, needTrack](const std::string&, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             if (edit::trackTakeNumbers(*t).empty()) {
+                 r = "La pista no tiene tomas grabadas";
+                 return false;
+             }
+             const bool on = takeLanes_.count(t->id) > 0;
+             if (on)
+                 takeLanes_.erase(t->id);
+             else
+                 takeLanes_.insert(t->id);
+             r = on ? "Carriles de tomas ocultos" : "Carriles de tomas: arrastra sobre una toma para elegirla en ese tramo";
+             return true;
+         }},
+        {"takes.comp", "Comping: en la pista seleccionada suena la toma N en un tramo (segundos)", "2 1.5-3",
+         [this, needTrack](const std::string& a, std::string& r) {
+             Track* t = needTrack(r);
+             if (!t) return false;
+             int n = 0;
+             double s0 = 0, s1 = 0;
+             if (std::sscanf(a.c_str(), "%d %lf-%lf", &n, &s0, &s1) != 3 || s1 <= s0 || s0 < 0) {
+                 r = "Formato: 2 1.5-3 (toma 2 de 1,5 s a 3 s)";
+                 return false;
+             }
+             const std::string tid = t->id;
+             beginEdit("Comping: toma " + std::to_string(n));
+             auto ids = edit::compRange(project_, tid, n, int64_t(s0 * project_.sampleRate),
+                                        int64_t(s1 * project_.sampleRate), project_.sampleRate / 100);
+             endEdit();
+             r = ids.empty() ? "La toma " + std::to_string(n) + " no tiene audio en ese tramo"
+                             : "Toma " + std::to_string(n) + " en " + formatTime(s0) + " - " + formatTime(s1);
+             return !ids.empty();
          }},
         {"track.send_reverb", "Enviar la pista seleccionada al bus de reverb (lo crea si no hay)", "dB",
          [this, needTrack](const std::string& a, std::string& r) {

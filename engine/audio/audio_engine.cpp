@@ -145,6 +145,7 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
     impl_->inputError.clear();
     impl_->duplex = false;
     if (cfg.inputEnabled && impl_->inputs.empty()) inputDevices();
+    int wantIn = std::clamp(cfg.inputChannels, 0, kMaxInputChannels);
     auto tryInitEx = [&](ma_context* ctx, const ma_device_id* id, bool duplex, const ma_device_id* inId) -> bool {
         ma_device_config dc = ma_device_config_init(duplex ? ma_device_type_duplex : ma_device_type_playback);
         dc.playback.format = ma_format_f32;
@@ -152,7 +153,8 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
         dc.playback.pDeviceID = id;
         if (duplex) {
             dc.capture.format = ma_format_f32;
-            dc.capture.channels = 2;  // una entrada mono llega duplicada en los dos canales
+            // Todos los canales del dispositivo (interfaces de varias entradas) o los pedidos.
+            dc.capture.channels = ma_uint32(wantIn);
             dc.capture.pDeviceID = inId;
             dc.capture.shareMode = ma_share_mode_shared;
         }
@@ -170,8 +172,22 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
             const ma_device_id* inId = nullptr;
             for (auto& d : impl_->inputs)
                 if (!cfg.inputName.empty() && cfg.inputName == d.name) inId = &d.id;
-            if (tryInitEx(ctx, id, true, inId) || (inId && tryInitEx(ctx, id, true, nullptr))) {
+            const ma_device_id* usedIn = inId;
+            bool okIn = tryInitEx(ctx, id, true, inId);
+            if (!okIn && inId) {
+                usedIn = nullptr;
+                okIn = tryInitEx(ctx, id, true, nullptr);
+            }
+            if (okIn) {
+                // Mas canales de los que se manejan: se vuelve a abrir con el maximo.
+                if (int(impl_->device.capture.channels) > kMaxInputChannels) {
+                    ma_device_uninit(&impl_->device);
+                    wantIn = kMaxInputChannels;
+                    if (!tryInitEx(ctx, id, true, usedIn)) return false;
+                }
                 impl_->duplex = true;
+                inCh_.store(std::clamp(int(impl_->device.capture.channels), 1, kMaxInputChannels),
+                            std::memory_order_release);
                 return true;
             }
             impl_->inputError = "No se pudo abrir la entrada de audio (sin microfono, sin permiso o en uso)";
@@ -232,8 +248,9 @@ bool AudioEngine::isRunning() const { return impl_->deviceOk; }
 bool AudioEngine::inputActive() const { return impl_->deviceOk && impl_->duplex; }
 
 void AudioEngine::takeInputPeaks(float& l, float& r) {
+    const int n = inputChannels();
     l = inPeak_[0].exchange(0.0f);
-    r = inPeak_[1].exchange(0.0f);
+    r = n > 1 ? inPeak_[1].exchange(0.0f) : l;
 }
 
 void AudioEngine::setMonitoring(bool on, float gainDb) {
@@ -259,6 +276,17 @@ void AudioEngine::setRecording(bool on) {
         captureDropped_.store(0);
     }
     recArmed_.store(on, std::memory_order_release);
+}
+
+void AudioEngine::setInputChannels(int n) {
+    if (impl_->deviceOk) return;
+    inCh_.store(std::clamp(n, 1, kMaxInputChannels), std::memory_order_release);
+}
+
+int AudioEngine::takeInputPeaksAll(float* out, int maxCh) {
+    const int n = std::min(inputChannels(), maxCh);
+    for (int c = 0; c < n; ++c) out[c] = inPeak_[c].exchange(0.0f);
+    return n;
 }
 
 size_t AudioEngine::drainCapture(std::vector<float>& out) {
@@ -314,6 +342,7 @@ AudioEngineStats AudioEngine::stats() const {
         if (impl_->duplex) {
             s.inputRunning = true;
             s.inputDeviceName = d.capture.name;
+            s.inputChannels = inputChannels();
             const int ip = static_cast<int>(d.capture.internalPeriodSizeInFrames);
             if (s.sampleRate > 0)
                 s.reportedInputLatencyMs =
@@ -387,6 +416,7 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
     callbacks_.fetch_add(1, std::memory_order_relaxed);
     const RenderGraph* graph = latest_.load(std::memory_order_acquire);
     if (graph) ackGeneration_.store(graph->generation, std::memory_order_release);
+    const int inCh = inCh_.load(std::memory_order_acquire);
 
     int done = 0;
     while (done < frames) {
@@ -472,9 +502,9 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
         if (in && recArmed_.load(std::memory_order_acquire)) {
             int64_t expected = -1;
             recStart_.compare_exchange_strong(expected, pos_, std::memory_order_acq_rel);
-            const size_t want = size_t(n) * 2;
-            const size_t wrote = ring_.write(in + size_t(done) * 2, want);
-            if (wrote < want) captureDropped_.fetch_add((want - wrote) / 2, std::memory_order_relaxed);
+            const size_t want = size_t(n) * size_t(inCh);
+            const size_t wrote = ring_.write(in + size_t(done) * size_t(inCh), want);
+            if (wrote < want) captureDropped_.fetch_add((want - wrote) / size_t(inCh), std::memory_order_relaxed);
         }
 
         // Render con loop.
@@ -535,21 +565,24 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
 
     // Entrada: medidor y monitorizacion por software.
     if (in) {
-        float pl = 0.0f, pr = 0.0f;
-        for (int i = 0; i < frames; ++i) {
-            pl = std::max(pl, std::fabs(in[2 * i]));
-            pr = std::max(pr, std::fabs(in[2 * i + 1]));
-        }
         auto atomicMax = [](std::atomic<float>& a, float v) {
             float cur = a.load(std::memory_order_relaxed);
             while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {
             }
         };
-        atomicMax(inPeak_[0], pl);
-        atomicMax(inPeak_[1], pr);
+        for (int c = 0; c < inCh; ++c) {
+            float pk = 0.0f;
+            for (int i = 0; i < frames; ++i) pk = std::max(pk, std::fabs(in[size_t(i) * size_t(inCh) + size_t(c)]));
+            atomicMax(inPeak_[c], pk);
+        }
         if (monitor_.load(std::memory_order_relaxed)) {
+            // Entradas 1 y 2 a izquierda y derecha (una entrada mono, a los dos lados).
             const float mg = monitorGain_.load(std::memory_order_relaxed);
-            for (int i = 0; i < frames * 2; ++i) out[i] += in[i] * mg;
+            const size_t c1 = inCh > 1 ? 1 : 0;
+            for (int i = 0; i < frames; ++i) {
+                out[2 * i] += in[size_t(i) * size_t(inCh)] * mg;
+                out[2 * i + 1] += in[size_t(i) * size_t(inCh) + c1] * mg;
+            }
         }
     }
 
@@ -587,9 +620,9 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
         }
         if (in) {
             const int64_t keep = std::min<int64_t>(frames, std::max<int64_t>(0, total - testPos_));
-            const size_t want = size_t(keep) * 2;
+            const size_t want = size_t(keep) * size_t(inCh);
             const size_t wrote = ring_.write(in, want);
-            if (wrote < want) captureDropped_.fetch_add((want - wrote) / 2, std::memory_order_relaxed);
+            if (wrote < want) captureDropped_.fetch_add((want - wrote) / size_t(inCh), std::memory_order_relaxed);
         }
         testPos_ += frames;
         if (testPos_ >= total) {

@@ -41,6 +41,7 @@ struct LatencyResult {
 LatencyResult measureLatency(const LatencyTestSignal& test, const std::vector<float>& captured);
 
 // Elige el canal con mas energia de una captura estereo intercalada.
-std::vector<float> strongestChannel(const std::vector<float>& interleavedStereo);
+// Canal con mas energia de una captura intercalada de "channels" canales.
+std::vector<float> strongestChannel(const std::vector<float>& interleaved, int channels = 2);
 
 }  // namespace surge

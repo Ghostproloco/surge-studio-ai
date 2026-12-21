@@ -27,6 +27,8 @@ struct AudioDeviceConfig {
     std::string inputName;      // vacio = entrada predeterminada
     int sampleRate = 48000;
     int bufferFrames = 256;
+    // Canales de entrada a abrir: 0 = todos los del dispositivo (como mucho kMaxInputChannels).
+    int inputChannels = 0;
 };
 
 struct AudioEngineStats {
@@ -47,6 +49,7 @@ struct AudioEngineStats {
     std::string inputDeviceName;
     double reportedInputLatencyMs = 0;   // estimacion a partir del bufer (no es medicion fisica)
     std::string inputError;              // por que no se abrio la entrada, si se pidio
+    int inputChannels = 0;               // canales de entrada abiertos
 };
 
 // Cola de un productor (hilo de audio) y un consumidor (interfaz), sin bloqueos ni reservas.
@@ -106,8 +109,15 @@ public:
 
     // ---- Entrada ----
     bool inputActive() const;
-    // Picos de entrada desde la ultima lectura (se ponen a cero al leer).
+    static constexpr int kMaxInputChannels = 16;
+    // Canales de la entrada (intercalados en la captura). Con el dispositivo parado se puede fijar
+    // (pruebas que llaman a audioCallback directamente); por defecto 2.
+    int inputChannels() const { return inCh_.load(std::memory_order_acquire); }
+    void setInputChannels(int n);
+    // Picos de entrada desde la ultima lectura (se ponen a cero al leer): canales 1 y 2 (o el 1 dos veces).
     void takeInputPeaks(float& l, float& r);
+    // Picos de todos los canales (hasta maxCh). Devuelve cuantos hay.
+    int takeInputPeaksAll(float* out, int maxCh);
     // Monitorizacion por software: la entrada se oye por la salida (con la latencia del sistema).
     void setMonitoring(bool on, float gainDb);
 
@@ -120,7 +130,8 @@ public:
 
     // ---- Grabacion ----
     // Con la grabacion activada, todo lo que entra mientras el transporte avanza (sin contar la
-    // cuenta previa) va a una cola; la interfaz la vacia con drainCapture().
+    // cuenta previa) va a una cola; la interfaz la vacia con drainCapture() (inputChannels() canales
+    // intercalados).
     void setRecording(bool on);
     bool recordingEnabled() const { return recArmed_.load(std::memory_order_acquire); }
     // Posicion del transporte que corresponde a la primera muestra grabada (-1 si aun no hay).
@@ -172,7 +183,8 @@ private:
     std::atomic<int64_t> previewPos_{0};
 
     // Entrada.
-    std::atomic<float> inPeak_[2] = {0.0f, 0.0f};
+    std::atomic<float> inPeak_[kMaxInputChannels] = {};
+    std::atomic<int> inCh_{2};
     std::atomic<bool> monitor_{false};
     std::atomic<float> monitorGain_{1.0f};
     SpscFloatRing ring_;

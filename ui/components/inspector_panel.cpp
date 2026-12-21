@@ -109,9 +109,20 @@ static void clipInspector(App& app, Clip& c) {
             if (ImGui::RadioButton(lbl.c_str(), !o->muted) && o->muted) choose = id;
             ImGui::PopID();
         }
+        Track* ow = nullptr;
+        app.project_.findClip(c.id, &ow);
+        if (ow) {
+            const bool on = app.takeLanes_.count(ow->id) > 0;
+            if (ImGui::Button(on ? "Ocultar carriles de tomas" : "Carriles de tomas (comping)")) {
+                if (on)
+                    app.takeLanes_.erase(ow->id);
+                else
+                    app.takeLanes_.insert(ow->id);
+            }
+        }
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Para combinar partes de varias tomas: divide (S) en cada cambio y elige una toma en cada "
-                            "parte. Las tomas no elegidas se conservan.");
+        ImGui::TextDisabled("Comping: en los carriles de tomas, arrastra sobre una toma para que suene en ese tramo, o "
+                            "pulsa un trozo para elegirlo. Las tomas no elegidas se conservan.");
         ImGui::PopTextWrapPos();
         if (!choose.empty()) {
             app.beginEdit("Elegir toma");
@@ -262,6 +273,36 @@ static void trackInspector(App& app, Track& t) {
         if (ImGui::Checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
         ImGui::SameLine();
         ImGui::TextDisabled("(Ctrl+R graba)");
+        // Entrada de la pista (1.3): con varias pistas armadas cada una graba la suya.
+        ImGui::TextDisabled("Entrada");
+        ImGui::SameLine(130 * app.uiScale());
+        const int avail = std::max(1, app.engine_.inputChannels());
+        int f0 = 0, n0 = 1;
+        trackInputRoute(t, app.settings_.inputMode, avail, f0, n0);
+        const std::string cur = t.inputChannel < 0 ? "Segun Ajustes (" + inputRouteName(f0, n0) + ")" : inputRouteName(f0, n0);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 230 * app.uiScale()));
+        ImGui::BeginDisabled(app.rec_.active);
+        if (ImGui::BeginCombo("##input", cur.c_str())) {
+            auto pick = [&](int ch, bool st) {
+                app.beginEdit("Entrada de la pista");
+                t.inputChannel = ch;
+                t.inputStereo = st;
+                app.endEdit();
+            };
+            if (ImGui::Selectable("Segun Ajustes", t.inputChannel < 0)) pick(-1, false);
+            for (int c = 0; c < avail; ++c)
+                if (ImGui::Selectable(inputRouteName(c, 1).c_str(), t.inputChannel == c && !t.inputStereo))
+                    pick(c, false);
+            for (int c = 0; c + 1 < avail; c += 2)
+                if (ImGui::Selectable(inputRouteName(c, 2).c_str(), t.inputChannel == c && t.inputStereo))
+                    pick(c, true);
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (app.engine_.inputActive()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%d canales", avail);
+        }
     }
     ImGui::Separator();
     ImGui::PushFont(fonts().semibold);

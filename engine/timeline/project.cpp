@@ -149,6 +149,29 @@ float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos) {
 
 float automationGain(float db) { return db <= kAutoMinDb ? 0.0f : std::pow(10.0f, db / 20.0f); }
 
+void trackInputRoute(const Track& t, int globalMode, int available, int& first, int& count) {
+    available = std::max(1, available);
+    if (t.inputChannel < 0) {
+        first = globalMode == 2 ? 1 : 0;
+        count = globalMode == 0 ? 2 : 1;
+    } else {
+        first = t.inputChannel;
+        count = t.inputStereo ? 2 : 1;
+    }
+    if (available == 1) {
+        first = 0;
+        count = 1;
+        return;
+    }
+    count = std::min(count, available);
+    first = std::clamp(first, 0, available - count);
+}
+
+std::string inputRouteName(int first, int count) {
+    if (count >= 2) return "Entradas " + std::to_string(first + 1) + "-" + std::to_string(first + 2) + " (estereo)";
+    return "Entrada " + std::to_string(first + 1);
+}
+
 namespace edit {
 
 static void sortClips(Track& t) {
@@ -679,12 +702,13 @@ std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId
     Track* t = p.findTrack(trackId);
     if (!t || !media.buffer || segs.empty()) return ids;
     const std::string group = newId();
-    // Toma activa: la ultima tan larga como la mas larga (es decir, la ultima vuelta completa).
-    int64_t longest = 0;
-    for (auto& s : segs) longest = std::max(longest, s.length);
+    // Toma activa: la ultima vuelta completa, es decir, la ultima que llega al final (la primera puede ser
+    // mas larga si se empezo a grabar antes del loop; la ultima puede quedar a medias).
+    int64_t lastEnd = 0;
+    for (auto& s : segs) lastEnd = std::max(lastEnd, s.start + s.length);
     size_t active = segs.size() - 1;
     for (size_t i = segs.size(); i-- > 0;)
-        if (segs[i].length == longest) {
+        if (segs[i].start + segs[i].length == lastEnd) {
             active = i;
             break;
         }
@@ -726,6 +750,35 @@ std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId
     return ids;
 }
 
+std::vector<TakeSegment> punchSegments(const std::vector<TakeSegment>& segs, int64_t in, int64_t out, int64_t xfade,
+                                       int64_t minLength) {
+    std::vector<TakeSegment> r;
+    if (out <= in) return r;
+    xfade = std::max<int64_t>(0, xfade);
+    for (const auto& s : segs) {
+        const int64_t se = s.start + s.length;
+        // Dentro de la region tiene que haber al menos minLength.
+        if (std::min(se, out) - std::max(s.start, in) < std::max<int64_t>(1, minLength)) continue;
+        const int64_t a = std::max(s.start, in - xfade), b = std::min(se, out + xfade);
+        r.push_back({a, s.offset + (a - s.start), b - a});
+    }
+    return r;
+}
+
+std::vector<std::string> addPunchTakes(Project& p, const std::string& trackId, const MediaItem& media,
+                                       const std::vector<TakeSegment>& segs, const std::string& baseName, int64_t in,
+                                       int64_t out) {
+    Track* t = p.findTrack(trackId);
+    if (!t || segs.empty() || out <= in) return {};
+    for (int64_t cut : {in, out}) {
+        std::vector<std::string> cross;
+        for (const Clip& c : t->clips)
+            if (!c.midi && c.start < cut && c.end() > cut) cross.push_back(c.id);
+        for (auto& id : cross) splitClip(p, id, cut);
+    }
+    return addRecordedTakes(p, trackId, media, segs, baseName);
+}
+
 std::vector<std::string> takeAlternatives(const Project& p, const std::string& clipId) {
     std::vector<std::string> out;
     for (auto& t : p.tracks)
@@ -734,11 +787,80 @@ std::vector<std::string> takeAlternatives(const Project& p, const std::string& c
             if (c.takeGroup.empty()) return out;
             std::vector<const Clip*> v;
             for (auto& o : t.clips)
-                if (o.takeGroup == c.takeGroup && o.start < c.end() && c.start < o.end()) v.push_back(&o);
+                // Alternativas: las que comparten al menos la mitad del mas corto (no los solapes de un
+                // fundido cruzado del comping).
+                if (o.takeGroup == c.takeGroup && std::min(o.end(), c.end()) - std::max(o.start, c.start) >
+                                                      std::min(o.length, c.length) / 2)
+                    v.push_back(&o);
             std::stable_sort(v.begin(), v.end(), [](const Clip* a, const Clip* b) { return a->takeNo < b->takeNo; });
             for (auto* o : v) out.push_back(o->id);
             return out;
         }
+    return out;
+}
+
+std::vector<int> trackTakeNumbers(const Track& t) {
+    std::vector<int> v;
+    for (auto& c : t.clips)
+        if (!c.takeGroup.empty() && c.takeNo > 0 && std::find(v.begin(), v.end(), c.takeNo) == v.end())
+            v.push_back(c.takeNo);
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+// Uniones entre tomas de un grupo: 'undo' quita los solapes cortos (<= xfade) que dejo un comping anterior;
+// si no, la toma de la derecha empieza 'xfade' antes para el fundido cruzado automatico.
+static void compSeams(Track& t, const std::string& group, int64_t xfade, bool undo) {
+    std::vector<Clip*> v;
+    for (auto& c : t.clips)
+        if (c.takeGroup == group && !c.muted && c.length > 0) v.push_back(&c);
+    std::sort(v.begin(), v.end(), [](const Clip* a, const Clip* b) { return a->start < b->start; });
+    for (size_t i = 1; i < v.size(); ++i) {
+        Clip& a = *v[i - 1];
+        Clip& b = *v[i];
+        if (undo) {
+            const int64_t ov = a.end() - b.start;
+            if (ov > 0 && ov <= xfade && b.length > ov) {
+                b.start += ov;
+                b.offset += ov;
+                b.length -= ov;
+            }
+        } else if (b.start == a.end() && (b.mediaId != a.mediaId || a.offset + a.length != b.offset) &&
+                   b.offset >= xfade && a.length > 2 * xfade) {
+            b.start -= xfade;
+            b.offset -= xfade;
+            b.length += xfade;
+        }
+    }
+}
+
+std::vector<std::string> compRange(Project& p, const std::string& trackId, int takeNo, int64_t from, int64_t to,
+                                   int64_t xfade) {
+    std::vector<std::string> out;
+    Track* t = p.findTrack(trackId);
+    if (!t || to <= from) return out;
+    xfade = std::max<int64_t>(0, xfade);
+    std::vector<std::string> groups;
+    for (auto& c : t->clips)
+        if (!c.takeGroup.empty() && c.takeNo == takeNo && c.start < to && from < c.end() &&
+            std::find(groups.begin(), groups.end(), c.takeGroup) == groups.end())
+            groups.push_back(c.takeGroup);
+    if (groups.empty()) return out;
+    auto inGroups = [&](const Clip& c) { return std::find(groups.begin(), groups.end(), c.takeGroup) != groups.end(); };
+    for (auto& g : groups) compSeams(*t, g, xfade, true);
+    // Cortes en los bordes del tramo.
+    for (int64_t cut : {from, to}) {
+        std::vector<std::string> cross;
+        for (auto& c : t->clips)
+            if (inGroups(c) && c.start < cut && cut < c.end()) cross.push_back(c.id);
+        for (auto& id : cross) splitClip(p, id, cut);
+    }
+    for (auto& c : t->clips)
+        if (inGroups(c) && c.start >= from && c.end() <= to) {
+            c.muted = c.takeNo != takeNo;
+            if (!c.muted) out.push_back(c.id);
+        }
+    for (auto& g : groups) compSeams(*t, g, xfade, false);
     return out;
 }
 

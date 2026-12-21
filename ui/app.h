@@ -126,6 +126,7 @@ public:
     void endSubmenu();
     std::vector<bool> submenuInline_;
     bool cancelClick_ = false;
+    std::set<std::string> takeLanes_;  // pistas con los carriles de tomas abiertos (comping, solo interfaz)
     std::set<std::string> autoLanes_;  // pistas con la automatizacion de volumen visible (solo interfaz)  // pulsacion larga tactil: el clic izquierdo no cuenta
     std::string glRenderer_;
 
@@ -218,20 +219,37 @@ public:
     void applyAudioSettings();
 
     // ---- Grabacion ----
-    struct RecordState {
-        bool active = false;
+    // Una pista que se graba (1.3: pueden ser varias a la vez, cada una con su entrada).
+    struct RecordLane {
         std::string trackId, trackName;
-        int channels = 1;            // del archivo de la toma
-        int mode = 1;                // Settings::inputMode al empezar
-        bool loop = false;
-        int64_t loopStart = 0, loopEnd = 0;
-        int64_t latency = 0;         // compensacion aplicada (muestras)
-        bool latencyMeasured = false;
-        std::vector<float> data;     // canales elegidos, intercalados
-        std::vector<float> scratch;
+        int first = 0, channels = 1;  // canales de la captura que van a esta pista
+        std::vector<float> data;      // intercalados
         std::unique_ptr<WavStreamWriter> file;
         bool writeFailed = false;
+    };
+    struct RecordState {
+        bool active = false;
+        std::vector<RecordLane> lanes;
+        int inCh = 2;                // canales de la captura del motor al empezar
+        bool loop = false;
+        int64_t loopStart = 0, loopEnd = 0;
+        bool punch = false;          // pinchazo: solo cambia [punchIn, punchOut)
+        int64_t punchIn = 0, punchOut = 0;
+        int64_t stopAt = -1;         // parada automatica tras el pinchazo (-1 = no)
+        int64_t latency = 0;         // compensacion aplicada (muestras)
+        bool latencyMeasured = false;
+        std::vector<float> scratch;  // captura intercalada (inCh canales) aun sin repartir
     } rec_;
+    bool isRecordingTrack(const std::string& id) const {
+        if (!rec_.active) return false;
+        for (auto& l : rec_.lanes)
+            if (l.trackId == id) return true;
+        return false;
+    }
+    float inputChDb_[16] = {-120, -120, -120, -120, -120, -120, -120, -120,
+                            -120, -120, -120, -120, -120, -120, -120, -120};  // nivel por canal de entrada
+    float trackInputDb(const Track& t) const;  // nivel de la entrada que graba esa pista
+    void setPunchRange(int64_t in, int64_t out, bool enable);
     struct LatencyState {
         bool running = false, has = false;
         std::shared_ptr<LatencyTestSignal> sig, prevSig;  // vivos mientras el motor pueda leerlos
@@ -242,7 +260,7 @@ public:
     } lat_;
     MeterState inputMeter_;
     std::string armedTrackId() const;
-    void armTrack(const std::string& id, bool on);  // solo una pista armada a la vez
+    void armTrack(const std::string& id, bool on);  // 1.3: se pueden armar varias
     void toggleRecord();
     bool startRecording();
     void recordTick();               // cada fotograma: vacia la captura, medidores, fin de toma

@@ -459,6 +459,22 @@ void App::drawTopBar() {
                 const Track* sel = project_.findTrack(selectedTrack_);
                 if (ImGui::MenuItem("Armar pista seleccionada", nullptr, sel && sel->armed, sel && !rec_.active))
                     armTrack(selectedTrack_, !sel->armed);
+                ImGui::Separator();
+                const bool hasPunch = project_.punchOut > project_.punchIn;
+                if (ImGui::MenuItem("Pinchazo automatico", nullptr, project_.punchEnabled && hasPunch,
+                                    hasPunch && !rec_.active)) {
+                    beginEdit("Pinchazo");
+                    project_.punchEnabled = !project_.punchEnabled;
+                    endEdit();
+                }
+                if (ImGui::MenuItem("Region de pinchazo = region de loop", nullptr, false,
+                                    project_.loopEnd > project_.loopStart && !rec_.active))
+                    setPunchRange(project_.loopStart, project_.loopEnd, true);
+                ImGui::TextDisabled("Alt + arrastrar en la regla marca la region");
+                if (ImGui::MenuItem("Preroll: ninguno", nullptr, settings_.preRollBars == 0)) settings_.preRollBars = 0;
+                if (ImGui::MenuItem("Preroll: 1 compas", nullptr, settings_.preRollBars == 1)) settings_.preRollBars = 1;
+                if (ImGui::MenuItem("Preroll: 2 compases", nullptr, settings_.preRollBars == 2)) settings_.preRollBars = 2;
+                ImGui::Separator();
                 ImGui::MenuItem("Metronomo", nullptr, &settings_.metronome);
                 if (ImGui::MenuItem("Cuenta previa: ninguna", nullptr, settings_.countInBars == 0)) settings_.countInBars = 0;
                 if (ImGui::MenuItem("Cuenta previa: 1 compas", nullptr, settings_.countInBars == 1)) settings_.countInBars = 1;

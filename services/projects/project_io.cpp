@@ -182,6 +182,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     j["key"] = p.key;
     j["masterVolumeDb"] = p.masterVolumeDb;
     j["loop"] = {{"enabled", p.loopEnabled}, {"start", p.loopStart}, {"end", p.loopEnd}};
+    if (p.punchOut > p.punchIn) j["punch"] = {{"enabled", p.punchEnabled}, {"in", p.punchIn}, {"out", p.punchOut}};
     j["autoCrossfades"] = p.autoCrossfades;
 
     // Solo se guardan los medios usados por algun clip.
@@ -221,6 +222,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         jt["color"] = colorHex(t.color);
         jt["volumeDb"] = t.volumeDb;
         jt["pan"] = t.pan;
+        if (t.inputChannel >= 0) jt["input"] = {{"channel", t.inputChannel}, {"stereo", t.inputStereo}};
         jt["mute"] = t.mute;
         jt["solo"] = t.solo;
         jt["polarityInvert"] = t.polarityInvert;
@@ -368,6 +370,12 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             p.loopStart = std::max<int64_t>(0, j["loop"].value("start", int64_t(0)));
             p.loopEnd = std::max<int64_t>(0, j["loop"].value("end", int64_t(0)));
         }
+        if (j.contains("punch") && j["punch"].is_object()) {
+            p.punchEnabled = j["punch"].value("enabled", false);
+            p.punchIn = std::max<int64_t>(0, j["punch"].value("in", int64_t(0)));
+            p.punchOut = std::max<int64_t>(0, j["punch"].value("out", int64_t(0)));
+            if (p.punchOut <= p.punchIn) p.punchEnabled = false;
+        }
         p.autoCrossfades = j.value("autoCrossfades", true);
         media.clear();
         for (auto& jm : j.value("media", json::array())) {
@@ -393,6 +401,10 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             t.color = parseColor(jt.value("color", ""), trackRoleColor(t.role));
             t.volumeDb = std::clamp(jt.value("volumeDb", 0.0f), -120.0f, 12.0f);
             t.pan = std::clamp(jt.value("pan", 0.0f), -1.0f, 1.0f);
+            if (jt.contains("input") && jt["input"].is_object()) {
+                t.inputChannel = std::clamp(jt["input"].value("channel", -1), -1, 63);
+                t.inputStereo = jt["input"].value("stereo", false);
+            }
             t.mute = jt.value("mute", false);
             t.solo = jt.value("solo", false);
             t.polarityInvert = jt.value("polarityInvert", false);

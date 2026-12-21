@@ -131,3 +131,8 @@
 97. Con "Sustituir los efectos de la pista" se quitan los efectos SURGE que tuviera la pista (se puede deshacer). Los plugins VST3 se quedan, pero la comprobación antes/después no los incluye.
 98. Las armonías se calculan moviendo la misma toma (PSOLA): suenan a la misma persona y, con saltos grandes (quinta, octava), el timbre cambia algo. Las consonantes y las eses no cambian de tono. Solo se han probado con tomas sintéticas.
 99. Los dobles son la misma toma con un retardo variable (ADT): engordan la voz pero no tienen las diferencias de una segunda toma cantada de verdad.
+100. ASIO no está incluido (licencia del SDK de Steinberg, decisión del propietario). En Windows se graba con WASAPI en modo compartido: la latencia depende del sistema y hay que medirla.
+101. La entrada de cada pista se elige por canales de la interfaz; no hay nombres de entrada del controlador ni rutas guardadas por interfaz. Si se cambia a una interfaz con menos canales, la pista graba el último canal que exista.
+102. El pinchazo no cambia en mitad de la grabación: si se mueve la región mientras se graba, vale la de cuando se pulsó Grabar.
+103. El comping corta en los puntos exactos que se arrastran (con el ajuste a la rejilla activo): no busca cruces por cero ni silencios. El fundido cruzado es fijo de 10 ms.
+104. Las entradas de más de 2 canales solo se han probado con una tarjeta virtual de PulseAudio, no con una interfaz real ni en Windows.

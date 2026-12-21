@@ -573,7 +573,8 @@ static void resetSession(App& a) {
     if (a.rec_.active) {  // la toma queda en disco aunque no llegue al proyecto
         a.engine_.setRecording(false);
         std::string err;
-        if (a.rec_.file) a.rec_.file->close(err);
+        for (auto& l : a.rec_.lanes)
+            if (l.file) l.file->close(err);
         a.toast("Grabacion detenida al cerrar el proyecto; el archivo de la toma se conserva", kYellow, 8);
         a.rec_ = App::RecordState();
     }
