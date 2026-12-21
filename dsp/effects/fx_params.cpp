@@ -119,6 +119,12 @@ const FxParamInfo kLim[] = {
     P("release", "Liberacion", "ms", 1, 1000, 80, S::Log),
 };
 
+const FxParamInfo kTpLim[] = {
+    P("gain", "Ganancia de entrada", "dB", -24, 24, 0, S::Linear),
+    P("ceiling", "Techo true peak", "dBTP", -6, 0, -1, S::Linear),
+    P("release", "Liberacion", "ms", 10, 1000, 150, S::Log),
+};
+
 const FxParamInfo kTune[] = {
     C("key", "Tonalidad", 12, 9, kKeys),
     C("scale", "Escala", 6, 2, kScales),
@@ -142,6 +148,8 @@ const FxInfo kInfos[] = {
     {FxType::Limiter, "limiter", "Limitador", "Limit", "Techo de pico de muestra sin latencia", N(kLim), kLim, true},
     {FxType::Tune, "tune", "Afinacion automatica", "Tune", "Lleva la voz a la nota mas cercana de la escala", N(kTune),
      kTune, false},
+    {FxType::TpLimiter, "tp_limiter", "Limitador true peak", "TP Lim",
+     "Techo true peak (sobremuestreo 4x) con 2 ms de anticipacion, para mastering", N(kTpLim), kTpLim, true},
 };
 #undef N
 
@@ -215,7 +223,7 @@ std::string fxFormatParam(FxType t, int index, float v) {
     if (unit == "ms") return fmt(v < 10.0f ? "%.2f ms" : (v < 100.0f ? "%.1f ms" : "%.0f ms"), v);
     if (unit == "%") return fmt("%.0f %%", v);
     if (unit == ":1") return fmt("%.1f:1", v);
-    if (unit == "dB" || unit == "dBFS") return fmt("%.1f ", v) + unit;
+    if (unit == "dB" || unit == "dBFS" || unit == "dBTP") return fmt("%.1f ", v) + unit;
     return fmt("%.2f", v);
 }
 
@@ -254,6 +262,7 @@ double fxTailSeconds(FxType t, const FxParams& p, double bpm) {
         case FxType::Compressor:
         case FxType::Gate:
         case FxType::Limiter:
+        case FxType::TpLimiter:
         case FxType::DeEsser: return 0.0;
         default: return 0.0;
     }

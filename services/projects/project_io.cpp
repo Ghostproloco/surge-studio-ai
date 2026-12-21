@@ -163,7 +163,14 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     usesV3 = usesV3 || hasPlugin(p.masterInserts);
     for (auto& b : p.buses) usesV3 = usesV3 || hasPlugin(b.inserts);
     for (auto& t : p.tracks) usesV3 = usesV3 || hasPlugin(t.inserts);
-    j["version"] = usesV3 ? 3 : (usesV2 ? 2 : 1);
+    // El 4: mastering o limitador true peak (la 0.9 descartaria el limitador sin avisar).
+    auto hasTp = [](const std::vector<Effect>& c) {
+        return std::any_of(c.begin(), c.end(), [](const Effect& e) { return e.type == FxType::TpLimiter; });
+    };
+    bool usesV4 = p.mastering.active || hasTp(p.masterInserts);
+    for (auto& b : p.buses) usesV4 = usesV4 || hasTp(b.inserts);
+    for (auto& t : p.tracks) usesV4 = usesV4 || hasTp(t.inserts);
+    j["version"] = usesV4 ? 4 : (usesV3 ? 3 : (usesV2 ? 2 : 1));
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;
     j["name"] = p.name;
@@ -310,6 +317,13 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         json ly = json::array();
         for (auto& l : p.lyrics) ly.push_back(json::array({l.time, l.text}));
         j["lyrics"] = ly;
+    }
+    if (p.mastering.active) {
+        const MasteringInfo& m = p.mastering;
+        j["mastering"] = {{"preset", m.preset},       {"targetLufs", m.targetLufs}, {"ceilingDb", m.ceilingDb},
+                          {"tonal", m.tonal},         {"glue", m.glue},             {"fxIds", m.fxIds},
+                          {"lufsBefore", m.lufsBefore}, {"lufsAfter", m.lufsAfter}, {"tpBefore", m.tpBefore},
+                          {"tpAfter", m.tpAfter},     {"maxGrDb", m.maxGrDb},       {"notes", m.notes}};
     }
     return j.dump(2);
 }
@@ -539,6 +553,31 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             l.time = std::max<int64_t>(-1, jl[0].get<int64_t>());
             l.text = jl[1].get<std::string>();
             p.lyrics.push_back(std::move(l));
+        }
+        if (j.contains("mastering") && j["mastering"].is_object()) {
+            const json& jm = j["mastering"];
+            MasteringInfo m;
+            m.active = true;
+            m.preset = jm.value("preset", "");
+            m.targetLufs = jm.value("targetLufs", -14.0);
+            m.ceilingDb = jm.value("ceilingDb", -1.0);
+            m.tonal = jm.value("tonal", true);
+            m.glue = jm.value("glue", true);
+            m.lufsBefore = jm.value("lufsBefore", -200.0);
+            m.lufsAfter = jm.value("lufsAfter", -200.0);
+            m.tpBefore = jm.value("tpBefore", -200.0);
+            m.tpAfter = jm.value("tpAfter", -200.0);
+            m.maxGrDb = jm.value("maxGrDb", 0.0);
+            for (auto& x : jm.value("fxIds", json::array()))
+                if (x.is_string()) m.fxIds.push_back(x.get<std::string>());
+            for (auto& x : jm.value("notes", json::array()))
+                if (x.is_string()) m.notes.push_back(x.get<std::string>());
+            // Solo los efectos que siguen en el master.
+            std::erase_if(m.fxIds, [&](const std::string& id) {
+                return std::none_of(p.masterInserts.begin(), p.masterInserts.end(),
+                                    [&](const Effect& e) { return e.id == id; });
+            });
+            if (!m.fxIds.empty()) p.mastering = std::move(m);
         }
         out = std::move(p);
         return true;

@@ -257,7 +257,7 @@ public:
     // Exportacion.
     struct ExportUi {
         int range = 0;            // 0 proyecto, 1 loop, 2 clip seleccionado
-        int format = 1;           // 0=16, 1=24, 2=float
+        int format = 1;           // 0=16, 1=24, 2=float, 3/4=FLAC 16/24, 5=MP3 320, 6=MP3 V0, 7=MP3 192
         bool dither = true;
         bool normalize = false;
         float normalizeDb = -1.0f;
@@ -506,6 +506,21 @@ public:
     void exportMidi(const std::string& clipId, const std::string& trackId = "");
     void loadSamplerSample(const std::string& trackId);
 
+    // ---- Mastering automatico (fase 10) ----
+    struct MasterUi {
+        int preset = 0;
+        float ceilingDb = -1.0f;
+        bool tonal = true, glue = true, running = false;
+        std::string error;
+        std::shared_ptr<std::atomic<double>> progress;
+        std::shared_ptr<std::atomic<bool>> cancel;
+    } master_;
+    bool showMaster_ = false;
+    bool masteringStart(const std::string& presetKey, std::string& error);
+    void masteringRemove();
+    bool masteringBypassed() const;
+    void masteringSetBypass(bool bypass);
+
     // Plugins VST3 encontrados (solo nombres y moduleinfo.json: nada se carga al buscar).
     std::vector<vst3::BundleInfo> vst3Bundles_;
     std::map<std::string, std::vector<vst3::ClassInfo>> vst3Classes_;
@@ -570,6 +585,7 @@ void drawInstrumentEditor(App& app, Track& t);
 void drawLyrics(App& app);
 void drawPrompter(App& app);
 void drawFxEditor(App& app);
+void drawMastering(App& app);
 // Plugins VST3 (ui/mixer/plugin_ui.cpp).
 void drawPluginMenu(App& app, std::vector<Effect>& chain);
 void drawPluginParams(App& app, Effect& e);

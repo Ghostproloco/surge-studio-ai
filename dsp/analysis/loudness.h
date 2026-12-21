@@ -26,6 +26,12 @@ LevelReport measureLevels(const AudioBuffer& buf);
 double integratedLoudness(const AudioBuffer& buf);
 double truePeak4x(const AudioBuffer& buf);
 
+// Interpolador del true peak 4x: coeficientes de las fases 1..3 (posiciones i+1/4, i+2/4, i+3/4).
+// El valor en i + p/4 es sum_k c[p-1][k] * x[i + k - (kTpHalf - 1)], k = 0..2*kTpHalf-1.
+// Lo usan el medidor y el limitador true peak (mismo filtro en los dos).
+constexpr int kTpHalf = 12;
+void truePeakCoeffs(double c[3][2 * kTpHalf]);
+
 inline double linToDb(double v) { return v > 1e-10 ? 20.0 * std::log10(v) : -200.0; }
 
 }  // namespace surge

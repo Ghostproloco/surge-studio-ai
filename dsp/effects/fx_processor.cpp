@@ -1,5 +1,7 @@
 #include "dsp/effects/fx_processor.h"
 
+#include "dsp/analysis/loudness.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -634,6 +636,144 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// Limitador true peak (mastering). Detecta los picos entre muestras con el mismo
+// interpolador 4x que el medidor y calcula la ganancia con anticipacion:
+//   g_req(p)  = techo / pico alrededor de la muestra p (entre p-1 y p+1)
+//   e(p)      = min(g_req(p), recuperacion exponencial de e(p-1))
+//   m(p)      = minimo de e en las ultimas L muestras
+//   s(p)      = media de m en las ultimas L muestras  (rampa suave de L muestras)
+// y aplica s(p) a la muestra p-L+1. Cada termino de la media es <= e(p-L+1), asi que la
+// ganancia nunca supera la necesaria. Latencia fija: kTpHalf (vecinos del interpolador) + L - 1.
+// Todo por muestra: el resultado no depende del tamano de bloque. Sin reservas en process().
+// ---------------------------------------------------------------------------
+
+int tpLookahead(int sr) { return std::max(8, int(std::lround(0.002 * sr))); }
+int tpLatency(int sr) { return kTpHalf + tpLookahead(sr) - 1; }
+
+class TpLimFx final : public FxProcessor {
+public:
+    explicit TpLimFx(int sr) : FxProcessor(FxType::TpLimiter, sr) {
+        double c[3][2 * kTpHalf];
+        truePeakCoeffs(c);
+        for (int p = 0; p < 3; ++p)
+            for (int k = 0; k < 2 * kTpHalf; ++k) coef_[p][k] = float(c[p][k]);
+        L_ = tpLookahead(sr);
+        lat_ = tpLatency(sr);
+        int m = 1;
+        while (m < L_ + 4) m <<= 1;
+        winMask_ = m - 1;
+        eRing_.assign(size_t(m), 1.0f);
+        mRing_.assign(size_t(m), 1.0f);
+        dqIdx_.assign(size_t(m), 0);
+        int d = 1;
+        while (d < lat_ + 4096 + 64) d <<= 1;
+        dMask_ = d - 1;
+        for (int ch = 0; ch < 2; ++ch) {
+            in_[ch].assign(size_t(d), 0.0f);
+            dry_[ch].assign(size_t(d), 0.0f);
+        }
+    }
+    int latency() const override { return lat_; }
+    void delayedInput(float* L, float* R, int n) override {
+        for (int j = 0; j < n; ++j) {
+            const int64_t idx = count_ - n + j - lat_;
+            L[j] = idx >= 0 ? dry_[0][size_t(idx & dMask_)] : 0.0f;
+            R[j] = idx >= 0 ? dry_[1][size_t(idx & dMask_)] : 0.0f;
+        }
+    }
+
+protected:
+    void onReset() override {
+        for (int ch = 0; ch < 2; ++ch) {
+            std::fill(in_[ch].begin(), in_[ch].end(), 0.0f);
+            std::fill(dry_[ch].begin(), dry_[ch].end(), 0.0f);
+        }
+        std::fill(eRing_.begin(), eRing_.end(), 1.0f);
+        std::fill(mRing_.begin(), mRing_.end(), 1.0f);
+        dqHead_ = dqTail_ = 0;
+        sum_ = double(L_);
+        e_ = 1.0f;
+        prevSeg_ = 0.0f;
+        count_ = 0;
+        sinceExact_ = 0;
+    }
+    void onParams(const float* v, const FxContext&) override {
+        gain_ = dbLin(v[TpGain]);
+        // Margen de 0,02 dB: la ganancia varia dentro de la rampa y el pico releido puede subir un pelo.
+        ceil_ = dbLin(v[TpCeil] - 0.02f);
+        hardCeil_ = dbLin(v[TpCeil]);
+        rel_ = envCoef(v[TpRel], fs_);
+    }
+    void run(float* L, float* R, int n) override {
+        float minG = 1.0f;
+        float* io[2] = {L, R};
+        for (int i = 0; i < n; ++i) {
+            const int64_t t = count_;
+            for (int ch = 0; ch < 2; ++ch) {
+                dry_[ch][size_t(t & dMask_)] = io[ch][i];
+                in_[ch][size_t(t & dMask_)] = io[ch][i] * gain_;
+            }
+            // Pico entre p y p+1 (p = t - kTpHalf): necesita x[p-11 .. p+12] = x[t-23 .. t].
+            const int64_t p = t - kTpHalf;
+            float seg = 0.0f;
+            for (int ch = 0; ch < 2; ++ch) {
+                const std::vector<float>& x = in_[ch];
+                seg = std::max(seg, std::fabs(x[size_t(p & dMask_)]));
+                seg = std::max(seg, std::fabs(x[size_t((p + 1) & dMask_)]));
+                for (int ph = 0; ph < 3; ++ph) {
+                    float acc = 0.0f;
+                    const float* c = coef_[ph];
+                    for (int k = 0; k < 2 * kTpHalf; ++k) acc += c[k] * x[size_t((p + k - (kTpHalf - 1)) & dMask_)];
+                    seg = std::max(seg, std::fabs(acc));
+                }
+            }
+            const float around = std::max(seg, prevSeg_);  // segmentos (p-1,p) y (p,p+1)
+            prevSeg_ = seg;
+            const float req = around > ceil_ ? ceil_ / around : 1.0f;
+            e_ = std::min(req, 1.0f - (1.0f - e_) * rel_);
+            // Minimo deslizante de e en las ultimas L posiciones (cola monotona, memoria fija).
+            const int64_t q = t;
+            eRing_[size_t(q & winMask_)] = e_;
+            while (dqTail_ > dqHead_ && eRing_[size_t(dqIdx_[size_t((dqTail_ - 1) & winMask_)] & winMask_)] >= e_)
+                --dqTail_;
+            dqIdx_[size_t(dqTail_ & winMask_)] = q;
+            ++dqTail_;
+            while (dqIdx_[size_t(dqHead_ & winMask_)] <= q - L_) ++dqHead_;
+            const float mn = eRing_[size_t(dqIdx_[size_t(dqHead_ & winMask_)] & winMask_)];
+            // Media de m en las ultimas L posiciones.
+            sum_ += double(mn) - double(mRing_[size_t((q - L_) & winMask_)]);
+            mRing_[size_t(q & winMask_)] = mn;
+            if (++sinceExact_ >= 65536) {  // recalculo exacto: sin deriva de redondeo
+                sinceExact_ = 0;
+                double s = 0;
+                for (int k = 0; k < L_; ++k) s += mRing_[size_t((q - k) & winMask_)];
+                sum_ = s;
+            }
+            const float g = float(std::min(1.0, sum_ / double(L_)));
+            minG = std::min(minG, g);
+            // Salida: muestra p - L + 1 = t - lat_.
+            const int64_t o = t - lat_;
+            for (int ch = 0; ch < 2; ++ch) {
+                const float v = o >= 0 ? in_[ch][size_t(o & dMask_)] * g : 0.0f;
+                io[ch][i] = std::clamp(v, -hardCeil_, hardCeil_);
+            }
+            ++count_;
+        }
+        reportGr(linDb(minG));
+    }
+
+private:
+    float coef_[3][2 * kTpHalf] = {};
+    int L_ = 96, lat_ = 107, winMask_ = 0, dMask_ = 0;
+    std::vector<float> in_[2], dry_[2], eRing_, mRing_;
+    std::vector<int64_t> dqIdx_;
+    int64_t dqHead_ = 0, dqTail_ = 0, count_ = 0;
+    int sinceExact_ = 0;
+    double sum_ = 96;
+    float e_ = 1, prevSeg_ = 0, gain_ = 1, ceil_ = 0.89f, hardCeil_ = 0.89f, rel_ = 0;
+};
+
+// ---------------------------------------------------------------------------
 // Afinacion automatica (estilo auto-tune): YIN + PSOLA con latencia fija.
 // La altura detectada se lleva a la nota mas cercana de la escala; la velocidad
 // suaviza el cambio (0 ms = salto inmediato, efecto robotico; mas lento conserva
@@ -763,6 +903,7 @@ private:
 }  // namespace
 
 int fxLatency(FxType t, int sampleRate) {
+    if (t == FxType::TpLimiter) return tpLatency(sampleRate);
     return t == FxType::Tune ? pitch::PsolaShifter::latencyFor(sampleRate) : 0;
 }
 
@@ -785,6 +926,7 @@ std::unique_ptr<FxProcessor> createFxProcessor(FxType t, int sr) {
         case FxType::Saturation: return std::make_unique<SatFx>(sr);
         case FxType::Limiter: return std::make_unique<LimFx>(sr);
         case FxType::Tune: return std::make_unique<TuneFx>(sr);
+        case FxType::TpLimiter: return std::make_unique<TpLimFx>(sr);
         default: return nullptr;
     }
 }

@@ -17,7 +17,7 @@ constexpr int kMaxBuses = 32;
 
 // Count marca el final de los efectos SURGE. Plugin (fuera de ese rango) es un plugin VST3
 // externo: no tiene parametros propios (los suyos viven en su estado, ver Effect::plugin).
-enum class FxType : int { Eq, Compressor, DeEsser, Gate, Reverb, Delay, Saturation, Limiter, Tune, Count, Plugin = 64 };
+enum class FxType : int { Eq, Compressor, DeEsser, Gate, Reverb, Delay, Saturation, Limiter, Tune, TpLimiter, Count, Plugin = 64 };
 
 enum class FxScale : unsigned char {
     Linear,
@@ -81,6 +81,8 @@ enum Sat { SatDrive, SatType, SatOut, SatMix };
 enum Lim { LimGain, LimCeil, LimRel };
 // Afinacion automatica
 enum Tune { TuneKey, TuneScale, TuneSpeed, TuneAmount, TuneMix };
+// Limitador true peak (mastering)
+enum TpLim { TpGain, TpCeil, TpRel };
 }  // namespace fxp
 
 // Duracion en negras de cada opcion de sincronia del delay (0 = libre).

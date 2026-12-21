@@ -20,7 +20,16 @@ cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
 # Codigo de Demucs (MIT) para separar pistas, con su licencia. Sin pesos de modelos.
 mkdir -p "$OUT/ai_worker/surge_voice/demucs"
 cp "$BUILD"/ai_worker/surge_voice/demucs/*.py "$BUILD/ai_worker/surge_voice/demucs/LICENSE" "$OUT/ai_worker/surge_voice/demucs/"
+# Codificador MP3 LAME (LGPL): DLL aparte, cargada en tiempo de ejecucion, con su codigo fuente.
+LAME_DLL="$ROOT/build/lame/win/libmp3lame-0.dll"
+if [ ! -f "$LAME_DLL" ]; then
+    echo "Falta $LAME_DLL: ejecuta antes tools/build_lame.sh win"
+    exit 1
+fi
+cp "$LAME_DLL" "$OUT/"
 cp -r "$ROOT/licenses" "$OUT/licenses"
+cp "$ROOT/third_party/lame/lame-3.100.tar.gz" "$ROOT/third_party/lame/README.md" "$OUT/licenses/"
+mv "$OUT/licenses/README.md" "$OUT/licenses/LAME-LEEME.md"
 cp "$ROOT/LICENSES.md" "$OUT/licenses/INVENTARIO.md"
 cat > "$OUT/LEEME.txt" <<TXT
 SURGE STUDIO AI ${VERSION} - version portable para Windows 10/11 x64

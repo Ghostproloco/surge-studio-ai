@@ -8,3 +8,4 @@ __pycache__/
 # Nunca subir material privado del usuario
 *.surge.lock
 /private/
+third_party/lame/*.tar.gz

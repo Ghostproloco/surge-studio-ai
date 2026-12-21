@@ -92,6 +92,9 @@ struct RenderGraph {
     int64_t contentEnd = 0;
     // Cola de los efectos de tiempo (reverb, delay) tras el final del contenido.
     int64_t tailFrames = 0;
+    // Latencia de las cadenas de buses y master (las pistas leen por delante). Al exportar se
+    // renderiza antes este tramo y se descarta, asi esas cadenas empiezan cebadas.
+    int prerollFrames = 0;
     std::vector<GTrack> tracks;
     std::vector<GBus> buses;
     std::vector<GFx> masterFx;

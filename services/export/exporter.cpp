@@ -18,6 +18,18 @@ std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t sta
     auto renderer = std::make_unique<Renderer>();  // ~20 KB: mejor en el montón
     renderer->setSampleRate(graph.sampleRate);
     renderer->reset();
+    // Cebado de las cadenas con latencia de buses y master: se renderiza antes y se descarta.
+    {
+        std::vector<float> junkL(Renderer::kMaxBlock), junkR(Renderer::kMaxBlock);
+        int64_t pre = graph.prerollFrames;
+        int64_t pos = start - pre;
+        while (pre > 0) {
+            const int n = int(std::min<int64_t>(Renderer::kMaxBlock, pre));
+            renderer->render(graph, pos, n, junkL.data(), junkR.data(), nullptr);
+            pos += n;
+            pre -= n;
+        }
+    }
     const int64_t total = end - start;
     int64_t done = 0;
     while (done < total) {
@@ -63,6 +75,36 @@ ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendere
     return v;
 }
 
+ExportVerification verifyMp3(const fs::path& path, const AudioBuffer& rendered) {
+    ExportVerification v;
+    v.framesWritten = rendered.frames;
+    v.peakRenderedDb = linToDb(std::min(1.0f, rendered.peakAbs()));
+    std::string err;
+    MediaInfo info;
+    // Se decodifica a la frecuencia del MP3 (si se remuestreo al codificar, se compara la duracion en segundos).
+    const int rate = mp3OutputRate(rendered.sampleRate);
+    auto back = decodeMedia(path, rate, err, nullptr, &info);
+    if (!back) {
+        v.detail = "No se pudo volver a abrir: " + err;
+        return v;
+    }
+    v.reopened = true;
+    v.framesRead = back->frames;
+    const double want = double(rendered.frames) / rendered.sampleRate, got = double(back->frames) / rate;
+    v.durationOk = std::fabs(want - got) <= 1152.0 / rate + 1e-6;  // como mucho un fotograma de diferencia
+    v.channelsOk = info.channels == rendered.numChannels();
+    v.sampleRateOk = info.sampleRate == rate;
+    v.peakReadDb = linToDb(back->peakAbs());
+    v.notEmpty = v.peakReadDb > -120.0;
+    v.peakOk = v.notEmpty == (v.peakRenderedDb > -120.0) && std::fabs(v.peakReadDb - v.peakRenderedDb) <= 1.5;
+    if (!v.durationOk) v.detail += "Duracion distinta. ";
+    if (!v.channelsOk) v.detail += "Canales distintos. ";
+    if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
+    if (!v.peakOk) v.detail += "Nivel releido muy distinto del renderizado. ";
+    if (!v.notEmpty) v.detail += "El archivo esta en silencio. ";
+    return v;
+}
+
 ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, ExportProgress* progress) {
     ExportResult r;
     r.path = req.path;
@@ -86,9 +128,13 @@ ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, Expor
     }
     r.levels = measureLevels(*buf);
     if (progress) progress->fraction.store(0.85);
-    if (req.flac ? !writeFlac(req.path, *buf, req.wav, r.error) : !writeWav(req.path, *buf, req.wav, r.error)) return r;
+    if (req.mp3) {
+        if (!writeMp3(req.path, *buf, req.mp3opt, r.error)) return r;
+    } else if (req.flac ? !writeFlac(req.path, *buf, req.wav, r.error) : !writeWav(req.path, *buf, req.wav, r.error)) {
+        return r;
+    }
     if (progress) progress->fraction.store(0.92);
-    r.verify = verifyExport(req.path, *buf, req.wav.format);
+    r.verify = req.mp3 ? verifyMp3(req.path, *buf) : verifyExport(req.path, *buf, req.wav.format);
     if (progress) progress->fraction.store(1.0);
     r.renderSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     r.ok = true;

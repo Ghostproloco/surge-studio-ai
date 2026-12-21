@@ -94,21 +94,26 @@ double integratedLoudness(const AudioBuffer& buf) {
     return loud(sum / double(n));
 }
 
-double truePeak4x(const AudioBuffer& buf) {
+void truePeakCoeffs(double c[3][2 * kTpHalf]) {
     // Interpolador polifasico: sinc con ventana de Blackman, 12 vecinos por lado.
-    constexpr int kOver = 4, kHalf = 12;
+    constexpr int kOver = 4, kHalf = kTpHalf;
     const double pi = 3.14159265358979323846;
-    double coeff[kOver][2 * kHalf];
-    for (int p = 0; p < kOver; ++p) {
+    for (int p = 1; p < kOver; ++p) {
         double frac = double(p) / kOver;
         for (int k = 0; k < 2 * kHalf; ++k) {
             double t = double(k - kHalf + 1) - frac;  // distancia a la muestra k
             double sinc = std::fabs(t) < 1e-12 ? 1.0 : std::sin(pi * t) / (pi * t);
             double w = 0.42 + 0.5 * std::cos(pi * t / kHalf) + 0.08 * std::cos(2 * pi * t / kHalf);
             if (std::fabs(t) >= kHalf) w = 0;
-            coeff[p][k] = sinc * w;
+            c[p - 1][k] = sinc * w;
         }
     }
+}
+
+double truePeak4x(const AudioBuffer& buf) {
+    constexpr int kOver = 4, kHalf = kTpHalf;
+    double coeff[kOver][2 * kHalf];
+    truePeakCoeffs(&coeff[1]);
     double peak = 0;
     for (int c = 0; c < buf.numChannels(); ++c) {
         const float* x = buf.channel(c);

@@ -11,6 +11,7 @@
 
 #include "dsp/analysis/loudness.h"
 #include "engine/rendering/render_graph.h"
+#include "services/export/mp3_writer.h"
 #include "services/export/wav_writer.h"
 
 namespace surge {
@@ -19,6 +20,8 @@ struct ExportRequest {
     fs::path path;
     WavWriteOptions wav;
     bool flac = false;             // FLAC sin perdida (solo 16/24 bits) en lugar de WAV
+    bool mp3 = false;              // MP3 (con perdida) en lugar de WAV
+    Mp3Options mp3opt;
     int64_t start = 0;
     int64_t end = 0;               // exclusivo
     bool normalize = false;        // normalizar a 'normalizeTargetDb' de pico de muestra
@@ -62,5 +65,7 @@ ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, Expor
 
 // Verificacion independiente de un archivo ya escrito.
 ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendered, WavFormat fmt);
+// MP3: con perdida, asi que se comprueba con tolerancia (duracion +-1 fotograma, pico +-1,5 dB).
+ExportVerification verifyMp3(const fs::path& path, const AudioBuffer& rendered);
 
 }  // namespace surge

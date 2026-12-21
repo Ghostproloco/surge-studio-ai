@@ -423,6 +423,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
+                ImGui::MenuItem("Mastering", nullptr, &showMaster_);
                 ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);
                 ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);

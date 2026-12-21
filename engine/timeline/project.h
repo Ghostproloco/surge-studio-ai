@@ -213,8 +213,21 @@ struct LyricLine {
     bool operator==(const LyricLine& o) const { return time == o.time && text == o.text; }
 };
 
+// Mastering automatico aplicado (fase 10): sus efectos son los ultimos del master.
+struct MasteringInfo {
+    bool active = false;
+    std::string preset;  // clave de masterPresets()
+    double targetLufs = -14.0, ceilingDb = -1.0;
+    bool tonal = true, glue = true;
+    std::vector<std::string> fxIds;  // efectos del master que puso el mastering
+    double lufsBefore = -200, lufsAfter = -200, tpBefore = -200, tpAfter = -200, maxGrDb = 0;
+    std::vector<std::string> notes;
+    bool operator==(const MasteringInfo&) const = default;
+};
+
 struct Project {
-    static constexpr int kFormatVersion = 3;  // 2: efectos, envios y buses; 3: instrumentos y MIDI
+    // 2: efectos, envios y buses; 3: instrumentos y MIDI; 4: mastering y limitador true peak
+    static constexpr int kFormatVersion = 4;
 
     std::string id;
     std::string name = "Proyecto sin titulo";
@@ -234,6 +247,7 @@ struct Project {
     std::vector<Effect> masterInserts;  // antes del fader del master
     std::vector<Marker> markers;
     std::vector<LyricLine> lyrics;  // letra de la cancion (vacia = sin letra)
+    MasteringInfo mastering;
 
     Track* findTrack(const std::string& id);
     const Track* findTrack(const std::string& id) const;

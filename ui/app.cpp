@@ -37,7 +37,9 @@ const char* snapModeName(SnapMode m) {
 }
 
 App::App(SDL_Window* window, std::string assetsDir, std::string baseDir)
-    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)) {}
+    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)) {
+    mp3SetSearchDir(baseDir_);  // libmp3lame-0.dll va junto al ejecutable
+}
 
 App::~App() = default;
 
@@ -1057,8 +1059,16 @@ void App::startExport() {
     std::error_code ec;
     fs::create_directories(dir, ec);
     std::string base = export_.fileName[0] ? sanitizeFileName(export_.fileName) : sanitizeFileName(project_.name);
-    const bool flac = export_.format >= 3;
-    const std::string ext = flac ? ".flac" : ".wav";
+    const bool mp3 = export_.format >= 5;
+    const bool flac = export_.format >= 3 && !mp3;
+    if (mp3) {
+        std::string why;
+        if (platform::kIsWeb || !mp3Available(&why)) {
+            toast(platform::kIsWeb ? "MP3: solo en la app de PC" : why, kRed, 8);
+            return;
+        }
+    }
+    const std::string ext = mp3 ? ".mp3" : flac ? ".flac" : ".wav";
 
     struct Item {
         std::unique_ptr<RenderGraph> graph;
@@ -1090,6 +1100,10 @@ void App::startExport() {
     req.start = start;
     req.end = end;
     req.flac = flac;
+    req.mp3 = mp3;
+    req.mp3opt.vbr = export_.format == 6;
+    req.mp3opt.bitrateKbps = export_.format == 7 ? 192 : 320;
+    req.mp3opt.title = project_.name;
     req.wav.format = (export_.format == 0 || export_.format == 3) ? WavFormat::Pcm16
                      : (export_.format == 1 || export_.format == 4) ? WavFormat::Pcm24
                                                                     : WavFormat::Float32;
@@ -1432,6 +1446,7 @@ void App::drawDockspace() {
     if (showLyrics_) drawLyrics(*this);
     if (showPrompter_) drawPrompter(*this);
     if (showFxEditor_) drawFxEditor(*this);
+    if (showMaster_) drawMastering(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();
 }

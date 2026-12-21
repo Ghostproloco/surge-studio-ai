@@ -183,6 +183,11 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
     std::vector<int> busLat;
     for (size_t bi = 0; bi < project.buses.size() && int(bi) < kMaxBuses; ++bi)
         busLat.push_back(chainLatency(project.buses[bi].inserts));
+    {
+        int maxBus = 0;
+        for (int l : busLat) maxBus = std::max(maxBus, l);
+        g->prerollFrames = masterLat + maxBus;
+    }
     double busTail = 0.0, trackTail = 0.0;
     for (size_t bi = 0; bi < project.buses.size() && int(bi) < kMaxBuses; ++bi) {
         const Bus& b = project.buses[bi];

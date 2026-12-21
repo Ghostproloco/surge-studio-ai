@@ -73,6 +73,8 @@ add_library(surge_core STATIC
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
     services/export/exporter.cpp
+    services/export/mp3_writer.cpp
+    services/mastering/mastering.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
@@ -169,6 +171,7 @@ if(SURGE_BUILD_APP)
         ui/stems/stems_panel.cpp
         ui/pianoroll/piano_roll.cpp
         ui/mixer/plugin_ui.cpp
+        ui/mastering/master_panel.cpp
         ui/lyrics/lyrics_panel.cpp
         ui/voice_lab/voice_train_panel.cpp
         ui/theme/theme.cpp
@@ -234,7 +237,9 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_lyrics.cpp
         tests/unit/test_stems.cpp
         tests/unit/test_midi.cpp
-        tests/unit/test_vst3.cpp)
+        tests/unit/test_vst3.cpp
+        tests/unit/test_master.cpp
+        tests/unit/test_mp3.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
 
     # Plugin VST3 de prueba (solo para las pruebas; no se distribuye).
@@ -257,6 +262,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_dependencies(surge_tests surge_test_vst3)
     target_compile_definitions(surge_tests PRIVATE SURGE_TEST_VST3="${SURGE_TEST_VST3_BUNDLE}")
+    # Pruebas MP3: biblioteca compilada con tools/build_lame.sh linux (o SURGE_LAME_PATH).
+    target_compile_definitions(surge_tests PRIVATE SURGE_TEST_LAME="${CMAKE_SOURCE_DIR}/build/lame/linux/libmp3lame.so.0")
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)
     endif()

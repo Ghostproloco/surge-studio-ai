@@ -220,17 +220,58 @@ void App::drawExportDialog() {
         }
         ImGui::TextUnformatted("Formato");
         labelGap(160);
-        static const char* fmts[] = {"WAV PCM 16 bits", "WAV PCM 24 bits", "WAV 32 bits flotante", "FLAC 16 bits",
-                                     "FLAC 24 bits"};
+        static const char* fmts[] = {"WAV PCM 16 bits",      "WAV PCM 24 bits",          "WAV 32 bits flotante",
+                                     "FLAC 16 bits",         "FLAC 24 bits",             "MP3 320 kb/s (CBR)",
+                                     "MP3 V0 (VBR, ~245 kb/s)", "MP3 192 kb/s (CBR)"};
+        // En la web no hay codificador MP3 (la biblioteca LAME se carga solo en la app de escritorio).
+        const int nFmts = platform::kIsWeb ? 5 : 8;
+        if (export_.format >= nFmts) export_.format = 1;
+        const bool isMp3 = export_.format >= 5;
         ImGui::SetNextItemWidth(220 * s);
-        ImGui::Combo("##fmt", &export_.format, fmts, 5);
+        ImGui::Combo("##fmt", &export_.format, fmts, nFmts);
         ImGui::SameLine();
-        ImGui::BeginDisabled(export_.format == 2);
+        ImGui::BeginDisabled(export_.format == 2 || isMp3);
         ImGui::Checkbox("Dither TPDF", &export_.dither);
         ImGui::EndDisabled();
+        if (platform::kIsWeb) {
+            ImGui::Dummy(ImVec2(1, 0));
+            labelGap(160);
+            pendingBadge("MP3: solo en la app de PC.");
+        } else if (isMp3) {
+            std::string why;
+            ImGui::Dummy(ImVec2(1, 0));
+            labelGap(160);
+            if (mp3Available(&why))
+                ImGui::TextDisabled("%s (LGPL, biblioteca aparte). Con perdida.",
+                                    mp3EncoderVersion().c_str());
+            else
+                ImGui::TextColored(vec(kRed), "%s", why.c_str());
+        }
         ImGui::TextUnformatted("Frecuencia");
         labelGap(160);
-        ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
+        if (isMp3 && mp3OutputRate(project_.sampleRate) != project_.sampleRate)
+            ImGui::Text("%d Hz (el MP3 se convierte desde %d Hz)", mp3OutputRate(project_.sampleRate), project_.sampleRate);
+        else
+            ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
+        if (project_.mastering.active) {
+            ImGui::TextUnformatted("Mastering");
+            labelGap(160);
+            const auto& m = project_.mastering;
+            if (masteringBypassed())
+                ImGui::TextColored(vec(kYellow), "Desactivado (A/B en la ventana Mastering): se exportara sin mastering");
+            else
+                ImGui::TextDisabled("Activo: objetivo %.0f LUFS, techo %.1f dBTP", m.targetLufs, m.ceilingDb);
+            if (export_.normalize && !masteringBypassed()) {
+                ImGui::Dummy(ImVec2(1, 0));
+                labelGap(160);
+                ImGui::TextColored(vec(kYellow), "Normalizar cambia el nivel y el techo que fijo el mastering");
+            }
+            if (isMp3 && m.ceilingDb > -1.0f && !masteringBypassed()) {
+                ImGui::Dummy(ImVec2(1, 0));
+                labelGap(160);
+                ImGui::TextColored(vec(kYellow), "Con MP3 conviene un techo de -1 dBTP o menos: la codificacion sube los picos");
+            }
+        }
         ImGui::TextUnformatted("Normalizar");
         labelGap(160);
         ImGui::Checkbox("##norm", &export_.normalize);
@@ -251,7 +292,6 @@ void App::drawExportDialog() {
             ImGui::TextDisabled("Destino: se descarga en tu dispositivo (carpeta de descargas del navegador).");
         else
             ImGui::TextDisabled("Destino: %s", dir.c_str());
-        pendingBadge("MP3 y mastering automatico: fases posteriores.");
         ImGui::EndDisabled();
         ImGui::Separator();
         if (!export_.running) {
@@ -771,6 +811,29 @@ void App::registerCommands() {
              r = "Separar pistas";
              return true;
          }},
+        {"view.master", "Mostrar la ventana Mastering (mastering automatico)", "",
+         [this](const std::string&, std::string& r) {
+             showMaster_ = true;
+             r = "Mastering";
+             return true;
+         }},
+        {"master.auto", "Masterizar la cancion: streaming, apple, loud o podcast (por defecto streaming)", "streaming",
+         [this](const std::string& a, std::string& r) {
+             std::string key = a.empty() ? "streaming" : a;
+             showMaster_ = true;
+             if (!masteringStart(key, r)) return false;
+             r = "Masterizando (" + key + ")...";
+             return true;
+         }},
+        {"master.remove", "Quitar el mastering automatico del master", "", [this](const std::string&, std::string& r) {
+             if (!project_.mastering.active) {
+                 r = "No hay mastering aplicado";
+                 return false;
+             }
+             masteringRemove();
+             r = "Mastering quitado";
+             return true;
+         }},
         {"view.lyrics", "Mostrar las letras (escribir, sincronizar, importar y exportar .lrc)", "",
          [this](const std::string&, std::string& r) {
              showLyrics_ = true;
@@ -854,7 +917,19 @@ void App::registerCommands() {
              r = can ? "Rehecho" : "Nada que rehacer";
              return can;
          }},
-        {"render.export", "Abrir exportacion", "", [this](const std::string&, std::string& r) {
+        {"render.export", "Abrir exportacion", "[wav|flac|mp3|mp3v0|mp3192]", [this](const std::string& a, std::string& r) {
+             static const std::pair<const char*, int> fm[] = {{"wav", 1}, {"wav16", 0}, {"wav32", 2}, {"flac", 4},
+                                                              {"flac16", 3}, {"mp3", 5}, {"mp3v0", 6}, {"mp3192", 7}};
+             if (!a.empty()) {
+                 int f = -1;
+                 for (const auto& [k, v] : fm)
+                     if (a == k) f = v;
+                 if (f < 0 || (platform::kIsWeb && f >= 5)) {
+                     r = f < 0 ? "Formato desconocido: " + a : "MP3: solo en la app de PC";
+                     return false;
+                 }
+                 export_.format = f;
+             }
              showExport_ = true;
              r = "Dialogo de exportacion abierto";
              return true;
