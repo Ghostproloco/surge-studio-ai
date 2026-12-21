@@ -29,6 +29,7 @@
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
 #include "services/library/file_index.h"
+#include "services/restore/clip_restore.h"
 #include "services/settings/settings.h"
 #include "services/voice/voice_engine.h"
 #include "services/voice/voice_training.h"
@@ -429,6 +430,46 @@ public:
     // Aplica 'next' al clip abierto (deshacer incluido). 'label' para el historial.
     void tuneCommit(const ClipTune& next, const std::string& label);
 
+    // Restauracion (fase 8): ruido, clics, zumbido y saturacion de un clip. Como TUNE, el
+    // audio restaurado se calcula en segundo plano desde los ajustes guardados en el clip.
+    struct RestoreUi {
+        int session = 0;
+        std::string clipId;
+        ClipRestore draft;      // ajustes de la ventana (se aplican con el boton)
+        bool detecting = false;
+        std::set<std::string> rendering, failed, activateOnRender;
+        std::map<std::string, std::shared_ptr<std::atomic<float>>> renderProgress;
+        std::map<std::string, restore::Report> reports;  // por medio restaurado
+    } restore_;
+    bool showRestore_ = false;
+
+    // Letras (fase 8): editor, sincronizacion y apuntador.
+    struct LyricsUi {
+        std::string buf, bufFrom;  // texto del editor y de que version del proyecto salio
+        bool editing = false;
+        int markIdx = 0;           // siguiente verso a marcar
+        float promptScale = 1.6f;
+    } lyr_;
+    bool showLyrics_ = false, showPrompter_ = false;
+    void lyricsImport();
+    void lyricsImportFile(const std::string& pathUtf8);
+    void lyricsExport(bool lrc);
+    // Separacion de pistas (fase 8): Demucs local en el motor de Voice Lab.
+    struct StemsUi {
+        std::string clipId, runClip, lastError, lastSource;
+        bool twoStems = false, running = false;
+        std::shared_ptr<VoiceProgress> prog;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        std::vector<std::string> lastTracks;
+    } stems_;
+    bool showStems_ = false;
+    void stemsOpen(const std::string& clipId);
+    void stemsStart();
+    void restoreOpen(const std::string& clipId, bool show = true);
+    void restoreApply();
+    void restoreEnsureRendered();  // cada fotograma
+    void restoreReset();           // al cerrar el proyecto
+
 private:
     void drawDockspace();
     void drawTopBar();
@@ -470,6 +511,9 @@ private:
     std::vector<AudioBufferPtr> previewKeep_;
 };
 
+// Medios en uso por el proyecto (incluidos originales y versiones afinadas o restauradas).
+std::set<std::string> referencedMedia(const Project& p);
+
 // Vistas (archivos separados).
 void drawPlaylist(App& app);
 void drawMixer(App& app);
@@ -478,6 +522,10 @@ void drawInspector(App& app);
 void drawVoiceLab(App& app);
 void drawVoiceTrain(App& app);
 void drawTune(App& app);
+void drawRestore(App& app);
+void drawStems(App& app);
+void drawLyrics(App& app);
+void drawPrompter(App& app);
 void drawFxEditor(App& app);
 // Lista de efectos de una cadena (mezclador e inspector).
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);

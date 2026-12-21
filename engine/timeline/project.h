@@ -60,6 +60,26 @@ struct ClipTune {
     bool empty() const { return sourceMediaId.empty(); }
 };
 
+// Restauracion (fase 8): version limpia de todo el medio original (ruido, clics, zumbido,
+// saturacion). El medio restaurado dura lo mismo que el original: el desplazamiento del clip
+// no cambia. Si el clip se afina despues, la afinacion parte del medio restaurado.
+struct ClipRestore {
+    std::string sourceMediaId;    // vacio = clip sin restaurar
+    std::string restoredMediaId;
+    bool active = true;           // suena lo restaurado (falso = el original, para comparar)
+    bool noise = false;
+    float noiseDb = 12.0f;        // reduccion maxima
+    float noiseSensitivity = 1.0f;
+    int64_t profileStart = 0, profileLength = 0;  // perfil de ruido en el original (0 = automatico)
+    bool clicks = false;
+    float clickSensitivity = 1.0f;
+    int humHz = 0;                // 0 = no, 50 o 60
+    int humHarmonics = 8;
+    bool declip = false;
+    bool empty() const { return sourceMediaId.empty(); }
+    bool anything() const { return noise || clicks || humHz > 0 || declip; }
+};
+
 struct Clip {
     std::string id;
     std::string mediaId;
@@ -75,6 +95,7 @@ struct Clip {
     std::string takeGroup;
     int takeNo = 0;  // 1, 2, 3... en orden de grabacion (0 = no es una toma)
     ClipTune tune;   // SURGE TUNE (vacio si no esta afinado)
+    ClipRestore restore;  // restauracion (vacio si no esta restaurado)
 
     int64_t end() const { return start + length; }
 };
@@ -144,6 +165,13 @@ struct Marker {
     int64_t position = 0;
 };
 
+// Linea de la letra (fase 8): texto y momento en que empieza (muestras; -1 = sin tiempo).
+struct LyricLine {
+    int64_t time = -1;
+    std::string text;
+    bool operator==(const LyricLine& o) const { return time == o.time && text == o.text; }
+};
+
 struct Project {
     static constexpr int kFormatVersion = 2;  // 2: efectos, envios y buses
 
@@ -164,6 +192,7 @@ struct Project {
     std::vector<Bus> buses;
     std::vector<Effect> masterInserts;  // antes del fader del master
     std::vector<Marker> markers;
+    std::vector<LyricLine> lyrics;  // letra de la cancion (vacia = sin letra)
 
     Track* findTrack(const std::string& id);
     const Track* findTrack(const std::string& id) const;
@@ -227,6 +256,16 @@ struct ConvertedPlacement {
 };
 ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, const MediaItem& media,
                                      const std::string& trackName, bool muteOriginal);
+// Separacion de pistas (fase 8): una pista nueva por cada parte, en orden, justo debajo
+// de la del clip, con clips en la misma posicion. 'muteOriginalClip' silencia el clip
+// original (no la pista). Devuelve una colocacion por parte (vacia si no se pudo).
+struct StemToPlace {
+    const MediaItem* media = nullptr;
+    std::string trackName;
+    TrackRole role = TrackRole::Other;
+};
+std::vector<ConvertedPlacement> addSeparatedStems(Project& p, const std::string& clipId,
+                                                  const std::vector<StemToPlace>& stems, bool muteOriginalClip);
 std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start);
 bool removeClip(Project& p, const std::string& clipId);
 bool moveClip(Project& p, const std::string& clipId, const std::string& toTrackId, int64_t newStart);
@@ -248,6 +287,11 @@ bool applyClipTune(Project& p, const std::string& clipId, const std::string& tun
 bool setClipTuneActive(Project& p, const std::string& clipId, bool active);
 // Vuelve al original y olvida la afinacion.
 bool removeClipTune(Project& p, const std::string& clipId);
+// Restauracion: solo en clips sin afinar (la afinacion depende del medio de partida).
+// 'data.restoredMediaId' ya calculado; el original es el del clip (o el ya guardado).
+bool applyClipRestore(Project& p, const std::string& clipId, ClipRestore data);
+bool setClipRestoreActive(Project& p, const std::string& clipId, bool active);
+bool removeClipRestore(Project& p, const std::string& clipId);
 
 // ---- Automatizacion de volumen ----
 // Anade un punto (o sustituye el que ya este en esa posicion). Devuelve su indice.

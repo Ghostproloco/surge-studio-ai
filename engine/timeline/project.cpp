@@ -239,6 +239,49 @@ ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, cons
     return out;
 }
 
+std::vector<ConvertedPlacement> addSeparatedStems(Project& p, const std::string& clipId,
+                                                  const std::vector<StemToPlace>& stems, bool muteOriginalClip) {
+    std::vector<ConvertedPlacement> out;
+    const int ti = trackIndexOfClip(p, clipId);
+    if (ti < 0 || stems.empty()) return out;
+    for (auto& s : stems)
+        if (!s.media || !s.media->buffer || s.media->buffer->frames <= 0) return out;
+    Clip* sc = nullptr;
+    for (auto& c : p.tracks[size_t(ti)].clips)
+        if (c.id == clipId) sc = &c;
+    if (!sc) return out;
+    const Clip srcClip = *sc;
+    const std::string bus = p.tracks[size_t(ti)].outputBus;
+    const float height = p.tracks[size_t(ti)].height;
+    if (muteOriginalClip) sc->muted = true;
+    std::vector<Track> added;
+    for (auto& s : stems) {
+        Track t;
+        t.id = newId();
+        t.name = s.trackName;
+        t.role = s.role;
+        t.color = trackRoleColor(s.role);
+        t.outputBus = bus;
+        t.height = height;
+        Clip c;
+        c.id = newId();
+        c.mediaId = s.media->id;
+        c.name = s.media->name;
+        c.start = srcClip.start;
+        c.offset = 0;
+        c.length = std::min<int64_t>(srcClip.length, s.media->buffer->frames);
+        c.gainDb = srcClip.gainDb;
+        c.fadeIn = std::min(srcClip.fadeIn, c.length);
+        c.fadeOut = std::min(srcClip.fadeOut, c.length);
+        t.clips.push_back(c);
+        out.push_back({t.id, c.id});
+        added.push_back(std::move(t));
+    }
+    p.tracks.insert(p.tracks.begin() + long(ti) + 1, std::make_move_iterator(added.begin()),
+                    std::make_move_iterator(added.end()));
+    return out;
+}
+
 std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start) {
     Track* t = p.findTrack(trackId);
     if (!t || !media.buffer) return {};
@@ -396,6 +439,31 @@ bool removeClipTune(Project& p, const std::string& clipId) {
     c->offset = clipSourceOffset(*c);
     c->mediaId = c->tune.sourceMediaId;
     c->tune = ClipTune{};
+    return true;
+}
+
+bool applyClipRestore(Project& p, const std::string& clipId, ClipRestore data) {
+    Clip* c = p.findClip(clipId);
+    if (!c || !c->tune.empty() || data.restoredMediaId.empty()) return false;
+    data.sourceMediaId = c->restore.empty() ? c->mediaId : c->restore.sourceMediaId;
+    c->restore = std::move(data);
+    c->mediaId = c->restore.active ? c->restore.restoredMediaId : c->restore.sourceMediaId;
+    return true;
+}
+
+bool setClipRestoreActive(Project& p, const std::string& clipId, bool active) {
+    Clip* c = p.findClip(clipId);
+    if (!c || c->restore.empty() || !c->tune.empty()) return false;
+    c->restore.active = active;
+    c->mediaId = active ? c->restore.restoredMediaId : c->restore.sourceMediaId;
+    return true;
+}
+
+bool removeClipRestore(Project& p, const std::string& clipId) {
+    Clip* c = p.findClip(clipId);
+    if (!c || c->restore.empty() || !c->tune.empty()) return false;
+    c->mediaId = c->restore.sourceMediaId;
+    c->restore = ClipRestore{};
     return true;
 }
 

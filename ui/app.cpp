@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -582,6 +583,7 @@ static void resetSession(App& a) {
     a.trackMeters_.clear();
     a.dirty_ = false;
     a.tuneReset();
+    a.restoreReset();
 }
 
 void App::newUntitledProject() {
@@ -649,6 +651,9 @@ bool App::openProject(const std::string& file) {
     for (auto& t : project_.tracks)
         for (auto& c : t.clips)
             if (!c.tune.empty()) tunedIds.insert(c.tune.tunedMediaId);
+    for (auto& t : project_.tracks)  // y las restauradas, igual
+        for (auto& c : t.clips)
+            if (!c.restore.empty()) tunedIds.insert(c.restore.restoredMediaId);
 
     // Decodificar medios en segundo plano.
     int missing = 0;
@@ -934,6 +939,13 @@ void App::requestImportDialog() {
 void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
     std::vector<std::string> audio;
     for (const std::string& f : utf8Paths) {
+        std::string ext = pathToUtf8(pathFromUtf8(f).extension());
+        for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext == ".lrc" || ext == ".txt") {
+            if (hasProject_) lyricsImportFile(f);
+            else toast("Abre un proyecto antes de importar una letra", kYellow, 6);
+            continue;
+        }
         if (pathFromUtf8(f).extension() == ".surge") {
             if (!dirty_)
                 openProject(f);
@@ -1221,6 +1233,7 @@ void App::frame() {
     engine_.collectGarbage();
     updateMeters();
     recordTick();
+    restoreEnsureRendered();  // antes: la afinacion puede partir del audio restaurado
     tuneEnsureRendered();
     autosaveTick();
     handleShortcuts();
@@ -1293,7 +1306,7 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
     ImGuiID center = dockId, left = 0, right = 0, bottom = 0;
     // Cada espacio muestra solo sus paneles; los demas se ocultan (no quedan flotando).
     showPlaylist_ = showBrowser_ = showInspector_ = showMixer_ = showVoiceLab_ = showHistory_ = showMonitor_ = false;
-    showTune_ = false;
+    showTune_ = showRestore_ = showLyrics_ = showPrompter_ = showStems_ = false;
     if (ws == "Movil") {
         // Pantalla estrecha: playlist arriba y el resto en pestanas abajo.
         bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.42f, nullptr, &center);
@@ -1341,6 +1354,9 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
         showBrowser_ = showInspector_ = showMixer_ = showPlaylist_ = true;
     }
     ImGui::DockBuilderDockWindow("###tune", bottom ? bottom : center);
+    ImGui::DockBuilderDockWindow("###restore", right ? right : center);
+    ImGui::DockBuilderDockWindow("###lyrics", right ? right : center);
+    ImGui::DockBuilderDockWindow("###stems", right ? right : center);
     ImGui::DockBuilderDockWindow("###monitor", right ? right : center);
     ImGui::DockBuilderFinish(dockId);
     lastWorkspace_ = ws;
@@ -1376,6 +1392,10 @@ void App::drawDockspace() {
     if (showVoiceLab_) drawVoiceLab(*this);
     if (showTune_) drawTune(*this);
     else tuneFocused_ = false;
+    if (showRestore_) drawRestore(*this);
+    if (showStems_) drawStems(*this);
+    if (showLyrics_) drawLyrics(*this);
+    if (showPrompter_) drawPrompter(*this);
     if (showFxEditor_) drawFxEditor(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();

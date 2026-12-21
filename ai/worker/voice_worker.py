@@ -1,14 +1,15 @@
 """SURGE VOICE LAB - proceso trabajador (RICJURAM STUDIOS).
 
 Uso: python -I voice_worker.py <orden> <peticion.json>
-Ordenes: check, fetch-base, inspect, convert, dataset, train, export.
+Ordenes: check, fetch-base, inspect, convert, dataset, train, export, separate.
 Escribe una linea JSON por evento en la salida estandar:
   {"event": "progress", "stage": "...", "value": 0..1}
   {"event": "result", ...}
   {"event": "error", "message": "..."}
-Solo usan la red fetch-base y train (la primera vez, para bajar los
-modelos preentrenados de esa frecuencia), siempre con archivos fijados por
-huella SHA-256. Nunca se envia audio a ningun sitio.
+Solo usan la red fetch-base, train (la primera vez, para bajar los
+modelos preentrenados de esa frecuencia) y separate (la primera vez, para
+bajar el modelo de separacion oficial de Meta), siempre con archivos fijados
+por huella SHA-256. Nunca se envia audio a ningun sitio.
 """
 import json
 import os
@@ -433,8 +434,53 @@ def cmd_export(req):
          epochs=epochs_done, bytes=os.path.getsize(req["output"]))
 
 
+def cmd_separate(req):
+    """Separa un WAV en pistas: {"input", "out_dir", "base_name", "mode": "4"|"2",
+    "model_dir", "device"}. El modelo se baja la primera vez (huella fijada)."""
+    import numpy as np
+    import torch
+
+    from surge_voice.audio_io import read_wav, write_wav_float
+    from surge_voice.safe_load import sha256_file
+    from surge_voice.stems import MODELS, STEM_NAMES, load_model, separate
+
+    spec = MODELS["htdemucs"]
+    os.makedirs(req["model_dir"], exist_ok=True)
+    path = os.path.join(req["model_dir"], spec["file"])
+    if not (os.path.isfile(path) and os.path.getsize(path) == spec["size"] and sha256_file(path) == spec["sha256"]):
+        download(spec["url"], path, spec["size"], spec["sha256"], "modelo de separacion (HTDemucs)", 0.0, 0.25)
+    progress("Cargando el modelo", 0.26)
+    device = pick_device(req.get("device", "auto"))
+    torch.set_num_threads(max(1, min(8, os.cpu_count() or 1)))
+    model = load_model(path, spec["sha256"])
+    x, sr = read_wav(req["input"])
+    wav = np.ascontiguousarray(x.T)
+    progress("Separando", 0.3)
+    stems = separate(model, wav, sr, device=device,
+                     progress=lambda f: progress("Separando (%d %%)" % int(f * 100), 0.3 + 0.65 * f))
+    out = []
+    os.makedirs(req["out_dir"], exist_ok=True)
+    base = req.get("base_name") or "Pista"
+    if req.get("mode") == "2":
+        groups = [("vocals", "Voz", ["vocals"]), ("accompaniment", "Acompanamiento",
+                                                  [k for k in stems if k != "vocals"])]
+    else:
+        groups = [(k, STEM_NAMES.get(k, k), [k]) for k in ("vocals", "drums", "bass", "other") if k in stems]
+    for key, label, parts in groups:
+        y = sum(stems[k] for k in parts)
+        f = os.path.join(req["out_dir"], "%s - %s.wav" % (base, label))
+        n = 2
+        while os.path.exists(f):
+            f = os.path.join(req["out_dir"], "%s - %s (%d).wav" % (base, label, n))
+            n += 1
+        write_wav_float(f, y.T, sr)
+        out.append({"stem": key, "label": label, "path": f, "peak": float(np.abs(y).max()) if y.size else 0.0})
+    progress("Listo", 1.0)
+    emit(event="result", stems=out, device=device, model="htdemucs", samplerate=sr)
+
+
 COMMANDS = {"check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "convert": cmd_convert,
-            "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export}
+            "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export, "separate": cmd_separate}
 
 
 def main():

@@ -922,6 +922,9 @@ afterClick:
             }
             if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion (SURGE TUNE)"))
                 app.tuneOpen(c->id);
+            if (ImGui::MenuItem(c->restore.empty() ? "Restaurar audio (ruido, clics...)" : "Editar restauracion"))
+                app.restoreOpen(c->id);
+            if (ImGui::MenuItem("Separar pistas (voz, bateria, bajo...)")) app.stemsOpen(c->id);
             if (ImGui::MenuItem("Analizar nivel y sonoridad")) {
                 std::string r;
                 app.runCommand("audio.analyze", r);

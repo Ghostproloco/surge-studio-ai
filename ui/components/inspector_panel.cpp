@@ -99,6 +99,9 @@ static void clipInspector(App& app, Clip& c) {
     if (!c.tune.empty()) {
         if (auto src = app.pool_.get(c.tune.sourceMediaId)) media = src;
     }
+    if (!c.restore.empty()) {
+        if (auto src = app.pool_.get(c.restore.sourceMediaId)) media = src;
+    }
     ImGui::TextDisabled("Archivo original (nunca se modifica)");
     if (media) {
         ImGui::PushTextWrapPos(0);
@@ -117,6 +120,9 @@ static void clipInspector(App& app, Clip& c) {
         ImGui::TextColored(vec(kVioletHi), "Afinado con SURGE TUNE (%zu notas, suena %s)", c.tune.notes.size(),
                            c.tune.active ? "afinado" : "el original");
     if (ImGui::Button(c.tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion")) app.tuneOpen(c.id);
+    if (!c.restore.empty())
+        ImGui::TextColored(vec(kCyan), "Restaurado (suena %s)", c.restore.active ? "lo restaurado" : "el original");
+    if (ImGui::Button(c.restore.empty() ? "Restaurar audio" : "Editar restauracion")) app.restoreOpen(c.id);
     pendingBadge("Estiramiento temporal y formantes: pendiente.");
 }
 

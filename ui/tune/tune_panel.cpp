@@ -42,7 +42,10 @@ bool regionMatches(const App::TuneUi& t, const std::string& media, int64_t off, 
     return t.track && t.anMedia == media && t.anOffset == off && t.anLength == len;
 }
 
-// Medios en uso por el proyecto (los que suenan, los originales y las versiones afinadas).
+}  // namespace
+
+// Medios en uso por el proyecto (los que suenan, los originales y las versiones afinadas
+// o restauradas).
 std::set<std::string> referencedMedia(const Project& p) {
     std::set<std::string> r;
     for (auto& t : p.tracks)
@@ -52,9 +55,15 @@ std::set<std::string> referencedMedia(const Project& p) {
                 r.insert(c.tune.sourceMediaId);
                 r.insert(c.tune.tunedMediaId);
             }
+            if (!c.restore.empty()) {
+                r.insert(c.restore.sourceMediaId);
+                r.insert(c.restore.restoredMediaId);
+            }
         }
     return r;
 }
+
+namespace {
 
 std::string centsText(float midi) {
     const float r = std::round(midi);

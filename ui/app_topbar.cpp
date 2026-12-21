@@ -414,6 +414,10 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
+                ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
+                ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
+                ImGui::MenuItem("Letras", nullptr, &showLyrics_);
+                ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);
                 ImGui::MenuItem("Monitor del sistema", nullptr, &showMonitor_);
                 endSubmenu();
             }

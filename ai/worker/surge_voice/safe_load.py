@@ -46,7 +46,8 @@ class _Inert:
 
 
 def _inert_factory(module, name):
-    return type("Inert_%s_%s" % (module.replace(".", "_"), name), (_Inert,), {})
+    return type("Inert_%s_%s" % (module.replace(".", "_"), name), (_Inert,),
+                {"_surge_module": module, "_surge_name": name})
 
 
 _ALLOWED = {
@@ -58,6 +59,7 @@ _ALLOWED = {
     ("builtins", "set"),
     ("builtins", "frozenset"),
     ("builtins", "slice"),
+    ("fractions", "Fraction"),
 }
 
 
@@ -105,3 +107,41 @@ def load_pinned_fairseq_state(path, expected_sha256):
 def load_weights_only(path):
     """Carga un archivo de PyTorch sin permitir codigo (weights_only=True)."""
     return torch.load(path, map_location="cpu", weights_only=True)
+
+
+def _plain(v):
+    """True si 'v' solo tiene numeros, texto, listas, tuplas y diccionarios basicos."""
+    from fractions import Fraction
+
+    if v is None or isinstance(v, (bool, int, float, str, Fraction)):
+        return True
+    if isinstance(v, (list, tuple)):
+        return all(_plain(x) for x in v)
+    if isinstance(v, dict):
+        return all(isinstance(k, str) and _plain(x) for k, x in v.items())
+    return False
+
+
+def load_pinned_demucs(path, expected_sha256, allowed_classes):
+    """Lee un modelo de Demucs (formato 'paquete': klass, args, kwargs, state) con
+    la huella fijada. Nada del archivo se ejecuta: la clase llega como un
+    sustituto inerte y solo se acepta si su nombre esta en 'allowed_classes'
+    ({(modulo, nombre)}); los argumentos deben ser datos basicos.
+    Devuelve ((modulo, nombre), args, kwargs, state)."""
+    digest = sha256_file(path)
+    if digest != expected_sha256:
+        raise ValueError("La huella SHA-256 de %s no coincide (archivo danado o distinto del oficial)." % path)
+    pkg = torch.load(path, map_location="cpu", weights_only=False, pickle_module=_RestrictedPickleModule)
+    if not isinstance(pkg, dict) or "klass" not in pkg or "state" not in pkg:
+        raise ValueError("El archivo no tiene el formato de un modelo de Demucs.")
+    klass = pkg["klass"]
+    key = (getattr(klass, "_surge_module", None), getattr(klass, "_surge_name", None))
+    if key not in allowed_classes:
+        raise ValueError("Tipo de modelo no admitido: %s.%s" % key)
+    args, kwargs = pkg.get("args", ()), pkg.get("kwargs", {})
+    if not _plain(list(args)) or not _plain(kwargs):
+        raise ValueError("Los parametros del modelo no son datos simples.")
+    state = pkg["state"]
+    if not isinstance(state, dict) or not all(isinstance(k, str) and torch.is_tensor(v) for k, v in state.items()):
+        raise ValueError("Los pesos del modelo no tienen el formato esperado.")
+    return key, list(args), dict(kwargs), state

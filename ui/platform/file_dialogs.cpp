@@ -80,6 +80,10 @@ DialogResult openProjectFile() {
     return openDialog(L"Abrir proyecto", L"Proyecto SURGE (*.surge)\0*.surge\0", false);
 }
 
+DialogResult openLyricsFile() {
+    return openDialog(L"Importar letra", L"Letra (LRC, TXT)\0*.lrc;*.txt\0Todos los archivos\0*.*\0", false);
+}
+
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension) {
     DialogResult r;
@@ -292,6 +296,7 @@ bool runProcessStreaming(const std::vector<std::string>& args, const std::functi
 // proyectos viven en el almacenamiento del navegador (IndexedDB).
 
 DialogResult openAudioFiles(const std::string&, bool) { return {false, false, {}}; }
+DialogResult openLyricsFile() { return {false, false, {}}; }
 DialogResult openProjectFile() { return {false, false, {}}; }
 DialogResult saveFile(const std::string&, const std::string&, const std::string&, const std::string&) {
     return {false, false, {}};
@@ -310,6 +315,10 @@ bool runProcessStreaming(const std::vector<std::string>&, const std::function<vo
 
 void webPickAudioFiles() {
     EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickAudio) window.surgeWeb.pickAudio(); });
+}
+
+void webPickLyricsFile() {
+    EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickLyrics) window.surgeWeb.pickLyrics(); });
 }
 
 void webDownloadFile(const std::string& path, const std::string& name) {
@@ -481,6 +490,10 @@ DialogResult openProjectFile() {
     return zenity({"--file-selection", "--title=Abrir proyecto", "--file-filter=Proyecto SURGE | *.surge"});
 }
 
+DialogResult openLyricsFile() {
+    return zenity({"--file-selection", "--title=Importar letra", "--file-filter=Letra | *.lrc *.LRC *.txt *.TXT"});
+}
+
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension) {
     return zenity({"--file-selection", "--save", "--confirm-overwrite", "--title=" + title, "--filename=" + defaultName,
@@ -505,6 +518,7 @@ void openUrl(const std::string& url) { revealInFileManager(url); }
 
 #ifndef __EMSCRIPTEN__
 void webPickAudioFiles() {}
+void webPickLyricsFile() {}
 void webDownloadFile(const std::string&, const std::string&) {}
 void persistStorage() {}
 #endif

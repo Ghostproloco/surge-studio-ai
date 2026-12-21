@@ -277,6 +277,43 @@ json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::strin
             {"seed", 0}};
 }
 
+fs::path stemsModelDir(const Paths& p) { return p.root / "stems"; }
+
+json makeSeparateRequest(const Paths& p, const std::string& input, const std::string& outDir,
+                         const std::string& baseName, bool twoStems) {
+    return {{"input", input},
+            {"out_dir", outDir},
+            {"base_name", baseName.empty() ? std::string("Pista") : baseName},
+            {"mode", twoStems ? "2" : "4"},
+            {"model_dir", pathToUtf8(stemsModelDir(p))},
+            {"device", "auto"}};
+}
+
+bool parseStemFiles(const json& result, std::vector<StemFile>& out) {
+    out.clear();
+    if (!result.is_object() || !result.contains("stems") || !result["stems"].is_array()) return false;
+    for (auto& e : result["stems"]) {
+        if (!e.is_object() || !e.contains("stem") || !e["stem"].is_string() || !e.contains("path") ||
+            !e["path"].is_string() || e["path"].get<std::string>().empty())
+            return false;
+        StemFile f;
+        f.stem = e["stem"].get<std::string>();
+        f.path = e["path"].get<std::string>();
+        f.label = e.contains("label") && e["label"].is_string() ? e["label"].get<std::string>() : f.stem;
+        f.peak = e.contains("peak") && e["peak"].is_number() ? e["peak"].get<double>() : 0.0;
+        out.push_back(std::move(f));
+    }
+    return !out.empty();
+}
+
+const char* stemRoleKey(const std::string& stem) {
+    if (stem == "vocals") return "lead_vocal";
+    if (stem == "drums") return "drums";
+    if (stem == "bass") return "bass";
+    if (stem == "accompaniment") return "instrumental";
+    return "other";
+}
+
 static std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
     return s;

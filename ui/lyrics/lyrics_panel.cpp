@@ -1,0 +1,328 @@
+// Letras (fase 8): editor, sincronizacion con el cursor y apuntador grande para grabar.
+//
+// La letra vive en el proyecto (Project::lyrics) y cada cambio tiene deshacer. Formato de
+// intercambio: .lrc (con tiempos) o .txt (solo texto).
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+#include "services/lyrics/lyrics.h"
+#include "services/projects/project_io.h"
+#include "services/settings/settings.h"
+#include "services/util/paths.h"
+#include "ui/app.h"
+#include "ui/components/widgets.h"
+#include "ui/platform/file_dialogs.h"
+#include "ui/theme/theme.h"
+
+namespace surge {
+
+using namespace surge::theme;
+using namespace surge::ui;
+
+namespace {
+
+int resizeCallback(ImGuiInputTextCallbackData* d) {
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        auto* s = static_cast<std::string*>(d->UserData);
+        s->resize(size_t(d->BufTextLen));
+        d->Buf = s->data();
+    }
+    return 0;
+}
+
+bool inputMultiline(const char* id, std::string& s, ImVec2 size) {
+    if (s.capacity() < 64) s.reserve(64);
+    return ImGui::InputTextMultiline(id, s.data(), s.capacity() + 1, size, ImGuiInputTextFlags_CallbackResize,
+                                     resizeCallback, &s);
+}
+
+std::string lyricsName(const App& app) {
+    std::string n = app.project_.name.empty() ? "letra" : app.project_.name;
+    return sanitizeFileName(n);
+}
+
+}  // namespace
+
+void App::lyricsImportFile(const std::string& pathUtf8) {
+    std::ifstream f(pathFromUtf8(pathUtf8), std::ios::binary);
+    if (!f) {
+        toast("No se pudo abrir " + pathUtf8, kRed, 6);
+        return;
+    }
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    const std::string text = ss.str();
+    if (text.size() > 2 * 1024 * 1024) {
+        toast("El archivo de letra es demasiado grande", kRed, 6);
+        return;
+    }
+    auto lines = lyrics::parse(text, project_.sampleRate);
+    if (lines.empty()) {
+        toast("El archivo no tiene texto", kYellow, 6);
+        return;
+    }
+    beginEdit("Importar letra");
+    project_.lyrics = std::move(lines);
+    endEdit();
+    lyr_.markIdx = 0;
+    showLyrics_ = true;
+    int timed = 0;
+    for (auto& l : project_.lyrics) timed += l.time >= 0;
+    toast("Letra importada: " + std::to_string(project_.lyrics.size()) + " lineas" +
+              (timed ? ", " + std::to_string(timed) + " con tiempo" : " (sin tiempos: sincronizala)"),
+          kCyan, 6);
+}
+
+void App::lyricsImport() {
+    if (platform::kIsWeb) {
+        platform::webPickLyricsFile();  // llega despues por onDropFiles
+        return;
+    }
+    auto r = platform::openLyricsFile();
+    if (!r.available) {
+        pathPromptTitle_ = "Importar letra: escribe la ruta completa del archivo .lrc o .txt";
+        pathPromptCallback_ = [this](const std::string& p) { lyricsImportFile(p); };
+        showPathPrompt_ = true;
+        return;
+    }
+    if (r.accepted && !r.paths.empty()) lyricsImportFile(r.paths.front());
+}
+
+void App::lyricsExport(bool lrc) {
+    const std::string text = lrc ? lyrics::toLrc(project_.lyrics, project_.sampleRate, project_.name)
+                                 : lyrics::toText(project_.lyrics);
+    const std::string name = lyricsName(*this) + (lrc ? ".lrc" : ".txt");
+    fs::path file;
+    if (platform::kIsWeb) {
+        file = fs::path("/tmp") / pathFromUtf8(name);
+    } else {
+        auto r = platform::saveFile(lrc ? "Exportar letra (.lrc)" : "Exportar letra (.txt)", name,
+                                    lrc ? "Letra con tiempos" : "Texto", lrc ? "lrc" : "txt");
+        if (r.available) {
+            if (!r.accepted || r.paths.empty()) return;
+            file = pathFromUtf8(r.paths.front());
+        } else {
+            // Sin dialogo: junto al proyecto (o en Documentos).
+            fs::path dir = projectDir().empty() ? (settings_.projectsDir.empty() ? defaultDocumentsDirectory()
+                                                                                 : pathFromUtf8(settings_.projectsDir))
+                                                : pathFromUtf8(projectDir());
+            file = dir / pathFromUtf8(name);
+        }
+    }
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream f(file, std::ios::binary | std::ios::trunc);
+    if (!(f << text)) {
+        toast("No se pudo escribir la letra", kRed, 6);
+        return;
+    }
+    f.close();
+    if (platform::kIsWeb) platform::webDownloadFile(pathToUtf8(file), name);
+    else toast("Letra exportada: " + pathToUtf8(file), kGreen, 8);
+}
+
+// ---------------------------------------------------------------------------
+// Ventana de letras
+// ---------------------------------------------------------------------------
+
+void drawLyrics(App& app) {
+    auto& L = app.lyr_;
+    const float s = app.uiScale();
+    ImGui::SetNextWindowSize(ImVec2(520 * s, 520 * s), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Letras###lyrics", &app.showLyrics_)) {
+        ImGui::End();
+        return;
+    }
+    if (!app.hasProject_) {
+        ImGui::TextWrapped("Abre o crea un proyecto para escribir la letra de la cancion.");
+        ImGui::End();
+        return;
+    }
+    Project& P = app.project_;
+    const int sr = P.sampleRate;
+    const int64_t pos = app.engine_.position();
+    const int cur = lyrics::lineAt(P.lyrics, pos);
+
+    if (ImGui::Button("Importar .lrc / .txt")) app.lyricsImport();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(P.lyrics.empty());
+    if (ImGui::Button("Exportar .lrc")) app.lyricsExport(true);
+    ImGui::SameLine();
+    if (ImGui::Button("Exportar .txt")) app.lyricsExport(false);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (chipButton("Apuntador", app.showPrompter_, kCyan, ImVec2(ImGui::CalcTextSize("Apuntador").x + 16 * s, ImGui::GetFrameHeight()),
+                   "Letra grande que sigue la cancion (para grabar)"))
+        app.showPrompter_ = !app.showPrompter_;
+
+    if (ImGui::BeginTabBar("##lytabs")) {
+        // ---- Escribir ----
+        if (ImGui::BeginTabItem("Escribir")) {
+            // El texto se rellena desde el proyecto mientras no se esta editando (deshacer,
+            // importar...); al salir del cuadro con cambios se guarda en el proyecto.
+            const std::string fromProject = lyrics::toLrc(P.lyrics, sr);
+            if (!L.editing && L.bufFrom != fromProject) {
+                L.buf = fromProject;
+                L.bufFrom = fromProject;
+            }
+            ImGui::TextDisabled("Una linea por verso. Los tiempos van delante: [m:ss.cc] (puedes dejarlos sin poner).");
+            const float h = std::max(120 * s, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing());
+            inputMultiline("##lytext", L.buf, ImVec2(-1, h));
+            L.editing = ImGui::IsItemActive();
+            if (ImGui::IsItemDeactivatedAfterEdit() || (!L.editing && L.buf != L.bufFrom)) {
+                auto lines = lyrics::parse(L.buf, sr);
+                if (!(lines == P.lyrics)) {
+                    app.beginEdit("Editar letra");
+                    P.lyrics = std::move(lines);
+                    app.endEdit();
+                }
+                L.bufFrom.clear();  // vuelve a leerse (normalizado) del proyecto
+            }
+            if (P.lyrics.empty()) ImGui::TextDisabled("Escribe o pega aqui la letra.");
+            ImGui::EndTabItem();
+        }
+        // ---- Sincronizar ----
+        if (ImGui::BeginTabItem("Sincronizar")) {
+            if (P.lyrics.empty()) {
+                ImGui::TextWrapped("Primero escribe la letra en la pestana Escribir (o importa un archivo).");
+            } else {
+                L.markIdx = std::clamp(L.markIdx, 0, int(P.lyrics.size()));
+                ImGui::TextWrapped(
+                    "Reproduce la cancion y pulsa \"Marcar\" (o Intro) justo cuando empieza cada verso. "
+                    "Clic en un tiempo: el cursor va ahi.");
+                const int next = lyrics::nextWithText(P.lyrics, L.markIdx);
+                ImGui::BeginDisabled(next < 0);
+                char lbl[64];
+                std::snprintf(lbl, sizeof lbl, "Marcar verso %d", next + 1);
+                bool mark = ImGui::Button(next >= 0 ? lbl : "Todo marcado", ImVec2(200 * s, 34 * s));
+                ImGui::EndDisabled();
+                if (next >= 0 && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                    !ImGui::GetIO().WantTextInput &&
+                    (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+                    mark = true;
+                if (mark && next >= 0) {
+                    app.beginEdit("Sincronizar verso");
+                    P.lyrics[size_t(next)].time = pos;
+                    app.endEdit();
+                    L.markIdx = next + 1;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Desde el principio")) L.markIdx = 0;
+                ImGui::SameLine();
+                if (ImGui::Button("Quitar tiempos")) {
+                    app.beginEdit("Quitar tiempos de la letra");
+                    for (auto& l : P.lyrics) l.time = -1;
+                    app.endEdit();
+                    L.markIdx = 0;
+                }
+                ImGui::Separator();
+                ImGui::BeginChild("##lylist", ImVec2(0, 0), false);
+                for (int i = 0; i < int(P.lyrics.size()); ++i) {
+                    const LyricLine& l = P.lyrics[size_t(i)];
+                    ImGui::PushID(i);
+                    const bool isCur = i == cur, isNext = i == next;
+                    std::string t = l.time >= 0 ? lyrics::formatTime(l.time, sr) : std::string("[--:--.--]");
+                    ImGui::PushFont(fonts().mono);
+                    if (ImGui::SmallButton(t.c_str()) && l.time >= 0) app.seek(l.time);
+                    ImGui::PopFont();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(l.time >= 0 ? "Ir a este verso" : "Sin tiempo");
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("aqui")) {
+                        app.beginEdit("Tiempo de verso");
+                        P.lyrics[size_t(i)].time = pos;
+                        app.endEdit();
+                        L.markIdx = i + 1;
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pone este verso en la posicion del cursor");
+                    ImGui::SameLine();
+                    const ImU32 c = isCur ? col(kGreen) : isNext ? col(kCyan) : l.time >= 0 ? col(kText) : col(kText2);
+                    ImGui::PushStyleColor(ImGuiCol_Text, c);
+                    if (ImGui::Selectable(l.text.empty() ? "(pausa)" : l.text.c_str(), isCur)) L.markIdx = i;
+                    ImGui::PopStyleColor();
+                    if (isCur && app.engine_.isPlaying()) ImGui::SetScrollHereY(0.4f);
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+// ---------------------------------------------------------------------------
+// Apuntador
+// ---------------------------------------------------------------------------
+
+void drawPrompter(App& app) {
+    auto& L = app.lyr_;
+    const float s = app.uiScale();
+    ImGui::SetNextWindowSize(ImVec2(760 * s, 300 * s), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Apuntador###prompter", &app.showPrompter_)) {
+        ImGui::End();
+        return;
+    }
+    Project& P = app.project_;
+    ImGui::SetNextItemWidth(140 * s);
+    ImGui::SliderFloat("Tamano", &L.promptScale, 1.0f, 3.0f, "%.1fx");
+    if (!app.hasProject_ || P.lyrics.empty()) {
+        ImGui::TextWrapped("No hay letra. Escribela en Ventanas > Letras.");
+        ImGui::End();
+        return;
+    }
+    const int64_t pos = app.engine_.position();
+    int cur = lyrics::lineAt(P.lyrics, pos);
+    bool anyTime = false;
+    for (auto& l : P.lyrics) anyTime = anyTime || l.time >= 0;
+    if (!anyTime) {
+        ImGui::TextDisabled("La letra no tiene tiempos: se muestra entera (sincronizala en Letras > Sincronizar).");
+        ImGui::BeginChild("##plain");
+        ImGui::PushFont(fonts().title);
+        ImGui::SetWindowFontScale(L.promptScale * 0.6f);
+        for (auto& l : P.lyrics) ImGui::TextWrapped("%s", l.text.c_str());
+        ImGui::PopFont();
+        ImGui::EndChild();
+        ImGui::End();
+        return;
+    }
+    // Anterior (tenue), actual (grande) y las dos siguientes.
+    const int prev = cur > 0 ? cur - 1 : -1;
+    ImGui::BeginChild("##prompt", ImVec2(0, 0), false, ImGuiWindowFlags_NoScrollbar);
+    const float w = ImGui::GetContentRegionAvail().x;
+    auto line = [&](int i, float scale, unsigned color) {
+        if (i < 0 || i >= int(P.lyrics.size())) {
+            ImGui::Dummy(ImVec2(w, ImGui::GetTextLineHeight() * scale));
+            return;
+        }
+        const std::string& t = P.lyrics[size_t(i)].text;
+        ImGui::SetWindowFontScale(scale);
+        ImGui::PushStyleColor(ImGuiCol_Text, col(color));
+        ImGui::PushTextWrapPos(w);
+        ImGui::TextWrapped("%s", t.empty() ? "..." : t.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    };
+    ImGui::PushFont(fonts().title);
+    line(prev, L.promptScale * 0.45f, kText2);
+    ImGui::Spacing();
+    if (cur < 0) {
+        ImGui::SetWindowFontScale(L.promptScale * 0.45f);
+        ImGui::TextColored(ImColor(col(kText2)), "Empieza en %s", lyrics::formatTime(P.lyrics.front().time, P.sampleRate).c_str());
+        line(lyrics::nextWithText(P.lyrics, 0), L.promptScale * 0.8f, kCyan);
+    } else {
+        line(cur, L.promptScale * 0.8f, kText);
+        ImGui::Spacing();
+        line(cur + 1, L.promptScale * 0.5f, kCyan);
+        line(cur + 2, L.promptScale * 0.45f, kText2);
+    }
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+}  // namespace surge

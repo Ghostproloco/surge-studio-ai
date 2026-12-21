@@ -114,4 +114,19 @@ std::string guessIndexFor(const fs::path& model);
 // Nombre de archivo para el resultado: "<clip> - <modelo> (+3).wav".
 std::string convertedFileName(const std::string& clipName, const std::string& modelName, double transpose);
 
+// Separacion de pistas (fase 8, Demucs local). El modelo se guarda en <motor>/stems y
+// el trabajador lo baja la primera vez con su huella fijada.
+fs::path stemsModelDir(const Paths& p);
+nlohmann::json makeSeparateRequest(const Paths& p, const std::string& input, const std::string& outDir,
+                                   const std::string& baseName, bool twoStems);
+// Parte del resultado del trabajador ("stems": [{stem, label, path, peak}]).
+struct StemFile {
+    std::string stem, label, path;
+    double peak = 0.0;
+};
+// Lee la lista; false si falta o algun elemento no es valido.
+bool parseStemFiles(const nlohmann::json& result, std::vector<StemFile>& out);
+// Clave de rol de pista (trackRoleKey) para cada parte: vocals -> lead_vocal, etc.
+const char* stemRoleKey(const std::string& stem);
+
 }  // namespace surge::voice

@@ -726,6 +726,31 @@ void App::registerCommands() {
              r = "SURGE TUNE";
              return true;
          }},
+        {"view.restore", "Mostrar Restaurar audio (ruido, clics, zumbido, saturacion) con el clip seleccionado", "",
+         [this](const std::string&, std::string& r) {
+             showRestore_ = true;
+             if (!selectedClip_.empty()) restoreOpen(selectedClip_);
+             r = "Restaurar audio";
+             return true;
+         }},
+        {"view.stems", "Mostrar Separar pistas (voz, bateria, bajo y otros con IA local) con el clip seleccionado", "",
+         [this](const std::string&, std::string& r) {
+             stemsOpen(selectedClip_);
+             r = "Separar pistas";
+             return true;
+         }},
+        {"view.lyrics", "Mostrar las letras (escribir, sincronizar, importar y exportar .lrc)", "",
+         [this](const std::string&, std::string& r) {
+             showLyrics_ = true;
+             r = "Letras";
+             return true;
+         }},
+        {"view.prompter", "Mostrar el apuntador (letra grande que sigue la cancion)", "",
+         [this](const std::string&, std::string& r) {
+             showPrompter_ = true;
+             r = "Apuntador";
+             return true;
+         }},
         {"view.voice_lab", "Mostrar Voice Lab (conversion de voz)", "", [this](const std::string&, std::string& r) {
              showVoiceLab_ = true;
              r = "Voice Lab";

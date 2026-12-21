@@ -32,6 +32,7 @@
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 <textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
 <input id="files" type="file" accept="audio/*,.wav,.flac,.mp3" multiple hidden>
+<input id="lyricsfile" type="file" accept=".lrc,.txt,text/plain" hidden>
 
 <div id="loader">
   <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 31 16 16 31 1 16Z" fill="#8965ff"/><path d="M8 17l5-6 4 10 4-7 3 3" stroke="#fff" stroke-width="2.4" fill="none"/></svg>
@@ -99,13 +100,19 @@
     filesInput.value = '';
     importFiles(list);
   });
+  var lyricsInput = document.getElementById('lyricsfile');
+  lyricsInput.addEventListener('change', function () {
+    var list = Array.prototype.slice.call(lyricsInput.files || []);
+    lyricsInput.value = '';
+    importFiles(list);
+  });
   // Arrastrar archivos de audio sobre la pagina (ordenador).
   window.addEventListener('dragover', function (e) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   window.addEventListener('drop', function (e) {
     e.preventDefault();
     if (!started) return;
     var list = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || [])
-      .filter(function (f) { return /\.(wav|wave|flac|mp3)$/i.test(f.name) || /^audio\//.test(f.type); });
+      .filter(function (f) { return /\.(wav|wave|flac|mp3|lrc|txt)$/i.test(f.name) || /^audio\//.test(f.type); });
     importFiles(list);
   });
   function importFiles(list) {
@@ -149,6 +156,7 @@
 
   window.surgeWeb = {
     pickAudio: function () { filesInput.click(); },
+    pickLyrics: function () { lyricsInput.click(); },
     download: download,
     persist: persist,
     ready: function () {

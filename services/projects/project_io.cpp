@@ -105,7 +105,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     std::vector<std::string> used;
     for (auto& t : p.tracks)
         for (auto& c : t.clips)
-            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId})
+            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId,
+                                           &c.restore.sourceMediaId, &c.restore.restoredMediaId})
                 if (!id->empty() && std::find(used.begin(), used.end(), *id) == used.end()) used.push_back(*id);
     json media = json::array();
     for (auto& id : used) {
@@ -167,6 +168,22 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                                         {"flatten", tu.flatten},        {"transitionMs", tu.transitionMs},
                                         {"notes", notes}};
             }
+            if (!c.restore.empty()) {
+                const ClipRestore& r = c.restore;
+                clips.back()["restore"] = {{"source", r.sourceMediaId},
+                                           {"restored", r.restoredMediaId},
+                                           {"active", r.active},
+                                           {"noise", r.noise},
+                                           {"noiseDb", r.noiseDb},
+                                           {"noiseSensitivity", r.noiseSensitivity},
+                                           {"profileStart", r.profileStart},
+                                           {"profileLength", r.profileLength},
+                                           {"clicks", r.clicks},
+                                           {"clickSensitivity", r.clickSensitivity},
+                                           {"humHz", r.humHz},
+                                           {"humHarmonics", r.humHarmonics},
+                                           {"declip", r.declip}};
+            }
         }
         jt["clips"] = clips;
         if (!t.inserts.empty()) jt["inserts"] = effectsToJson(t.inserts);
@@ -196,6 +213,11 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     json markers = json::array();
     for (auto& m : p.markers) markers.push_back({{"id", m.id}, {"name", m.name}, {"position", m.position}});
     j["markers"] = markers;
+    if (!p.lyrics.empty()) {
+        json ly = json::array();
+        for (auto& l : p.lyrics) ly.push_back(json::array({l.time, l.text}));
+        j["lyrics"] = ly;
+    }
     return j.dump(2);
 }
 
@@ -317,6 +339,29 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                         c.mediaId == (tu.active ? tu.tunedMediaId : tu.sourceMediaId))
                         c.tune = std::move(tu);
                 }
+                if (jc.contains("restore") && jc["restore"].is_object()) {
+                    const json& jr = jc["restore"];
+                    ClipRestore r;
+                    r.sourceMediaId = jr.value("source", "");
+                    r.restoredMediaId = jr.value("restored", "");
+                    r.active = jr.value("active", true);
+                    r.noise = jr.value("noise", false);
+                    r.noiseDb = std::clamp(jr.value("noiseDb", 12.0f), 0.0f, 40.0f);
+                    r.noiseSensitivity = std::clamp(jr.value("noiseSensitivity", 1.0f), 0.1f, 5.0f);
+                    r.profileStart = std::max<int64_t>(0, jr.value("profileStart", int64_t(0)));
+                    r.profileLength = std::max<int64_t>(0, jr.value("profileLength", int64_t(0)));
+                    r.clicks = jr.value("clicks", false);
+                    r.clickSensitivity = std::clamp(jr.value("clickSensitivity", 1.0f), 0.3f, 4.0f);
+                    r.humHz = jr.value("humHz", 0);
+                    if (r.humHz != 50 && r.humHz != 60) r.humHz = 0;
+                    r.humHarmonics = std::clamp(jr.value("humHarmonics", 8), 1, 20);
+                    r.declip = jr.value("declip", false);
+                    // Coherencia: el medio de partida del clip (o de su afinacion) es el que dice.
+                    const std::string& base = c.tune.empty() ? c.mediaId : c.tune.sourceMediaId;
+                    if (!r.sourceMediaId.empty() && !r.restoredMediaId.empty() &&
+                        base == (r.active ? r.restoredMediaId : r.sourceMediaId))
+                        c.restore = std::move(r);
+                }
                 if (c.length > 0) t.clips.push_back(c);
             }
             t.inserts = effectsFromJson(jt.value("inserts", json::array()));
@@ -353,6 +398,13 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
         }
         for (auto& jm : j.value("markers", json::array()))
             p.markers.push_back({jm.value("id", newId()), jm.value("name", ""), jm.value("position", int64_t(0))});
+        for (auto& jl : j.value("lyrics", json::array())) {
+            if (!jl.is_array() || jl.size() != 2 || !jl[0].is_number_integer() || !jl[1].is_string()) continue;
+            LyricLine l;
+            l.time = std::max<int64_t>(-1, jl[0].get<int64_t>());
+            l.text = jl[1].get<std::string>();
+            p.lyrics.push_back(std::move(l));
+        }
         out = std::move(p);
         return true;
     } catch (const std::exception& e) {
