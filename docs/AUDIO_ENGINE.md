@@ -54,6 +54,11 @@ reordenar pistas.
 ## Exportación
 - WAV PCM 16/24 bits (dither TPDF opcional) o float 32. Escala simétrica 2^(N-1) con recorte
   en el máximo positivo.
+- FLAC 16/24 bits (`services/export/flac_writer.cpp`), codificador propio sin dependencias:
+  bloques de 4096 muestras, subtramas constante/literal/predictor fijo de orden 0–4, código Rice
+  por particiones (orden 0–8, parámetros de 4 o 5 bits), estéreo independiente, izquierda/lateral,
+  lateral/derecha o medio/lateral (el que menos ocupe), CRC-8 de cabecera, CRC-16 por trama y MD5 del
+  audio en STREAMINFO. Usa el mismo cuantizador (`SampleQuantizer`) que el WAV: mismas muestras.
 - Se escribe en `.part` y se renombra de forma atómica.
 - Verificación: se vuelve a abrir el archivo y se comprueban duración, canales, frecuencia,
   que no esté vacío y que el pico coincida con lo renderizado (teniendo en cuenta el recorte).
