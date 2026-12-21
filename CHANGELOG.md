@@ -1,5 +1,13 @@
 # Cambios
 
+## 1.2.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
+Producción vocal inteligente: analizar una toma de voz y ponerle una cadena ajustada a lo medido.
+- **Voz inteligente** (menú Ventanas, `view.vocal`): analiza la pista tal cual se grabó, sin sus efectos: sonoridad, true peak, nivel de la voz, ruido de fondo, dinámica, recortes, eses (cuántas y en qué frecuencia), respiraciones, golpes de aire ("p", "b"), rango, tonalidad, desafinación y balance por bandas. Cada problema trae un consejo y botones con sus tiempos que llevan el cursor allí.
+- **Cadena por estilo** (Urbano, Pop, R&B, Rap, Podcast): afinación automática opcional en la tonalidad detectada, puerta suave si hay ruido, EQ de limpieza (corte de graves por debajo de tu nota más grave), compresor, de-esser en la frecuencia de tus eses y EQ de presencia y aire. Antes de ponerla se **comprueba sobre tu toma**: los umbrales se miden en lo que llega a cada efecto y la ganancia de salida se ajusta para que la voz salga igual de fuerte; se muestra el antes/después (sonoridad, dinámica, eses, true peak).
+- "Poner la cadena en la pista" sustituye los efectos SURGE (los plugins VST3 se quedan) y se deshace en un paso; casilla A/B para escucharla sin la cadena.
+- Comandos `vocal.analyze` y `vocal.chain <urbano|pop|rnb|rap|podcast> [afinar]`. SURGE PRODUCER los entiende: "analiza la voz", "ponle una cadena de voz para reggaeton con afinación".
+- Son reglas propias sobre medidas, no un modelo entrenado. Probado con tomas sintéticas; todavía no con voces reales.
+
 ## 1.1.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
 Primera versión de desarrollo de la 2.0: estabilidad, diagnóstico, Voice Lab preparado para GPU NVIDIA y temas.
 - **Deshacer con un campo de texto activo**: Ctrl+Z sigue deshaciendo lo escrito en el campo, y **Ctrl+Alt+Z / Ctrl+Alt+Y** deshacen y rehacen el proyecto siempre, también mientras escribes (por ejemplo en SURGE PRODUCER). Ctrl+S guarda aunque estés escribiendo.

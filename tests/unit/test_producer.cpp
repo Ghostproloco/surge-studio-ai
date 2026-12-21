@@ -288,3 +288,16 @@ TEST(producer_mezcla_automatica_sin_audio_da_error) {
     CHECK(!prep.ok);
     CHECK(!prep.error.empty());
 }
+
+TEST(producer_voz_inteligente) {
+    const ProducerContext c = ctx3();
+    expectPlan("analiza la voz", "track.select(t1) vocal.analyze()", c);
+    expectPlan("analiza la voz principal", "track.select(t1) vocal.analyze()", c);
+    expectPlan("cadena de voz para reggaeton con afinacion", "track.select(t1) vocal.chain(urbano afinar)", c);
+    expectPlan("procesa la voz estilo pop", "track.select(t1) vocal.chain(pop)", c);
+    expectPlan("cadena de voz para el coro estilo rnb", "track.select(t3) vocal.chain(rnb)", c);
+    // Sin estilo sigue siendo la cadena basica de siempre.
+    expectPlan("cadena de voz en la voz principal", "track.select(t1) fx.vocal_chain()", c);
+    // "analiza" sin voz sigue midiendo el clip.
+    expectPlan("analiza el clip", "audio.analyze()", c);
+}

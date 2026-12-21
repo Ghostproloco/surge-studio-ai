@@ -68,7 +68,8 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),
   `services/voice/voice_compute.*` (dispositivo, precisión, VRAM, sabor CPU/CUDA del motor),
   `ui/app_diagnostics.cpp`; temas en `ui/theme/` (los colores `k*` son variables: no escribir colores fijos, usar
-  las del tema o `mix`). Progreso real: `SURGE_2_PROGRESS.md` (solo los estados permitidos, sin porcentajes).
+  las del tema o `mix`). Producción vocal (1.2): `services/vocal/` (análisis de la toma, plan de cadena por
+  estilo y comprobación sobre la toma) + `ui/vocal/vocal_panel.cpp`. Progreso real: `SURGE_2_PROGRESS.md` (solo los estados permitidos, sin porcentajes).
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

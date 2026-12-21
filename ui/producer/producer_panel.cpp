@@ -102,7 +102,7 @@ void App::producerExecute() {
     // Si el plan solo mira (ventanas, reproducir, exportar...), no abre ningun paso de deshacer.
     const bool changes = std::any_of(producer_.queue.begin(), producer_.queue.end(), [](const ProducerStep& s) {
         static const char* readOnly[] = {"view.", "transport.", "render.", "audio.analyze", "project.save", "record.metronome",
-                                         "midi.export", "clip.import", "midi.import", "voice.ab"};
+                                         "midi.export", "clip.import", "midi.import", "voice.ab", "vocal.analyze"};
         for (const char* r : readOnly)
             if (s.command.rfind(r, 0) == 0) return false;
         return true;
@@ -120,7 +120,7 @@ void App::producerExecute() {
 void App::producerTick() {
     if (producer_.queue.empty() && !producer_.grouped) return;
     // Los pasos que dependen de un trabajo en segundo plano esperan a que termine.
-    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running; };
+    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || vocal_.running; };
     while (!producer_.queue.empty() && !busy()) {
         const ProducerStep st = producer_.queue.front();
         producer_.queue.erase(producer_.queue.begin());

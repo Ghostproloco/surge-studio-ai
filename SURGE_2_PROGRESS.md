@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.1.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.2.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -39,6 +39,24 @@ No hay porcentajes: cada fila dice qué se ha comprobado de verdad.
 | Instalación del motor GPU en Windows | Implementada sin probar | Necesita un Windows con NVIDIA |
 | Entrenamiento y conversión en GPU NVIDIA real | Pendiente | No hay GPU en el entorno de desarrollo. Ver plan de pruebas |
 
+## 1.2 · Producción vocal inteligente
+
+Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con tomas sintéticas; ninguna voz real.
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Análisis de la toma: sonoridad, true peak, nivel de la voz, ruido de fondo, relación señal/ruido, dinámica de las partes cantadas, CC | Probada automáticamente | Prueba con toma sintética de valores conocidos (ruido ±5 dB, notas, tonalidad) |
+| Recortes grabados, también si después se bajó el volumen o la pista es estéreo (cada recorte cuenta una vez) | Probada automáticamente | 2 pruebas; en la app contaba 4 en vez de 2 (uno por canal): corregido y comprobado |
+| Eses (cuántas, dónde, frecuencia dominante), respiraciones y golpes de aire con sus tiempos | Probada automáticamente | Cuenta y posiciones contra lo que pone el generador |
+| Rango, tonalidad y desafinación media | Probada automáticamente | La menor y Sol3–Mi4 en la toma sintética |
+| Avisos con consejo y botones de tiempo que llevan el cursor | Probada manualmente | Ventana "Voz inteligente" en la app (Linux); toma limpia sin avisos falsos (prueba) |
+| Cadena por estilo (Urbano, Pop, R&B, Rap, Podcast): afinación opcional, puerta si hay ruido, EQ de limpieza, compresor, de-esser, EQ de tono, con valores salidos de las medidas | Probada automáticamente | Prueba: corte de graves bajo la nota más grave, de-esser en la frecuencia medida, umbrales entre los límites medidos |
+| Comprobación sobre la toma: umbrales medidos a la entrada de cada efecto, ganancia de salida medida para que la voz salga igual de fuerte, informe antes/después | Probada automáticamente | Toma sintética: eses −0,3 → −3,4 dB, dinámica 9,8 → 4,7 dB, sonoridad −19,7 → −20,3 LUFS |
+| Poner la cadena en la pista (deshacer en un paso, los VST3 se quedan), escucha A/B | Probada manualmente | En la app: cadena puesta, A/B, deshacer "Cadena de voz Pop" la quita |
+| Comandos `view.vocal`, `vocal.analyze`, `vocal.chain <estilo> [afinar]` y SURGE PRODUCER ("analiza la voz y ponle una cadena para reggaeton con afinación") | Probada manualmente | Prueba `producer_voz_inteligente`; en la app el plan de 2 pasos analizó y puso la cadena (antes de los últimos ajustes de nivel) |
+| Prueba con una voz real (p. ej. "DA OTRA VUELTA") | Pendiente | Solo en el ordenador del propietario |
+| En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
+
 ## 1.4 · Identidad visual (inicio)
 
 | Función | Estado | Comprobación real |
@@ -53,7 +71,6 @@ No hay porcentajes: cada fila dice qué se ha comprobado de verdad.
 
 | Fase | Estado |
 |---|---|
-| 1.2 Producción vocal inteligente | Pendiente |
 | 1.3 Grabación profesional | Pendiente |
 | 1.5 DSP y mezcla | Pendiente |
 | 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | Pendiente |
@@ -66,9 +83,9 @@ No hay porcentajes: cada fila dice qué se ha comprobado de verdad.
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 210 pruebas, 0 fallos |
+| C++ `surge_tests` (Linux) | 219 pruebas, 0 fallos |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s |
+| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar en la 1.2 (no cambia Python) |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

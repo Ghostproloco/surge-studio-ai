@@ -427,6 +427,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
                 ImGui::MenuItem("Mastering", nullptr, &showMaster_);
+                ImGui::MenuItem("Voz inteligente", nullptr, &showVocal_);
                 ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
                 ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);

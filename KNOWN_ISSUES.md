@@ -122,3 +122,10 @@
 90. La detección de tarjetas por DXGI y el nombre de Windows 10/11 solo están compilados, no ejecutados en Windows.
 91. En Linux sin controlador NVIDIA propietario el nombre de la tarjeta puede salir como "AMD/Intel/NVIDIA (sin nombre)" y sin memoria.
 92. Algunas ventanas secundarias todavía usan colores fijos de marca (naranja de SURGE PRODUCER en tarjetas, colores de pista): se leen en todos los temas pero no siguen el acento.
+
+## Producción vocal inteligente (1.2.0-alpha.1)
+93. El análisis de la voz y la cadena por estilo son **reglas propias sobre medidas** (DSP), no un modelo entrenado: no saben si la interpretación es buena ni qué sonido buscas. Escucha siempre con A/B.
+94. Solo se ha probado con **tomas sintéticas** (notas, eses, respiraciones, golpes y recortes generados). Con voces reales los umbrales de eses, respiraciones y golpes de aire pueden fallar; falta probar con grabaciones reales (p. ej. "DA OTRA VUELTA", en el ordenador del propietario).
+95. La dinámica medida solo cuenta las partes cantadas; si todas las frases tienen el mismo nivel el compresor apenas la cambia (e incluso puede subir un poco con la ganancia de salida).
+96. Si la toma tiene recortes, la cadena puede dejar picos por encima de 0 dBTP en la pista (antes del fader). La mezcla interna no recorta y el mastering los baja al exportar; la ventana lo avisa. Lo correcto es regrabar o reparar el recorte.
+97. Con "Sustituir los efectos de la pista" se quitan los efectos SURGE que tuviera la pista (se puede deshacer). Los plugins VST3 se quedan, pero la comprobación antes/después no los incluye.

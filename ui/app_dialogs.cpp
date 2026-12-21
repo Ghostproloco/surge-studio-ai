@@ -825,6 +825,43 @@ void App::registerCommands() {
              r = "Masterizando (" + key + ")...";
              return true;
          }},
+        {"view.vocal", "Mostrar Voz inteligente (analisis de la toma y cadena de voz por estilo)", "",
+         [this](const std::string&, std::string& r) {
+             showVocal_ = true;
+             r = "Voz inteligente";
+             return true;
+         }},
+        {"vocal.analyze", "Analizar la toma de la pista seleccionada (nivel, ruido, eses, respiraciones, tono)", "",
+         [this](const std::string&, std::string& r) {
+             vocal_.fromCommand = true;
+             if (!vocalStart(selectedTrack_, true, false, r)) {
+                 vocal_.fromCommand = false;
+                 return false;
+             }
+             const Track* t = project_.findTrack(selectedTrack_);
+             r = "Analizando la voz de '" + (t ? t->name : std::string()) + "'...";
+             return true;
+         }},
+        {"vocal.chain", "Cadena de voz ajustada a la toma: urbano, pop, rnb, rap o podcast (+ afinar)", "pop",
+         [this](const std::string& a, std::string& r) {
+             vocal::Style st = vocal::Style::Pop;
+             if (!a.empty() && !vocal::styleFromText(a, st)) {
+                 r = "Estilo desconocido: " + a + " (urbano, pop, rnb, rap o podcast)";
+                 return false;
+             }
+             vocal_.style = int(st);
+             vocal_.autotune = a.find("afin") != std::string::npos || a.find("tune") != std::string::npos;
+             vocal_.replace = true;
+             vocal_.fromCommand = true;
+             if (!vocalStart(selectedTrack_, true, true, r)) {
+                 vocal_.fromCommand = false;
+                 return false;
+             }
+             const Track* t = project_.findTrack(selectedTrack_);
+             r = std::string("Analizando '") + (t ? t->name : std::string()) + "' para la cadena " + vocal::styleName(st) +
+                 "...";
+             return true;
+         }},
         {"master.remove", "Quitar el mastering automatico del master", "", [this](const std::string&, std::string& r) {
              if (!project_.mastering.active) {
                  r = "No hay mastering aplicado";

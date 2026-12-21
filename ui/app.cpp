@@ -1479,6 +1479,7 @@ void App::drawDockspace() {
     if (showPrompter_) drawPrompter(*this);
     if (showFxEditor_) drawFxEditor(*this);
     if (showMaster_) drawMastering(*this);
+    if (showVocal_) drawVocal(*this);
     producerTick();
     if (showProducer_) drawProducer(*this);
     if (showHistory_) drawHistoryPanel();

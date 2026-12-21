@@ -61,7 +61,12 @@ Con una GTX 10 o anterior, "Volver a detectar" debe decir que es demasiado antig
 ## 6. Canción real "DA OTRA VUELTA"
 
 Solo en tu ordenador, con una copia. Separar, afinar, mezclar automáticamente, masterizar para streaming y exportar.
-Anota LUFS y true peak del informe. Nunca la subas al repositorio ni la incluyas en el instalador.
+Anota LUFS y true peak del informe.
+
+Voz inteligente (1.2) con la voz de la canción: Ventanas > Voz inteligente > Analizar toma. Comprueba que las eses,
+respiraciones, golpes de aire y recortes que marca existen de verdad (los botones de tiempo llevan el cursor) y
+que no se le escapan muchos. Elige el estilo Urbano con afinación, "Poner la cadena en la pista" y escucha con A/B.
+Anota el antes/después que enseña la ventana y si suena mejor o peor. Nunca la subas al repositorio ni la incluyas en el instalador.
 
 ## 7. Instalador
 

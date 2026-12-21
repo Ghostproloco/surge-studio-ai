@@ -1,5 +1,7 @@
 #include "services/producer/producer.h"
 
+#include "services/vocal/vocal_analysis.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -484,7 +486,7 @@ private:
     // ---- Una orden ----
     void clause(const Clause& c) {
         if (tryHelp(c) || tryHistory(c) || tryAutoProduce(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
-            tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryFx(c) ||
+            tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryVocal(c) || tryFx(c) ||
             tryTempo(c) || tryKey(c) || tryVolume(c, false) || tryPan(c, false) || tryMuteSolo(c) || tryTransport(c) ||
             trySave(c) || tryAnalyze(c) || tryImport(c) || tryInherited(c))
             return;
@@ -797,6 +799,35 @@ private:
                     return f.arg;
                 }
         return {};
+    }
+
+    // Produccion vocal inteligente (1.2): "analiza la voz", "cadena de voz para reggaeton", "procesa la voz estilo pop".
+    bool tryVocal(const Clause& c) {
+        const bool voice = c.anyPrefix({"voz", "voces", "vocal", "toma"});
+        if (!voice) return false;
+        const bool analyze = c.anyPrefix({"analiz", "revis", "diagnost", "estudi"}) || c.phrase("como suena") ||
+                             c.phrase("que le pasa");
+        vocal::Style style;
+        const bool styled = vocal::styleFromText(c.text, style);
+        const bool chain = c.phrase("cadena de voz") || c.phrase("cadena vocal") || c.anyPrefix({"proces", "mezcl"});
+        if (!analyze && !(chain && styled)) return false;
+        if (!needProject()) return true;
+        const bool tune = c.anyPrefix({"afin", "autotune", "auto-tune", "tune"});
+        for (const auto& t : resolve(c, false)) {
+            if (t.id == "@master") continue;
+            select(t);
+            if (chain && styled) {
+                std::string arg = vocal::styleKey(style);
+                if (tune) arg += " afinar";
+                step("vocal.chain", arg,
+                     "Analizar la voz de '" + t.name + "' y ponerle una cadena " + vocal::styleName(style) +
+                         (tune ? " con afinacion automatica" : "") + " ajustada a lo medido");
+            } else {
+                step("vocal.analyze", "", "Analizar la toma de '" + t.name + "' (nivel, ruido, eses, respiraciones, tono)");
+            }
+        }
+        lastIntent_ = Intent::Fx;
+        return true;
     }
 
     bool tryFx(const Clause& c) {
@@ -1162,7 +1193,7 @@ ProducerPlan producerInterpret(const std::string& request, const ProducerContext
 
 std::string producerHelp() {
     return "Entiendo ordenes como: \"produce la cancion\" (mezcla automatica y mastering), \"masteriza para Spotify\", "
-           "\"sube la voz 2 dB\", \"baja el beat a -6\", \"ponle reverb y compresor a la voz\", \"cadena de voz\", "
+           "\"sube la voz 2 dB\", \"baja el beat a -6\", \"ponle reverb y compresor a la voz\", \"cadena de voz\", \"analiza la voz\", \"cadena de voz para reggaeton con afinacion\", "
            "\"panea el coro a la izquierda 30\", \"silencia los adlibs\", \"pon el tempo a 95\", \"tonalidad la menor\", "
            "\"crea una pista de voz llamada Coro\", \"exporta en mp3\", \"separa la voz del beat\", \"deshaz\". "
            "Varias ordenes a la vez con comas o \"y\". Te enseno el plan y no hago nada hasta que lo confirmes.";

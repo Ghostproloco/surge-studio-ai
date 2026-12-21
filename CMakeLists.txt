@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.1.0
+    VERSION 1.2.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -84,6 +84,7 @@ add_library(surge_core STATIC
     services/util/gpu_detect.cpp
     services/diagnostics/diagnostics.cpp
     services/voice/voice_compute.cpp
+    services/vocal/vocal_analysis.cpp
     services/voice/voice_engine.cpp
     services/tune/clip_tune.cpp
     services/restore/clip_restore.cpp
@@ -185,6 +186,7 @@ if(SURGE_BUILD_APP)
         ui/mixer/plugin_ui.cpp
         ui/mastering/master_panel.cpp
     ui/producer/producer_panel.cpp
+        ui/vocal/vocal_panel.cpp
         ui/lyrics/lyrics_panel.cpp
         ui/voice_lab/voice_train_panel.cpp
         ui/theme/theme.cpp
@@ -257,6 +259,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_shortcuts.cpp
         tests/unit/test_compute.cpp
         tests/unit/test_theme.cpp
+        tests/unit/test_vocal.cpp
         ui/theme/theme.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core surge_imgui)
 

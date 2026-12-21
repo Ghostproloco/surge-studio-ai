@@ -34,6 +34,7 @@
 #include "services/restore/clip_restore.h"
 #include "services/settings/settings.h"
 #include "services/util/gpu_detect.h"
+#include "services/vocal/vocal_analysis.h"
 #include "services/voice/voice_compute.h"
 #include "services/voice/voice_engine.h"
 #include "services/voice/voice_training.h"
@@ -534,6 +535,32 @@ public:
         std::shared_ptr<std::atomic<bool>> cancel;
     } master_;
     bool showMaster_ = false;
+    // ---- Voz inteligente (1.2): analisis de la toma y cadena propuesta (ui/vocal/vocal_panel.cpp) ----
+    struct VocalUi {
+        std::string trackId;   // pista elegida en la ventana
+        int style = 1;         // vocal::Style (Pop)
+        bool autotune = false, gate = true, replace = true;
+        bool running = false;
+        bool fromCommand = false;  // el resultado se cuenta en SURGE PRODUCER
+        bool applyWhenReady = false;
+        std::string error;
+        std::string analyzedTrack;
+        std::shared_ptr<vocal::Report> report;
+        std::shared_ptr<vocal::ChainPlan> plan;
+        std::shared_ptr<AudioBuffer> raw;  // toma analizada (para simular otra cadena sin volver a renderizar)
+        std::string appliedTrack;
+        std::vector<std::string> appliedIds;  // efectos puestos por la ultima cadena (escucha A/B)
+        std::shared_ptr<std::atomic<double>> progress;
+        std::shared_ptr<std::atomic<bool>> cancel;
+    } vocal_;
+    bool showVocal_ = false;
+    // Renderiza la toma (sin efectos) y la analiza; con plan, propone y comprueba la cadena; con apply, la pone.
+    bool vocalStart(const std::string& trackId, bool withPlan, bool apply, std::string& error);
+    // Solo vuelve a proponer la cadena (otro estilo) sobre la toma ya analizada.
+    bool vocalReplan(std::string& error);
+    bool vocalApply(std::string& error);
+    bool vocalBypassed() const;
+    void vocalSetBypass(bool bypass);
     bool masteringStart(const std::string& presetKey, std::string& error);
     void masteringRemove();
     bool masteringBypassed() const;
@@ -636,6 +663,7 @@ void drawLyrics(App& app);
 void drawPrompter(App& app);
 void drawFxEditor(App& app);
 void drawMastering(App& app);
+void drawVocal(App& app);
 void drawProducer(App& app);
 // Plugins VST3 (ui/mixer/plugin_ui.cpp).
 void drawPluginMenu(App& app, std::vector<Effect>& chain);
