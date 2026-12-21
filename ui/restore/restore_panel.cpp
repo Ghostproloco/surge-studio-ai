@@ -30,6 +30,10 @@ void App::restoreReset() {
 void App::restoreOpen(const std::string& clipId, bool show) {
     Clip* c = project_.findClip(clipId);
     if (!c) return;
+    if (c->midi) {
+        if (show) toast("La restauracion es para audio; este es un clip MIDI", kYellow, 5);
+        return;
+    }
     if (show) showRestore_ = true;
     if (restore_.clipId == clipId) return;
     restore_.clipId = clipId;

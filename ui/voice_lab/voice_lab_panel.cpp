@@ -133,7 +133,7 @@ void App::voiceStartConvert() {
     voiceEnsurePaths();
     if (vl_.converting || vl_.installing) return;
     const Clip* clip = project_.findClip(selectedClip_);
-    if (!clip) {
+    if (!clip || clip->midi) {
         toast("Selecciona en la Playlist el clip de voz que quieres convertir", kYellow, 6);
         return;
     }

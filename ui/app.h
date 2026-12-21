@@ -104,6 +104,7 @@ public:
     History history_;
     TrackSlots slots_;
     FxRegistry fxReg_;          // procesadores de efectos de la reproduccion (estado entre grafos)
+    InstrumentRegistry instReg_;  // instrumentos de la reproduccion (voces entre grafos, notas en vivo)
     std::string selectedFx_;    // efecto abierto en el editor
     bool showFxEditor_ = false, focusFxEditor_ = false;
     std::map<std::string, float> grHold_;  // reduccion de ganancia mostrada por efecto (dB)
@@ -471,6 +472,40 @@ public:
     void restoreReset();           // al cerrar el proyecto
 
 private:
+public:
+    // ---- Instrumentos y piano roll (fase 9) ----
+    struct PianoUi {
+        std::string clipId;
+        std::vector<int> sel;      // indices en clip.notes
+        int grid = 2;              // indice de la rejilla (1/16)
+        int64_t noteLen = 0;       // duracion de las notas nuevas (0 = una celda)
+        int lastVel = 100;
+        double viewStart = 0;      // muestra (linea temporal) en el borde izquierdo
+        double spp = 0;            // muestras por pixel (0 = ajustar al abrir)
+        float keyH = 14;           // pixeles logicos por semitono
+        float scrollY = -1;        // -1 = centrar en las notas
+        bool keyboard = true;      // el teclado del ordenador toca notas
+        int octave = 3;            // octava de la fila Z..M (Do3 = 48); Q..U una mas
+        bool recordNotes = false;  // grabar lo que se toca mientras se reproduce
+        std::vector<MidiNote> clipboard;  // notas copiadas (inicio relativo a la primera)
+        std::map<int, int64_t> held;      // nota tocada -> posicion de la linea temporal al pulsarla
+        int mouseNote = -1;               // nota que suena al pulsar el teclado de la izquierda
+        bool focusWin = false;
+    } piano_;
+    bool showPianoRoll_ = false, pianoFocused_ = false;
+    std::string pendingSampleTrack_;  // web: la proxima muestra elegida va a este Sampler
+    void pianoOpen(const std::string& clipId);
+    // Toca o suelta una nota en vivo en el instrumento de la pista.
+    void liveNote(const std::string& trackId, bool on, int pitch, float velocity);
+    std::string addInstrumentTrack(InstrumentType type);
+    std::string newMidiClip(const std::string& trackId, int64_t pos);
+    void importMidiDialog();
+    void importMidiFile(const std::string& path);
+    // Un clip; si no, una pista; si tampoco, todas las pistas de instrumento.
+    void exportMidi(const std::string& clipId, const std::string& trackId = "");
+    void loadSamplerSample(const std::string& trackId);
+
+private:
     void drawDockspace();
     void drawTopBar();
     void drawTempoControls(bool vertical);
@@ -524,6 +559,8 @@ void drawVoiceTrain(App& app);
 void drawTune(App& app);
 void drawRestore(App& app);
 void drawStems(App& app);
+void drawPianoRoll(App& app);
+void drawInstrumentEditor(App& app, Track& t);
 void drawLyrics(App& app);
 void drawPrompter(App& app);
 void drawFxEditor(App& app);

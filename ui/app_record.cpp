@@ -40,6 +40,12 @@ std::string App::armedTrackId() const {
 }
 
 void App::armTrack(const std::string& id, bool on) {
+    if (on) {
+        if (const Track* t = project_.findTrack(id); t && t->isInstrument()) {
+            toast("Las pistas de instrumento graban notas desde el piano roll (\"Grabar notas\")", kYellow, 6);
+            return;
+        }
+    }
     if (rec_.active) {
         toast("No se puede cambiar la pista armada mientras se graba", kYellow, 3);
         return;
@@ -106,7 +112,8 @@ bool App::startRecording() {
 
     // Pista: la armada; si no hay, la seleccionada; si tampoco, una nueva.
     std::string tid = armedTrackId();
-    if (tid.empty() && project_.findTrack(selectedTrack_)) tid = selectedTrack_;
+    if (tid.empty() && project_.findTrack(selectedTrack_) && !project_.findTrack(selectedTrack_)->isInstrument())
+        tid = selectedTrack_;
     if (tid.empty()) {
         beginEdit("Nueva pista de grabacion");
         tid = edit::addTrack(project_, "Grabacion", TrackRole::LeadVocal).id;

@@ -395,6 +395,13 @@ void App::drawTopBar() {
                 }
             }
             if (ImGui::MenuItem("Importar audio...", "Ctrl+I", false, true)) requestImportDialog();
+            if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
+            if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
+            if (hp && beginSubmenu("Nueva pista de instrumento")) {
+                if (ImGui::MenuItem("SURGE Synth")) addInstrumentTrack(InstrumentType::Synth);
+                if (ImGui::MenuItem("Sampler")) addInstrumentTrack(InstrumentType::Sampler);
+                endSubmenu();
+            }
             if (ImGui::MenuItem("Exportar...", "Ctrl+E", false, hp)) showExport_ = true;
             if (!platform::kIsWeb && ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty()))
                 platform::revealInFileManager(projectDir());
@@ -416,6 +423,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
+                ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);
                 ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);
                 ImGui::MenuItem("Monitor del sistema", nullptr, &showMonitor_);

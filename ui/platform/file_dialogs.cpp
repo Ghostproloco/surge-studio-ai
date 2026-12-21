@@ -84,6 +84,10 @@ DialogResult openLyricsFile() {
     return openDialog(L"Importar letra", L"Letra (LRC, TXT)\0*.lrc;*.txt\0Todos los archivos\0*.*\0", false);
 }
 
+DialogResult openMidiFile() {
+    return openDialog(L"Importar MIDI", L"Archivo MIDI (*.mid, *.midi)\0*.mid;*.midi\0Todos los archivos\0*.*\0", false);
+}
+
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension) {
     DialogResult r;
@@ -297,6 +301,7 @@ bool runProcessStreaming(const std::vector<std::string>& args, const std::functi
 
 DialogResult openAudioFiles(const std::string&, bool) { return {false, false, {}}; }
 DialogResult openLyricsFile() { return {false, false, {}}; }
+DialogResult openMidiFile() { return {false, false, {}}; }
 DialogResult openProjectFile() { return {false, false, {}}; }
 DialogResult saveFile(const std::string&, const std::string&, const std::string&, const std::string&) {
     return {false, false, {}};
@@ -319,6 +324,10 @@ void webPickAudioFiles() {
 
 void webPickLyricsFile() {
     EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickLyrics) window.surgeWeb.pickLyrics(); });
+}
+
+void webPickMidiFile() {
+    EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickMidi) window.surgeWeb.pickMidi(); });
 }
 
 void webDownloadFile(const std::string& path, const std::string& name) {
@@ -494,6 +503,10 @@ DialogResult openLyricsFile() {
     return zenity({"--file-selection", "--title=Importar letra", "--file-filter=Letra | *.lrc *.LRC *.txt *.TXT"});
 }
 
+DialogResult openMidiFile() {
+    return zenity({"--file-selection", "--title=Importar MIDI", "--file-filter=Archivo MIDI | *.mid *.MID *.midi *.MIDI"});
+}
+
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension) {
     return zenity({"--file-selection", "--save", "--confirm-overwrite", "--title=" + title, "--filename=" + defaultName,
@@ -519,6 +532,7 @@ void openUrl(const std::string& url) { revealInFileManager(url); }
 #ifndef __EMSCRIPTEN__
 void webPickAudioFiles() {}
 void webPickLyricsFile() {}
+void webPickMidiFile() {}
 void webDownloadFile(const std::string&, const std::string&) {}
 void persistStorage() {}
 #endif

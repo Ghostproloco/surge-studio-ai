@@ -36,6 +36,10 @@ static voice::ProcessRunner stemsRunner() {
 }
 
 void App::stemsOpen(const std::string& clipId) {
+    if (const Clip* c = project_.findClip(clipId); c && c->midi) {
+        toast("Separar pistas es para audio; este es un clip MIDI", kYellow, 5);
+        return;
+    }
     showStems_ = true;
     if (!clipId.empty()) stems_.clipId = clipId;
 }

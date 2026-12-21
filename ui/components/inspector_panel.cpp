@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "engine/timeline/midi_edit.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
@@ -37,7 +38,33 @@ void infoRow(App& app, const char* k, const std::string& v) {
 }
 }  // namespace
 
+static void midiClipInspector(App& app, Clip& c) {
+    const double sr = app.project_.sampleRate;
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted("Clip MIDI");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", c.name.c_str());
+    ImGui::Separator();
+    float startSec = float(double(c.start) / sr);
+    if (editFloat(app, "Posicion (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
+        c.start = std::max<int64_t>(0, int64_t(std::llround(startSec * sr)));
+    infoRow(app, "Musical", app.formatBarsBeats(c.start));
+    infoRow(app, "Duracion", formatTime(double(c.length) / sr));
+    infoRow(app, "Notas", std::to_string(midi::audibleNotes(c).size()) + " suenan de " + std::to_string(c.notes.size()));
+    editFloat(app, "Ganancia (dB)", &c.gainDb, 0.05f, -60.0f, 0.0f, "%+.2f dB", "Ganancia de clip");
+    ImGui::SetItemTooltip("Escala la velocidad de todas las notas del clip");
+    const std::string id = c.id;
+    if (ImGui::Button("Abrir piano roll")) app.pianoOpen(id);
+    ImGui::SameLine();
+    if (ImGui::Button("Exportar .mid")) app.exportMidi(id);
+}
+
 static void clipInspector(App& app, Clip& c) {
+    if (c.midi) {
+        midiClipInspector(app, c);
+        return;
+    }
     const double sr = app.project_.sampleRate;
     auto media = app.pool_.get(c.mediaId);
     ImGui::PushFont(fonts().semibold);
@@ -224,7 +251,11 @@ static void trackInspector(App& app, Track& t) {
             ImGui::PopStyleColor();
         }
     }
-    {
+    if (t.isInstrument()) {
+        ImGui::Separator();
+        drawInstrumentEditor(app, t);
+        if (!app.project_.findTrack(t.id)) return;
+    } else {
         ImGui::TextDisabled("Grabacion");
         ImGui::SameLine(130 * app.uiScale());
         bool armed = t.armed;
@@ -242,10 +273,6 @@ static void trackInspector(App& app, Track& t) {
     ImGui::Spacing();
     ImGui::TextDisabled("Salida y envios");
     drawTrackRouting(app, t, false);
-    ImGui::Separator();
-    ImGui::TextDisabled("Proximamente en esta pista");
-    pendingBadge("Afinacion SURGE TUNE (fase 7)");
-    pendingBadge("Modelo de voz y conversion (fase 5)");
 }
 
 void drawInspector(App& app) {

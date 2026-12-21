@@ -11,7 +11,7 @@ namespace surge::ui {
 enum class Icon {
     Play, Pause, Stop, Record, ToStart, Back, Forward, Loop, Metronome, Undo, Redo,
     Save, Export, Folder, File, Plus, Mic, Wave, Spark, Search, Gear, Up, Trash, Scissors,
-    Copy, Mixer, Playlist, Monitor, Warning, Check, Cross
+    Copy, Mixer, Playlist, Monitor, Warning, Check, Cross, Keys
 };
 
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color);

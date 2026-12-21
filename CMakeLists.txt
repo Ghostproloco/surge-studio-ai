@@ -154,6 +154,7 @@ if(SURGE_BUILD_APP)
         ui/tune/tune_panel.cpp
         ui/restore/restore_panel.cpp
         ui/stems/stems_panel.cpp
+        ui/pianoroll/piano_roll.cpp
         ui/lyrics/lyrics_panel.cpp
         ui/voice_lab/voice_train_panel.cpp
         ui/theme/theme.cpp

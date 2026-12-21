@@ -88,6 +88,10 @@ void App::tuneReset() {
 void App::tuneOpen(const std::string& clipId, bool show) {
     Clip* c = project_.findClip(clipId);
     if (!c) return;
+    if (c->midi) {
+        if (show) toast("SURGE TUNE afina audio; las notas MIDI se editan en el piano roll", kYellow, 5);
+        return;
+    }
     auto src = pool_.get(c->tune.empty() ? c->mediaId : c->tune.sourceMediaId);
     if (!src || !src->buffer) {
         if (show) toast("El audio de este clip aun no esta disponible", kYellow, 5);

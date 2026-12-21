@@ -21,6 +21,7 @@ struct DialogResult {
 DialogResult openAudioFiles(const std::string& title, bool multiple);
 DialogResult openProjectFile();
 DialogResult openLyricsFile();  // .lrc / .txt
+DialogResult openMidiFile();    // .mid / .midi
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension);
 DialogResult pickFolder(const std::string& title, const std::string& initialDir);
@@ -53,6 +54,8 @@ constexpr bool kIsWeb = false;
 void webPickAudioFiles();
 // Igual para un archivo de letra (.lrc / .txt).
 void webPickLyricsFile();
+// Igual para un archivo MIDI (.mid).
+void webPickMidiFile();
 // Ofrece un archivo del sistema de archivos virtual como descarga.
 void webDownloadFile(const std::string& path, const std::string& name);
 // Guarda en IndexedDB los cambios del sistema de archivos virtual.

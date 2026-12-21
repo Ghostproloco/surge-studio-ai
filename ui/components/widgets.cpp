@@ -167,6 +167,17 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 color) {
                 dl->AddRectFilled(c + ImVec2(x - h * 0.15f, y - h * 0.1f), c + ImVec2(x + h * 0.15f, y + h * 0.1f), color);
             }
             break;
+        case Icon::Keys: {
+            // Teclado de piano: cuatro teclas blancas y tres negras.
+            const ImVec2 a = c + ImVec2(-h * 0.8f, -h * 0.6f), b = c + ImVec2(h * 0.8f, h * 0.6f);
+            dl->AddRect(a, b, color, 1.0f, 0, t);
+            for (int i = 1; i < 4; ++i) {
+                const float x = a.x + (b.x - a.x) * i / 4.0f;
+                dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), color, t);
+                dl->AddRectFilled(ImVec2(x - h * 0.12f, a.y), ImVec2(x + h * 0.12f, a.y + h * 0.7f), color);
+            }
+            break;
+        }
         case Icon::Playlist:
             for (int i = 0; i < 3; ++i) {
                 float y = -h * 0.45f + i * h * 0.45f;

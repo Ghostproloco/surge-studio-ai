@@ -452,6 +452,38 @@ void App::registerCommands() {
              r = "Pista creada";
              return true;
          }},
+        {"track.create_synth", "Crear pista de instrumento SURGE Synth", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             addInstrumentTrack(InstrumentType::Synth);
+             r = "Pista SURGE Synth creada";
+             return true;
+         }},
+        {"track.create_sampler", "Crear pista de instrumento Sampler", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             addInstrumentTrack(InstrumentType::Sampler);
+             r = "Pista Sampler creada";
+             return true;
+         }},
+        {"midi.import", "Importar un archivo MIDI (.mid)", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             importMidiDialog();
+             r = "Importar MIDI";
+             return true;
+         }},
+        {"midi.export", "Exportar las notas del proyecto como archivo MIDI (.mid)", "",
+         [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             exportMidi("");
+             r = "Exportar MIDI";
+             return true;
+         }},
+        {"view.pianoroll", "Mostrar el piano roll del clip MIDI seleccionado", "", [this](const std::string&, std::string& r) {
+             const Clip* c = project_.findClip(selectedClip_);
+             if (c && c->midi) pianoOpen(c->id);
+             else showPianoRoll_ = true;
+             r = "Piano roll";
+             return true;
+         }},
         {"track.create_vocal", "Crear pista vocal", "nombre", [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              addTrack(TrackRole::LeadVocal, a.empty() ? "Voz principal" : a);

@@ -190,7 +190,7 @@ void App::applyAudioSettings() {
 // ---------------------------------------------------------------------------
 
 void App::republish() {
-    engine_.publish(buildRenderGraph(project_, pool_, slots_, &fxReg_));
+    engine_.publish(buildRenderGraph(project_, pool_, slots_, &fxReg_, &instReg_));
     engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
 }
 
@@ -861,6 +861,18 @@ void App::importFiles(const std::vector<std::string>& files, const std::string& 
             pool_.add(item);
             beginEdit("Importar " + name);
             std::string tid = trackForThis;
+            // Sobre un Sampler: el audio pasa a ser su muestra. Sobre otro instrumento: pista nueva.
+            if (Track* it = project_.findTrack(tid); it && it->isInstrument()) {
+                if (it->instrument.type == InstrumentType::Sampler) {
+                    it->instrument.sampleMediaId = item->id;
+                    selectedTrack_ = tid;
+                    selectedClip_.clear();
+                    endEdit();
+                    toast("Muestra del Sampler: " + name, kGreen, 4);
+                    return;
+                }
+                tid.clear();
+            }
             if (tid.empty() || !project_.findTrack(tid)) {
                 fs::path p = pathFromUtf8(item->path);
                 TrackRole role = guessRole(name);
@@ -946,6 +958,11 @@ void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
             else toast("Abre un proyecto antes de importar una letra", kYellow, 6);
             continue;
         }
+        if (ext == ".mid" || ext == ".midi") {
+            if (hasProject_) importMidiFile(f);
+            else toast("Abre un proyecto antes de importar un archivo MIDI", kYellow, 6);
+            continue;
+        }
         if (pathFromUtf8(f).extension() == ".surge") {
             if (!dirty_)
                 openProject(f);
@@ -958,6 +975,13 @@ void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
     if (audio.empty()) return;
     // Si el raton esta sobre la Playlist se usa esa pista y posicion (solo
     // con un archivo); si no, cada archivo va a una pista nueva en el cursor.
+    if (audio.size() == 1 && hasProject_ && !pendingSampleTrack_.empty() && project_.findTrack(pendingSampleTrack_)) {
+        // "Cargar muestra" del Sampler en la web: el archivo llega por aqui.
+        importFiles(audio, pendingSampleTrack_, 0);
+        pendingSampleTrack_.clear();
+        return;
+    }
+    pendingSampleTrack_.clear();
     if (audio.size() == 1 && hasProject_ && dropPos_ >= 0 && ImGui::GetTime() - dropTime_ < 0.5)
         importFiles(audio, dropTrack_, dropPos_);
     else
@@ -1188,6 +1212,12 @@ void App::handleShortcuts() {
     if (ctrl && !shift && pressed(ImGuiKey_S)) saveProject();
     if (ctrl && !shift && pressed(ImGuiKey_Z)) undo();
     if ((ctrl && pressed(ImGuiKey_Y)) || (ctrl && shift && pressed(ImGuiKey_Z))) redo();
+    // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
+    if (pianoFocused_) {
+        if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
+        if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
+        return;
+    }
     if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
     if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
     if (ctrl && pressed(ImGuiKey_R) && hasProject_) toggleRecord();
@@ -1306,7 +1336,7 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
     ImGuiID center = dockId, left = 0, right = 0, bottom = 0;
     // Cada espacio muestra solo sus paneles; los demas se ocultan (no quedan flotando).
     showPlaylist_ = showBrowser_ = showInspector_ = showMixer_ = showVoiceLab_ = showHistory_ = showMonitor_ = false;
-    showTune_ = showRestore_ = showLyrics_ = showPrompter_ = showStems_ = false;
+    showTune_ = showRestore_ = showLyrics_ = showPrompter_ = showStems_ = showPianoRoll_ = false;
     if (ws == "Movil") {
         // Pantalla estrecha: playlist arriba y el resto en pestanas abajo.
         bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.42f, nullptr, &center);
@@ -1354,6 +1384,7 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
         showBrowser_ = showInspector_ = showMixer_ = showPlaylist_ = true;
     }
     ImGui::DockBuilderDockWindow("###tune", bottom ? bottom : center);
+    ImGui::DockBuilderDockWindow("###pianoroll", bottom ? bottom : center);
     ImGui::DockBuilderDockWindow("###restore", right ? right : center);
     ImGui::DockBuilderDockWindow("###lyrics", right ? right : center);
     ImGui::DockBuilderDockWindow("###stems", right ? right : center);
@@ -1394,6 +1425,8 @@ void App::drawDockspace() {
     else tuneFocused_ = false;
     if (showRestore_) drawRestore(*this);
     if (showStems_) drawStems(*this);
+    if (showPianoRoll_) drawPianoRoll(*this);
+    else pianoFocused_ = false;
     if (showLyrics_) drawLyrics(*this);
     if (showPrompter_) drawPrompter(*this);
     if (showFxEditor_) drawFxEditor(*this);

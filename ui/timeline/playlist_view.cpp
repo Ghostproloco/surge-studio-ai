@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "imgui_internal.h"
+#include "engine/timeline/midi_edit.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
@@ -113,6 +114,9 @@ void drawPlaylist(App& app) {
     if (iconButton("addtrack", Icon::Plus, tb, false, false, "Nueva pista de audio")) app.addTrack(TrackRole::Other);
     ImGui::SameLine();
     if (iconButton("addvocal", Icon::Mic, tb, false, false, "Nueva pista vocal")) app.addTrack(TrackRole::LeadVocal, "Voz principal");
+    ImGui::SameLine();
+    if (iconButton("addinst", Icon::Keys, tb, false, false, "Nueva pista de instrumento (SURGE Synth)"))
+        app.addInstrumentTrack(InstrumentType::Synth);
     ImGui::SameLine();
     if (iconButton("import", Icon::Folder, tb, false, false, "Importar audio (Ctrl+I)")) app.requestImportDialog();
     ImGui::SameLine();
@@ -358,8 +362,8 @@ void drawPlaylist(App& app) {
             const float cy0 = ry0 + 2 * s, cy1 = ry1 - 3 * s;
             hits.push_back({c.id, t.id, cx0, cx1, cy0, cy1});
             const bool csel = app.isClipSelected(c.id);
-            auto media = app.pool_.get(c.mediaId);
-            const bool missing = !media || media->missing;
+            auto media = c.midi ? nullptr : app.pool_.get(c.mediaId);
+            const bool missing = !c.midi && (!media || media->missing);
             const bool loading = media && !media->missing && !media->buffer;
             unsigned base = missing ? kRed : t.color;
             unsigned bg = mix(kBg2, base, c.muted ? 0.08f : 0.20f);
@@ -374,7 +378,31 @@ void drawPlaylist(App& app) {
             else if (!c.takeGroup.empty() && edit::takeAlternatives(P, c.id).size() > 1) label += "  [tomas]";
             dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + 1 * s), col(kText, c.muted ? 0.5f : 0.95f),
                         label.c_str());
-            if (missing) {
+            if (c.midi) {
+                // Vista de las notas: el rango de alturas del clip ocupa el alto disponible.
+                const auto notes = midi::audibleNotes(c);
+                if (notes.empty()) {
+                    dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kText2),
+                                "Clip MIDI vacio: doble clic para abrir el piano roll");
+                } else {
+                    int lo = 127, hi = 0;
+                    for (auto& n : notes) {
+                        lo = std::min(lo, n.pitch);
+                        hi = std::max(hi, n.pitch);
+                    }
+                    lo = std::max(0, lo - 2);
+                    hi = std::min(127, hi + 2);
+                    const float ny0 = cy0 + hh + 3 * s, ny1 = cy1 - 3 * s;
+                    const float rowH = std::max(1.5f, (ny1 - ny0) / float(hi - lo + 1));
+                    const unsigned nc = c.muted ? kTextOff : mix(base, 0xFFFFFF, 0.35f);
+                    for (auto& n : notes) {
+                        const float x0 = xOf(double(n.start)), x1 = std::max(x0 + 1.5f, xOf(double(n.end)));
+                        if (x1 < laneX0 || x0 > laneX1) continue;
+                        const float y = ny1 - float(n.pitch - lo + 1) * rowH;
+                        dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + std::max(1.5f, rowH - 1)), col(nc));
+                    }
+                }
+            } else if (missing) {
                 dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kRed),
                             "Medio ausente: el clip se conserva");
             } else if (loading) {
@@ -393,6 +421,11 @@ void drawPlaylist(App& app) {
                 dl->AddLine(ImVec2(fx, cy0 + hh), ImVec2(cx1, cy1), col(kText, 0.7f), 1.2f);
             }
             dl->PopClipRect();
+            if (c.midi) {  // sin fundidos
+                dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1),
+                            col(csel ? kText : mix(base, kBg, 0.2f), csel ? 1.0f : 0.8f), 3.0f, 0, csel ? 2.0f : 1.0f);
+                continue;
+            }
             // Asas de fundido.
             const float hs = 4 * s;
             float fiX = xOf(double(c.start + c.fadeIn)), foX = xOf(double(c.end() - c.fadeOut));
@@ -580,7 +613,7 @@ void drawPlaylist(App& app) {
     if (hc) {
         const Clip* c = P.findClip(hc->clipId);
         float fiX = xOf(double(c->start + c->fadeIn)), foX = xOf(double(c->end() - c->fadeOut));
-        bool inHeader = mouse.y < hc->y0 + 15 * s;
+        bool inHeader = !c->midi && mouse.y < hc->y0 + 15 * s;
         if (inHeader && std::fabs(mouse.x - (c->fadeIn ? fiX : fiX + 4 * s)) < 7 * s)
             hoverKind = DragKind::FadeIn;
         else if (inHeader && std::fabs(mouse.x - (c->fadeOut ? foX : foX - 4 * s)) < 7 * s)
@@ -653,6 +686,10 @@ void drawPlaylist(App& app) {
                     g_drag.autoIndex = autoHoverPt >= 0 ? autoHoverPt : -2;
                 }
             }
+        } else if (hc && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && P.findClip(hc->clipId) &&
+                   P.findClip(hc->clipId)->midi) {
+            app.selectClip(hc->clipId, false);
+            app.pianoOpen(hc->clipId);
         } else if (hc) {
             const bool additive = io.KeyCtrl || io.KeyShift;
             if (additive) {
@@ -676,6 +713,11 @@ void drawPlaylist(App& app) {
             g_drag.orig = *P.findClip(hc->clipId);
             g_drag.origTrack = hc->trackId;
             g_drag.before = P;
+        } else if (mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1 &&
+                   ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && P.findTrack(hoverTrack) &&
+                   P.findTrack(hoverTrack)->isInstrument()) {
+            // Doble clic en el carril de una pista de instrumento: clip MIDI nuevo de un compas.
+            app.newMidiClip(hoverTrack, int64_t(std::max(0.0, smpAt(mouse.x))));
         } else if (mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1) {
             // Zona vacia: clic = mover el cursor; arrastrar = seleccionar con un recuadro.
             const bool additive = io.KeyCtrl || io.KeyShift;
@@ -768,8 +810,10 @@ afterClick:
                 Track* owner = nullptr;
                 Clip* c = P.findClip(g_drag.clipId, &owner);
                 if (!c) break;
-                auto media = app.pool_.get(c->mediaId);
-                const int64_t mediaFrames = media && media->buffer ? media->buffer->frames : c->offset + c->length;
+                auto media = c->midi ? nullptr : app.pool_.get(c->mediaId);
+                // Un clip MIDI se puede alargar sin limite (no tiene medio).
+                const int64_t mediaFrames = c->midi ? INT64_MAX / 4
+                                            : (media && media->buffer ? media->buffer->frames : c->offset + c->length);
                 if (!g_drag.moved) {
                     const char* lbl = g_drag.kind == DragKind::Move    ? "Mover clip"
                                       : g_drag.kind == DragKind::TrimL ? "Recortar inicio"
@@ -920,6 +964,14 @@ afterClick:
                 P.loopEnabled = true;
                 app.endEdit();
             }
+            if (c->midi) {
+                if (ImGui::MenuItem("Abrir piano roll")) app.pianoOpen(c->id);
+                if (ImGui::MenuItem("Exportar como archivo .mid...")) app.exportMidi(c->id);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Eliminar", "Supr")) app.deleteSelection();
+                ImGui::EndPopup();
+                goto afterClipCtx;
+            }
             if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion (SURGE TUNE)"))
                 app.tuneOpen(c->id);
             if (ImGui::MenuItem(c->restore.empty() ? "Restaurar audio (ruido, clics...)" : "Editar restauracion"))
@@ -935,6 +987,7 @@ afterClick:
         }
         ImGui::EndPopup();
     }
+afterClipCtx:
     if (ImGui::BeginPopup("##trackctx")) {
         Track* t = P.findTrack(app.selectedTrack_);
         if (t) {
@@ -966,7 +1019,12 @@ afterClick:
                 edit::moveTrack(P, t->id, int(it - P.tracks.begin()) + 1);
                 app.endEdit();
             }
-            if (app.beginSubmenu("Tipo de pista")) {
+            if (t->isInstrument()) {
+                if (ImGui::MenuItem("Nuevo clip MIDI en el cursor")) app.newMidiClip(t->id, app.engine_.position());
+                if (t->instrument.type == InstrumentType::Sampler && ImGui::MenuItem("Cargar muestra del Sampler..."))
+                    app.loadSamplerSample(t->id);
+                if (ImGui::MenuItem("Exportar sus notas como .mid...")) app.exportMidi("", t->id);
+            } else if (app.beginSubmenu("Tipo de pista")) {
                 for (int r = 0; r < int(TrackRole::Count); ++r)
                     if (ImGui::MenuItem(trackRoleName(TrackRole(r)), nullptr, t->role == TrackRole(r))) {
                         app.beginEdit("Tipo de pista");
@@ -976,7 +1034,7 @@ afterClick:
                     }
                 app.endSubmenu();
             }
-            if (ImGui::MenuItem("Importar audio en esta pista...")) {
+            if (!t->isInstrument() && ImGui::MenuItem("Importar audio en esta pista...")) {
                 std::string tid = t->id;
                 app.selectedTrack_ = tid;
                 ImGui::CloseCurrentPopup();
