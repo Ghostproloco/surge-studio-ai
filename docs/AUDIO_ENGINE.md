@@ -1,4 +1,4 @@
-# Motor de audio de SURGE STUDIO AI (v0.8)
+# Motor de audio de SURGE STUDIO AI (v0.9)
 
 ## Capas
 1. **Dispositivo** (`engine/audio/audio_engine.*`): miniaudio. En Windows usa WASAPI (modo
@@ -229,7 +229,54 @@ Código en `dsp/restore/` (algoritmos, un canal en memoria), `services/restore/`
 (`[mm:ss.cc]`) y `.txt`. Las líneas se guardan en el proyecto (`lyrics`: `[[muestra, texto], ...]`, −1 = sin
 tiempo). El apuntador busca la línea actual con una búsqueda binaria sobre los tiempos.
 
+## Instrumentos y MIDI (v0.9)
+- **Modelo**: un `Clip` con `midi = true` lleva `notes` (`MidiNote`: inicio y duración en muestras relativos al
+  origen del clip, altura, velocidad). Una pista tiene `kind` Audio o Instrument; la de instrumento guarda
+  `instrument` (tipo SURGE Synth o Sampler, 16 parámetros por clave como los efectos y, en el Sampler, la ruta
+  de la muestra). Las ediciones de notas son funciones puras en `engine/timeline/midi_edit.*` (añadir, mover,
+  alargar, borrar, cuantizar a la rejilla de la línea temporal, ajustar el clip a sus notas).
+- **Procesado** (`dsp/instruments/`): `InstrumentProcessor` vive en un registro por pista (como los efectos),
+  así las voces siguen sonando entre grafos. 16 voces; si no hay una libre se usa la más silenciosa de las que se están soltando o, si no, la más antigua. SURGE Synth: 2 osciladores
+  con antialias PolyBLEP, filtro de estado variable con envolvente, ADSR. Sampler: lectura con interpolación
+  de Hermite (4 puntos) y paso `2^((nota − raíz + afinación)/12)` corregido por la frecuencia de la muestra. El grafo recibe las
+  notas de la línea temporal ordenadas por inicio; el render es por eventos dentro del bloque, así el resultado
+  no depende del tamaño de bloque (prueba con bloques distintos). Coste medido: 16 voces del Synth, 10 s de audio
+  en 0,17 s (61× tiempo real).
+- **En vivo**: las notas del teclado del ordenador y las que suenan al editar van al instrumento por una cola sin
+  bloqueos (un productor, la interfaz; un consumidor, el hilo de audio), también con el transporte parado.
+- **Cola**: el final de la exportación incluye la liberación de las notas (`instrumentTailSeconds`).
+- **Archivos `.mid`** (`services/midi/smf.*`): lectura de formatos 0 y 1 (estado en curso, nota con velocidad 0
+  = soltar, metaeventos y SysEx saltados, archivos dañados → error sin fallo) y escritura de formato 1 con 960
+  pulsos por negra al tempo del proyecto.
+
+## Plugins VST3 (v0.9)
+- **Solo interfaces**: se usa `third_party/vst3sdk/pluginterfaces` (MIT). La carga del módulo es propia:
+  `dlopen` + `ModuleEntry`/`ModuleExit` en Linux, `LoadLibraryW` + `InitDll`/`ExitDll` en Windows; el binario se
+  busca en `Contents/<arquitectura>-linux/<nombre>.so` o `Contents/x86_64-win/<nombre>.vst3` (o el archivo
+  `.vst3` suelto en Windows).
+- **Búsqueda sin ejecutar código**: `scan()` recorre las carpetas estándar y las añadidas (Ajustes) y solo lista
+  carpetas `.vst3`; los nombres de las clases salen de `Contents/Resources/moduleinfo.json` (JSON5: se quitan
+  las comas finales). El código del plugin se ejecuta únicamente al añadirlo (tras un aviso) o al abrir un
+  proyecto que lo usa.
+- **Anfitrión**: objetos propios para `IHostApplication` (crea `IMessage`/`IAttributeList`), flujo en memoria
+  para el estado, cambios de parámetros con memoria fija (256 colas), lista de eventos vacía y un
+  `IComponentHandler` que pasa las ediciones del editor al audio por un anillo SPSC de 8192 cambios. Componente y
+  controlador juntos o separados (conectados con `IConnectionPoint`).
+- **Proceso**: tiempo real, 32 bits, bloque máximo 2048. Bus principal estéreo (o mono si el plugin no acepta
+  estéreo); los buses auxiliares reciben silencio. `process()` del lado del audio no reserva memoria.
+- **Estado**: bloque propio "SV3S" v2 = estado del componente + del controlador + valores de los parámetros del
+  controlador. Los valores hacen falta porque con el transporte parado el procesador no recibe cambios y su
+  estado se quedaría atrás; al aplicar el estado se reenvían al procesador. Se guarda en base64 dentro del
+  efecto (`plugin`: formato, ruta, uid, nombre, fabricante, estado) y el proyecto pasa al formato 3.
+- **En la mezcla**: un plugin es un efecto más (`FxType::Plugin`, `PluginFx`). El `FxRegistry` reutiliza la
+  instancia si el plugin es el mismo y aplica el estado si cambió (deshacer, abrir). La latencia que declara se
+  compensa como la de SURGE TUNE; al puentearlo se usa la entrada retrasada lo mismo, así no hay saltos. La cola
+  de la exportación es la que declara el plugin (infinita = 30 s). Cada exportación carga su propia instancia.
+- **Si falta**: el efecto deja pasar el audio sin procesar, conserva su estado guardado y muestra el error.
+
 ## Pendiente
 ASIO, automatización de parámetros de efectos, sidechain, compensación de latencia en envíos a buses,
 congelado de pistas,
 remuestreo de alta calidad, pinchazo automático (punch in/out), grabar varias pistas a la vez.
+VST3: ventana propia del plugin, instrumentos VST3 (eventos MIDI hacia el plugin), aislar los plugins en otro
+proceso, automatización de sus parámetros. MIDI: entrada por hardware, cambios de tempo.

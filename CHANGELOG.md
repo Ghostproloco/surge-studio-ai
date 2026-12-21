@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.9.0 – 21-12-2026
+Piano roll, MIDI, instrumentos (sintetizador y sampler) y plugins VST3.
+- **Pistas de instrumento**: SURGE Synth (sustractivo, 16 voces: 2 osciladores sierra/cuadrada/triángulo/seno con desafinación, filtro paso bajo resonante con envolvente, envolvente ADSR, volumen y sensibilidad a la velocidad) y **Sampler** (una muestra repartida por el teclado desde su nota raíz, ADSR, afinación, "sonar entera"). Se crean desde el menú Pista, el botón + de la Playlist o los comandos `track.create_synth` y `track.create_sampler`. La muestra del Sampler se carga con un botón o arrastrando un audio sobre la pista.
+- **Clips MIDI**: doble clic en el carril de una pista de instrumento crea un clip vacío; se mueven, recortan, dividen, duplican y silencian como los de audio. Las notas suenan igual en la reproducción y en la exportación.
+- **Piano roll** (doble clic en un clip MIDI o `view.pianoroll`): dibujar notas en la rejilla (1/4 a 1/32, tresillos o libre), moverlas, alargarlas, borrarlas, seleccionar con recuadro, copiar/cortar/pegar en el cursor, duplicar (Ctrl+D), transponer con las flechas (Mayús = octava), cambiar la velocidad, cuantizar el inicio (Mayús+Q) o inicio y final, escuchar la nota al dibujarla. Todo se puede deshacer.
+- **Teclado del ordenador como piano** (Z…M y Q…I, dos octavas, octava ajustable) con el transporte parado o en marcha; con "Grabar notas" lo tocado durante la reproducción se añade al clip.
+- **Archivos MIDI**: importar `.mid` (formato 0 y 1; cada canal con notas va a una pista nueva de SURGE Synth) y exportar un clip o todo el proyecto a `.mid`. Comandos `midi.import` y `midi.export`.
+- **Plugins VST3 (efectos)**: en el menú "+" de la cadena de efectos aparece "Plugin VST3" con los plugins de las carpetas estándar y de las que se añadan. La búsqueda **no ejecuta el plugin** (lee su `moduleinfo.json` si lo trae); se ejecuta solo al añadirlo, tras un aviso de confianza. Editor genérico con todos sus parámetros (buscador, clic derecho = valor por defecto), estado guardado en el proyecto, deshacer, latencia del plugin compensada y cola incluida al exportar. Si falta un plugin al abrir un proyecto, el audio pasa sin procesar y se avisa.
+- **PENDIENTE** en esta versión: la ventana propia de cada plugin, plugins VST3 de instrumento, aislar los plugins en un proceso aparte, entrada MIDI por hardware.
+- Un proyecto con pistas de instrumento o plugins se guarda en el formato 3 (la 0.8 lo rechaza en vez de perder datos). Los demás proyectos siguen en el formato 1 o 2.
+- Pantalla de inicio: la tarjeta "Separar una canción" ya no dice "pendiente" (funciona desde la 0.8): crea el proyecto, pide la canción e indica cómo separarla. En la web dice "Solo en la app de PC".
+- Web: piano roll, instrumentos, teclado e importar/exportar MIDI funcionan también en el navegador; los plugins VST3 son solo de la app de escritorio.
+
 ## 0.8.0 – 21-12-2026
 Restauración de audio, letras y separación de pistas.
 - Nueva ventana **Restaurar audio** (clic derecho en un clip, botón del Inspector, menú Ventanas o `view.restore`): reducir ruido de fondo (cantidad y sensibilidad; perfil automático o del tramo en bucle), quitar clics y chasquidos, quitar zumbido de 50/60 Hz (botón Detectar) y reparar saturación. Informe de lo reparado, A/B con el original y "Quitar restauración". Se puede deshacer.

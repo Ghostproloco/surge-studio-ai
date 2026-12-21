@@ -48,6 +48,14 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   de Demucs). El modelo de separación NUNCA se sube al repositorio ni va en el paquete: se descarga en el
   equipo del usuario con huella fijada (`stems.MODELS` y `kStemsModelFile`/`kStemsModelBytes` deben coincidir;
   hay prueba). Su licencia no está clara: no quitar el aviso previo a la descarga.
+- Fase 9: `dsp/instruments/` (SURGE Synth y Sampler; mismas descripciones de parámetros que los efectos),
+  `engine/timeline/midi_edit.*` (edición pura de notas), `services/midi/smf.*` (lectura/escritura `.mid`),
+  `ui/pianoroll/` (piano roll, pistas de instrumento, teclado del ordenador). Plugins VST3:
+  `services/plugins/vst3_host.*` (carga propia de módulos; solo usa `third_party/vst3sdk/pluginterfaces`, MIT) y
+  `plugin_fx.*` (el plugin como efecto de una cadena, `FxType::Plugin`), interfaz en `ui/mixer/plugin_ui.cpp`.
+  Normas: la búsqueda de plugins NUNCA ejecuta código (solo lee carpetas y `moduleinfo.json`); un plugin se carga
+  solo cuando el usuario lo añade o abre un proyecto que lo usa; no incluir plugins de terceros en el repositorio
+  ni en el paquete. El plugin de prueba propio está en `tests/vst3_test_plugin/`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

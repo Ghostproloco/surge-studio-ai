@@ -32,6 +32,18 @@ Si la red no deja descargar el port de SDL2, clona SDL `release-2.32.10` y usa
 (el script pone la versión en las URL para que el navegador no use una copia vieja).
 No hace falta ninguna cabecera especial en el servidor (no usa hilos).
 
+## Pruebas de plugins VST3
+`surge_tests` compila y carga su propio plugin de prueba (`build/<x>/test_plugins/SurgeTestGain.vst3`).
+Para probar además plugins de otros fabricantes, pasa sus carpetas `.vst3` separadas por `;`:
+```bash
+SURGE_VST3_EXTRA="/ruta/a/again-sample-accurate.vst3;/ruta/a/adelay.vst3" ./build/linux/surge_tests vst3
+```
+Sin la variable, la prueba `vst3_plugins_externos` dice que no probó ningún plugin externo.
+Los ejemplos de Steinberg se compilan desde el SDK completo (https://github.com/steinbergmedia/vst3sdk) con
+`-DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF`; no forman parte del proyecto.
+Comprobación de memoria usada en la 0.9: compilar `surge_tests` con `-fsanitize=address,undefined` y ejecutar
+`surge_tests vst3` con `ASAN_OPTIONS=detect_leaks=1`.
+
 ## Prueba de la interfaz sin pantalla
 `tools/ui_smoke.sh <carpeta>` arranca la app en Xvfb con audio sintético y guarda capturas.
 

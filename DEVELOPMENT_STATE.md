@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.8.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.9.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -277,8 +277,55 @@ tiempo real). Descarga del modelo: 84 MB una vez.
 NO comprobado: grabaciones reales con ruido/clics/saturación, **canciones reales** para la separación (solo
 habla real con instrumentos sintéticos), GPU, Windows real, móvil real, escuchado en altavoces.
 
+## v0.9.0 (21-12-2026)
+Hecho: pistas de instrumento (SURGE Synth sustractivo de 16 voces y Sampler), clips MIDI, piano roll (dibujar,
+mover, alargar, borrar, recuadro, copiar/cortar/pegar, duplicar, transponer, velocidad, cuantizar), teclado del
+ordenador como piano (con el transporte parado o en marcha, y grabar notas), importar/exportar `.mid`, y
+alojamiento de **plugins VST3 de efecto** (búsqueda sin ejecutar código, aviso de confianza, editor genérico de
+parámetros, estado en el proyecto con deshacer, latencia compensada, cola en la exportación, plugin ausente sin
+romper el proyecto). Proyecto formato 3 cuando hay instrumentos o plugins. Arreglo: la tarjeta "Separar una
+canción" de la pantalla de inicio seguía diciendo "pendiente" desde la 0.8.
+Comprobado:
+- **171 pruebas C++, 0 fallos** (28 nuevas): sintetizador (altura correcta y silencio tras soltar, mismo resultado
+  con cualquier tamaño de bloque, saltos del cursor, velocidad, clip silenciado, muchas notas sin valores
+  inválidos), sampler (altura desde la nota raíz, "sonar entera"), notas en vivo (también con el motor parado),
+  cola del instrumento, edición y cuantización de notas, reglas de pistas de instrumento, proyecto con
+  instrumentos (guardar/abrir), `.mid` (escribir y leer, estado en curso, velocidad 0, proyecto → `.mid` →
+  proyecto igual, archivos dañados con error y sin fallo) y **VST3** con un plugin de prueba propio compilado en
+  el proyecto (carga, audio con latencia y parámetros, estado ida y vuelta y estado corrupto rechazado, estado con
+  el transporte parado, errores de carga sin cuelgues, búsqueda sin ejecutar código y `moduleinfo.json` JSON5, en
+  la mezcla compensa la latencia también puenteado —cancelación por polaridad—, estado en el proyecto y deshacer,
+  plugin ausente).
+- **Plugins de otro fabricante** (ejemplos oficiales de Steinberg compilados del SDK 3.8 en el entorno de
+  desarrollo, no incluidos): AGain Sample Accurate → misma energía que la entrada (12 000); ADelay → 2 parámetros,
+  la mitad de la energía dentro de la ventana de 2 s por su retardo de 1 s (6 000), estado ida y vuelta.
+- **AddressSanitizer + UndefinedBehaviorSanitizer** con detección de fugas sobre las 9 pruebas VST3 (incluidos los
+  dos plugins de Steinberg): 0 errores, 0 fugas.
+- App Linux (Xvfb, audio nulo): editor del instrumento (Synth y cambio a Sampler); muestra del Sampler cargada
+  (tono sintético de 261,63 Hz) y exportación de un acorde con Do, Mi, Sol y Do5 en las frecuencias correctas;
+  "Exportar como archivo .mid" desde el clip (21 notas, cabecera MThd válida); `midi.import` → pista nueva y
+  piano roll abierto; doble clic en un carril vacío crea un clip y abre el piano roll. **VST3**: el menú lista
+  ADelay, AGain y el plugin de prueba; añadir ADelay abre el editor genérico (Delay 1,0000 s, latencia 0,
+  2→2 canales); mover Delay a 0,2423 s y guardar escribe el proyecto formato 3 con ruta, uid y estado; la
+  exportación tiene el primer sonido a 0,2423 s; Ctrl+Z vuelve a 1,0000 s. Pantalla de inicio: "Separar una
+  canción" crea el proyecto y pide la canción. Capturas: `docs/screenshots/v0.9_piano_roll.png`,
+  `v0.9_plugin_vst3.png` y `v0.9_web_midi.png`.
+- Web (Chromium, 1440×900): versión 0.9.0; nuevo proyecto, `midi.import` con el selector del navegador (21 notas en
+  una pista de SURGE Synth), piano roll, exportar WAV y descargarlo: 48 kHz, 2 canales, 8,51 s (8 s + liberación),
+  pico −5,4 dBFS, con Do4 (262 Hz) y Mi4 (330 Hz) al principio. Sin errores nuevos (siguen los 2 de "AudioContext
+  is closed", KNOWN_ISSUES 44). VST3 queda fuera de la compilación web.
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.9.0-Portable-x64.zip` (SHA-256 4979a95c…789b; incluye
+  `licenses/VST3SDK-MIT.txt`; sin plugins de nadie). El plugin de prueba para Windows exporta `GetPluginFactory`,
+  `InitDll` y `ExitDll` (comprobado con objdump). El .exe NO se ejecutó (Wine no arranca en el contenedor).
+Rendimiento: SURGE Synth con 16 voces, 10 s de audio en 0,17 s (61× tiempo real) en la CPU del contenedor.
+NO comprobado: **VST3 en Windows real**, plugins comerciales (con su ventana propia, protección anticopia o
+instaladores), teclado MIDI por hardware (no implementado), escuchar el resultado en altavoces, móvil real.
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 0.9, piano roll, MIDI, sampler y VST3). De la 0.8 queda: transcribir letras con
+Ver `ROADMAP.md` (siguiente: 1.0, SURGE PRODUCER, mastering e instalador). De la 0.9 queda: ventana propia de
+los plugins, instrumentos VST3, aislar los plugins en otro proceso, automatización de parámetros de plugins,
+entrada MIDI por hardware, cambios de tempo en `.mid`, mover las notas al cambiar el BPM, probar VST3 en Windows
+real y con plugins comerciales. De la 0.8 queda: transcribir letras con
 IA, tiempos por palabra, separación en la web, decidir sobre la licencia de los pesos de HTDemucs (o buscar un
 modelo con licencia comercial clara), restauración con IA, probar con grabaciones y canciones reales. De la 0.7 queda: probar con voces reales, formantes
 independientes del tono, editar la duración y el principio/fin de las notas, dividir y unir notas, voces

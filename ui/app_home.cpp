@@ -102,7 +102,8 @@ void App::drawHome() {
          platform::kIsWeb ? "Solo en la app de PC" : nullptr},
         {"conv", Icon::Copy, "Convertir una voz", "Voice Lab: tu toma con otro modelo de voz autorizado", kCyan,
          platform::kIsWeb ? "Solo en la app de PC" : nullptr},
-        {"split", Icon::Scissors, "Separar una cancion", "Voz, bateria, bajo y otros", kYellow, "Fase 8 - pendiente"},
+        {"split", Icon::Scissors, "Separar una cancion", "Voz, bateria, bajo y otros", kYellow,
+         platform::kIsWeb ? "Solo en la app de PC" : nullptr},
         {"auto", Icon::Mixer, "Producir automaticamente", "AUTO PRODUCER", 0xF28C38, "Fase 10 - pendiente"},
     };
     for (int i = 0; i < 8; ++i) {
@@ -128,6 +129,15 @@ void App::drawHome() {
                 toast(platform::kIsWeb ? "La conversion de voz funciona en la version para Windows"
                                        : "Voice Lab: instala el motor, elige un modelo y selecciona el clip de voz",
                       kCyan, 8);
+            }
+            if (i == 6) {
+                if (platform::kIsWeb) {
+                    toast("Separar pistas funciona en la version para Windows", kYellow, 8);
+                } else {
+                    if (!hasProject_) newUntitledProject();
+                    requestImportDialog();
+                    toast("Importa la cancion y despues haz clic derecho en su clip > Separar pistas", kYellow, 10);
+                }
             }
             if (i == 3) {
                 newUntitledProject();

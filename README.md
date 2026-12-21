@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.8.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Versión actual: **0.9.0** (desarrollo temprano). Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.8)
+## Qué hace (v0.9)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -52,6 +52,13 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
 - Separar pistas (v0.8, escritorio): voz, batería, bajo y otros (o voz y acompañamiento) con IA local
   (HTDemucs); cada parte va a una pista nueva. El modelo se baja la primera vez del servidor oficial, con su
   huella comprobada; la licencia de sus pesos no está clara (ver `LICENSES.md`).
+- Instrumentos y MIDI (v0.9, también en la web): pistas de instrumento con **SURGE Synth** (sustractivo, 16 voces)
+  o **Sampler** (una muestra por el teclado), clips MIDI, **piano roll** (dibujar, mover, alargar, cuantizar,
+  copiar/pegar, transponer, velocidad), el teclado del ordenador como piano (también para grabar notas) e
+  importar/exportar archivos `.mid`.
+- Plugins VST3 (v0.9, escritorio): efectos VST3 en las inserciones de pista, bus y master, con editor genérico
+  de parámetros, estado guardado en el proyecto, deshacer y latencia compensada. La búsqueda no ejecuta los
+  plugins. Pendiente: su ventana propia, instrumentos VST3 y aislarlos en otro proceso.
 
 ## Versión web (navegador y móvil)
 
@@ -73,7 +80,7 @@ cmake --build --preset linux-release
 # Windows x64 desde Linux (mingw-w64; SDL2 incluido en third_party)
 cmake --preset windows-release
 cmake --build --preset windows-release
-tools/package_windows.sh           # crea dist/SurgeStudioAI-0.6.0-Portable-x64.zip
+tools/package_windows.sh           # crea dist/SurgeStudioAI-0.9.0-Portable-x64.zip
 ```
 
 En Windows con Visual Studio 2022 también se puede abrir la carpeta con CMake; hace falta

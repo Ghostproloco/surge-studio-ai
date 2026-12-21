@@ -1,4 +1,4 @@
-# Problemas conocidos (v0.1)
+# Problemas conocidos (v0.9)
 
 1. **Sin probar en Windows real ni con tarjeta de sonido real.** Es la primera prueba que hay que hacer.
 2. El ejecutable no está firmado: Windows SmartScreen avisará la primera vez.
@@ -14,7 +14,7 @@
 7. Textos de la interfaz sin tildes en algunos sitios (se completarán al pasar a archivos de traducción).
 8. Las pistas por separado se exportan siempre con la duración completa del rango (alineadas), incluso si la pista es corta.
 9. ASIO no disponible (licencia de Steinberg pendiente de decisión). WASAPI compartido sí.
-10. Afinación: pendiente (aparece marcada en la app).
+10. Afinación: resuelto en la 0.7 (SURGE TUNE).
 
 ## Versión web (navegador y móvil)
 11. **Sin probar en un iPhone ni en un Android reales.** Solo se probó en Chromium con emulación de iPhone 13 (toques y gestos simulados).
@@ -91,3 +91,18 @@
 65. **Licencia de los pesos de HTDemucs no clara**: el autor de Demucs indica que parte de los datos de entrenamiento (MUSDB) solo se podían usar para investigación. El programa no incluye el modelo; avisa antes de descargarlo. Antes de publicar o vender música con pistas separadas, comprueba los derechos.
 66. Separación comprobada con habla real (LibriSpeech) mezclada con bajo y batería sintéticos, no con canciones reales; una voz sintética (tono fijo) la trata como instrumento ("otros").
 67. Los archivos de las pistas separadas de un proyecto sin guardar van a `Proyectos/Pistas separadas`; al guardar el proyecto se copian como el resto del audio importado solo si está activado "Copiar audio importado al proyecto al guardar".
+
+## Piano roll, MIDI, instrumentos y VST3 (v0.9)
+68. Cambiar el tempo (BPM) no mueve las notas: las posiciones se guardan en muestras, como los clips de audio.
+69. Las notas tocadas con el teclado del ordenador mientras se graba quedan con un error de unos ±16 ms (un fotograma de la interfaz) más la latencia de salida, que no se compensa. Durante la cuenta previa las notas en vivo no suenan.
+70. Importar `.mid`: los cambios de tempo del archivo se ignoran (se usa el tempo del proyecto); formato 2 no se admite; controladores (pedal, pitch bend, cambios de programa) se descartan.
+71. **Entrada MIDI por hardware PENDIENTE** (teclados USB): solo teclado del ordenador y ratón.
+72. **VST3: la ventana propia del plugin PENDIENTE**; se usa un editor genérico con todos sus parámetros. Plugins que solo se manejan desde su ventana (sin parámetros publicados) no se pueden ajustar.
+73. **VST3 de instrumento PENDIENTE**: aparecen en la lista pero desactivados. Solo efectos.
+74. **Los plugins se ejecutan dentro de la app**: un plugin defectuoso puede cerrar SURGE STUDIO AI (el autoguardado de recuperación sigue funcionando). Por eso se avisa antes de cargar uno y la búsqueda no los ejecuta.
+75. **VST3 sin probar en Windows real** y sin probar con plugins comerciales: comprobado en Linux con el plugin de prueba propio y dos ejemplos de Steinberg (AGain y ADelay). En Windows solo se ha comprobado que compila y que el plugin de prueba exporta sus funciones.
+76. Con el transporte parado, mover un parámetro de un plugin no se oye hasta reproducir (el plugin recibe los cambios al procesar). El valor sí se guarda.
+77. El diálogo de exportación estima en 2 s la cola de un plugin; la exportación real usa la que el plugin declara (hasta 30 s).
+78. La "Cadena de voz básica" aparece también en el menú "+ FX" de las pistas de instrumento.
+79. En la web no hay plugins VST3 (no se pueden cargar bibliotecas nativas en el navegador).
+

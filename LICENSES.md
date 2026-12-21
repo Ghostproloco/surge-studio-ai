@@ -12,6 +12,7 @@ Los textos completos están en `licenses/` y se copian junto al ejecutable.
 | nlohmann/json | 3.11.3 | Proyecto y ajustes JSON | MIT | Conservar aviso |
 | Inter | 4.1 | Tipografía de la interfaz | SIL OFL 1.1 | No vender la fuente por separado; conservar licencia |
 | JetBrains Mono | 2.304 | Tipografía numérica | SIL OFL 1.1 | Igual que Inter |
+| VST 3 SDK de Steinberg (solo `pluginterfaces`) | 3.8 (commit 3cdf9ca5) | Interfaces para alojar plugins VST3 | MIT | Conservar aviso (`licenses/VST3SDK-MIT.txt`). "VST" es marca de Steinberg: no se usa el logotipo |
 | mingw-w64 runtime (libgcc, libstdc++, winpthreads) | del compilador | Ejecutable Windows (enlazado estático) | GPL con excepción de runtime / MIT-ZPL | Sin obligaciones para el programa |
 
 Los decodificadores de MP3 (dr_mp3) y FLAC (dr_flac) van incluidos en miniaudio bajo la misma
@@ -22,7 +23,7 @@ licencia. Las patentes de MP3 expiraron en 2017.
 - **ASIO SDK (Steinberg)**: gratuito pero con licencia propia que hay que aceptar y que no
   permite redistribuir el SDK. Pendiente de decisión del propietario; el soporte ASIO queda
   marcado como pendiente. WASAPI cubre la v0.1.
-- **VST3 SDK**: disponible con licencia MIT desde 2025 (comprobar versión en la fase 9 antes de integrarlo).
+- **VST3 SDK completo** (`public.sdk`, VSTGUI, ejemplos): no hace falta. Se usan solo las interfaces (MIT, versión 3.8 comprobada en la 0.9); la carga de módulos y los objetos del anfitrión son propios. Los ejemplos de Steinberg (AGain, ADelay) solo se compilaron en el entorno de desarrollo para probar, no se incluyen.
 - **FFmpeg**: LGPL/GPL según compilación; evitado de momento para no condicionar la distribución.
 
 ## Voice Lab (v0.5 y v0.6)
