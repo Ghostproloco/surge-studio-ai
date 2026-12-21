@@ -285,9 +285,12 @@ void App::voiceTrainDataset() {
     auto cancel = vt_.cancel;
     const voice::Paths paths = vl_.paths;
     const voice::Training t = vt_.cur;
-    jobs_.submit("Preparando el dataset de voz", [this, prog, cancel, paths, t](Job& job) -> std::function<void()> {
-        auto r = voice::runWorker(paths, trainRunner(), "dataset", voice::makeDatasetRequest(paths, t),
+    json dreq = voice::makeDatasetRequest(paths, t);
+    voice::applyCompute(dreq, voiceCompute(), false);
+    jobs_.submit("Preparando el dataset de voz", [this, prog, cancel, paths, dreq](Job& job) -> std::function<void()> {
+        auto r = voice::runWorker(paths, trainRunner(), "dataset", dreq,
                                   [&](const voice::WorkerEvent& ev) {
+                                      if (ev.event == "notice") postNotice(ev.message);
                                       if (ev.event != "progress") return;
                                       std::lock_guard<std::mutex> lk(prog->m);
                                       prog->stage = ev.stage;
@@ -373,13 +376,16 @@ void App::voiceTrainStart(bool resume) {
     const voice::Paths paths = vl_.paths;
     voice::TrainParams tp = vt_.params;
     tp.resume = resume;
-    const json req = voice::makeTrainRequest(paths, vt_.cur, tp);
+    json req = voice::makeTrainRequest(paths, vt_.cur, tp);
+    voice::applyCompute(req, voiceCompute(), true);
     jobs_.submit("Entrenando voz", [this, prog, cancel, running, paths, req](Job& job) -> std::function<void()> {
         auto r = voice::runWorker(paths, trainRunner(), "train", req,
                                   [&](const voice::WorkerEvent& ev) {
                                       std::lock_guard<std::mutex> lk(prog->m);
                                       voice::TrainStep st;
-                                      if (ev.event == "progress") {
+                                      if (ev.event == "notice") {
+                                          postNotice(ev.message);
+                                      } else if (ev.event == "progress") {
                                           prog->stage = ev.stage;
                                           prog->frac = ev.value;
                                           if (ev.data.contains("device") && ev.data["device"].is_string())

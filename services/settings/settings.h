@@ -34,6 +34,10 @@ struct Settings {
     std::string measuredLatencyKey;    // salida|entrada|frecuencia|bufer con que se midio
     bool compensateLatency = true;
     float uiScale = 1.0f;              // escala adicional a la del sistema
+    // Apariencia (1.4): tema, color de acento ("" = el del tema) y contraste 0..1.
+    std::string theme = "midnight";
+    std::string accent;
+    float contrast = 0.0f;
     std::vector<std::string> recentProjects;
     std::string lastBrowseDir;
     std::vector<std::string> libraryFolders;
@@ -46,6 +50,10 @@ struct Settings {
     bool copyMediaIntoProject = true;
 #endif
     int autosaveMinutes = 1;           // recuperacion (solo JSON, sin audio); 0 = desactivado
+    // Voice Lab 1.1: donde se calcula (ver services/voice/voice_compute.h).
+    std::string voiceDevice = "auto";     // auto | cpu | cuda
+    std::string voicePrecision = "auto";  // auto | fp32 | fp16 | bf16
+    int voiceVramPercent = 90;            // maximo de VRAM para el motor (100 = sin limite)
     // Privacidad: nunca se envia nada fuera del equipo en esta version.
     bool allowExternalAi = false;
     bool telemetry = false;

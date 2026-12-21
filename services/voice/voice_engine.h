@@ -81,15 +81,17 @@ struct InstallState {
     bool installed = false;
     bool outdated = false;  // instalado con otra lista de paquetes: hay que reinstalar
     std::string torch, device, python;
+    std::string flavor = "cpu";  // cpu | cuda (desde la 1.1; los motores anteriores son "cpu")
 };
 InstallState readInstallState(const Paths& p);
 
 // Instala o repara el motor: entorno virtual, paquetes fijados (solo binarios)
 // y modelos base verificados. 'onStep' recibe el paso (1..4), su texto y la
 // ultima linea de salida. Bloquea: llamar desde un trabajo en segundo plano.
+// 'flavor': "cpu" o "cuda" (ver voice_compute.h). En Windows "cuda" usa requirements-cuda.txt.
 bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& run,
                    const std::function<void(int step, const std::string& text, double fraction, const std::string& line)>& onStep,
-                   const std::atomic<bool>* cancel, std::string& error);
+                   const std::atomic<bool>* cancel, std::string& error, const std::string& flavor = "cpu");
 
 // Borra la carpeta del motor (solo si es la carpeta esperada).
 bool uninstallEngine(const Paths& p, std::string& error);

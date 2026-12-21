@@ -95,6 +95,7 @@ void App::stemsStart() {
     const bool two = stems_.twoStems;
     const std::string outDir = pathToUtf8(dir);
 
+    const voice::ComputePrefs compute = voiceCompute();
     jobs_.submit("Separando pistas", [=, this](Job& job) -> std::function<void()> {
         auto fail = [&](const std::string& msg) -> std::function<void()> {
             std::error_code e2;
@@ -123,6 +124,7 @@ void App::stemsStart() {
         }
         // 2. Separacion en el proceso de Python.
         auto onProg = [&](const voice::WorkerEvent& ev) {
+            if (ev.event == "notice") postNotice(ev.message);
             if (ev.event != "progress") return;
             std::lock_guard<std::mutex> lk(prog->m);
             prog->text = ev.stage;
@@ -131,8 +133,9 @@ void App::stemsStart() {
             job.progress.store(prog->frac);
             if (job.cancel.load()) cancel->store(true);
         };
-        auto r = voice::runWorker(paths, stemsRunner(), "separate",
-                                  voice::makeSeparateRequest(paths, pathToUtf8(in), outDir, base, two), onProg, cancel.get());
+        json sreq = voice::makeSeparateRequest(paths, pathToUtf8(in), outDir, base, two);
+        voice::applyCompute(sreq, compute, false);
+        auto r = voice::runWorker(paths, stemsRunner(), "separate", sreq, onProg, cancel.get());
         std::error_code e;
         fs::remove(in, e);
         if (!r.ok) return fail(r.cancelled ? "Cancelado" : r.error);

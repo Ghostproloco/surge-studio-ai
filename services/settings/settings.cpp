@@ -102,6 +102,14 @@ bool loadSettings(Settings& s, std::string& error) {
         s.copyMediaIntoProject = j.value("copyMediaIntoProject", s.copyMediaIntoProject);
         s.autosaveMinutes = std::clamp(j.value("autosaveMinutes", s.autosaveMinutes), 0, 120);
         s.allowExternalAi = j.value("allowExternalAi", false);
+        s.theme = j.value("theme", s.theme);
+        s.accent = j.value("accent", s.accent);
+        s.contrast = std::clamp(j.value("contrast", s.contrast), 0.0f, 1.0f);
+        s.voiceDevice = j.value("voiceDevice", s.voiceDevice);
+        if (s.voiceDevice != "cpu" && s.voiceDevice != "cuda") s.voiceDevice = "auto";
+        s.voicePrecision = j.value("voicePrecision", s.voicePrecision);
+        if (s.voicePrecision != "fp32" && s.voicePrecision != "fp16" && s.voicePrecision != "bf16") s.voicePrecision = "auto";
+        s.voiceVramPercent = std::clamp(j.value("voiceVramPercent", s.voiceVramPercent), 10, 100);
         s.telemetry = false;  // desactivada en esta version
     } catch (const std::exception& e) {
         error = std::string("Preferencias danadas, se usan valores por defecto: ") + e.what();
@@ -140,6 +148,12 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["copyMediaIntoProject"] = s.copyMediaIntoProject;
     j["autosaveMinutes"] = s.autosaveMinutes;
     j["allowExternalAi"] = s.allowExternalAi;
+    j["theme"] = s.theme;
+    j["accent"] = s.accent;
+    j["contrast"] = s.contrast;
+    j["voiceDevice"] = s.voiceDevice;
+    j["voicePrecision"] = s.voicePrecision;
+    j["voiceVramPercent"] = s.voiceVramPercent;
     j["telemetry"] = false;
     return writeFileAtomic(dir / "settings.json", j.dump(2), error);
 }

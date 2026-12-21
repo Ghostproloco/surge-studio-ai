@@ -54,13 +54,97 @@ def progress(stage, value):
 
 
 def pick_device(pref):
+    """auto: GPU si la hay, si no CPU. cuda: la GPU o un error claro (nunca se cambia a CPU sin decirlo)."""
     import torch
 
     if pref in ("auto", "cuda") and torch.cuda.is_available():
         return "cuda"
+    if pref == "cuda":
+        if torch.version.cuda is None:
+            raise ValueError("Se pidio la GPU, pero el motor instalado es el de CPU. Instala el motor GPU (NVIDIA) "
+                             "desde Voice Lab o elige CPU.")
+        raise ValueError("Se pidio la GPU, pero PyTorch no encuentra una GPU NVIDIA utilizable (revisa el driver). "
+                         "Elige CPU o Automatico.")
     if pref in ("auto", "mps") and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
         return "mps"
     return "cpu"
+
+
+def notice(message):
+    emit(event="notice", message=message)
+
+
+def nvidia_driver():
+    """Version del driver NVIDIA con nvidia-smi (herramienta del propio driver). None si no esta."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True,
+                             text=True, timeout=5, check=False)
+        line = (out.stdout or "").strip().splitlines()
+        return line[0].strip() if line else None
+    except Exception:
+        return None
+
+
+def recommend_batch(vram_mb):
+    """Tamano de lote orientativo para entrenar segun la VRAM (MB). Con la CPU, 4."""
+    if not vram_mb:
+        return 4
+    for limit, b in ((4096, 2), (6144, 4), (8192, 6), (12288, 8), (16384, 12)):
+        if vram_mb < limit:
+            return b
+    return 16
+
+
+def gpu_info():
+    """Datos reales de la GPU segun PyTorch (nada inventado: sin GPU -> available False)."""
+    import torch
+
+    info = {"available": bool(torch.cuda.is_available()), "build_cuda": torch.version.cuda,
+            "torch": torch.__version__}
+    if not info["available"]:
+        return info
+    p = torch.cuda.get_device_properties(0)
+    info.update(count=torch.cuda.device_count(), name=p.name, capability="%d.%d" % (p.major, p.minor),
+                vram_total_mb=int(p.total_memory // 2**20), bf16=bool(torch.cuda.is_bf16_supported()))
+    try:
+        free, _total = torch.cuda.mem_get_info(0)
+        info["vram_free_mb"] = int(free // 2**20)
+    except Exception:
+        pass
+    drv = nvidia_driver()
+    if drv:
+        info["driver"] = drv
+    info["recommended_batch"] = recommend_batch(info.get("vram_free_mb") or info["vram_total_mb"])
+    return info
+
+
+def apply_gpu_limits(req, device):
+    """Reserva de VRAM: la app puede pedir usar como maximo una fraccion (deja sitio al resto del equipo)."""
+    import torch
+
+    f = float(req.get("vram_fraction", 0) or 0)
+    if device == "cuda" and 0.1 <= f < 1.0:
+        torch.cuda.set_per_process_memory_fraction(f, 0)
+
+
+def is_oom(e):
+    from surge_voice.trainer import is_oom as _is_oom
+
+    return _is_oom(e)
+
+
+def cmd_hw(req):
+    import platform
+
+    out = {"python": sys.version.split()[0], "os": platform.system(), "machine": platform.machine(),
+           "cpu_threads": os.cpu_count() or 0, "gpu": gpu_info()}
+    emit(event="result", **out)
 
 
 def base_status(base_dir):
@@ -91,9 +175,11 @@ def cmd_check(req):
         out["faiss"] = getattr(faiss, "__version__", "instalado")
     except Exception:
         out["faiss"] = None
+    out["build_cuda"] = torch.version.cuda
     if out["cuda"]:
-        p = torch.cuda.get_device_properties(0)
-        out["gpu"] = {"name": p.name, "vram_mb": int(p.total_memory // (1024 * 1024))}
+        g = gpu_info()
+        out["gpu"] = {"name": g["name"], "vram_mb": g["vram_total_mb"], "capability": g["capability"],
+                      "bf16": g["bf16"]}
     emit(event="result", **out)
 
 
@@ -235,22 +321,43 @@ def cmd_convert(req):
     if info["f0"]:
         rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device)
     audio, sr = read_wav(req["input"])
-    conv = Converter(hub, rm, device)
-    out = conv.convert(
-        audio,
-        sr,
-        synth,
-        info["version"],
-        int(req.get("out_sr", 48000)),
-        transpose=float(req.get("transpose", 0)),
-        index=index,
-        index_rate=float(req.get("index_rate", 0)),
-        protect=float(req.get("protect", 0.33)),
-        rms_mix=float(req.get("rms_mix", 0.25)),
-        speaker=int(req.get("speaker", 0)),
-        seed=int(req.get("seed", 0)),
-        progress=progress,
-    )
+    apply_gpu_limits(req, device)
+
+    def run_on(dev):
+        conv = Converter(hub, rm, dev)
+        return conv.convert(
+            audio,
+            sr,
+            synth,
+            info["version"],
+            int(req.get("out_sr", 48000)),
+            transpose=float(req.get("transpose", 0)),
+            index=index,
+            index_rate=float(req.get("index_rate", 0)),
+            protect=float(req.get("protect", 0.33)),
+            rms_mix=float(req.get("rms_mix", 0.25)),
+            speaker=int(req.get("speaker", 0)),
+            seed=int(req.get("seed", 0)),
+            progress=progress,
+        )
+
+    try:
+        out = run_on(device)
+    except Exception as e:  # noqa: BLE001
+        # Sin memoria en la GPU: un unico reintento en la CPU, avisando (nunca en bucle).
+        if device != "cuda" or not is_oom(e) or not req.get("cpu_fallback", True):
+            raise
+        import gc
+
+        gc.collect()
+        torch.cuda.empty_cache()
+        notice("La GPU se quedo sin memoria; se repite la conversion en la CPU (mas lenta).")
+        device = "cpu"
+        synth.to(device)
+        hub.to(device)
+        if rm is not None:
+            rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device)
+        out = run_on(device)
     peak = float(np.max(np.abs(out))) if len(out) else 0.0
     write_wav_float(req["output"], out, int(req.get("out_sr", 48000)))
     emit(event="result", output=req["output"], frames=int(len(out)), sample_rate=int(req.get("out_sr", 48000)),
@@ -348,7 +455,8 @@ def cmd_train(req):
 
     _threads(req)
     device = pick_device(req.get("device", "auto"))
-    req = dict(req, device=device)
+    apply_gpu_limits(req, device)
+    req = dict(req, device=device, on_notice=notice)
     run_dir = req["run_dir"]
     fl = read_filelist(_run_subdir(run_dir, "dataset"))
     ck = os.path.join(_run_subdir(run_dir, "checkpoints"), trainer.CKPT)
@@ -458,8 +566,24 @@ def cmd_separate(req):
     x, sr = read_wav(req["input"])
     wav = np.ascontiguousarray(x.T)
     progress("Separando", 0.3)
-    stems = separate(model, wav, sr, device=device,
-                     progress=lambda f: progress("Separando (%d %%)" % int(f * 100), 0.3 + 0.65 * f))
+    apply_gpu_limits(req, device)
+
+    def run_on(dev):
+        return separate(model, wav, sr, device=dev,
+                        progress=lambda f: progress("Separando (%d %%)" % int(f * 100), 0.3 + 0.65 * f))
+
+    try:
+        stems = run_on(device)
+    except Exception as e:  # noqa: BLE001
+        if device != "cuda" or not is_oom(e) or not req.get("cpu_fallback", True):
+            raise
+        import gc
+
+        gc.collect()
+        torch.cuda.empty_cache()
+        notice("La GPU se quedo sin memoria; se repite la separacion en la CPU (mas lenta).")
+        device = "cpu"
+        stems = run_on(device)
     out = []
     os.makedirs(req["out_dir"], exist_ok=True)
     base = req.get("base_name") or "Pista"
@@ -481,7 +605,7 @@ def cmd_separate(req):
     emit(event="result", stems=out, device=device, model="htdemucs", samplerate=sr)
 
 
-COMMANDS = {"check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "convert": cmd_convert,
+COMMANDS = {"hw": cmd_hw, "check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "convert": cmd_convert,
             "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export, "separate": cmd_separate}
 
 

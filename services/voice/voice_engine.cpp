@@ -1,4 +1,5 @@
 #include "services/voice/voice_engine.h"
+#include "services/voice/voice_compute.h"
 
 #include <algorithm>
 #include <cctype>
@@ -154,7 +155,8 @@ InstallState readInstallState(const Paths& p) {
     json j = json::parse(readText(p.marker()), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return st;
     st.installed = true;
-    st.outdated = j.value("requirements", std::string()) != readText(p.requirements);
+    st.flavor = j.value("flavor", std::string("cpu")) == "cuda" ? "cuda" : "cpu";
+    st.outdated = j.value("requirements", std::string()) != readText(requirementsFor(p, flavorFromKey(st.flavor)));
     st.torch = j.value("torch", std::string());
     st.device = j.value("device", std::string());
     st.python = j.value("python", std::string());
@@ -163,13 +165,15 @@ InstallState readInstallState(const Paths& p) {
 
 bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& run,
                    const std::function<void(int, const std::string&, double, const std::string&)>& onStep,
-                   const std::atomic<bool>* cancel, std::string& error) {
+                   const std::atomic<bool>* cancel, std::string& error, const std::string& flavorKeyStr) {
     std::error_code ec;
+    const Flavor flavor = flavorFromKey(flavorKeyStr);
+    const fs::path reqFile = requirementsFor(p, flavor);
     if (!py.ok) {
         error = py.error;
         return false;
     }
-    if (!fs::exists(p.worker, ec) || !fs::exists(p.requirements, ec)) {
+    if (!fs::exists(p.worker, ec) || !fs::exists(reqFile, ec)) {
         error = "Faltan los archivos del motor (ai_worker) junto al programa.";
         return false;
     }
@@ -196,10 +200,11 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
     }
     // 2. Paquetes fijados, solo binarios oficiales de PyPI.
     {
-        const std::string t = "Instalando PyTorch y paquetes de audio (descarga grande)";
+        const std::string t = flavor == Flavor::Cuda ? "Instalando PyTorch para GPU NVIDIA y paquetes de audio (descarga muy grande)"
+                                                     : "Instalando PyTorch y paquetes de audio (descarga grande)";
         if (onStep) onStep(2, t, 0.05, "");
         if (!run({pathToUtf8(envPython(p)), "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
-                  "--progress-bar", "off", "--only-binary=:all:", "-r", pathToUtf8(p.requirements)},
+                  "--progress-bar", "off", "--only-binary=:all:", "-r", pathToUtf8(reqFile)},
                  keepLast(2, t, 0.05), cancel, code, 0) ||
             code != 0) {
             error = (cancel && cancel->load()) ? "Cancelado" : "La instalacion de paquetes fallo. " + last;
@@ -230,11 +235,12 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
         return false;
     }
     json marker = {{"version", "0.5.0"},
+                   {"flavor", flavorKey(flavor)},
                    {"python", chk.result.value("python", std::string())},
                    {"torch", chk.result.value("torch", std::string())},
                    {"device", chk.result.value("device", std::string())},
                    {"installed_at", timestampIso()},
-                   {"requirements", readText(p.requirements)}};
+                   {"requirements", readText(reqFile)}};
     std::string err;
     if (!writeFileAtomic(p.marker(), marker.dump(2), err)) {
         error = err;

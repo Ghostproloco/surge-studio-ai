@@ -21,6 +21,7 @@
 #include "services/util/paths.h"
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
+#include "services/util/gpu_detect.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
@@ -58,6 +59,36 @@ void App::voiceRefreshInstall() {
     vl_.installRead = true;
 }
 
+voice::ComputePrefs App::voiceCompute() const {
+    voice::ComputePrefs c;
+    c.device = settings_.voiceDevice;
+    c.precision = settings_.voicePrecision;
+    c.vramPercent = settings_.voiceVramPercent;
+    return c;
+}
+
+void App::voiceDetectHw() {
+    if (vl_.hwChecking || platform::kIsWeb) return;
+    voiceEnsurePaths();
+    if (!vl_.install.installed) return;
+    vl_.hwChecking = true;
+    const voice::Paths paths = vl_.paths;
+    jobs_.submit("Detectando hardware para la IA", [this, paths](Job& job) -> std::function<void()> {
+        auto r = voice::runWorker(paths, processRunner(), "hw", json::object(), nullptr, &job.cancel, 2 * 60 * 1000);
+        job.progress.store(1.0);
+        voice::HwInfo h;
+        if (r.ok)
+            voice::parseHwResult(r.result, h);
+        else
+            h.error = r.error;
+        return [this, h]() {
+            vl_.hw = h;
+            vl_.hwChecked = true;
+            vl_.hwChecking = false;
+        };
+    });
+}
+
 void App::voiceCheckPython() {
     if (vl_.pythonChecking || platform::kIsWeb) return;
     vl_.pythonChecking = true;
@@ -83,7 +114,8 @@ void App::voiceStartInstall() {
     auto cancel = vl_.cancel;
     const voice::Paths paths = vl_.paths;
     const voice::PythonFound py = vl_.python;
-    jobs_.submit("Instalando el motor de voz", [this, prog, cancel, paths, py](Job& job) -> std::function<void()> {
+    const std::string flavor = vl_.installCuda ? "cuda" : "cpu";
+    jobs_.submit("Instalando el motor de voz", [this, prog, cancel, paths, py, flavor](Job& job) -> std::function<void()> {
         std::string err;
         const bool ok = voice::installEngine(
             paths, py, processRunner(),
@@ -96,10 +128,11 @@ void App::voiceStartInstall() {
                 job.progress.store(frac);
                 if (job.cancel.load()) cancel->store(true);
             },
-            cancel.get(), err);
+            cancel.get(), err, flavor);
         job.progress.store(1.0);
         return [this, ok, err]() {
             vl_.installing = false;
+            vl_.hwChecked = false;
             voiceRefreshInstall();
             if (ok) {
                 toast("Motor de voz instalado. Elige un modelo y un clip para convertir.", kGreen, 8);
@@ -180,6 +213,7 @@ void App::voiceStartConvert() {
     const int64_t offset = clip->offset, length = std::min<int64_t>(clip->length, src->frames - clip->offset);
     const std::string clipId = clip->id;
     const std::string newTrackName = trackName + " (" + modelName + ")";
+    const voice::ComputePrefs compute = voiceCompute();
 
     jobs_.submit("Convirtiendo voz", [=, this](Job& job) -> std::function<void()> {
         auto fail = [&](const std::string& msg) -> std::function<void()> {
@@ -208,6 +242,7 @@ void App::voiceStartConvert() {
         region = AudioBuffer();
         // 2. Conversion en el proceso de Python.
         auto onProg = [&](const voice::WorkerEvent& ev) {
+            if (ev.event == "notice") postNotice(ev.message);
             if (ev.event != "progress") return;
             std::lock_guard<std::mutex> lk(prog->m);
             prog->text = ev.stage;
@@ -215,9 +250,9 @@ void App::voiceStartConvert() {
             job.progress.store(prog->frac);
             if (job.cancel.load()) cancel->store(true);
         };
-        auto r = voice::runWorker(paths, processRunner(), "convert",
-                                  voice::makeConvertRequest(paths, params, pathToUtf8(in), pathToUtf8(out), sr), onProg,
-                                  cancel.get());
+        json creq = voice::makeConvertRequest(paths, params, pathToUtf8(in), pathToUtf8(out), sr);
+        voice::applyCompute(creq, compute, false);
+        auto r = voice::runWorker(paths, processRunner(), "convert", creq, onProg, cancel.get());
         fs::remove(in, e);
         if (!r.ok) return fail(r.cancelled ? "Cancelado" : r.error);
         // 3. Cargar el resultado.
@@ -336,6 +371,82 @@ static void progressBlock(App& app, const char* fallback) {
     }
 }
 
+// Voice Lab 1.1: CPU o GPU, precision y reserva de VRAM. Los datos de la GPU son los que da PyTorch (comando
+// "hw"); sin GPU utilizable se muestra CPU y no se inventa nada.
+static void computeSection(App& app) {
+    auto& vl = app.vl_;
+    auto& st = app.settings_;
+    const float s = app.uiScale();
+    ImGui::Spacing();
+    ImGui::TextDisabled("Procesamiento");
+    if (!vl.hwChecked && !vl.hwChecking) app.voiceDetectHw();
+    if (vl.hwChecking) {
+        ImGui::TextDisabled("Detectando hardware...");
+    } else if (vl.hwChecked) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(vl.hw.gpu ? kGreen : kText2));
+        ImGui::TextWrapped("%s", voice::describeHw(vl.hw).c_str());
+        ImGui::PopStyleColor();
+        if (vl.hw.gpu && !vl.hw.driver.empty()) ImGui::TextDisabled("Driver NVIDIA %s, capacidad %s%s", vl.hw.driver.c_str(),
+                                                                    vl.hw.capability.c_str(), vl.hw.bf16 ? ", bf16" : "");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Volver a detectar")) vl.hwChecked = false;
+    }
+    bool changed = false;
+    const char* devs[] = {"Automatico", "CPU", "GPU NVIDIA"};
+    const char* devKeys[] = {"auto", "cpu", "cuda"};
+    int dev = st.voiceDevice == "cpu" ? 1 : (st.voiceDevice == "cuda" ? 2 : 0);
+    ImGui::SetNextItemWidth(170 * s);
+    if (ImGui::Combo("Dispositivo##vdev", &dev, devs, 3)) {
+        st.voiceDevice = devKeys[dev];
+        changed = true;
+    }
+    ImGui::SetItemTooltip("Automatico usa la GPU si PyTorch la encuentra y si no la CPU. Si eliges GPU y no hay, el "
+                          "motor te avisa en lugar de cambiar a CPU sin decirlo.");
+    if (dev == 2 && vl.hwChecked && !vl.hw.gpu) {
+        ImGui::SameLine();
+        ImGui::TextColored(vec(kYellow), "No hay GPU utilizable");
+    }
+    const char* precs[] = {"Automatica", "fp32 (exacta)", "fp16 (solo GPU)", "bf16"};
+    const char* precKeys[] = {"auto", "fp32", "fp16", "bf16"};
+    int prec = st.voicePrecision == "fp32" ? 1 : st.voicePrecision == "fp16" ? 2 : st.voicePrecision == "bf16" ? 3 : 0;
+    ImGui::SetNextItemWidth(170 * s);
+    if (ImGui::Combo("Precision al entrenar##vprec", &prec, precs, 4)) {
+        st.voicePrecision = precKeys[prec];
+        changed = true;
+    }
+    ImGui::SetItemTooltip("Automatica: precision mixta en GPU (bf16 si la tarjeta la admite, si no fp16) y fp32 en CPU. "
+                          "La precision mixta gasta menos memoria y suele ir mas rapido.");
+    if (dev != 1) {
+        ImGui::SetNextItemWidth(170 * s);
+        if (ImGui::SliderInt("VRAM maxima##vvram", &st.voiceVramPercent, 10, 100, "%d %%")) changed = true;
+        ImGui::SetItemTooltip("Parte de la memoria de la GPU que puede usar el motor. Deja margen para la interfaz y "
+                              "otros programas. Si se queda sin memoria al entrenar, divide el lote en trozos (hasta "
+                              "3 reintentos) sin perder el ultimo punto de control.");
+    }
+    if (changed) {
+        std::string err;
+        saveSettings(st, err);
+    }
+#ifdef _WIN32
+    if (vl.install.flavor != "cuda" && voice::cudaFlavorAvailable(vl.paths)) {
+        bool nvidia = false;
+        for (auto& g : listGpuAdapters()) nvidia = nvidia || isNvidia(g);
+        if (nvidia) {
+            ImGui::TextColored(vec(kViolet), "Este equipo tiene una GPU NVIDIA.");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Instalar motor GPU...")) {
+                vl.installCuda = true;
+                if (vl.python.ok)
+                    vl.confirmInstall = true;
+                else
+                    app.voiceCheckPython();
+            }
+            ImGui::SetItemTooltip("Reinstala el motor con PyTorch para CUDA (descarga de unos 3 GB).");
+        }
+    }
+#endif
+}
+
 static void engineSection(App& app) {
     auto& vl = app.vl_;
     sectionTitle("Motor de conversion");
@@ -349,7 +460,8 @@ static void engineSection(App& app) {
         const std::string dev = vl.install.device == "cuda"  ? std::string("GPU NVIDIA (CUDA)")
                                 : vl.install.device == "mps" ? std::string("GPU Apple")
                                                              : std::string("CPU");
-        statusLine(true, kYellow, "Instalado: PyTorch " + vl.install.torch + " en " + dev + ", Python " + vl.install.python + ".");
+        statusLine(true, kYellow, "Instalado: PyTorch " + vl.install.torch + " en " + dev + ", Python " + vl.install.python +
+                                      (vl.install.flavor == "cuda" ? " (motor GPU)." : " (motor CPU)."));
         if (ImGui::SmallButton("Reparar")) {
             if (vl.python.ok)
                 vl.confirmInstall = true;
@@ -362,6 +474,7 @@ static void engineSection(App& app) {
         ImGui::SameLine();
         if (ImGui::SmallButton("Abrir carpeta del motor")) platform::revealInFileManager(pathToUtf8(vl.paths.root));
         if (!vl.pythonChecked) app.voiceCheckPython();
+        computeSection(app);
     } else {
         if (vl.install.outdated)
             statusLine(false, kYellow, "El motor instalado es de otra version: hay que actualizarlo.");
@@ -404,6 +517,16 @@ static void confirmDialogs(App& app) {
     ImGui::SetNextWindowSize(ImVec2(app.dialogWidth(520), 0), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Instalar motor de voz", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextWrapped("Se va a descargar e instalar, en una carpeta propia de SURGE STUDIO AI:");
+        if (voice::cudaFlavorAvailable(vl.paths)) {
+            ImGui::TextUnformatted("Tipo de motor:");
+            ImGui::SameLine();
+            if (ImGui::RadioButton("CPU (todos los equipos)", !vl.installCuda)) vl.installCuda = false;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("GPU NVIDIA (CUDA)", vl.installCuda)) vl.installCuda = true;
+            if (vl.installCuda)
+                ImGui::TextColored(vec(kYellow), "El motor GPU necesita una tarjeta NVIDIA con driver reciente y ocupa "
+                                                 "unos 3 GB mas.");
+        }
         ImGui::Bullet();
         ImGui::TextWrapped("PyTorch, NumPy, SciPy, faiss y einops (versiones fijadas, desde PyPI). El modelo de separacion de pistas (HTDemucs, unos 80 MB) se baja aparte la primera vez que separes.");
         ImGui::Bullet();
