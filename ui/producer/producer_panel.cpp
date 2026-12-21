@@ -141,7 +141,7 @@ void App::producerTick() {
         producer_.grouped = false;
         editGroup_ = std::max(0, editGroup_ - 1);
         endEdit();
-        producerSay("Listo. \"Deshacer\" (Ctrl+Z) quita todo el plan de una vez.", kText2);
+        producerSay("Listo. \"Deshacer\" quita todo el plan de una vez (Ctrl+Alt+Z, tambien mientras escribes aqui).", kText2);
     }
 }
 
@@ -236,7 +236,7 @@ void drawProducer(App& app) {
         return;
     }
     ImGui::PushFont(fonts().semibold);
-    ImGui::TextColored(vec(0xF28C38), "SURGE PRODUCER");
+    ImGui::TextColored(vec(kYellow), "SURGE PRODUCER");
     ImGui::PopFont();
     ImGui::TextWrapped(
         "Pidelo con palabras. Entiende ordenes de produccion en espanol y las convierte en acciones reales del "

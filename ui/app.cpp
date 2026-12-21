@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/shortcut_policy.h"
 
 #include <SDL.h>
 
@@ -105,6 +106,7 @@ void App::rebuildFonts() {
     // densidad real y se dibujan a escala logica, para que se vean nitidas.
     loadFonts(assetsDir_, uiScale() * fontRasterScale_);
     ImGui::GetIO().FontGlobalScale = 1.0f / fontRasterScale_;
+    settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
     applyStyle(uiScale());
     if (platform::kIsWeb) ImGui::GetStyle().TouchExtraPadding = ImVec2(3 * uiScale(), 3 * uiScale());
     fontRebuild_ = false;
@@ -133,6 +135,11 @@ bool App::requestQuit() {
     }
     quitRequested_ = true;
     return false;
+}
+
+void App::postNotice(const std::string& text) {
+    std::lock_guard<std::mutex> lk(noticeM_);
+    pendingNotices_.push_back(text);
 }
 
 void App::toast(const std::string& text, unsigned color, double seconds) {
@@ -1220,17 +1227,25 @@ void App::updateMeters() {
 
 void App::handleShortcuts() {
     ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput) return;
     const bool ctrl = io.KeyCtrl, shift = io.KeyShift;
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
+    // Deshacer/rehacer y guardar: reglas comunes (ui/shortcut_policy.h). Con un campo de texto activo,
+    // Ctrl+Z es del texto; Ctrl+Alt+Z deshace siempre el proyecto.
+    if (hasProject_) {
+        ui::KeyState ks{io.WantTextInput, ctrl, shift, io.KeyAlt, pressed(ImGuiKey_Z), pressed(ImGuiKey_Y)};
+        switch (ui::historyShortcut(ks)) {
+            case ui::HistoryAction::Undo: undo(); break;
+            case ui::HistoryAction::Redo: redo(); break;
+            case ui::HistoryAction::None: break;
+        }
+        if (ui::saveShortcut(ctrl, shift, io.KeyAlt, pressed(ImGuiKey_S))) saveProject();
+    }
+    if (io.WantTextInput) return;
     if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
     if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
     if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
     if (!hasProject_) return;
     if (pressed(ImGuiKey_Space)) togglePlay();
-    if (ctrl && !shift && pressed(ImGuiKey_S)) saveProject();
-    if (ctrl && !shift && pressed(ImGuiKey_Z)) undo();
-    if ((ctrl && pressed(ImGuiKey_Y)) || (ctrl && shift && pressed(ImGuiKey_Z))) redo();
     // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
     if (pianoFocused_) {
         if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
@@ -1279,6 +1294,20 @@ void App::handleShortcuts() {
 
 void App::frame() {
     jobs_.poll();
+    if (styleRebuild_) {
+        settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
+        applyStyle(uiScale());
+        if (platform::kIsWeb) ImGui::GetStyle().TouchExtraPadding = ImVec2(3 * uiScale(), 3 * uiScale());
+        styleRebuild_ = false;
+    }
+    {
+        std::vector<std::string> n;
+        {
+            std::lock_guard<std::mutex> lk(noticeM_);
+            n.swap(pendingNotices_);
+        }
+        for (auto& t : n) toast(t, kYellow, 10);
+    }
     engine_.collectGarbage();
     updateMeters();
     recordTick();

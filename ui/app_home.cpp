@@ -55,7 +55,7 @@ void App::drawHome() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     // Fondo: degradado sutil y una onda decorativa generada (no es un dato).
-    dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(0x15112A), col(0x0E1424), col(kBg),
+    dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(mix(kBg, kViolet, 0.09f)), col(mix(kBg, kBlue, 0.06f)), col(kBg),
                                 col(kBg));
     const bool narrow = ws.x < 700 * s;  // movil: una columna
     const float contentW = narrow ? ws.x - 28 * s : std::min(ws.x - 80 * s, 1080 * s);
@@ -224,6 +224,30 @@ void App::drawHome() {
     else
         row("Entrada", "Desactivada (se activa al grabar)", kText2);
     row("GPU (interfaz)", glRenderer_.empty() ? "-" : glRenderer_, kText2);
+    if (!platform::kIsWeb) {
+        // Tarjetas que declara el sistema (DXGI en Windows). Para la IA cuenta lo que diga PyTorch (Voice Lab).
+        if (!gpusListed_) {
+            gpus_ = listGpuAdapters();
+            gpusListed_ = true;
+        }
+        std::string g;
+        for (auto& a : gpus_) {
+            if (a.software) continue;
+            if (!g.empty()) g += " + ";
+            g += a.name;
+            if (a.dedicatedVramBytes) g += " (" + formatBytes(a.dedicatedVramBytes) + ")";
+        }
+        bool nvidia = false;
+        for (auto& a : gpus_) nvidia = nvidia || isNvidia(a);
+        row("Tarjetas graficas", g.empty() ? "Ninguna detectada: la IA usara la CPU" : g, nvidia ? kGreen : kText2);
+        const SystemInfo si = querySystemInfo();
+        row("CPU y RAM", std::to_string(si.cpuThreads) + " hilos, " + formatBytes(si.totalRamBytes), kText2);
+        if (vl_.installRead && vl_.install.installed)
+            row("Motor de IA", std::string(vl_.install.flavor == "cuda" ? "GPU (CUDA)" : "CPU") + ", PyTorch " + vl_.install.torch,
+                kText2);
+        else
+            row("Motor de IA", "No instalado (Voice Lab lo instala; necesita Python 3.12-3.14)", kText2);
+    }
     {
         std::error_code ec;
         fs::path models = defaultDocumentsDirectory() / "Modelos de voz";

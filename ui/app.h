@@ -33,6 +33,8 @@
 #include "services/library/file_index.h"
 #include "services/restore/clip_restore.h"
 #include "services/settings/settings.h"
+#include "services/util/gpu_detect.h"
+#include "services/voice/voice_compute.h"
 #include "services/voice/voice_engine.h"
 #include "services/voice/voice_training.h"
 #include "imgui.h"
@@ -155,6 +157,10 @@ public:
 
     // ---- Operaciones ----
     void toast(const std::string& text, unsigned color = 0x8965FF, double seconds = 4.0);
+    // Avisos desde hilos de trabajo (p. ej. "notice" del motor de voz): se muestran en el siguiente fotograma.
+    void postNotice(const std::string& text);
+    std::mutex noticeM_;
+    std::vector<std::string> pendingNotices_;
     void republish();                      // reconstruye y publica el grafo
     void beginEdit(const std::string& label);  // guarda estado para deshacer
     void endEdit();                        // marca sucio y republica
@@ -337,7 +343,18 @@ public:
         voice::ConvertParams params;
         std::string convClip, lastError;
         std::string abOriginal, abConverted;  // pistas de la ultima conversion
+        // 1.1: hardware segun el motor (comando "hw") y tipo de motor elegido al instalar.
+        voice::HwInfo hw;
+        bool hwChecking = false, hwChecked = false;
+        bool installCuda = false;
     } vl_;
+    void voiceDetectHw();
+    // 1.0.1: informe de diagnostico (SURGE_WINDOWS_DIAGNOSTICS.txt) con autopruebas reales.
+    void exportDiagnostics();
+    bool diagRunning_ = false;
+    std::vector<GpuAdapter> gpus_;
+    bool gpusListed_ = false;
+    voice::ComputePrefs voiceCompute() const;
     void voiceEnsurePaths();
     void voiceRefreshInstall();
     void voiceCheckPython();
@@ -587,6 +604,7 @@ private:
 
     bool quitRequested_ = false, quitConfirmed_ = false;
     bool fontRebuild_ = false;
+    bool styleRebuild_ = false;  // tema/acento/contraste: solo colores (sin rehacer fuentes)
     std::chrono::steady_clock::time_point lastAutosave_;
     std::chrono::steady_clock::time_point startTime_;
     std::string lastWorkspace_ = "Produccion";

@@ -992,6 +992,20 @@ void App::registerCommands() {
              r = "Midiendo cada pista para la mezcla automatica...";
              return true;
          }},
+        {"diag.export", "Diagnostico del sistema (crea SURGE_WINDOWS_DIAGNOSTICS.txt sin datos privados)", "",
+         [this](const std::string&, std::string& r) {
+             if (platform::kIsWeb) {
+                 r = "El diagnostico es de la app de PC";
+                 return false;
+             }
+             if (diagRunning_) {
+                 r = "Ya se esta creando el diagnostico";
+                 return false;
+             }
+             exportDiagnostics();
+             r = "Creando el informe de diagnostico...";
+             return true;
+         }},
         {"view.producer", "Mostrar SURGE PRODUCER (asistente: pidelo con palabras)", "", [this](const std::string&, std::string& r) {
              showProducer_ = true;
              producer_.focusInput = true;

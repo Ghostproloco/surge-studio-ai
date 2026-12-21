@@ -153,11 +153,11 @@ void App::drawTopBar() {
         const bool hp = hasProject_;
         if (!compact) {
         if (iconButton("undo", Icon::Undo, btn, false, !hp || !history_.canUndo(),
-                       history_.canUndo() ? ("Deshacer: " + history_.undoLabel() + "  (Ctrl+Z)").c_str() : "Deshacer"))
+                       history_.canUndo() ? ("Deshacer: " + history_.undoLabel() + "  (Ctrl+Z; escribiendo: Ctrl+Alt+Z)").c_str() : "Deshacer"))
             undo();
         ImGui::SameLine();
         if (iconButton("redo", Icon::Redo, btn, false, !hp || !history_.canRedo(),
-                       history_.canRedo() ? ("Rehacer: " + history_.redoLabel() + "  (Ctrl+Y)").c_str() : "Rehacer"))
+                       history_.canRedo() ? ("Rehacer: " + history_.redoLabel() + "  (Ctrl+Y; escribiendo: Ctrl+Alt+Y)").c_str() : "Rehacer"))
             redo();
         vsep();
         }
@@ -254,7 +254,7 @@ void App::drawTopBar() {
             ImGui::PopFont();
             float bw = ts.x + bs.x + 34 * s;
             float bh = btn;
-            dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), col(0x07080C), 4.0f);
+            dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), col(displayBg()), 4.0f);
             dl->AddRect(p0, ImVec2(p0.x + bw, p0.y + bh), col(kBorder), 4.0f);
             ImGui::PushFont(fonts().monoLarge);
             dl->AddText(ImVec2(p0.x + 10 * s, p0.y + (bh - ts.y) * 0.5f), col(playing ? kGreen : kText), t.c_str());
@@ -478,9 +478,36 @@ void App::drawTopBar() {
                 }
                 endSubmenu();
             }
+            if (beginSubmenu("Apariencia")) {
+                for (auto& p : palettes())
+                    if (ImGui::MenuItem(p.name, nullptr, settings_.theme == p.key)) {
+                        settings_.theme = p.key;
+                        styleRebuild_ = true;
+                    }
+                ImGui::Separator();
+                ImGui::TextDisabled("Color de acento");
+                for (auto& a : accents()) {
+                    if (a.color) {
+                        ImGui::ColorButton((std::string("##acc") + a.key).c_str(), vec(a.color),
+                                           ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                                           ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()));
+                        ImGui::SameLine();
+                    }
+                    if (ImGui::MenuItem(a.name, nullptr, settings_.accent == a.key)) {
+                        settings_.accent = a.key;
+                        styleRebuild_ = true;
+                    }
+                }
+                ImGui::Separator();
+                ImGui::SetNextItemWidth(160 * uiScale());
+                if (ImGui::SliderFloat("Contraste", &settings_.contrast, 0.0f, 1.0f, "%.2f")) styleRebuild_ = true;
+                endSubmenu();
+            }
             ImGui::MenuItem("Seguir el cursor al reproducir", nullptr, &followPlayhead_);
             ImGui::MenuItem("Copiar audio importado al proyecto al guardar", nullptr, &settings_.copyMediaIntoProject);
             ImGui::Separator();
+            if (!platform::kIsWeb && ImGui::MenuItem("Diagnostico del sistema...", nullptr, false, !diagRunning_))
+                exportDiagnostics();
             if (ImGui::MenuItem("Acerca de SURGE STUDIO AI")) showAbout_ = true;
             if (platform::kIsWeb) {
                 if (ImGui::MenuItem("Descargar version completa para Windows")) platform::openUrl(kWindowsDownloadUrl);

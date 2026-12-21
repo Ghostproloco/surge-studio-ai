@@ -1,6 +1,7 @@
 #include "services/util/sysinfo.h"
 
 #include <cstdio>
+#include <string>
 #include <fstream>
 #include <thread>
 
@@ -23,6 +24,21 @@ SystemInfo querySystemInfo() {
     s.cpuThreads = int(std::thread::hardware_concurrency());
 #ifdef _WIN32
     s.os = "Windows";
+    {
+        // Version real (GetVersionEx miente desde Windows 8.1 sin manifiesto): RtlGetVersion de ntdll.
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        if (HMODULE nt = GetModuleHandleW(L"ntdll.dll")) {
+            auto fn = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(nt, "RtlGetVersion")));
+            OSVERSIONINFOW v{};
+            v.dwOSVersionInfoSize = sizeof v;
+            if (fn && fn(&v) == 0) {
+                const bool win11 = v.dwMajorVersion == 10 && v.dwBuildNumber >= 22000;
+                s.os = std::string(win11 ? "Windows 11" : (v.dwMajorVersion == 10 ? "Windows 10" : "Windows")) + " (" +
+                       std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + ", compilacion " +
+                       std::to_string(v.dwBuildNumber) + ")";
+            }
+        }
+    }
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
     if (GlobalMemoryStatusEx(&ms)) s.totalRamBytes = ms.ullTotalPhys;
