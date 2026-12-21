@@ -165,27 +165,65 @@ class StemsTests(unittest.TestCase):
             voice_worker.emit = old_emit
             stems.MODELS["htdemucs"] = old
 
+    def test_constantes_iguales_en_la_app(self):
+        """El nombre y tamano del modelo deben coincidir con services/voice/voice_engine.h."""
+        h = os.path.join(HERE, "..", "..", "..", "services", "voice", "voice_engine.h")
+        if not os.path.isfile(h):
+            self.skipTest("codigo C++ no disponible")
+        src = open(h, encoding="utf-8").read()
+        spec = stems.MODELS["htdemucs"]
+        self.assertIn('kStemsModelFile = "%s"' % spec["file"], src)
+        self.assertIn("kStemsModelBytes = %d" % spec["size"], src)
+        self.assertEqual(len(spec["sha256"]), 64)
+
     @unittest.skipUnless(OFFICIAL and os.path.isfile(OFFICIAL), "SURGE_STEMS_MODEL no apunta al modelo oficial")
-    def test_modelo_oficial_separa_voz_y_bajo(self):
+    def test_modelo_oficial_separa(self):
+        """Con el modelo oficial: el bajo y la bateria sinteticos van a su pista, las partes
+        suman la mezcla y, si SURGE_STEMS_SPEECH apunta a un WAV de habla real (p. ej.
+        LibriSpeech, CC BY 4.0; no se incluye en el repositorio), la voz sale separada."""
         m = stems.load_model(OFFICIAL, stems.MODELS["htdemucs"]["sha256"])
         sr = 44100
-        t = np.arange(sr * 8) / sr
-        # "Voz": vocal con vibrato y formantes; "bajo": nota grave con armonicos.
-        f0 = 220 * (1 + 0.012 * np.sin(2 * np.pi * 5.5 * t))
-        ph = 2 * np.pi * np.cumsum(f0) / sr
-        voice = sum((1 + 2 * np.exp(-((k * 220 - 700) / 150) ** 2)) * np.sin(k * ph) / k ** 1.5 for k in range(1, 20))
-        voice *= 0.15 * (np.sin(2 * np.pi * 0.5 * t) > -0.3)
-        bass = 0.3 * sum(np.sin(2 * np.pi * 55 * k * t) / k ** 2 for k in range(1, 6))
-        mix = np.stack([voice + bass, voice + bass]).astype(np.float32)
+        n = sr * 10
+        t = np.arange(n) / sr
+        rng = np.random.default_rng(0)
+        bass = 0.2 * sum(np.sin(2 * np.pi * 55 * k * t) / k ** 2 for k in range(1, 6)) * (0.6 + 0.4 * np.sin(np.pi * t))
+        drums = np.zeros(n)
+        beat = sr // 2
+        for s0 in range(0, n, beat):
+            L = min(int(0.3 * sr), n - s0)
+            tt = np.arange(L) / sr
+            drums[s0:s0 + L] += 0.5 * np.sin(2 * np.pi * (50 + 120 * np.exp(-tt * 30)) * tt) * np.exp(-tt * 12)
+            h = s0 + beat // 2
+            L2 = min(int(0.05 * sr), n - h)
+            if L2 > 0:
+                drums[h:h + L2] += 0.15 * rng.standard_normal(L2) * np.exp(-np.arange(L2) / sr * 80)
+        voice = None
+        speech = os.environ.get("SURGE_STEMS_SPEECH", "")
+        if speech and os.path.isfile(speech):
+            from scipy.signal import resample_poly
+            y, ssr = read_wav(speech)
+            y = y[:, 0] if y.ndim > 1 else y
+            voice = resample_poly(y, sr, ssr)[:n]
+            voice = np.pad(voice, (0, n - len(voice)))
+            voice = 0.25 * voice / max(1e-9, np.abs(voice).max())
+        mono = bass + drums + (voice if voice is not None else 0)
+        mix = np.stack([mono, mono]).astype(np.float32)
         res = stems.separate(m, mix, sr)
 
         def snr(est, ref):
             return 10 * np.log10(np.sum(ref ** 2) / np.sum((est - ref) ** 2))
 
-        sv, sb = snr(res["vocals"][0], voice), snr(res["bass"][0], bass)
-        print("  [info] modelo oficial: voz %.1f dB, bajo %.1f dB" % (sv, sb))
-        self.assertGreater(sv, 6.0)
-        self.assertGreater(sb, 6.0)
+        total = sum(res[k] for k in res)
+        sb, sd, ss = snr(res["bass"][0], bass), snr(res["drums"][0], drums), snr(total[0], mono)
+        msg = "  [info] modelo oficial: bajo %.1f dB, bateria %.1f dB, suma %.1f dB" % (sb, sd, ss)
+        if voice is not None:
+            sv = snr(res["vocals"][0], voice)
+            msg += ", voz %.1f dB (en la mezcla %.1f dB)" % (sv, snr(mono, voice))
+            self.assertGreater(sv, 10.0)
+        print(msg)
+        self.assertGreater(sb, 15.0)
+        self.assertGreater(sd, 15.0)
+        self.assertGreater(ss, 30.0)
 
 
 if __name__ == "__main__":

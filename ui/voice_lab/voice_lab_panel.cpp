@@ -405,7 +405,7 @@ static void confirmDialogs(App& app) {
     if (ImGui::BeginPopupModal("Instalar motor de voz", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextWrapped("Se va a descargar e instalar, en una carpeta propia de SURGE STUDIO AI:");
         ImGui::Bullet();
-        ImGui::TextWrapped("PyTorch, NumPy, SciPy y faiss (versiones fijadas, desde PyPI).");
+        ImGui::TextWrapped("PyTorch, NumPy, SciPy, faiss y einops (versiones fijadas, desde PyPI). El modelo de separacion de pistas (HTDemucs, unos 80 MB) se baja aparte la primera vez que separes.");
         ImGui::Bullet();
         ImGui::TextWrapped("Modelos base HuBERT y RMVPE (unos 360 MB, de Hugging Face, licencia MIT), con su huella "
                            "SHA-256 comprobada.");

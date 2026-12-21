@@ -279,6 +279,12 @@ json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::strin
 
 fs::path stemsModelDir(const Paths& p) { return p.root / "stems"; }
 
+bool stemsModelPresent(const Paths& p) {
+    std::error_code ec;
+    const auto f = stemsModelDir(p) / kStemsModelFile;
+    return fs::is_regular_file(f, ec) && (long long)fs::file_size(f, ec) == kStemsModelBytes;
+}
+
 json makeSeparateRequest(const Paths& p, const std::string& input, const std::string& outDir,
                          const std::string& baseName, bool twoStems) {
     return {{"input", input},

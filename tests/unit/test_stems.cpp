@@ -1,5 +1,8 @@
 // Separacion de pistas (fase 8): peticion al trabajador, lectura del resultado y
 // colocacion de las partes en la linea temporal.
+#include <cstdlib>
+#include <fstream>
+
 #include "engine/timeline/project.h"
 #include "services/voice/voice_engine.h"
 #include "test_framework.h"
@@ -80,4 +83,17 @@ TEST(separar_coloca_las_pistas_debajo) {
     std::vector<edit::StemToPlace> bad = {{voz.get(), "a", TrackRole::Other}, {&empty, "b", TrackRole::Other}};
     CHECK(edit::addSeparatedStems(p, cid, bad, true).empty());
     CHECK(p.tracks.size() == 5);
+}
+
+TEST(separar_modelo_presente_por_tamano) {
+    const fs::path root = fs::temp_directory_path() / ("surge_stems_" + std::to_string(std::rand()));
+    auto p = voice::makePaths(root, "/app");
+    CHECK(!voice::stemsModelPresent(p));
+    fs::create_directories(voice::stemsModelDir(p));
+    const fs::path f = voice::stemsModelDir(p) / voice::kStemsModelFile;
+    { std::ofstream o(f, std::ios::binary); o << "corto"; }
+    CHECK(!voice::stemsModelPresent(p));  // descarga a medias
+    fs::resize_file(f, voice::kStemsModelBytes);
+    CHECK(voice::stemsModelPresent(p));
+    fs::remove_all(root);
 }

@@ -14,8 +14,8 @@ MODELS = {
     "htdemucs": {
         "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th",
         "file": "htdemucs_955717e8-8726e21a.th",
-        "sha256": "PENDIENTE",
-        "size": 0,
+        "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+        "size": 84141911,
     },
 }
 _ALLOWED = {("demucs.htdemucs", "HTDemucs")}

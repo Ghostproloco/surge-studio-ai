@@ -117,7 +117,7 @@ def download(url, dest, size, sha, label, lo, hi):
             now = time.time()
             if now - last > 0.25:
                 last = now
-                progress("Descargando %s (%d de %d MB)" % (label, done >> 20, size >> 20), lo + (hi - lo) * min(1.0, done / size))
+                progress("Descargando %s (%d de %d MB)" % (label, done >> 20, size >> 20), lo + (hi - lo) * min(1.0, done / max(1, size)))
     if h.hexdigest() != sha:
         os.remove(part)
         raise ValueError("La huella SHA-256 de %s no coincide: descarga danada o archivo distinto del oficial." % label)
@@ -445,6 +445,8 @@ def cmd_separate(req):
     from surge_voice.stems import MODELS, STEM_NAMES, load_model, separate
 
     spec = MODELS["htdemucs"]
+    if len(str(spec.get("sha256", ""))) != 64 or int(spec.get("size", 0)) <= 0:
+        raise RuntimeError("El modelo de separacion no tiene huella fijada en esta version")
     os.makedirs(req["model_dir"], exist_ok=True)
     path = os.path.join(req["model_dir"], spec["file"])
     if not (os.path.isfile(path) and os.path.getsize(path) == spec["size"] and sha256_file(path) == spec["sha256"]):

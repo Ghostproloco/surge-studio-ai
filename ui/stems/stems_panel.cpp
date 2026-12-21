@@ -274,8 +274,34 @@ void drawStems(App& app) {
         if (ImGui::Button("Cancelar") && S.cancel) S.cancel->store(true);
     } else {
         ImGui::BeginDisabled(!engineOk || !c);
-        if (ImGui::Button("Separar", ImVec2(140 * s, 0))) app.stemsStart();
+        if (ImGui::Button("Separar", ImVec2(140 * s, 0))) {
+            if (voice::stemsModelPresent(vl.paths))
+                app.stemsStart();
+            else
+                ImGui::OpenPopup("Descargar modelo de separacion");
+        }
         ImGui::EndDisabled();
+        ImGui::SetNextWindowSize(ImVec2(520 * s, 0), ImGuiCond_Appearing);
+        if (ImGui::BeginPopupModal("Descargar modelo de separacion", nullptr, ImGuiWindowFlags_NoResize)) {
+            ImGui::TextWrapped("Para separar pistas hace falta el modelo HTDemucs (unos 80 MB). SURGE STUDIO AI no lo incluye: "
+                               "se descarga una vez del servidor oficial de Demucs (dl.fbaipublicfiles.com) y se comprueba "
+                               "su huella SHA-256. Tu audio no se envia a ningun sitio.");
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, col(kYellow));
+            ImGui::TextWrapped("Licencia del modelo: el codigo de Demucs es MIT, pero su autor indica que la licencia de los "
+                               "pesos no esta clara, porque parte de los datos de entrenamiento (MUSDB) solo se podian usar "
+                               "para investigacion. Antes de publicar o vender musica hecha con pistas separadas, comprueba "
+                               "que tienes derecho a usarlas.");
+            ImGui::PopStyleColor();
+            ImGui::Spacing();
+            if (ImGui::Button("Descargar y separar", ImVec2(180 * s, 0))) {
+                ImGui::CloseCurrentPopup();
+                app.stemsStart();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancelar", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         if (!S.lastError.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, col(kRed));
             ImGui::TextWrapped("Ultimo error: %s", S.lastError.c_str());
@@ -283,9 +309,12 @@ void drawStems(App& app) {
         }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("La primera vez se descarga el modelo HTDemucs (unos 80 MB) del servidor oficial de Demucs y se "
-                        "comprueba su huella. Tu audio nunca sale del ordenador. En CPU tarda aprox. lo que dura la "
-                        "cancion; con GPU NVIDIA, mucho menos.");
+    ImGui::PushStyleColor(ImGuiCol_Text, col(kTextOff));
+    ImGui::TextWrapped("La primera vez se descarga el modelo HTDemucs (unos 80 MB) del servidor oficial de Demucs y se "
+                       "comprueba su huella. Tu audio nunca sale del ordenador. En CPU tarda aprox. lo que dura la "
+                       "cancion; con GPU NVIDIA, mucho menos. Licencia de los pesos del modelo: no esta clara "
+                       "(ver LICENSES.md).");
+    ImGui::PopStyleColor();
     ImGui::End();
 }
 

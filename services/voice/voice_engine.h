@@ -117,6 +117,11 @@ std::string convertedFileName(const std::string& clipName, const std::string& mo
 // Separacion de pistas (fase 8, Demucs local). El modelo se guarda en <motor>/stems y
 // el trabajador lo baja la primera vez con su huella fijada.
 fs::path stemsModelDir(const Paths& p);
+// Archivo del modelo (debe coincidir con stems.MODELS del trabajador) y su tamano.
+constexpr const char* kStemsModelFile = "htdemucs_955717e8-8726e21a.th";
+constexpr long long kStemsModelBytes = 84141911;
+// true si el modelo ya esta descargado (tamano correcto; la huella la comprueba el trabajador).
+bool stemsModelPresent(const Paths& p);
 nlohmann::json makeSeparateRequest(const Paths& p, const std::string& input, const std::string& outDir,
                                    const std::string& baseName, bool twoStems);
 // Parte del resultado del trabajador ("stems": [{stem, label, path, peak}]).
