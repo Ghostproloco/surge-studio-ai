@@ -1,10 +1,21 @@
-// Voice Lab (v0.1): diagnostico REAL del entorno de IA local y biblioteca
-// de modelos. Entrenamiento y conversion llegan en las fases 5 y 6; aqui
-// se muestran como pendientes, sin botones que aparenten funcionar.
+// Voice Lab (v0.5): motor local de conversion de voz.
+//
+// - Motor: entorno de Python aislado con paquetes fijados y modelos base
+//   verificados por SHA-256. Se instala SOLO cuando la persona lo confirma.
+// - Biblioteca: modelos de voz (.pth tipo RVC) e indices (.index) de la
+//   carpeta "Modelos de voz". Se leen con carga segura (sin codigo).
+// - Conversion: el clip seleccionado se convierte en un proceso aparte con
+//   progreso real y cancelacion; el resultado va a una pista nueva debajo de
+//   la original (que se silencia) y se puede comparar A/B.
+// Entrenamiento (fase 6) sigue pendiente.
 #include <algorithm>
+#include <cmath>
 #include <system_error>
 
+#include "engine/audio/media_decoder.h"
 #include "json.hpp"
+#include "services/export/wav_writer.h"
+#include "services/projects/project_io.h"
 #include "services/settings/settings.h"
 #include "services/util/paths.h"
 #include "services/util/sysinfo.h"
@@ -21,171 +32,606 @@ using json = nlohmann::json;
 
 static fs::path modelsDirectory() { return defaultDocumentsDirectory() / "Modelos de voz"; }
 
-void App::runAiProbe() {
-    if (aiProbe_.running) return;
-    aiProbe_ = {};
-    aiProbe_.running = true;
-    fs::path script = pathFromUtf8(baseDir_) / "ai_worker" / "probe.py";
-    std::string scriptUtf8 = pathToUtf8(script);
-    jobs_.submit("Diagnostico de IA", [this, scriptUtf8](Job& job) -> std::function<void()> {
-        std::string out, err;
-        bool ok = false;
-        std::error_code ec;
-        if (!fs::exists(pathFromUtf8(scriptUtf8), ec)) {
-            err = "No se encuentra ai_worker/probe.py junto al programa.";
-        } else {
-#ifdef _WIN32
-            const std::vector<std::vector<std::string>> candidates = {{"py", "-3", "-I", scriptUtf8},
-                                                                      {"python", "-I", scriptUtf8}};
-#else
-            const std::vector<std::vector<std::string>> candidates = {{"python3", "-I", scriptUtf8},
-                                                                      {"python", "-I", scriptUtf8}};
-#endif
-            for (auto& args : candidates) {
-                if (job.cancel.load()) break;
-                std::string o;
-                int code = -1;
-                if (platform::runProcessCapture(args, o, code, 60000) && code == 0 && o.find('{') != std::string::npos) {
-                    out = o.substr(o.find('{'));
-                    ok = true;
-                    break;
-                }
-            }
-            if (!ok) err = "No se encontro Python 3 en este equipo (se buscaron py/python/python3).";
-        }
+static voice::ProcessRunner processRunner() {
+    return [](const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine,
+              const std::atomic<bool>* cancel, int& exitCode, int timeoutMs) {
+        return platform::runProcessStreaming(args, onLine, cancel, exitCode, timeoutMs);
+    };
+}
+
+static std::string lowerExt(const fs::path& p) {
+    std::string e = pathToUtf8(p.extension());
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return e;
+}
+
+void App::voiceEnsurePaths() {
+    if (vl_.pathsReady) return;
+    vl_.paths = voice::makePaths(voiceEngineDirectory(), pathFromUtf8(baseDir_));
+    vl_.pathsReady = true;
+}
+
+void App::voiceRefreshInstall() {
+    voiceEnsurePaths();
+    vl_.install = voice::readInstallState(vl_.paths);
+    vl_.installRead = true;
+}
+
+void App::voiceCheckPython() {
+    if (vl_.pythonChecking || platform::kIsWeb) return;
+    vl_.pythonChecking = true;
+    jobs_.submit("Buscando Python", [this](Job& job) -> std::function<void()> {
+        voice::PythonFound py = voice::findSystemPython(processRunner());
         job.progress.store(1.0);
-        return [this, out, err, ok]() {
-            aiProbe_.running = false;
-            aiProbe_.done = true;
-            aiProbe_.raw = ok ? out : "";
-            aiProbe_.error = err;
+        return [this, py]() {
+            vl_.python = py;
+            vl_.pythonChecked = true;
+            vl_.pythonChecking = false;
         };
     });
 }
 
-static void statusRow(const char* label, const std::string& value, unsigned color, bool good) {
+void App::voiceStartInstall() {
+    if (vl_.installing || vl_.converting || !vl_.python.ok) return;
+    voiceEnsurePaths();
+    vl_.installing = true;
+    vl_.installError.clear();
+    vl_.prog = std::make_shared<VoiceProgress>();
+    vl_.cancel = std::make_shared<std::atomic<bool>>(false);
+    auto prog = vl_.prog;
+    auto cancel = vl_.cancel;
+    const voice::Paths paths = vl_.paths;
+    const voice::PythonFound py = vl_.python;
+    jobs_.submit("Instalando el motor de voz", [this, prog, cancel, paths, py](Job& job) -> std::function<void()> {
+        std::string err;
+        const bool ok = voice::installEngine(
+            paths, py, processRunner(),
+            [&](int step, const std::string& text, double frac, const std::string& line) {
+                std::lock_guard<std::mutex> lk(prog->m);
+                prog->step = step;
+                if (!text.empty()) prog->text = text;
+                prog->line = line;
+                prog->frac = frac;
+                job.progress.store(frac);
+                if (job.cancel.load()) cancel->store(true);
+            },
+            cancel.get(), err);
+        job.progress.store(1.0);
+        return [this, ok, err]() {
+            vl_.installing = false;
+            voiceRefreshInstall();
+            if (ok) {
+                toast("Motor de voz instalado. Elige un modelo y un clip para convertir.", kGreen, 8);
+            } else {
+                vl_.installError = err;
+                toast(err == "Cancelado" ? "Instalacion cancelada" : "No se pudo instalar el motor de voz", kYellow, 6);
+            }
+        };
+    });
+}
+
+void App::voiceInspect(const std::string& model) {
+    if (model.empty() || vl_.inspecting.count(model) || platform::kIsWeb) return;
+    voiceEnsurePaths();
+    if (!vl_.install.installed) return;
+    vl_.inspecting.insert(model);
+    const voice::Paths paths = vl_.paths;
+    jobs_.submit("Leyendo modelo de voz", [this, paths, model](Job& job) -> std::function<void()> {
+        json req = {{"base_dir", pathToUtf8(paths.base)}, {"model", model}, {"index", voice::guessIndexFor(pathFromUtf8(model))}};
+        auto r = voice::runWorker(paths, processRunner(), "inspect", req, nullptr, &job.cancel, 5 * 60 * 1000);
+        job.progress.store(1.0);
+        json out = r.ok ? r.result : json{{"error", r.error}};
+        return [this, model, out]() {
+            vl_.inspecting.erase(model);
+            vl_.inspect[model] = out;
+        };
+    });
+}
+
+void App::voiceStartConvert() {
+    voiceEnsurePaths();
+    if (vl_.converting || vl_.installing) return;
+    const Clip* clip = project_.findClip(selectedClip_);
+    if (!clip) {
+        toast("Selecciona en la Playlist el clip de voz que quieres convertir", kYellow, 6);
+        return;
+    }
+    auto item = pool_.get(clip->mediaId);
+    if (!item || !item->buffer) {
+        toast("El audio de ese clip no esta cargado", kYellow, 6);
+        return;
+    }
+    if (vl_.model.empty()) {
+        toast("Elige un modelo de voz", kYellow, 5);
+        return;
+    }
+    const int ti = edit::trackIndexOfClip(project_, clip->id);
+    const std::string trackName = ti >= 0 ? project_.tracks[size_t(ti)].name : "Voz";
+    const std::string modelName = pathToUtf8(pathFromUtf8(vl_.model).stem());
+
+    fs::path dir = !projectDir().empty()
+                       ? pathFromUtf8(projectDir()) / "Audio" / "Converted"
+                       : (settings_.projectsDir.empty() ? defaultDocumentsDirectory() : pathFromUtf8(settings_.projectsDir)) /
+                             "Conversiones";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        toast("No se pudo crear la carpeta " + pathToUtf8(dir) + ": " + ec.message(), kRed, 10);
+        return;
+    }
+    const fs::path out = uniquePath(dir / pathFromUtf8(sanitizeFileName(
+                                              voice::convertedFileName(clip->name, modelName, vl_.params.transpose))));
+    const fs::path in = vl_.paths.tmp / ("entrada_" + newId() + ".wav");
+
+    vl_.converting = true;
+    vl_.lastError.clear();
+    vl_.convClip = clip->id;
+    vl_.prog = std::make_shared<VoiceProgress>();
+    vl_.cancel = std::make_shared<std::atomic<bool>>(false);
+    auto prog = vl_.prog;
+    auto cancel = vl_.cancel;
+    const voice::Paths paths = vl_.paths;
+    voice::ConvertParams params = vl_.params;
+    params.model = vl_.model;
+    params.index = vl_.index;
+    const int sr = project_.sampleRate;
+    const auto src = item->buffer;
+    const int64_t offset = clip->offset, length = std::min<int64_t>(clip->length, src->frames - clip->offset);
+    const std::string clipId = clip->id;
+    const std::string newTrackName = trackName + " (" + modelName + ")";
+
+    jobs_.submit("Convirtiendo voz", [=, this](Job& job) -> std::function<void()> {
+        auto fail = [&](const std::string& msg) -> std::function<void()> {
+            std::error_code e2;
+            fs::remove(in, e2);
+            return [this, msg]() {
+                vl_.converting = false;
+                vl_.lastError = msg == "Cancelado" ? "" : msg;
+                toast(msg == "Cancelado" ? "Conversion cancelada" : "Conversion fallida: " + msg,
+                      msg == "Cancelado" ? kText2 : kRed, 8);
+            };
+        };
+        // 1. Audio del clip (tramo exacto del medio, sin ganancia ni fundidos).
+        if (length <= 0) return fail("El clip esta vacio");
+        AudioBuffer region;
+        region.allocate(int(src->channels.size()), length, sr);
+        for (size_t c = 0; c < src->channels.size(); ++c)
+            std::copy(src->channels[c].begin() + offset, src->channels[c].begin() + offset + length,
+                      region.channels[c].begin());
+        std::error_code e;
+        fs::create_directories(paths.tmp, e);
+        std::string err;
+        WavWriteOptions wo;
+        wo.format = WavFormat::Float32;
+        if (!writeWav(in, region, wo, err)) return fail("No se pudo preparar el audio: " + err);
+        region = AudioBuffer();
+        // 2. Conversion en el proceso de Python.
+        auto onProg = [&](const voice::WorkerEvent& ev) {
+            std::lock_guard<std::mutex> lk(prog->m);
+            prog->text = ev.stage;
+            prog->frac = ev.value * 0.97;
+            job.progress.store(prog->frac);
+            if (job.cancel.load()) cancel->store(true);
+        };
+        auto r = voice::runWorker(paths, processRunner(), "convert",
+                                  voice::makeConvertRequest(paths, params, pathToUtf8(in), pathToUtf8(out), sr), onProg,
+                                  cancel.get());
+        fs::remove(in, e);
+        if (!r.ok) return fail(r.cancelled ? "Cancelado" : r.error);
+        // 3. Cargar el resultado.
+        {
+            std::lock_guard<std::mutex> lk(prog->m);
+            prog->text = "Cargando el resultado";
+        }
+        MediaInfo info;
+        auto buf = decodeMedia(out, sr, err, nullptr, &info);
+        if (!buf) return fail("No se pudo leer el archivo convertido: " + err);
+        job.progress.store(1.0);
+        const json res = r.result;
+        return [=, this]() {
+            vl_.converting = false;
+            auto media = std::make_shared<MediaItem>();
+            media->id = newId();
+            media->path = pathToUtf8(out);
+            media->name = pathToUtf8(out.filename());
+            media->info = info;
+            media->buffer = buf;
+            media->peaks = std::make_shared<PeakCache>(buf);
+            pool_.add(media);
+            const Clip* still = project_.findClip(clipId);
+            const int srcTi = still ? edit::trackIndexOfClip(project_, clipId) : -1;
+            if (!still || srcTi < 0) {
+                toast("El clip original ya no existe; la voz convertida esta en " + media->path, kYellow, 12);
+                return;
+            }
+            const std::string srcTrack = project_.tracks[size_t(srcTi)].id;
+            beginEdit("Convertir voz");
+            auto placed = edit::addConvertedVoice(project_, clipId, *media, newTrackName, true);
+            endEdit();
+            platform::persistStorage();
+            if (placed.trackId.empty()) {
+                toast("No se pudo colocar la voz convertida; el archivo esta en " + media->path, kYellow, 12);
+                return;
+            }
+            vl_.abOriginal = srcTrack;
+            vl_.abConverted = placed.trackId;
+            selectedTrack_ = placed.trackId;
+            selectedClip_ = placed.clipId;
+            multiSel_.clear();
+            char b[220];
+            const double secs = res.value("seconds", 0.0), inSecs = res.value("input_seconds", 0.0);
+            std::snprintf(b, sizeof b,
+                          "Voz convertida: %.1f s de audio en %.1f s (%s). La pista original queda en silencio: usa "
+                          "A/B para comparar.",
+                          inSecs, secs, res.value("device", std::string("cpu")).c_str());
+            toast(b, kGreen, 10);
+            const double peak = res.value("peak", 0.0);
+            if (peak > 1.0)
+                toast("La voz convertida pasa de 0 dBFS (pico " + formatDb(float(20 * std::log10(peak))) +
+                          "): baja la ganancia del clip o el fader.",
+                      kYellow, 10);
+        };
+    });
+}
+
+void App::voiceToggleAB() {
+    if (!project_.findTrack(vl_.abOriginal) || !project_.findTrack(vl_.abConverted)) {
+        toast("Convierte primero un clip para comparar", kText2, 4);
+        return;
+    }
+    beginEdit("Comparar A/B");
+    Track* a = project_.findTrack(vl_.abOriginal);
+    Track* b = project_.findTrack(vl_.abConverted);
+    const bool hearOriginal = a->mute;
+    a->mute = !hearOriginal;
+    b->mute = hearOriginal;
+    endEdit();
+    toast(hearOriginal ? "A/B: suena la voz ORIGINAL" : "A/B: suena la voz CONVERTIDA", kCyan, 3);
+}
+
+// ---------------------------------------------------------------------------
+// Dibujo
+// ---------------------------------------------------------------------------
+
+static void sectionTitle(const char* t) {
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted(t);
+    ImGui::PopFont();
+}
+
+static void statusLine(bool good, unsigned badColor, const std::string& text) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetTextLineHeight();
     drawIcon(ImGui::GetWindowDrawList(), good ? Icon::Check : Icon::Cross, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.8f,
-             col(good ? kGreen : color));
+             col(good ? kGreen : badColor));
     ImGui::SetCursorScreenPos(ImVec2(p.x + h * 1.4f, p.y));
-    ImGui::TextDisabled("%s", label);
-    ImGui::SameLine(190 * ImGui::GetIO().FontGlobalScale + h);
-    ImGui::TextColored(vec(good ? kText : color), "%s", value.c_str());
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(vec(good ? kText : badColor), "%s", text.c_str());
+    ImGui::PopTextWrapPos();
 }
 
-static void probeSection(App& app) {
-    auto& pr = app.aiProbe_;
-    ImGui::PushFont(fonts().semibold);
-    ImGui::TextUnformatted("Entorno de IA local");
-    ImGui::PopFont();
-    if (platform::kIsWeb) {
-        ImGui::TextWrapped("En el navegador no hay acceso a Python ni a la GPU de tu equipo. El entrenamiento y la "
-                           "conversion de voz funcionaran en la version de escritorio para Windows.");
+static void progressBlock(App& app, const char* fallback) {
+    auto prog = app.vl_.prog;
+    if (!prog) return;
+    std::string text, line;
+    double frac;
+    int step;
+    {
+        std::lock_guard<std::mutex> lk(prog->m);
+        text = prog->text;
+        line = prog->line;
+        frac = prog->frac;
+        step = prog->step;
+    }
+    std::string label = text.empty() ? fallback : text;
+    if (step > 0 && app.vl_.installing) label = "Paso " + std::to_string(step) + " de 4: " + label;
+    ImGui::ProgressBar(float(frac), ImVec2(-1, 0), "");
+    ImGui::TextWrapped("%s", label.c_str());
+    if (!line.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kTextOff));
+        ImGui::TextWrapped("%s", line.c_str());
+        ImGui::PopStyleColor();
+    }
+}
+
+static void engineSection(App& app) {
+    auto& vl = app.vl_;
+    sectionTitle("Motor de conversion");
+    if (!vl.installRead) app.voiceRefreshInstall();
+    if (vl.installing) {
+        progressBlock(app, "Instalando");
+        if (ImGui::Button("Cancelar instalacion")) vl.cancel->store(true);
         return;
     }
-    ImGui::TextDisabled("Comprueba Python, PyTorch y la GPU sin descargar nada ni usar internet.");
-    if (pr.running) {
-        ImGui::BeginDisabled();
-        ImGui::Button("Analizando...");
-        ImGui::EndDisabled();
-    } else if (ImGui::Button(pr.done ? "Volver a analizar" : "Analizar entorno")) {
-        app.runAiProbe();
-    }
-    if (!pr.done) return;
-    if (!pr.error.empty()) {
-        ImGui::TextColored(vec(kYellow), "%s", pr.error.c_str());
-        ImGui::TextDisabled("Voice Lab necesitara Python 3.10+ (se instalara un entorno aislado en una fase posterior).");
-        return;
-    }
-    json j = json::parse(pr.raw, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
-        ImGui::TextColored(vec(kRed), "Respuesta del diagnostico no valida.");
-        return;
-    }
-    std::string pyv = j.value("python", std::string("?"));
-    bool pyOk = j.value("python_ok", false);
-    statusRow("Python", pyv + (pyOk ? "" : " (se necesita 3.10 o superior)"), kYellow, pyOk);
-    const json& t = j.contains("torch") ? j["torch"] : json::object();
-    bool torchOk = t.value("installed", false);
-    statusRow("PyTorch", torchOk ? t.value("version", std::string("?")) : "no instalado", kYellow, torchOk);
-    bool cuda = torchOk && t.value("cuda", false);
-    std::string gpu = "no disponible";
-    if (cuda && t.contains("devices") && !t["devices"].empty()) {
-        auto& d = t["devices"][0];
-        gpu = d.value("name", std::string("GPU")) + " (" + std::to_string(d.value("vram_mb", 0)) + " MB)";
-    } else if (torchOk && t.value("mps", false)) {
-        gpu = "Apple Metal (MPS)";
-        cuda = true;
-    }
-    statusRow("Aceleracion GPU", gpu, kYellow, cuda);
-    if (j.contains("packages") && j["packages"].is_object()) {
-        if (ImGui::TreeNode("Paquetes de audio")) {
-            for (auto& [k, v] : j["packages"].items())
-                statusRow(k.c_str(), v.is_string() ? v.get<std::string>() : "no instalado", kTextOff, v.is_string());
-            ImGui::TreePop();
+    if (vl.install.installed && !vl.install.outdated) {
+        const std::string dev = vl.install.device == "cuda"  ? std::string("GPU NVIDIA (CUDA)")
+                                : vl.install.device == "mps" ? std::string("GPU Apple")
+                                                             : std::string("CPU");
+        statusLine(true, kYellow, "Instalado: PyTorch " + vl.install.torch + " en " + dev + ", Python " + vl.install.python + ".");
+        if (ImGui::SmallButton("Reparar")) {
+            if (vl.python.ok)
+                vl.confirmInstall = true;
+            else
+                app.voiceCheckPython();
+        }
+        ImGui::SetItemTooltip("Vuelve a comprobar e instalar lo que falte.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Desinstalar")) vl.confirmUninstall = true;
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Abrir carpeta del motor")) platform::revealInFileManager(pathToUtf8(vl.paths.root));
+        if (!vl.pythonChecked) app.voiceCheckPython();
+    } else {
+        if (vl.install.outdated)
+            statusLine(false, kYellow, "El motor instalado es de otra version: hay que actualizarlo.");
+        else
+            ImGui::TextWrapped("Para convertir voces hace falta el motor de IA local (se instala una vez). Funciona sin "
+                               "internet despues de instalarlo y nunca envia tu audio a ningun servidor.");
+        if (!vl.pythonChecked) {
+            app.voiceCheckPython();
+            ImGui::TextDisabled("Buscando Python...");
+        } else if (!vl.python.ok) {
+            statusLine(false, kYellow, vl.python.error);
+            ImGui::TextWrapped("Instala Python 3.13 desde python.org (gratis; marca \"Add python.exe to PATH\") y "
+                               "vuelve a comprobar.");
+            if (ImGui::Button("Abrir python.org")) platform::openUrl("https://www.python.org/downloads/");
+            ImGui::SameLine();
+            if (ImGui::Button("Volver a comprobar")) {
+                vl.pythonChecked = false;
+                app.voiceCheckPython();
+            }
+        } else {
+            statusLine(true, kYellow, "Python " + vl.python.version + " encontrado.");
+            if (ImGui::Button(vl.install.outdated ? "Actualizar motor de voz..." : "Instalar motor de voz..."))
+                vl.confirmInstall = true;
         }
     }
-    ImGui::Spacing();
-    if (!torchOk)
-        ImGui::TextWrapped("Para entrenar y convertir voces hara falta PyTorch. La instalacion guiada del entorno aislado "
-                           "llegara con la fase 5; no se ha instalado nada en tu equipo.");
-    else if (!cuda)
-        ImGui::TextWrapped("Sin GPU compatible, el entrenamiento sera muy lento; la conversion funcionara en CPU.");
+    if (!vl.installError.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
+        ImGui::TextWrapped("%s", vl.installError.c_str());
+        ImGui::PopStyleColor();
+    }
+}
+
+static void confirmDialogs(App& app) {
+    auto& vl = app.vl_;
+    const float s = app.uiScale();
+    if (vl.confirmInstall) {
+        ImGui::OpenPopup("Instalar motor de voz");
+        vl.confirmInstall = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(app.dialogWidth(520), 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Instalar motor de voz", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextWrapped("Se va a descargar e instalar, en una carpeta propia de SURGE STUDIO AI:");
+        ImGui::Bullet();
+        ImGui::TextWrapped("PyTorch, NumPy, SciPy y faiss (versiones fijadas, desde PyPI).");
+        ImGui::Bullet();
+        ImGui::TextWrapped("Modelos base HuBERT y RMVPE (unos 360 MB, de Hugging Face, licencia MIT), con su huella "
+                           "SHA-256 comprobada.");
+        ImGui::TextWrapped("Ocupara entre 1 y 6 GB segun el sistema y puede tardar varios minutos. No se modifica tu "
+                           "Python ni nada fuera de esta carpeta:");
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kTextOff));
+        ImGui::TextWrapped("%s", pathToUtf8(vl.paths.root).c_str());
+        ImGui::PopStyleColor();
+        ImGui::TextWrapped("Despues, la conversion funciona sin internet. Tu audio y tus modelos no salen de este equipo.");
+        ImGui::Spacing();
+        if (ImGui::Button("Instalar", ImVec2(120 * s, 0))) {
+            app.voiceStartInstall();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (vl.confirmUninstall) {
+        ImGui::OpenPopup("Desinstalar motor de voz");
+        vl.confirmUninstall = false;
+    }
+    if (ImGui::BeginPopupModal("Desinstalar motor de voz", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Se borrara la carpeta del motor (entorno de Python y modelos base).");
+        ImGui::TextUnformatted("Tus modelos de voz, proyectos y audios convertidos NO se tocan.");
+        if (ImGui::Button("Desinstalar", ImVec2(120 * s, 0))) {
+            std::string err;
+            if (voice::uninstallEngine(vl.paths, err))
+                app.toast("Motor de voz desinstalado", kText2, 5);
+            else
+                app.toast(err, kRed, 8);
+            app.voiceRefreshInstall();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 }
 
 static void modelsSection(App& app) {
-    if (platform::kIsWeb) return;  // sin carpeta de modelos en el navegador
-    ImGui::PushFont(fonts().semibold);
-    ImGui::TextUnformatted("Biblioteca de modelos");
-    ImGui::PopFont();
+    auto& vl = app.vl_;
+    sectionTitle("Modelos de voz");
     fs::path dir = modelsDirectory();
-    ImGui::TextDisabled("%s", pathToUtf8(dir).c_str());
     std::error_code ec;
-    bool exists = fs::exists(dir, ec);
+    const bool exists = fs::exists(dir, ec);
     if (!exists) {
-        if (ImGui::Button("Crear carpeta de modelos")) {
+        if (ImGui::SmallButton("Crear carpeta de modelos")) {
             fs::create_directories(dir, ec);
             if (ec) app.toast("No se pudo crear la carpeta: " + ec.message(), kRed);
         }
-    } else {
-        if (ImGui::Button("Abrir carpeta")) platform::revealInFileManager(pathToUtf8(dir));
+    } else if (ImGui::SmallButton("Abrir carpeta")) {
+        platform::revealInFileManager(pathToUtf8(dir));
     }
-    struct M {
-        std::string name, ext;
-        uintmax_t size;
-    };
-    std::vector<M> models;
-    if (exists) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", pathToUtf8(dir).c_str());
+    std::vector<fs::path> models, indexes;
+    if (exists)
         for (auto& e : fs::directory_iterator(dir, ec)) {
-            std::string ext = pathToUtf8(e.path().extension());
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-            if (ext == ".pth" || ext == ".onnx" || ext == ".surgevoice" || ext == ".safetensors" || ext == ".index") {
-                std::error_code e2;
-                models.push_back({pathToUtf8(e.path().filename()), ext, e.is_regular_file(e2) ? e.file_size(e2) : 0});
-            }
+            const std::string x = lowerExt(e.path());
+            if (x == ".pth") models.push_back(e.path());
+            if (x == ".index") indexes.push_back(e.path());
         }
-    }
+    std::sort(models.begin(), models.end());
+    std::sort(indexes.begin(), indexes.end());
     if (models.empty()) {
-        ImGui::TextDisabled("No hay modelos en la carpeta.");
-    } else if (ImGui::BeginTable("##models", 3, ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("Archivo", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Tipo");
-        ImGui::TableSetupColumn("Tamano");
-        ImGui::TableHeadersRow();
-        for (auto& m : models) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(m.name.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", m.ext.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", formatBytes(m.size).c_str());
-        }
-        ImGui::EndTable();
+        ImGui::TextWrapped("Copia aqui tus modelos de voz (.pth de RVC v1 o v2) y, si los tienes, sus indices (.index). "
+                           "Solo voces propias o con permiso de su dueno.");
+        return;
     }
-    ImGui::TextWrapped("Los modelos se listan pero NO se cargan todavia. La carga segura (sin pickle arbitrario, "
-                       "validacion de archivos) llega con la conversion en la fase 5.");
+    for (auto& m : models) {
+        const std::string path = pathToUtf8(m);
+        std::error_code e2;
+        const auto size = fs::file_size(m, e2);
+        if (ImGui::Selectable((pathToUtf8(m.filename()) + "##" + path).c_str(), vl.model == path)) {
+            vl.model = path;
+            vl.index = voice::guessIndexFor(m);
+            if (!vl.inspect.count(path)) app.voiceInspect(path);
+        }
+        ImGui::SameLine(std::max(ImGui::GetContentRegionAvail().x - 60 * app.uiScale(), 10.0f));
+        ImGui::TextDisabled("%s", formatBytes(e2 ? 0 : size).c_str());
+    }
+    if (vl.model.empty()) return;
+    // Datos del modelo elegido (leido por el motor con carga segura).
+    if (vl.inspecting.count(vl.model)) {
+        ImGui::TextDisabled("Leyendo el modelo...");
+    } else if (auto it = vl.inspect.find(vl.model); it != vl.inspect.end()) {
+        const json& j = it->second;
+        if (j.contains("error")) {
+            statusLine(false, kRed, j.value("error", std::string()));
+        } else {
+            const int sr = j.value("sample_rate", 0);
+            const std::string d = "RVC " + j.value("version", std::string("?")) + " - " + std::to_string(sr / 1000) +
+                                  " kHz - " + (j.value("f0", false) ? "con entonacion" : "sin entonacion");
+            statusLine(true, kYellow, d);
+            const std::string info = j.value("info", std::string());
+            if (!info.empty()) ImGui::TextDisabled("%s", info.c_str());
+            if (j.contains("index") && j["index"].is_object() && j["index"].contains("compatible") &&
+                !j["index"].value("compatible", true))
+                statusLine(false, kYellow, "El indice que lo acompana no es de este tipo de modelo.");
+        }
+    } else if (vl.install.installed && !vl.install.outdated) {
+        app.voiceInspect(vl.model);
+    } else {
+        ImGui::TextDisabled("Instala el motor para leer los datos del modelo.");
+    }
+    // Indice.
+    const std::string cur = vl.index.empty() ? "Sin indice" : pathToUtf8(pathFromUtf8(vl.index).filename());
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##index", ("Indice: " + cur).c_str())) {
+        if (ImGui::Selectable("Sin indice", vl.index.empty())) vl.index.clear();
+        for (auto& ix : indexes) {
+            const std::string p = pathToUtf8(ix);
+            if (ImGui::Selectable(pathToUtf8(ix.filename()).c_str(), vl.index == p)) vl.index = p;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("El indice acerca el timbre al de las grabaciones de entrenamiento. Debe ser del mismo modelo.");
+}
+
+static void convertSection(App& app) {
+    auto& vl = app.vl_;
+    auto& pr = vl.params;
+    const float s = app.uiScale();
+    sectionTitle("Convertir un clip");
+    const Clip* clip = app.project_.findClip(app.selectedClip_);
+    if (clip) {
+        const int ti = edit::trackIndexOfClip(app.project_, clip->id);
+        ImGui::Text("Clip: %s", clip->name.c_str());
+        ImGui::TextDisabled("Pista \"%s\" - %s", ti >= 0 ? app.project_.tracks[size_t(ti)].name.c_str() : "?",
+                            formatTime(double(clip->length) / std::max(1, app.project_.sampleRate)).c_str());
+    } else {
+        ImGui::TextDisabled("Selecciona en la Playlist el clip de voz que quieres convertir.");
+    }
+    const float lw = app.narrowScreen() ? 0.0f : 170.0f;
+    auto label = [&](const char* t) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(t);
+        if (lw > 0) ImGui::SameLine(lw * s);
+        ImGui::SetNextItemWidth(-1);
+    };
+    int st = int(std::lround(pr.transpose));
+    label("Transposicion");
+    if (ImGui::SliderInt("##tr", &st, -24, 24, st == 0 ? "0 semitonos" : "%+d semitonos")) pr.transpose = st;
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) pr.transpose = 0;
+    ImGui::SetItemTooltip("Sube o baja la entonacion. +12 = una octava arriba (de voz grave a aguda suele ir entre +5 "
+                          "y +12). Clic derecho: 0.");
+    float ir = float(pr.indexRate);
+    label("Fuerza del indice");
+    ImGui::BeginDisabled(vl.index.empty());
+    if (ImGui::SliderFloat("##ir", &ir, 0.0f, 1.0f, "%.2f")) pr.indexRate = ir;
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Mas alto = timbre mas parecido al entrenamiento (tambien marca mas los defectos del dataset).");
+    float prot = float(pr.protect);
+    label("Proteger consonantes");
+    if (ImGui::SliderFloat("##pt", &prot, 0.0f, 0.5f, prot >= 0.5f ? "Apagado" : "%.2f")) pr.protect = prot;
+    ImGui::SetItemTooltip("Conserva las consonantes y respiraciones originales (tramos sin entonacion). Mas bajo = mas "
+                          "proteccion; 0,5 = apagado.");
+    float rm = float(pr.rmsMix);
+    label("Volumen del modelo");
+    if (ImGui::SliderFloat("##rm", &rm, 0.0f, 1.0f, "%.2f")) pr.rmsMix = rm;
+    ImGui::SetItemTooltip("0 = la conversion sigue la dinamica de tu toma; 1 = la dinamica que genere el modelo.");
+    int speakers = 1;
+    if (auto it = vl.inspect.find(vl.model); it != vl.inspect.end() && !it->second.contains("error"))
+        speakers = it->second.value("speakers", 1);
+    if (speakers > 1) {
+        label("Voz del modelo (id)");
+        ImGui::SliderInt("##sp", &pr.speaker, 0, speakers - 1);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("El archivo reserva hueco para %d voces. Los modelos entrenados con una sola persona\n"
+                              "casi siempre usan solo la 0. Clic derecho: volver a 0.",
+                              speakers);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) pr.speaker = 0;
+    } else {
+        pr.speaker = 0;
+    }
+    if (!vl.model.empty()) {
+        bool ok = vl.consent.count(vl.model) > 0;
+        if (ImGui::Checkbox("Es mi voz o tengo permiso de su dueno para usarla", &ok)) {
+            if (ok)
+                vl.consent.insert(vl.model);
+            else
+                vl.consent.erase(vl.model);
+        }
+    }
+    ImGui::Spacing();
+    if (vl.converting) {
+        progressBlock(app, "Convirtiendo");
+        if (ImGui::Button("Cancelar conversion")) vl.cancel->store(true);
+    } else {
+        const char* why = nullptr;
+        bool modelBad = false;
+        if (auto it = vl.inspect.find(vl.model); it != vl.inspect.end() && it->second.contains("error")) modelBad = true;
+        if (!vl.install.installed || vl.install.outdated)
+            why = "Instala primero el motor de conversion";
+        else if (vl.installing)
+            why = "Esperando a la instalacion";
+        else if (vl.model.empty())
+            why = "Elige un modelo de voz";
+        else if (modelBad)
+            why = "El modelo elegido no se puede usar";
+        else if (!vl.consent.count(vl.model))
+            why = "Confirma que tienes permiso para usar esa voz";
+        else if (!clip)
+            why = "Selecciona un clip en la Playlist";
+        ImGui::BeginDisabled(why != nullptr);
+        if (ImGui::Button("Convertir clip", ImVec2(160 * s, 0))) app.voiceStartConvert();
+        ImGui::EndDisabled();
+        if (why) {
+            if (!app.narrowScreen()) ImGui::SameLine();
+            ImGui::TextDisabled("%s", why);
+        }
+    }
+    if (!vl.lastError.empty() && !vl.converting) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
+        ImGui::TextWrapped("%s", vl.lastError.c_str());
+        ImGui::PopStyleColor();
+    }
+    const Track* a = app.project_.findTrack(vl.abOriginal);
+    const Track* b = app.project_.findTrack(vl.abConverted);
+    if (a && b) {
+        ImGui::Spacing();
+        const bool hearingOriginal = !a->mute && b->mute;
+        if (ImGui::Button(hearingOriginal ? "A/B: escuchar la convertida" : "A/B: escuchar la original", ImVec2(220 * s, 0)))
+            app.voiceToggleAB();
+        ImGui::SetItemTooltip("Silencia una pista y activa la otra (se puede deshacer). Comando: voice.ab");
+        ImGui::TextDisabled("\"%s\"  /  \"%s\"", a->name.c_str(), b->name.c_str());
+    }
 }
 
 void drawVoiceLab(App& app) {
@@ -196,19 +642,29 @@ void drawVoiceLab(App& app) {
     ImGui::PushFont(fonts().title);
     ImGui::TextColored(vec(kVioletHi), "SURGE VOICE LAB");
     ImGui::PopFont();
-    ImGui::TextDisabled("Entrena tu voz y conviertela, siempre en local y solo con voces autorizadas.");
+    ImGui::TextDisabled("Convierte tu voz con modelos propios o autorizados, siempre en local.");
     ImGui::Separator();
-    probeSection(app);
+    if (platform::kIsWeb) {
+        ImGui::TextWrapped("La conversion de voz necesita el motor de IA local (Python y PyTorch), que no puede "
+                           "funcionar dentro del navegador. Usala en la version para Windows.");
+        ImGui::Spacing();
+        pendingBadge("Conversion de voz en el navegador");
+        pendingBadge("Entrenamiento de modelos de voz (fase 6)");
+        ImGui::End();
+        return;
+    }
+    app.voiceEnsurePaths();
+    engineSection(app);
     ImGui::Separator();
     modelsSection(app);
     ImGui::Separator();
-    ImGui::PushFont(fonts().semibold);
-    ImGui::TextUnformatted("Pendiente");
-    ImGui::PopFont();
-    pendingBadge("Dataset: importar, limpiar y segmentar grabaciones (fase 6)");
-    pendingBadge("Entrenamiento de modelo de voz (fase 6)");
-    pendingBadge("Conversion de voz sobre clips de la Playlist (fase 5)");
-    pendingBadge("Comparacion A/B original - convertido (fase 5)");
+    convertSection(app);
+    ImGui::Separator();
+    sectionTitle("Pendiente");
+    pendingBadge("Entrenamiento de modelos de voz: dataset, limpieza y entrenamiento (fase 6)");
+    pendingBadge("Instalacion automatica de PyTorch para GPU NVIDIA en Windows (hoy: CPU)");
+    pendingBadge("Conversion en tiempo real mientras se graba");
+    confirmDialogs(app);
     ImGui::End();
 }
 

@@ -719,6 +719,46 @@ void App::registerCommands() {
              r = "Editor de efectos";
              return true;
          }},
+        {"view.voice_lab", "Mostrar Voice Lab (conversion de voz)", "", [this](const std::string&, std::string& r) {
+             showVoiceLab_ = true;
+             r = "Voice Lab";
+             return true;
+         }},
+        {"voice.convert", "Convertir el clip seleccionado con el modelo de voz elegido en Voice Lab", "",
+         [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             showVoiceLab_ = true;
+             if (platform::kIsWeb) {
+                 r = "La conversion de voz solo funciona en la version para Windows";
+                 return false;
+             }
+             voiceRefreshInstall();
+             if (!vl_.install.installed || vl_.install.outdated) {
+                 r = "Instala primero el motor de voz en Voice Lab";
+                 return false;
+             }
+             if (vl_.model.empty() || !vl_.consent.count(vl_.model)) {
+                 r = "Elige el modelo en Voice Lab y confirma que tienes permiso para usar esa voz";
+                 return false;
+             }
+             if (!project_.findClip(selectedClip_)) {
+                 r = "Selecciona antes un clip de voz";
+                 return false;
+             }
+             voiceStartConvert();
+             r = vl_.converting ? "Convirtiendo la voz..." : "No se pudo empezar la conversion";
+             return vl_.converting;
+         }},
+        {"voice.ab", "Comparar A/B la voz original y la convertida", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             if (!project_.findTrack(vl_.abOriginal) || !project_.findTrack(vl_.abConverted)) {
+                 r = "Convierte primero un clip";
+                 return false;
+             }
+             voiceToggleAB();
+             r = "A/B cambiado";
+             return true;
+         }},
         {"transport.loop", "Activar/desactivar loop", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              toggleLoop();

@@ -13,7 +13,7 @@
 7. Textos de la interfaz sin tildes en algunos sitios (se completarán al pasar a archivos de traducción).
 8. Las pistas por separado se exportan siempre con la duración completa del rango (alineadas), incluso si la pista es corta.
 9. ASIO no disponible (licencia de Steinberg pendiente de decisión). WASAPI compartido sí.
-10. Grabación, efectos, afinación, conversión y entrenamiento de voz: pendientes (aparecen marcados en la app).
+10. Afinación y entrenamiento de voz: pendientes (aparecen marcados en la app).
 
 ## Versión web (navegador y móvil)
 11. **Sin probar en un iPhone ni en un Android reales.** Solo se probó en Chromium con emulación de iPhone 13 (toques y gestos simulados).
@@ -47,3 +47,14 @@
 33. Exportar pistas por separado: cada archivo lleva su pista con sus efectos y los retornos de los buses a los que envía; los buses no tienen archivo propio.
 34. Un proyecto que usa efectos, envíos o buses se guarda en el formato 2: la versión 0.3 no lo abre (avisa de versión no compatible).
 35. Rendimiento medido en el contenedor de desarrollo (Xeon 2,1 GHz, un núcleo): 32 pistas con 5 efectos cada una, 2 buses con reverb y delay y 3 efectos en el master = 17,5 % de un núcleo (5,7 veces tiempo real). En la web (WebAssembly, sin hilos) cuesta más; sin medir en móviles reales.
+
+## Voice Lab (v0.5)
+36. **Sin probar con un modelo RVC real.** La conversión se probó de principio a fin con un modelo de pesos aleatorios (la salida es ruido, como corresponde) y cada pieza por separado con pruebas (HuBERT frente a otra implementación, RMVPE con señales sintéticas). La calidad con modelos entrenados de verdad no está comprobada.
+37. Sin probar en Windows real: la búsqueda de Python (`py -3.x`), la instalación y la conversión solo se han ejecutado en Linux.
+38. En Windows se instala PyTorch para CPU (sin GPU NVIDIA). En una CPU de 4 núcleos, 20 s de voz tardan unos 16 s más la carga del modelo.
+39. Hace falta tener instalado Python 3.12, 3.13 o 3.14 (de python.org). La app no lo instala.
+40. En Linux el PyTorch de PyPI trae las bibliotecas de CUDA: la instalación ocupa unos 6 GB.
+41. Solo modelos `.pth` de RVC v1/v2. `.onnx` y `.surgevoice` todavía no.
+42. La conversión trabaja sobre el clip entero; no hay conversión en tiempo real mientras se graba.
+43. El permiso de uso de cada modelo se confirma en cada sesión (no se guarda).
+44. Web: al pulsar "Empezar" en el primer arranque, la consola del navegador muestra "AudioContext is closed" (se reabre el audio con la frecuencia elegida). Pasa también en la 0.4; el audio funciona después. Sin corregir.

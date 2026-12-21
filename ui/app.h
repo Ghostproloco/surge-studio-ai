@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,7 @@
 #include "services/jobs/job_manager.h"
 #include "services/library/file_index.h"
 #include "services/settings/settings.h"
+#include "services/voice/voice_engine.h"
 #include "imgui.h"
 
 struct SDL_Window;
@@ -300,14 +302,42 @@ public:
     std::map<std::string, MediaInfo> probeCache_;
     void browseTo(const std::string& dir);
 
-    // Voice Lab: diagnostico del entorno de IA.
-    struct AiProbe {
-        bool running = false;
-        bool done = false;
-        std::string raw;
-        std::string error;
-    } aiProbe_;
-    void runAiProbe();
+
+    // Voice Lab: motor de conversion de voz (fase 5). El progreso lo escribe
+    // el hilo del trabajo y lo lee la interfaz (protegido por 'm').
+    struct VoiceProgress {
+        std::mutex m;
+        int step = 0;
+        std::string text, line;
+        double frac = 0.0;
+    };
+    struct VoiceLab {
+        voice::Paths paths;
+        bool pathsReady = false;
+        voice::InstallState install;
+        bool installRead = false;
+        bool pythonChecked = false, pythonChecking = false;
+        voice::PythonFound python;
+        bool installing = false, converting = false;
+        std::shared_ptr<VoiceProgress> prog;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        bool confirmInstall = false, confirmUninstall = false;
+        std::string installError;
+        std::string model, index;  // rutas UTF-8 ("" = ninguno)
+        std::map<std::string, nlohmann::json> inspect;  // por ruta de modelo
+        std::set<std::string> inspecting;
+        std::set<std::string> consent;  // modelos con permiso confirmado en esta sesion
+        voice::ConvertParams params;
+        std::string convClip, lastError;
+        std::string abOriginal, abConverted;  // pistas de la ultima conversion
+    } vl_;
+    void voiceEnsurePaths();
+    void voiceRefreshInstall();
+    void voiceCheckPython();
+    void voiceStartInstall();
+    void voiceInspect(const std::string& model);
+    void voiceStartConvert();
+    void voiceToggleAB();
 
 private:
     void drawDockspace();

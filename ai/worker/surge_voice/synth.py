@@ -1,0 +1,370 @@
+"""Sintetizador de los modelos de voz tipo RVC (v1/v2, con o sin F0).
+
+Arquitectura VITS de RVC (proyecto Retrieval-based-Voice-Conversion-WebUI,
+licencia MIT): codificador de texto con atencion relativa, flujo de
+acoplamiento residual y vocoder HiFi-GAN con fuente armonica NSF.
+Implementacion propia de SURGE solo para inferencia; los nombres de los
+pesos coinciden con los de los archivos .pth de RVC. La normalizacion de
+pesos (weight_g/weight_v) se pliega al cargar.
+"""
+import math
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+LRELU = 0.1
+
+
+def fold_all_weight_norms(sd):
+    out = {}
+    for k, v in sd.items():
+        if k.endswith(".weight_v"):
+            continue
+        if k.endswith(".weight_g"):
+            base = k[: -len("weight_g")]
+            g = v.float()
+            w = sd[base + "weight_v"].float()
+            dims = tuple(range(1, w.dim()))
+            out[base + "weight"] = w * (g / w.pow(2).sum(dim=dims, keepdim=True).sqrt())
+        else:
+            out[k] = v.float() if torch.is_floating_point(v) else v
+    return out
+
+
+def seq_mask(lengths, n):
+    return (torch.arange(n, device=lengths.device)[None, :] < lengths[:, None]).float()
+
+
+class LayerNorm(nn.Module):
+    def __init__(self, c, eps=1e-5):
+        super().__init__()
+        self.c, self.eps = c, eps
+        self.gamma = nn.Parameter(torch.ones(c))
+        self.beta = nn.Parameter(torch.zeros(c))
+
+    def forward(self, x):
+        return F.layer_norm(x.transpose(1, -1), (self.c,), self.gamma, self.beta, self.eps).transpose(1, -1)
+
+
+class RelAttention(nn.Module):
+    def __init__(self, c, heads, window=10):
+        super().__init__()
+        self.h, self.k, self.window = heads, c // heads, window
+        self.conv_q = nn.Conv1d(c, c, 1)
+        self.conv_k = nn.Conv1d(c, c, 1)
+        self.conv_v = nn.Conv1d(c, c, 1)
+        self.conv_o = nn.Conv1d(c, c, 1)
+        self.emb_rel_k = nn.Parameter(torch.zeros(1, 2 * window + 1, self.k))
+        self.emb_rel_v = nn.Parameter(torch.zeros(1, 2 * window + 1, self.k))
+
+    def _rel_emb(self, emb, length):
+        pad = max(length - (self.window + 1), 0)
+        start = max((self.window + 1) - length, 0)
+        if pad > 0:
+            emb = F.pad(emb, (0, 0, pad, pad))
+        return emb[:, start : start + 2 * length - 1]
+
+    @staticmethod
+    def _rel_to_abs(x):
+        b, h, l, _ = x.shape
+        x = F.pad(x, (0, 1)).view(b, h, l * 2 * l)
+        x = F.pad(x, (0, l - 1)).view(b, h, l + 1, 2 * l - 1)
+        return x[:, :, :l, l - 1 :]
+
+    @staticmethod
+    def _abs_to_rel(x):
+        b, h, l, _ = x.shape
+        x = F.pad(x, (0, l - 1)).view(b, h, l * l + l * (l - 1))
+        x = F.pad(x, (l, 0)).view(b, h, l, 2 * l)
+        return x[:, :, :, 1:]
+
+    def forward(self, x, mask):
+        b, c, t = x.shape
+        q = self.conv_q(x).view(b, self.h, self.k, t).transpose(2, 3) / math.sqrt(self.k)
+        k = self.conv_k(x).view(b, self.h, self.k, t).transpose(2, 3)
+        v = self.conv_v(x).view(b, self.h, self.k, t).transpose(2, 3)
+        scores = torch.matmul(q, k.transpose(-2, -1))
+        rel_k = self._rel_emb(self.emb_rel_k, t)
+        scores = scores + self._rel_to_abs(torch.matmul(q, rel_k.unsqueeze(0).transpose(-2, -1)))
+        scores = scores.masked_fill(mask == 0, -1e4)
+        p = F.softmax(scores, dim=-1)
+        out = torch.matmul(p, v)
+        rel_v = self._rel_emb(self.emb_rel_v, t)
+        out = out + torch.matmul(self._abs_to_rel(p), rel_v.unsqueeze(0))
+        return self.conv_o(out.transpose(2, 3).contiguous().view(b, c, t))
+
+
+class FFN(nn.Module):
+    def __init__(self, c, fc, k):
+        super().__init__()
+        self.k = k
+        self.conv_1 = nn.Conv1d(c, fc, k)
+        self.conv_2 = nn.Conv1d(fc, c, k)
+
+    def _pad(self, x):
+        return x if self.k == 1 else F.pad(x, ((self.k - 1) // 2, self.k // 2))
+
+    def forward(self, x, m):
+        x = torch.relu(self.conv_1(self._pad(x * m)))
+        return self.conv_2(self._pad(x * m)) * m
+
+
+class AttnEncoder(nn.Module):
+    def __init__(self, c, fc, heads, layers, k):
+        super().__init__()
+        self.attn_layers = nn.ModuleList([RelAttention(c, heads) for _ in range(layers)])
+        self.norm_layers_1 = nn.ModuleList([LayerNorm(c) for _ in range(layers)])
+        self.ffn_layers = nn.ModuleList([FFN(c, fc, k) for _ in range(layers)])
+        self.norm_layers_2 = nn.ModuleList([LayerNorm(c) for _ in range(layers)])
+
+    def forward(self, x, m):
+        am = m.unsqueeze(2) * m.unsqueeze(-1)
+        x = x * m
+        for a, n1, f, n2 in zip(self.attn_layers, self.norm_layers_1, self.ffn_layers, self.norm_layers_2):
+            x = n1(x + a(x, am))
+            x = n2(x + f(x, m))
+        return x * m
+
+
+class TextEncoder(nn.Module):
+    def __init__(self, in_dim, out_c, hid, fc, heads, layers, k, f0=True):
+        super().__init__()
+        self.out_c, self.hid = out_c, hid
+        self.emb_phone = nn.Linear(in_dim, hid)
+        if f0:
+            self.emb_pitch = nn.Embedding(256, hid)
+        self.encoder = AttnEncoder(hid, fc, heads, layers, k)
+        self.proj = nn.Conv1d(hid, out_c * 2, 1)
+
+    def forward(self, phone, pitch, lengths):
+        x = self.emb_phone(phone)
+        if pitch is not None:
+            x = x + self.emb_pitch(pitch)
+        x = F.leaky_relu(x * math.sqrt(self.hid), 0.1).transpose(1, -1)
+        m = seq_mask(lengths, x.size(2)).unsqueeze(1).to(x.dtype)
+        x = self.encoder(x * m, m)
+        stats = self.proj(x) * m
+        mu, logs = torch.split(stats, self.out_c, dim=1)
+        return mu, logs, m
+
+
+class WN(nn.Module):
+    def __init__(self, hid, k, rate, layers, gin):
+        super().__init__()
+        self.hid, self.layers = hid, layers
+        self.in_layers = nn.ModuleList()
+        self.res_skip_layers = nn.ModuleList()
+        if gin:
+            self.cond_layer = nn.Conv1d(gin, 2 * hid * layers, 1)
+        for i in range(layers):
+            d = rate**i
+            self.in_layers.append(nn.Conv1d(hid, 2 * hid, k, dilation=d, padding=(k * d - d) // 2))
+            self.res_skip_layers.append(nn.Conv1d(hid, 2 * hid if i < layers - 1 else hid, 1))
+
+    def forward(self, x, m, g):
+        out = torch.zeros_like(x)
+        g = self.cond_layer(g)
+        for i in range(self.layers):
+            a = self.in_layers[i](x) + g[:, i * 2 * self.hid : (i + 1) * 2 * self.hid]
+            acts = torch.tanh(a[:, : self.hid]) * torch.sigmoid(a[:, self.hid :])
+            rs = self.res_skip_layers[i](acts)
+            if i < self.layers - 1:
+                x = (x + rs[:, : self.hid]) * m
+                out = out + rs[:, self.hid :]
+            else:
+                out = out + rs
+        return out * m
+
+
+class CouplingLayer(nn.Module):
+    def __init__(self, c, hid, k, rate, layers, gin):
+        super().__init__()
+        self.half = c // 2
+        self.pre = nn.Conv1d(self.half, hid, 1)
+        self.enc = WN(hid, k, rate, layers, gin)
+        self.post = nn.Conv1d(hid, self.half, 1)
+
+    def reverse(self, x, m, g):
+        x0, x1 = torch.split(x, [self.half] * 2, 1)
+        h = self.enc(self.pre(x0) * m, m, g)
+        mean = self.post(h) * m
+        return torch.cat([x0, (x1 - mean) * m], 1)
+
+
+class Flow(nn.Module):
+    def __init__(self, c, hid, k, rate, layers, gin, n_flows=4):
+        super().__init__()
+        mods = []
+        for _ in range(n_flows):
+            mods += [CouplingLayer(c, hid, k, rate, layers, gin), nn.Identity()]
+        self.flows = nn.ModuleList(mods)
+
+    def reverse(self, x, m, g):
+        for f in reversed(self.flows):
+            if isinstance(f, nn.Identity):
+                x = torch.flip(x, [1])
+            else:
+                x = f.reverse(x, m, g)
+        return x
+
+
+def _pad(k, d=1):
+    return (k * d - d) // 2
+
+
+class ResBlock1(nn.Module):
+    def __init__(self, c, k, ds):
+        super().__init__()
+        self.convs1 = nn.ModuleList([nn.Conv1d(c, c, k, 1, dilation=d, padding=_pad(k, d)) for d in ds])
+        self.convs2 = nn.ModuleList([nn.Conv1d(c, c, k, 1, dilation=1, padding=_pad(k)) for _ in ds])
+
+    def forward(self, x):
+        for c1, c2 in zip(self.convs1, self.convs2):
+            x = c2(F.leaky_relu(c1(F.leaky_relu(x, LRELU)), LRELU)) + x
+        return x
+
+
+class ResBlock2(nn.Module):
+    def __init__(self, c, k, ds):
+        super().__init__()
+        self.convs = nn.ModuleList([nn.Conv1d(c, c, k, 1, dilation=d, padding=_pad(k, d)) for d in ds])
+
+    def forward(self, x):
+        for c in self.convs:
+            x = c(F.leaky_relu(x, LRELU)) + x
+        return x
+
+
+class SineSource(nn.Module):
+    """Fuente armonica NSF: seno a la F0 en tramos sonoros, ruido en los
+    sordos, mezclado por una capa lineal (m_source.l_linear)."""
+
+    def __init__(self, sr):
+        super().__init__()
+        self.sr = sr
+        self.l_linear = nn.Linear(1, 1)
+
+    def forward(self, f0, upp):
+        sine_amp, noise_std = 0.1, 0.003
+        f0 = f0[:, None].transpose(1, 2)  # [B, T, 1]
+        rad = (f0 / self.sr) % 1
+        rand_ini = torch.rand(f0.shape[0], f0.shape[2], device=f0.device)
+        rand_ini[:, 0] = 0
+        rad[:, 0, :] = rad[:, 0, :] + rand_ini
+        tmp = torch.cumsum(rad, 1) * upp
+        tmp = F.interpolate(tmp.transpose(2, 1), scale_factor=float(upp), mode="linear", align_corners=True).transpose(2, 1)
+        rad = F.interpolate(rad.transpose(2, 1), scale_factor=float(upp), mode="nearest").transpose(2, 1)
+        tmp = tmp % 1
+        wrap = (tmp[:, 1:, :] - tmp[:, :-1, :]) < 0
+        shift = torch.zeros_like(rad)
+        shift[:, 1:, :] = wrap * -1.0
+        sine = torch.sin(torch.cumsum(rad + shift, dim=1) * 2 * np.pi) * sine_amp
+        uv = (f0 > 0).float()
+        uv = F.interpolate(uv.transpose(2, 1), scale_factor=float(upp), mode="nearest").transpose(2, 1)
+        noise_amp = uv * noise_std + (1 - uv) * sine_amp / 3
+        sine = sine * uv + noise_amp * torch.randn_like(sine)
+        return torch.tanh(self.l_linear(sine))
+
+
+class Generator(nn.Module):
+    def __init__(self, cin, resblock, rks, rds, rates, up_c, uks, gin, sr=None, nsf=True):
+        super().__init__()
+        self.nk = len(rks)
+        self.nsf = nsf
+        self.upp = int(np.prod(rates))
+        self.conv_pre = nn.Conv1d(cin, up_c, 7, 1, padding=3)
+        rb = ResBlock1 if str(resblock) == "1" else ResBlock2
+        self.ups = nn.ModuleList()
+        if nsf:
+            self.m_source = SineSource(sr)
+            self.noise_convs = nn.ModuleList()
+        for i, (u, k) in enumerate(zip(rates, uks)):
+            c = up_c // (2 ** (i + 1))
+            self.ups.append(nn.ConvTranspose1d(up_c // (2**i), c, k, u, padding=(k - u) // 2))
+            if nsf:
+                if i + 1 < len(rates):
+                    s = int(np.prod(rates[i + 1 :]))
+                    self.noise_convs.append(nn.Conv1d(1, c, kernel_size=s * 2, stride=s, padding=s // 2))
+                else:
+                    self.noise_convs.append(nn.Conv1d(1, c, kernel_size=1))
+        self.resblocks = nn.ModuleList()
+        for i in range(len(self.ups)):
+            c = up_c // (2 ** (i + 1))
+            for k, d in zip(rks, rds):
+                self.resblocks.append(rb(c, k, d))
+        self.conv_post = nn.Conv1d(c, 1, 7, 1, padding=3, bias=False)
+        if gin:
+            self.cond = nn.Conv1d(gin, up_c, 1)
+
+    def forward(self, x, f0=None, g=None):
+        har = self.m_source(f0, self.upp).transpose(1, 2) if self.nsf else None
+        x = self.conv_pre(x) + self.cond(g)
+        for i, up in enumerate(self.ups):
+            x = up(F.leaky_relu(x, LRELU))
+            if self.nsf:
+                x = x + self.noise_convs[i](har)
+            xs = None
+            for j in range(self.nk):
+                y = self.resblocks[i * self.nk + j](x)
+                xs = y if xs is None else xs + y
+            x = xs / self.nk
+        return torch.tanh(self.conv_post(F.leaky_relu(x)))
+
+
+SR_NAMES = {"32k": 32000, "40k": 40000, "48k": 48000}
+
+
+class Synthesizer(nn.Module):
+    def __init__(self, cfg, version="v2", f0=True):
+        super().__init__()
+        (spec_c, seg, inter, hid, fc, heads, layers, k, p_drop, resblock, rks, rds, rates, up_c, uks, n_spk, gin, sr) = cfg[:18]
+        sr = SR_NAMES.get(sr, sr) if isinstance(sr, str) else int(sr)
+        self.sr, self.f0 = sr, f0
+        self.enc_p = TextEncoder(768 if version == "v2" else 256, inter, hid, fc, heads, layers, k, f0=f0)
+        self.dec = Generator(inter, resblock, rks, rds, rates, up_c, uks, gin, sr=sr, nsf=f0)
+        self.flow = Flow(inter, hid, 5, 1, 3, gin)
+        self.emb_g = nn.Embedding(n_spk, gin)
+
+    @torch.no_grad()
+    def infer(self, phone, lengths, pitch, pitchf, sid):
+        g = self.emb_g(sid).unsqueeze(-1)
+        mu, logs, m = self.enc_p(phone, pitch if self.f0 else None, lengths)
+        z_p = (mu + torch.exp(logs) * torch.randn_like(mu) * 0.66666) * m
+        z = self.flow.reverse(z_p, m, g)
+        return self.dec(z * m, pitchf if self.f0 else None, g=g)
+
+
+def load_rvc_model(ckpt):
+    """ckpt: diccionario cargado con weights_only=True de un .pth de RVC.
+    Devuelve (modelo, info) o lanza ValueError con un mensaje claro."""
+    if not isinstance(ckpt, dict) or "weight" not in ckpt or "config" not in ckpt:
+        raise ValueError("No es un modelo de voz RVC (faltan 'weight' o 'config'). Si es un punto de control de "
+                         "entrenamiento (G_xxxx.pth), exporta primero el modelo pequeno.")
+    w = ckpt["weight"]
+    cfg = list(ckpt["config"])
+    if len(cfg) < 18:
+        raise ValueError("Configuracion del modelo incompleta (%d valores)." % len(cfg))
+    cfg[-3] = int(w["emb_g.weight"].shape[0])
+    version = ckpt.get("version", "v1")
+    if version not in ("v1", "v2"):
+        raise ValueError("Version de modelo no admitida: %s" % version)
+    f0 = int(ckpt.get("f0", 1)) == 1
+    phone_dim = w["enc_p.emb_phone.weight"].shape[1]
+    if (version == "v2") != (phone_dim == 768):
+        raise ValueError("El modelo dice ser %s pero sus pesos son de %d dimensiones." % (version, phone_dim))
+    model = Synthesizer(cfg, version, f0)
+    sd = fold_all_weight_norms({k: v for k, v in w.items() if not k.startswith("enc_q.")})
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    if missing or unexpected:
+        raise ValueError("Los pesos no encajan con la arquitectura (faltan %d, sobran %d)." % (len(missing), len(unexpected)))
+    model.eval()
+    info = {
+        "version": version,
+        "f0": f0,
+        "sample_rate": model.sr,
+        "speakers": cfg[-3],
+        "info": str(ckpt.get("info", ""))[:200],
+    }
+    return model, info

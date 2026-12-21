@@ -3,10 +3,10 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Estación de trabajo de audio digital (DAW) nativa para producción vocal, de SURGERAPS.
-Versión actual: **0.4.0** (desarrollo temprano). Todo lo que aún no funciona aparece
+Versión actual: **0.5.0** (desarrollo temprano). Todo lo que aún no funciona aparece
 en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni resultados simulados.
 
-## Qué hace (v0.4)
+## Qué hace (v0.5)
 
 - Motor de audio en tiempo real (sin bloqueos ni reservas de memoria en el hilo de audio).
 - Importar WAV, FLAC y MP3 (botón, arrastrar y soltar, navegador interno, "Abrir con").
@@ -31,7 +31,10 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
   con verificación posterior (reabre el archivo y comprueba duración, canales, frecuencia y nivel)
   e informe de pico, True Peak (sobremuestreo 4x), LUFS integrados (BS.1770-4) y RMS.
 - Paleta de comandos internos (Ctrl+K), base del futuro asistente SURGE PRODUCER.
-- Voice Lab: diagnóstico real del entorno de IA local (Python, PyTorch, GPU) y biblioteca de modelos.
+- Voice Lab (v0.5, escritorio): conversión de voz **local** de un clip con modelos RVC v1/v2 propios o
+  autorizados. El motor (Python aislado + PyTorch) se instala desde el panel con confirmación; el
+  resultado va a una pista nueva debajo de la original (que no se toca) con comparación A/B. Ningún
+  audio sale del equipo. Sin probar todavía con un modelo RVC real (ver `KNOWN_ISSUES.md`).
 
 ## Versión web (navegador y móvil)
 
@@ -53,7 +56,7 @@ cmake --build --preset linux-release
 # Windows x64 desde Linux (mingw-w64; SDL2 incluido en third_party)
 cmake --preset windows-release
 cmake --build --preset windows-release
-tools/package_windows.sh           # crea dist/SurgeStudioAI-0.4.0-Portable-x64.zip
+tools/package_windows.sh           # crea dist/SurgeStudioAI-0.5.0-Portable-x64.zip
 ```
 
 En Windows con Visual Studio 2022 también se puede abrir la carpeta con CMake; hace falta
@@ -64,11 +67,13 @@ el paquete de desarrollo de SDL2 para MSVC (ver `docs/BUILD.md`).
 - `DEVELOPMENT_STATE.md` – estado real: qué está hecho, comprobado y pendiente.
 - `ROADMAP.md` – fases hasta la 1.0.
 - `CHANGELOG.md`, `KNOWN_ISSUES.md`.
-- `docs/AUDIO_ENGINE.md` – diseño del motor; `docs/VOICE_LAB.md` – plan de Voice Lab.
+- `docs/AUDIO_ENGINE.md` – diseño del motor; `docs/VOICE_LAB.md` – Voice Lab: estado, seguridad y plan.
 - `LICENSES.md` – inventario de dependencias y licencias.
 - `AGENTS.md` – normas para quien continúe el desarrollo.
 
 ## Privacidad
 
 Funciona en local. No envía audio, grabaciones, modelos ni estadísticas a ningún servidor.
+Lo único que se descarga de internet es el motor de voz, solo si se pide instalarlo (la app dice
+antes qué baja y de dónde).
 La telemetría está desactivada y no hay claves de API en el código.

@@ -5,6 +5,8 @@
 // funciones devuelven 'false' con available=false y la interfaz ofrece
 // escribir la ruta o usar el navegador interno.
 
+#include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,6 +30,13 @@ void revealInFileManager(const std::string& path);
 // Ejecuta un proceso sin ventana de consola y captura su salida estandar.
 // Devuelve false si no se pudo lanzar.
 bool runProcessCapture(const std::vector<std::string>& args, std::string& output, int& exitCode, int timeoutMs);
+
+// Ejecuta un proceso sin ventana y entrega su salida (estandar y de error)
+// linea a linea mientras corre. Si '*cancel' se pone a true, o pasa
+// 'timeoutMs' (0 = sin limite), el proceso se termina. Devuelve false si no
+// se pudo lanzar. exitCode = -1 si se termino a la fuerza.
+bool runProcessStreaming(const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine,
+                         const std::atomic<bool>* cancel, int& exitCode, int timeoutMs = 0);
 
 // Abre una direccion web en el navegador del sistema.
 void openUrl(const std::string& url);

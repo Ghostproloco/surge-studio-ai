@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -70,6 +70,7 @@ add_library(surge_core STATIC
     services/library/file_index.cpp
     services/util/paths.cpp
     services/util/sysinfo.cpp
+    services/voice/voice_engine.cpp
 )
 target_include_directories(surge_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -194,7 +195,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_edit.cpp
         tests/unit/test_flac.cpp
         tests/unit/test_record.cpp
-        tests/unit/test_fx.cpp)
+        tests/unit/test_fx.cpp
+        tests/unit/test_voice.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)

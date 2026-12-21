@@ -1,0 +1,115 @@
+#pragma once
+// Motor de conversion de voz de Voice Lab (lado C++).
+//
+// La IA corre en un proceso de Python aparte (ai_worker/voice_worker.py)
+// dentro de un entorno virtual propio, instalado SOLO cuando la persona lo
+// confirma. Un fallo del trabajador nunca tumba la DAW. Comunicacion: una
+// peticion JSON en un archivo y eventos JSON linea a linea por la salida.
+//
+// Este modulo no dibuja nada: la interfaz (ui/voice_lab) lo llama desde
+// trabajos en segundo plano y le pasa la funcion que lanza procesos.
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "json.hpp"
+#include "services/util/paths.h"
+
+namespace surge::voice {
+
+// Lanza un proceso y entrega su salida linea a linea (ver
+// platform::runProcessStreaming). Devuelve false si no se pudo lanzar.
+using ProcessRunner = std::function<bool(const std::vector<std::string>& args,
+                                         const std::function<void(const std::string&)>& onLine,
+                                         const std::atomic<bool>* cancel, int& exitCode, int timeoutMs)>;
+
+constexpr int kPyMinMinor = 12;  // Python 3.12 .. 3.14 (versiones con paquetes fijados para Windows)
+constexpr int kPyMaxMinor = 14;
+
+struct Paths {
+    fs::path root;          // carpeta de datos del motor
+    fs::path env;           // entorno virtual
+    fs::path base;          // modelos base (HuBERT, RMVPE)
+    fs::path tmp;           // peticiones y audio temporal
+    fs::path worker;        // ai_worker/voice_worker.py
+    fs::path requirements;  // ai_worker/requirements.txt
+    fs::path marker() const { return root / "engine.json"; }
+};
+// 'dataRoot': carpeta de datos local del usuario; 'appDir': carpeta del programa.
+Paths makePaths(const fs::path& dataRoot, const fs::path& appDir);
+fs::path envPython(const Paths& p);
+
+// "Python 3.13.1" -> 3, 13. false si no se reconoce.
+bool parsePythonVersion(const std::string& text, int& major, int& minor);
+
+struct PythonFound {
+    bool ok = false;
+    std::vector<std::string> cmd;  // p. ej. {"py", "-3.13"} o {"python3"}
+    std::string version;
+    std::string error;
+};
+// Busca un Python del sistema entre 3.12 y 3.14.
+PythonFound findSystemPython(const ProcessRunner& run);
+
+// Evento de la salida del trabajador.
+struct WorkerEvent {
+    std::string event;  // progress | result | error
+    std::string stage;
+    std::string message;
+    double value = 0.0;
+    nlohmann::json data;
+};
+bool parseWorkerLine(const std::string& line, WorkerEvent& out);
+
+struct WorkerResult {
+    bool ok = false;
+    bool cancelled = false;
+    nlohmann::json result;
+    std::string error;
+    std::string log;  // ultimas lineas que no eran eventos (para diagnostico)
+};
+WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::string& command,
+                       const nlohmann::json& request, const std::function<void(const WorkerEvent&)>& onProgress,
+                       const std::atomic<bool>* cancel, int timeoutMs = 0);
+
+// Estado de la instalacion (lee engine.json; no lanza procesos).
+struct InstallState {
+    bool installed = false;
+    bool outdated = false;  // instalado con otra lista de paquetes: hay que reinstalar
+    std::string torch, device, python;
+};
+InstallState readInstallState(const Paths& p);
+
+// Instala o repara el motor: entorno virtual, paquetes fijados (solo binarios)
+// y modelos base verificados. 'onStep' recibe el paso (1..4), su texto y la
+// ultima linea de salida. Bloquea: llamar desde un trabajo en segundo plano.
+bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& run,
+                   const std::function<void(int step, const std::string& text, double fraction, const std::string& line)>& onStep,
+                   const std::atomic<bool>* cancel, std::string& error);
+
+// Borra la carpeta del motor (solo si es la carpeta esperada).
+bool uninstallEngine(const Paths& p, std::string& error);
+
+// Parametros de una conversion.
+struct ConvertParams {
+    std::string model, index;
+    double transpose = 0.0;  // semitonos
+    double indexRate = 0.75;
+    double protect = 0.33;
+    double rmsMix = 0.25;
+    int speaker = 0;
+};
+nlohmann::json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::string& input,
+                                  const std::string& output, int outRate);
+
+// Busca el indice (.index) que acompana a un modelo en la misma carpeta:
+// primero el que contiene el nombre del modelo, despues el unico que haya.
+std::string guessIndexFor(const fs::path& model);
+
+// Nombre de archivo para el resultado: "<clip> - <modelo> (+3).wav".
+std::string convertedFileName(const std::string& clipName, const std::string& modelName, double transpose);
+
+}  // namespace surge::voice

@@ -208,6 +208,84 @@ bool runProcessCapture(const std::vector<std::string>& args, std::string& output
     return true;
 }
 
+bool runProcessStreaming(const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine,
+                         const std::atomic<bool>* cancel, int& exitCode, int timeoutMs) {
+    exitCode = -1;
+    std::wstring cmd;
+    for (auto& a : args) {
+        if (!cmd.empty()) cmd += L' ';
+        cmd += L'"' + widen(a) + L'"';
+    }
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd = nullptr, wr = nullptr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    si.hStdInput = nullptr;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(wr);
+    if (!ok) {
+        CloseHandle(rd);
+        return false;
+    }
+    auto t0 = std::chrono::steady_clock::now();
+    std::string pending;
+    char buf[4096];
+    auto flushLines = [&](bool all) {
+        size_t pos;
+        while ((pos = pending.find('\n')) != std::string::npos) {
+            std::string line = pending.substr(0, pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            pending.erase(0, pos + 1);
+            onLine(line);
+        }
+        if (all && !pending.empty()) {
+            onLine(pending);
+            pending.clear();
+        }
+    };
+    bool killed = false;
+    for (;;) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            DWORD got = 0;
+            if (ReadFile(rd, buf, std::min<DWORD>(avail, sizeof buf), &got, nullptr) && got > 0) {
+                pending.append(buf, got);
+                flushLines(false);
+            }
+            continue;
+        }
+        if (WaitForSingleObject(pi.hProcess, 30) == WAIT_OBJECT_0) {
+            DWORD got = 0;
+            while (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0 &&
+                   ReadFile(rd, buf, std::min<DWORD>(avail, sizeof buf), &got, nullptr) && got > 0)
+                pending.append(buf, got);
+            break;
+        }
+        const bool timedOut =
+            timeoutMs > 0 && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeoutMs);
+        if ((cancel && cancel->load()) || timedOut) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
+            killed = true;
+            break;
+        }
+    }
+    flushLines(true);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    exitCode = killed ? -1 : int(code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(rd);
+    return true;
+}
+
 #elif defined(__EMSCRIPTEN__)  // ------------------------------------------- WEB
 // En el navegador no hay dialogos de archivos sincronos: la importacion usa
 // el selector del navegador (asincrono, ver webPickAudioFiles) y los
@@ -221,6 +299,11 @@ DialogResult saveFile(const std::string&, const std::string&, const std::string&
 DialogResult pickFolder(const std::string&, const std::string&) { return {false, false, {}}; }
 void revealInFileManager(const std::string&) {}
 bool runProcessCapture(const std::vector<std::string>&, std::string&, int& exitCode, int) {
+    exitCode = -1;
+    return false;
+}
+bool runProcessStreaming(const std::vector<std::string>&, const std::function<void(const std::string&)>&,
+                         const std::atomic<bool>*, int& exitCode, int) {
     exitCode = -1;
     return false;
 }
@@ -286,6 +369,71 @@ bool runProcessCapture(const std::vector<std::string>& args, std::string& output
     int status = 0;
     waitpid(pid, &status, 0);
     exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return true;
+}
+
+bool runProcessStreaming(const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine,
+                         const std::atomic<bool>* cancel, int& exitCode, int timeoutMs) {
+    exitCode = -1;
+    if (args.empty()) return false;
+    int fds[2];
+    if (pipe(fds) != 0) return false;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 2);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, argv[0], &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (rc != 0) {
+        close(fds[0]);
+        return false;
+    }
+    auto t0 = std::chrono::steady_clock::now();
+    std::string pending;
+    char buf[4096];
+    auto flushLines = [&](bool all) {
+        size_t pos;
+        while ((pos = pending.find('\n')) != std::string::npos) {
+            std::string line = pending.substr(0, pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            pending.erase(0, pos + 1);
+            onLine(line);
+        }
+        if (all && !pending.empty()) {
+            onLine(pending);
+            pending.clear();
+        }
+    };
+    bool killed = false;
+    for (;;) {
+        pollfd p{fds[0], POLLIN, 0};
+        int pr = poll(&p, 1, 50);
+        if (pr > 0) {
+            ssize_t n = read(fds[0], buf, sizeof buf);
+            if (n <= 0) break;  // fin de la salida: el proceso ha terminado o cerrado la tuberia
+            pending.append(buf, size_t(n));
+            flushLines(false);
+        }
+        const bool timedOut =
+            timeoutMs > 0 && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeoutMs);
+        if ((cancel && cancel->load()) || timedOut) {
+            kill(pid, SIGKILL);
+            killed = true;
+            break;
+        }
+    }
+    flushLines(true);
+    close(fds[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    exitCode = killed ? -1 : (WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     return true;
 }
 

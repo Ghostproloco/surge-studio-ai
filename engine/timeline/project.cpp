@@ -198,6 +198,47 @@ std::string duplicateTrack(Project& p, const std::string& trackId) {
     return p.tracks[idx].id;
 }
 
+ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, const MediaItem& media,
+                                     const std::string& trackName, bool muteOriginal) {
+    ConvertedPlacement out;
+    const int ti = trackIndexOfClip(p, clipId);
+    if (ti < 0 || !media.buffer || media.buffer->frames <= 0) return out;
+    const Track& src = p.tracks[size_t(ti)];
+    const Clip* sc = nullptr;
+    for (auto& c : src.clips)
+        if (c.id == clipId) sc = &c;
+    if (!sc) return out;
+    Track t;
+    t.id = newId();
+    t.name = trackName;
+    t.role = src.role;
+    t.color = src.color;
+    t.volumeDb = src.volumeDb;
+    t.pan = src.pan;
+    t.polarityInvert = src.polarityInvert;
+    t.height = src.height;
+    t.inserts = cloneChain(src.inserts);
+    t.sends = src.sends;
+    t.outputBus = src.outputBus;
+    t.volumeAuto = src.volumeAuto;
+    Clip c;
+    c.id = newId();
+    c.mediaId = media.id;
+    c.name = media.name;
+    c.start = sc->start;
+    c.offset = 0;
+    c.length = std::min<int64_t>(sc->length, media.buffer->frames);
+    c.gainDb = sc->gainDb;
+    c.fadeIn = std::min(sc->fadeIn, c.length);
+    c.fadeOut = std::min(sc->fadeOut, c.length);
+    t.clips.push_back(c);
+    out.trackId = t.id;
+    out.clipId = c.id;
+    p.tracks.insert(p.tracks.begin() + long(ti) + 1, std::move(t));
+    if (muteOriginal) p.tracks[size_t(ti)].mute = true;
+    return out;
+}
+
 std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start) {
     Track* t = p.findTrack(trackId);
     if (!t || !media.buffer) return {};

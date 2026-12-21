@@ -100,8 +100,8 @@ void App::drawHome() {
         {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metronomo, monitorizacion y tomas", kRed, nullptr},
         {"train", Icon::Spark, "Entrenar mi voz", "Voice Lab: dataset, entrenamiento y validacion", kVioletHi,
          "Fase 6 - pendiente"},
-        {"conv", Icon::Copy, "Convertir una voz", "Conversion por frases con modelos autorizados", kCyan,
-         "Fase 5 - pendiente"},
+        {"conv", Icon::Copy, "Convertir una voz", "Voice Lab: tu toma con otro modelo de voz autorizado", kCyan,
+         platform::kIsWeb ? "Solo en la app de PC" : nullptr},
         {"split", Icon::Scissors, "Separar una cancion", "Voz, bateria, bajo y otros", kYellow, "Fase 8 - pendiente"},
         {"auto", Icon::Mixer, "Producir automaticamente", "AUTO PRODUCER", 0xF28C38, "Fase 10 - pendiente"},
     };
@@ -113,6 +113,13 @@ void App::drawHome() {
             if (i == 2) {
                 newUntitledProject();
                 requestImportDialog();
+            }
+            if (i == 5) {
+                if (!hasProject_) newUntitledProject();
+                showVoiceLab_ = showPlaylist_ = true;
+                toast(platform::kIsWeb ? "La conversion de voz funciona en la version para Windows"
+                                       : "Voice Lab: instala el motor, elige un modelo y selecciona el clip de voz",
+                      kCyan, 8);
             }
             if (i == 3) {
                 newUntitledProject();
@@ -218,7 +225,7 @@ void App::drawHome() {
         ImGui::TextDisabled("Arrastra archivos de audio a esta ventana para crear un proyecto con ellos.   Ctrl+K: comandos.");
     if (platform::kIsWeb) {
         ImGui::SetCursorPosX(x0);
-        ImGui::TextDisabled("La version completa para Windows (Voice Lab con GPU, mas rendimiento) se descarga desde el "
+        ImGui::TextDisabled("La version completa para Windows (con Voice Lab y mas rendimiento) se descarga desde el "
                             "menu o en legendcourt.com/surge.");
     }
     ImGui::PopTextWrapPos();

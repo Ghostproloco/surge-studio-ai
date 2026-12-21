@@ -24,10 +24,24 @@ licencia. Las patentes de MP3 expiraron en 2017.
 - **VST3 SDK**: disponible con licencia MIT desde 2025 (comprobar versión en la fase 9 antes de integrarlo).
 - **FFmpeg**: LGPL/GPL según compilación; evitado de momento para no condicionar la distribución.
 
-## Voice Lab (futuro)
-Los paquetes de Python (PyTorch BSD-3, NumPy BSD-3, etc.) se instalarán en un entorno aislado
-en el equipo del usuario, no se distribuyen dentro del instalador. Cada modelo base que se
-utilice se añadirá aquí con su licencia antes de integrarlo.
+## Voice Lab (v0.5)
+Código incluido en el programa (`ai_worker/`): implementación propia en Python/PyTorch de HuBERT,
+RMVPE y el sintetizador RVC. Sigue la arquitectura y la cadena de RVC para ser compatible con sus
+modelos: avisos MIT en `licenses/RVC-MIT.txt`.
+
+Se descargan **en el equipo del usuario, solo si acepta instalar el motor** (no van dentro del
+instalador ni del repositorio):
+
+| Componente | Versión | Origen | Licencia |
+|---|---|---|---|
+| PyTorch | 2.16.0 | PyPI | BSD-3-Clause |
+| NumPy | 2.5.5 | PyPI | BSD-3-Clause |
+| SciPy | 1.18.1 | PyPI | BSD-3-Clause |
+| faiss-cpu | 1.16.1 | PyPI | MIT |
+| Pesos HuBERT base (`hubert_base.pt`) | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` | MIT |
+| Pesos RMVPE (`rmvpe.pt`) | revisión `e6d0c1a` | Hugging Face `lj1995/VoiceConversionWebUI` | MIT |
+
+Los modelos de voz (`.pth`) los aporta la persona usuaria; el programa no incluye ninguno.
 
 ## Algoritmos de los efectos SURGE (v0.4)
 Implementación propia, sin código de terceros. Se usan fórmulas y constantes publicadas:

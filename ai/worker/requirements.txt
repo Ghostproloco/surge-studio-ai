@@ -1,0 +1,6 @@
+# Entorno aislado de SURGE VOICE LAB (Python 3.12, 3.13 o 3.14).
+# Versiones fijadas; se instalan solo con paquetes binarios (--only-binary=:all:).
+torch==2.16.0
+numpy==2.5.5
+scipy==1.18.1
+faiss-cpu==1.16.1

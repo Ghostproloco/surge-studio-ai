@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.5.0 – 21-12-2026
+Voice Lab: conversión de voz local sobre clips (escritorio).
+- Motor de voz instalable desde el panel Voice Lab: busca Python 3.12–3.14, muestra antes qué descarga (PyTorch, NumPy, SciPy y faiss con versiones fijadas desde PyPI; modelos base HuBERT y RMVPE de Hugging Face, licencia MIT, con SHA-256 comprobado), cuánto ocupa y dónde, y pide confirmación. Instalación en 4 pasos con progreso y cancelación, en una carpeta propia (venv aislado; no toca el Python del sistema). Botones Reparar, Desinstalar y Abrir carpeta del motor.
+- Biblioteca de modelos: los `.pth` de RVC (v1/v2, con o sin entonación, 32/40/48 kHz) de `Documentos/SURGE STUDIO AI/Modelos de voz` se inspeccionan al elegirlos (versión, frecuencia, entonación, índice compatible). Selector de índice `.index` con propuesta automática por nombre.
+- Convertir clip: transposición, fuerza del índice, proteger consonantes, volumen del modelo e id de voz. Exige confirmar "Es mi voz o tengo permiso de su dueño para usarla". Progreso real por etapas y cancelación.
+- El resultado va a un WAV nuevo (`Audio/Converted` del proyecto) en una pista nueva justo debajo, con la misma posición, ganancia, fundidos, efectos, envíos, salida y automatización de volumen. La original queda en silencio y no se modifica. Botón A/B para comparar. Deshacer/rehacer.
+- La conversión corre en un proceso aparte (un fallo no cierra la DAW) y nunca envía audio fuera del equipo. Carga segura de modelos (`weights_only`; el checkpoint de HuBERT se abre con un desempaquetador restringido solo tras verificar su huella y se convierte a solo tensores).
+- Implementación propia en PyTorch de HuBERT, RMVPE y el sintetizador RVC (sin fairseq ni código de terceros de RVC).
+- Inicio: la tarjeta "Convertir una voz" abre Voice Lab. Comandos nuevos (Ctrl+K): view.voice_lab, voice.convert, voice.ab.
+- Web: Voice Lab explica que la conversión es solo de escritorio.
+
 ## 0.4.0 – 21-12-2026
 Efectos SURGE, inserciones, envíos y buses.
 - Ocho efectos propios: EQ paramétrico (corte de graves de 24 dB/oct, estantería de graves, tres bandas con Q, estantería de agudos, corte de agudos de 12 dB/oct y salida), compresor (estéreo enlazado, rodilla suave, ataque/liberación, ganancia de salida, mezcla en paralelo), de-esser (detección por paso alto; reduce solo los agudos con una estantería dinámica o toda la señal; modo "escuchar sibilancia"), puerta de ruido (umbral, histéresis, ataque, mantener, liberación, atenuación), reverb (red de filtros peine y pasatodo con pre-retardo, anchura y filtros en la señal procesada), delay estéreo (tiempo libre o sincronizado al tempo, ping-pong, filtros en la realimentación), saturación (suave, cinta, válvula y dura) y limitador de pico de muestra sin latencia.

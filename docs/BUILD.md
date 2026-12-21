@@ -51,3 +51,18 @@ contiene lo que sonó. Si la app se arranca con otro `HOME`, pasa `PULSE_SERVER=
 En la web, Chromium con `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream` da un
 micrófono simulado (pitidos) con permiso concedido.
 
+
+## Pruebas del trabajador de voz (Python)
+Necesitan un entorno con `ai/worker/requirements.txt` (Python 3.12–3.14):
+```
+python3 -m venv /tmp/vl && /tmp/vl/bin/pip install --only-binary=:all: -r ai/worker/requirements.txt
+cd ai/worker && /tmp/vl/bin/python -m unittest discover -s tests -v
+```
+Sin modelos base se ejecutan 12 pruebas y 2 se saltan (lo dicen). Para las 14, descarga los modelos
+base con el propio trabajador y apunta `SURGE_VOICE_BASE` a esa carpeta:
+```
+echo '{"base_dir": "/tmp/vbase"}' > /tmp/req.json
+/tmp/vl/bin/python -I voice_worker.py fetch-base /tmp/req.json
+SURGE_VOICE_BASE=/tmp/vbase /tmp/vl/bin/python -m unittest discover -s tests -v
+```
+Las pruebas usan solo señales y modelos sintéticos (pesos aleatorios); ningún audio ni modelo real.

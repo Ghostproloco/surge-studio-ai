@@ -43,6 +43,19 @@ fs::path configDirectory() {
 #endif
 }
 
+fs::path voiceEngineDirectory() {
+#ifdef _WIN32
+    fs::path base = knownFolder(FOLDERID_LocalAppData);
+    if (base.empty()) base = fs::temp_directory_path();
+    return base / "SURGERAPS" / "SurgeStudioAI" / "VoiceEngine";
+#else
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    if (xdg && *xdg) return fs::path(xdg) / "surge-studio-ai" / "voice-engine";
+    const char* home = std::getenv("HOME");
+    return fs::path(home ? home : "/tmp") / ".local" / "share" / "surge-studio-ai" / "voice-engine";
+#endif
+}
+
 fs::path defaultDocumentsDirectory() {
 #ifdef _WIN32
     fs::path d = knownFolder(FOLDERID_Documents);

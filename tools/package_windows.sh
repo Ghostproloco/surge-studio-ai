@@ -12,7 +12,11 @@ mkdir -p "$OUT"
 cp "$BUILD/SurgeStudio.exe" "$BUILD/SDL2.dll" "$OUT/"
 x86_64-w64-mingw32-strip "$OUT/SurgeStudio.exe"
 cp -r "$BUILD/assets" "$OUT/assets"
-cp -r "$BUILD/ai_worker" "$OUT/ai_worker"
+# Trabajador de voz: solo el codigo (sin pruebas ni caches de Python)
+mkdir -p "$OUT/ai_worker"
+cp "$BUILD/ai_worker/voice_worker.py" "$BUILD/ai_worker/requirements.txt" "$OUT/ai_worker/"
+mkdir -p "$OUT/ai_worker/surge_voice"
+cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
 cp -r "$ROOT/licenses" "$OUT/licenses"
 cp "$ROOT/LICENSES.md" "$OUT/licenses/INVENTARIO.md"
 cat > "$OUT/LEEME.txt" <<TXT
@@ -26,7 +30,9 @@ SURGE STUDIO AI ${VERSION} - version portable para Windows 10/11 x64
 
 Los ajustes se guardan en %APPDATA%\\SURGERAPS\\SurgeStudioAI.
 Los proyectos, por defecto, en Documentos\\SURGE STUDIO AI\\Proyectos.
-No se envia ningun dato a internet.
+No se envia ningun dato a internet. Solo se descarga algo si instalas el motor
+de voz desde Voice Lab (lo pide antes y dice que descarga y de donde). Para eso
+hace falta Python 3.12, 3.13 o 3.14 de python.org.
 
 Las funciones marcadas como PENDIENTE llegaran en proximas versiones.
 TXT

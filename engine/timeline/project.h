@@ -190,6 +190,15 @@ Track& addTrack(Project& p, const std::string& name, TrackRole role);
 bool removeTrack(Project& p, const std::string& trackId);
 bool moveTrack(Project& p, const std::string& trackId, int newIndex);
 std::string duplicateTrack(Project& p, const std::string& trackId);
+// Voice Lab: crea debajo de la pista del clip 'clipId' una pista con la misma
+// configuracion (volumen, panorama, efectos clonados, envios y salida) y pone en
+// ella 'media' en la misma posicion, con la ganancia y los fundidos del clip.
+// Si 'muteOriginal', silencia la pista original para escuchar la conversion.
+struct ConvertedPlacement {
+    std::string trackId, clipId;
+};
+ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, const MediaItem& media,
+                                     const std::string& trackName, bool muteOriginal);
 std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start);
 bool removeClip(Project& p, const std::string& clipId);
 bool moveClip(Project& p, const std::string& clipId, const std::string& toTrackId, int64_t newStart);

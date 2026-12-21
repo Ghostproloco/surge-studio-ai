@@ -35,7 +35,10 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   biblioteca, utilidades.
 - `ui/` interfaz Dear ImGui (tema, componentes, Playlist, mezclador, Voice Lab, diálogos).
 - `apps/desktop/` punto de entrada SDL2 + OpenGL.
-- `ai/worker/` scripts Python del trabajador de IA (por ahora solo diagnóstico).
+- `ai/worker/` trabajador Python de Voice Lab (`voice_worker.py` + paquete `surge_voice`:
+  HuBERT, RMVPE, sintetizador RVC, cadena de conversión, carga segura). Pruebas en
+  `ai/worker/tests` (ver `docs/BUILD.md`). Se ejecuta siempre en proceso aparte con `python -I`.
+- `services/voice/` lado C++ de Voice Lab: Python, instalación del motor, peticiones al trabajador.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

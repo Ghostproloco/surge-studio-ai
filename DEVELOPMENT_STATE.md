@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.4.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.5.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -117,8 +117,37 @@ Rendimiento: 32 pistas × 5 efectos + 2 buses + 3 en el master: 5,7 veces tiempo
 (17,5 % de un núcleo Xeon a 2,1 GHz).
 NO comprobado: hardware real, Windows real, iPhone/Android reales, Safari, consumo de CPU en el móvil.
 
+## v0.5.0 (21-12-2026) — Voice Lab: conversión de voz local
+Hecho: trabajador Python en proceso aparte (`ai/worker`) con implementación propia de HuBERT, RMVPE y el
+sintetizador RVC v1/v2; instalación del motor desde la app (venv aislado, versiones fijadas, solo binarios,
+modelos base con SHA-256 fijado), carga segura de modelos, inspección de modelos e índices, conversión de un
+clip con progreso y cancelación, pista nueva debajo con la misma configuración, original en silencio, A/B y
+deshacer; 3 comandos nuevos. Detalle en `docs/VOICE_LAB.md`.
+Comprobado:
+- 106 pruebas C++, 0 fallos (8 nuevas de Voice Lab: versión de Python, búsqueda de Python, líneas del
+  trabajador, ejecución con resultado/cancelación/fallo, instalación en 4 pasos con su marca, desinstalar solo
+  su carpeta, petición e índices, pista convertida).
+- 14 pruebas Python, 0 fallos (12 sin modelos base + 2 con ellos): atención relativa frente a una versión
+  directa, fuente senoidal a 220 Hz, carga de 6 configuraciones de modelo, rechazo de archivos erróneos, un
+  `.pth` y un pickle con código no se ejecutan, WAV, mezcla RMS, F0 a escala, duración exacta y resultado
+  determinista, audio largo en dos trozos, mezcla con índice, RMVPE con vibrato, trabajador de punta a punta.
+- HuBERT propio frente a `transformers`: 1,1e-5 / 1,2e-5 de diferencia máxima. RMVPE: 1,0–1,4 cents de error
+  mediano con señales sintéticas.
+- App Linux (Xvfb + PulseAudio): instalación real del motor desde el panel (1,5 min; 6 GB en Linux), elegir
+  modelo (pesos aleatorios) e índice, casilla de permiso, convertir 21,3 s (34 s en CPU), pista nueva con la
+  original en silencio, A/B, deshacer, cancelar a medias (sin restos ni proceso colgado), desinstalar (los
+  modelos y conversiones se conservan).
+- Web (Chromium, PC y emulación de iPhone 13): la tarjeta dice "Solo en la app de PC" y Voice Lab explica por
+  qué; sin errores nuevos en la página.
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.5.0-Portable-x64.zip`
+  (SHA-256 12802780…0726). El .exe NO se ejecutó (Wine no arranca en el contenedor).
+Rendimiento: 20 s de voz con un modelo v2 40k de tamaño real: 16,3 s en 4 núcleos de CPU compartidos.
+NO comprobado: **ningún modelo RVC real** (calidad sin comprobar), Windows real (`py -3.x`, instalación,
+conversión), GPU, iPhone/Android reales.
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 0.5, Voice Lab). De la 0.4 queda: automatización de parámetros de efectos,
+Ver `ROADMAP.md` (siguiente: 0.6, entrenamiento en Voice Lab). De la 0.5 queda: GPU NVIDIA en Windows,
+conversión en tiempo real, `.onnx`/`.surgevoice`, probar con un modelo RVC real. De la 0.4 queda: automatización de parámetros de efectos,
 sidechain, bus a bus, preajustes propios, sobremuestreo en la saturación, limitador con anticipación y techo
 true peak. De la 0.3: ASIO, punch in/out con región, grabar
 varias pistas a la vez. Además: remuestreador de alta calidad, prueba en Windows real.

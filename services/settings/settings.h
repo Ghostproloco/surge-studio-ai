@@ -54,6 +54,9 @@ struct Settings {
 
 fs::path configDirectory();
 fs::path defaultDocumentsDirectory();
+// Carpeta local (no itinerante) del motor de Voice Lab: entorno de Python y
+// modelos base, varios GB.
+fs::path voiceEngineDirectory();
 bool loadSettings(Settings& s, std::string& error);
 bool saveSettings(const Settings& s, std::string& error);
 
