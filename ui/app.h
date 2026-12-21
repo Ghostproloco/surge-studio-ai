@@ -8,6 +8,7 @@
 //  - Trabajos (JobManager): importacion/exportacion; devuelven el resultado
 //    al hilo de interfaz mediante continuaciones.
 
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -28,6 +29,10 @@
 struct SDL_Window;
 
 namespace surge {
+
+// Descarga de la version de escritorio (enlace desde la version web).
+inline constexpr const char* kWindowsDownloadUrl = "/surge/#descargar";
+
 
 enum class SnapMode { Off, Bar, Beat, Eighth, Sixteenth, ThirtySecond, EighthTriplet, Second, TenMs, Sample, Count };
 const char* snapModeName(SnapMode m);
@@ -64,6 +69,15 @@ public:
     // Pide cerrar; devuelve true si se puede cerrar ya (sin cambios pendientes).
     bool requestQuit();
     bool quitConfirmed() const { return quitConfirmed_; }
+    bool isDirty() const { return hasProject_ && dirty_; }
+    // Pantallas estrechas (movil): los dialogos ocupan el ancho y las etiquetas van encima del campo.
+    bool narrowScreen() const { return ImGui::GetMainViewport()->WorkSize.x < 600 * uiScale(); }
+    void labelGap(float x) const {
+        if (!narrowScreen()) ImGui::SameLine(x * uiScale());
+    }
+    float dialogWidth(float w) const {
+        return std::min(w * uiScale(), ImGui::GetMainViewport()->WorkSize.x - 16 * uiScale());
+    }
     bool needsFontRebuild() const { return fontRebuild_; }
     void rebuildFonts();
     float uiScale() const { return dpiScale_ * settings_.uiScale; }
@@ -72,6 +86,7 @@ public:
     SDL_Window* window_;
     std::string assetsDir_, baseDir_;
     float dpiScale_ = 1.0f;
+    float fontRasterScale_ = 1.0f;  // densidad de pixeles para rasterizar letras (web/movil)
     Settings settings_;
     AudioEngine engine_;
     JobManager jobs_;
@@ -100,6 +115,9 @@ public:
     bool showFirstRun_ = false, showSaveWorkspace_ = false, showPathPrompt_ = false;
     bool resetLayout_ = true;
     std::string pendingWorkspace_;
+    // Pellizco de dos dedos (pantallas tactiles): factor de zoom pendiente y su centro.
+    float pinchZoom_ = 1.0f;
+    float pinchX_ = 0, pinchY_ = 0;
 
     // Medidores mostrados.
     std::map<int, MeterState> trackMeters_;
@@ -131,6 +149,8 @@ public:
     // pista por archivo. 'at' = posicion en muestras.
     void importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at);
     void requestImportDialog();
+    void requestOpenProject();
+    bool showProjectList_ = false;
 
     void play();
     void pause();
@@ -223,6 +243,9 @@ public:
 private:
     void drawDockspace();
     void drawTopBar();
+    void drawTempoControls(bool vertical);
+    int lastNarrow_ = -1;  // web: -1 sin decidir, 0 ancho, 1 estrecho
+    void drawSnapControl();
     void drawStatusBar();
     void drawHome();
     void drawToasts();
@@ -237,6 +260,7 @@ private:
     void drawFirstRun();
     void drawQuitConfirm();
     void drawPathPrompt();
+    void drawProjectList();
     void drawSaveWorkspace();
     void handleShortcuts();
     void updateMeters();

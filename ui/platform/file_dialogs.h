@@ -29,4 +29,21 @@ void revealInFileManager(const std::string& path);
 // Devuelve false si no se pudo lanzar.
 bool runProcessCapture(const std::vector<std::string>& args, std::string& output, int& exitCode, int timeoutMs);
 
+// Abre una direccion web en el navegador del sistema.
+void openUrl(const std::string& url);
+
+// ---- Solo version web (en escritorio no hacen nada) ----
+#ifdef __EMSCRIPTEN__
+constexpr bool kIsWeb = true;
+#else
+constexpr bool kIsWeb = false;
+#endif
+// Abre el selector de archivos del navegador. Los archivos elegidos se copian
+// al almacenamiento local y llegan despues a App::onDropFiles.
+void webPickAudioFiles();
+// Ofrece un archivo del sistema de archivos virtual como descarga.
+void webDownloadFile(const std::string& path, const std::string& name);
+// Guarda en IndexedDB los cambios del sistema de archivos virtual.
+void persistStorage();
+
 }  // namespace surge::platform

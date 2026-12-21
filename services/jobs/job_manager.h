@@ -4,6 +4,10 @@
 // (0..1) que la interfaz lee. Al terminar devuelve una funcion que se
 // ejecuta en el hilo de interfaz (poll), unico lugar donde se toca el
 // modelo del proyecto.
+//
+// Sin hilos (version web, SURGE_NO_THREADS): el trabajo se ejecuta en el
+// hilo principal un fotograma despues de pedirlo, para que la interfaz
+// llegue a mostrar que esta ocupada. No hay progreso intermedio en ese caso.
 
 #include <atomic>
 #include <functional>
@@ -22,7 +26,28 @@ struct Job {
     std::atomic<bool> cancel{false};
     std::atomic<bool> finished{false};
     std::function<void()> onUi;  // lo rellena el trabajo antes de terminar
+#ifndef SURGE_NO_THREADS
     std::thread thread;
+#else
+    std::function<std::function<void()>(Job&)> pending;
+    int framesWaited = 0;
+#endif
+};
+
+// Copia el progreso de una tarea a otra periodicamente (hilo auxiliar).
+// Sin hilos no hace nada: el trabajo bloquea hasta terminar.
+class ProgressMirror {
+public:
+    explicit ProgressMirror(std::function<void()> tick);
+    ~ProgressMirror();
+    ProgressMirror(const ProgressMirror&) = delete;
+    ProgressMirror& operator=(const ProgressMirror&) = delete;
+
+private:
+#ifndef SURGE_NO_THREADS
+    std::atomic<bool> done_{false};
+    std::thread thread_;
+#endif
 };
 
 class JobManager {

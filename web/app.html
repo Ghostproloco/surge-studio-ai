@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>SURGE STUDIO AI · Estudio en el navegador</title>
+<meta name="description" content="SURGE STUDIO AI en el navegador: importa audio, edita en la playlist, mezcla y exporta WAV. Todo se queda en tu dispositivo.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1 31 16 16 31 1 16Z' fill='%238965ff'/%3E%3Cpath d='M8 17l5-6 4 10 4-7 3 3' stroke='%23fff' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0b0d12; color: #e8ebf2;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
+  #canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; height: 100dvh; display: block;
+    touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #kbd { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+    font-size: 16px; /* evita el zoom automatico de iOS */ }
+  #loader { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; background: radial-gradient(ellipse at top, #15112a, #0b0d12 60%); z-index: 5; padding: 24px; text-align: center; }
+  #loader h1 { margin: 0; font-size: 26px; letter-spacing: .06em; }
+  #loader p { margin: 0; color: #9ca5b8; max-width: 460px; line-height: 1.45; font-size: 15px; }
+  .bar { width: min(320px, 80vw); height: 6px; border-radius: 3px; background: #1c2130; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #8965ff; transition: width .15s; }
+  #status { font-size: 13px; color: #9ca5b8; min-height: 1.2em; }
+  #err { display: none; color: #ff8a8a; max-width: 460px; }
+  a { color: #b9a3ff; }
+  .logo { width: 56px; height: 56px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
+<input id="files" type="file" accept="audio/*,.wav,.flac,.mp3" multiple hidden>
+
+<div id="loader">
+  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 31 16 16 31 1 16Z" fill="#8965ff"/><path d="M8 17l5-6 4 10 4-7 3 3" stroke="#fff" stroke-width="2.4" fill="none"/></svg>
+  <h1>SURGE STUDIO AI</h1>
+  <div class="bar"><i id="prog"></i></div>
+  <div id="status">Cargando el estudio...</div>
+  <p>Todo se queda en tu dispositivo: tus audios y proyectos se guardan solo en este navegador.</p>
+  <p id="err"></p>
+  <p><a href="../">Volver</a> · <a href="../#descargar">Version completa para Windows</a></p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var V = '__SURGE_VERSION__';
+  var HOME = '/home/web_user';
+  var IMPORT_DIR = HOME + '/SURGE STUDIO AI/Importados';
+  var statusEl = document.getElementById('status');
+  var progEl = document.getElementById('prog');
+  var errEl = document.getElementById('err');
+  var canvas = document.getElementById('canvas');
+  var kbd = document.getElementById('kbd');
+  var filesInput = document.getElementById('files');
+  var started = false;
+
+  function showError(msg) {
+    errEl.style.display = 'block';
+    errEl.textContent = msg;
+    statusEl.textContent = 'No se pudo iniciar.';
+  }
+
+  // Requisitos minimos: WebAssembly y WebGL2.
+  var okGL = false;
+  try { okGL = !!document.createElement('canvas').getContext('webgl2'); } catch (e) {}
+  if (typeof WebAssembly !== 'object' || !okGL) {
+    showError('Tu navegador no ofrece WebAssembly y WebGL2. Prueba con una version reciente de Chrome, Edge, Firefox o Safari (iOS 15 o superior).');
+    return;
+  }
+
+  // ---- Persistencia: IndexedDB montado en la carpeta del usuario ----
+  var syncing = false, syncAgain = false;
+  function persist() {
+    if (!window.FS) return;
+    if (syncing) { syncAgain = true; return; }
+    syncing = true;
+    FS.syncfs(false, function (err) {
+      syncing = false;
+      if (err) console.warn('No se pudo guardar en el navegador:', err);
+      if (syncAgain) { syncAgain = false; persist(); }
+    });
+  }
+
+  function mkdirs(path) {
+    var parts = path.split('/'), cur = '';
+    for (var i = 1; i < parts.length; i++) {
+      cur += '/' + parts[i];
+      try { FS.mkdir(cur); } catch (e) {}
+    }
+  }
+
+  // ---- Importar audio: selector del navegador -> sistema de archivos -> estudio ----
+  function safeName(n) { return n.replace(/[\\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'audio'; }
+  filesInput.addEventListener('change', function () {
+    var list = Array.prototype.slice.call(filesInput.files || []);
+    filesInput.value = '';
+    importFiles(list);
+  });
+  // Arrastrar archivos de audio sobre la pagina (ordenador).
+  window.addEventListener('dragover', function (e) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault();
+    if (!started) return;
+    var list = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || [])
+      .filter(function (f) { return /\.(wav|wave|flac|mp3)$/i.test(f.name) || /^audio\//.test(f.type); });
+    importFiles(list);
+  });
+  function importFiles(list) {
+    if (!list.length || !window.FS) return;
+    mkdirs(IMPORT_DIR);
+    var paths = [], pending = list.length;
+    list.forEach(function (f, i) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var name = safeName(f.name), p = IMPORT_DIR + '/' + name, n = 1;
+        while (true) {
+          try { FS.stat(p); } catch (e) { break; }
+          var dot = name.lastIndexOf('.');
+          p = IMPORT_DIR + '/' + (dot > 0 ? name.slice(0, dot) + ' (' + (++n) + ')' + name.slice(dot) : name + ' (' + (++n) + ')');
+        }
+        try { FS.writeFile(p, new Uint8Array(reader.result)); paths[i] = p; } catch (e) { console.warn(e); }
+        if (--pending === 0) done();
+      };
+      reader.onerror = function () { if (--pending === 0) done(); };
+      reader.readAsArrayBuffer(f);
+    });
+    function done() {
+      var ok = paths.filter(Boolean);
+      if (ok.length) Module.ccall('surge_web_import', null, ['string'], [ok.join('\n')]);
+      persist();
+    }
+  }
+
+  // ---- Descargar un archivo exportado ----
+  function download(path, name) {
+    try {
+      var data = FS.readFile(path);
+      var blob = new Blob([data], { type: /\.wav$/i.test(name) ? 'audio/wav' : 'application/octet-stream' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = name; a.rel = 'noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); try { FS.unlink(path); } catch (e) {} }, 60000);
+    } catch (e) { console.warn('No se pudo descargar', path, e); }
+  }
+
+  window.surgeWeb = {
+    pickAudio: function () { filesInput.click(); },
+    download: download,
+    persist: persist,
+    ready: function () {
+      document.getElementById('loader').style.display = 'none';
+      canvas.focus();
+    }
+  };
+
+  // ---- Teclado en pantalla (movil): al tocar un campo de texto ----
+  var kbdOn = false;
+  function syncKeyboard() {
+    if (!started) return;
+    var want = Module._surge_web_wants_text && Module._surge_web_wants_text();
+    var touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    if (!touch) return;
+    if (want && !kbdOn) { kbd.value = ''; kbd.focus(); kbdOn = true; }
+    else if (!want && kbdOn) { kbd.blur(); canvas.focus(); kbdOn = false; }
+  }
+  // El foco debe darse dentro del gesto del usuario (iOS): se comprueba al levantar el dedo.
+  canvas.addEventListener('touchend', function () { setTimeout(syncKeyboard, 0); syncKeyboard(); }, { passive: true });
+  setInterval(function () { if (kbdOn) syncKeyboard(); }, 400);
+  // Texto escrito en el teclado del movil -> eventos de teclado para el estudio.
+  kbd.addEventListener('input', function (e) {
+    var t = kbd.value;
+    kbd.value = '';
+    if (!t || !window.FS) return;
+    for (var i = 0; i < t.length; i++)
+      canvas.dispatchEvent(new KeyboardEvent('keypress', { key: t[i], charCode: t.charCodeAt(i), bubbles: true }));
+    Module._surge_web_wake && Module._surge_web_wake();
+  });
+  // Las teclas reales del campo oculto no llegan al estudio directamente (se duplicarian):
+  // el texto entra por 'input' y las teclas especiales se reenvian abajo.
+  kbd.addEventListener('keypress', function (e) { e.stopPropagation(); });
+  kbd.addEventListener('keyup', function (e) { e.stopPropagation(); });
+  kbd.addEventListener('keydown', function (e) {
+    e.stopPropagation();
+    if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape' || e.key.indexOf('Arrow') === 0) {
+      var codes = { Backspace: 8, Enter: 13, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+      ['keydown', 'keyup'].forEach(function (type) {
+        canvas.dispatchEvent(new KeyboardEvent(type, { key: e.key, code: e.code || e.key, keyCode: codes[e.key], which: codes[e.key], bubbles: true }));
+      });
+      e.preventDefault();
+    }
+  });
+
+  // Aviso al salir con cambios sin guardar.
+  window.addEventListener('beforeunload', function (e) {
+    if (started && Module._surge_web_is_dirty && Module._surge_web_is_dirty()) { e.preventDefault(); e.returnValue = ''; }
+  });
+  // Al ocultar la pagina (cambiar de app en el movil) se guarda en el navegador.
+  document.addEventListener('visibilitychange', function () { if (document.hidden) persist(); });
+
+  window.Module = {
+    canvas: canvas,
+    locateFile: function (p) { return p + '?v=' + V; },
+    preRun: [function () {
+      // La carpeta del usuario vive en IndexedDB: proyectos, audio importado y ajustes.
+      FS.mount(IDBFS, {}, HOME);
+      Module.addRunDependency('surge-idbfs');
+      FS.syncfs(true, function (err) {
+        if (err) console.warn('No se pudo leer el almacenamiento del navegador:', err);
+        Module.removeRunDependency('surge-idbfs');
+      });
+      // Pedir almacenamiento persistente (el navegador puede no borrarlo).
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    }],
+    onRuntimeInitialized: function () { started = true; },
+    setStatus: function (t) {
+      var m = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(t || '');
+      if (m) { progEl.style.width = (100 * m[1] / m[2]).toFixed(1) + '%'; statusEl.textContent = 'Descargando el estudio... ' + Math.round(100 * m[1] / m[2]) + ' %'; }
+      else if (t) statusEl.textContent = 'Preparando...';
+    },
+    printErr: function (t) { console.warn(t); },
+    onAbort: function (what) { showError('Se detuvo por un error interno: ' + what + '. Recarga la pagina; si se repite, usa la version para Windows.'); }
+  };
+  window.addEventListener('error', function (e) { if (!started) showError('Error al cargar: ' + (e.message || e)); });
+
+  var s = document.createElement('script');
+  s.src = 'surge.js?v=' + V;
+  s.onerror = function () { showError('No se pudo descargar el estudio. Comprueba tu conexion y recarga.'); };
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>

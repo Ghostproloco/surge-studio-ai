@@ -147,7 +147,7 @@ void drawPlaylist(App& app) {
         ImGui::End();
         return;
     }
-    const float headerW = 210 * s, rulerH = 30 * s, hbarH = 12 * s;
+    const float headerW = std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), rulerH = 30 * s, hbarH = 12 * s;
     const float laneX0 = origin.x + headerW, laneX1 = origin.x + avail.x;
     const float laneW = laneX1 - laneX0;
     const float tracksY0 = origin.y + rulerH, tracksY1 = origin.y + avail.y - hbarH;
@@ -180,6 +180,16 @@ void drawPlaylist(App& app) {
         } else {
             app.scrollY_ -= io.MouseWheel * 60.0f * s;
         }
+    }
+    // Pellizco: zoom alrededor del centro de los dos dedos.
+    if (app.pinchZoom_ != 1.0f) {
+        if (app.pinchX_ >= laneX0 && app.pinchX_ <= laneX1 && app.pinchY_ >= origin.y && app.pinchY_ <= origin.y + avail.y) {
+            const float ax = std::max(app.pinchX_, laneX0);
+            double anchor = smpAt(ax);
+            app.spp_ = std::clamp(app.spp_ / double(app.pinchZoom_), 0.05, sr * 4);
+            app.viewStart_ = anchor - double(ax - laneX0) * app.spp_;
+        }
+        app.pinchZoom_ = 1.0f;
     }
     if (canvasHovered && io.MouseWheelH != 0.0f) app.viewStart_ -= double(io.MouseWheelH) * 80.0 * s * app.spp_;
     app.viewStart_ = std::max(0.0, app.viewStart_);

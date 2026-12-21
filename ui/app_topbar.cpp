@@ -23,7 +23,7 @@ static void vsep() {
     ImGui::SameLine();
 }
 
-static void drawLogo(float s) {
+static void drawLogo(float s, bool withText = true) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetFrameHeight();
@@ -37,11 +37,77 @@ static void drawLogo(float s) {
                    ImVec2(c.x + r * 0.5f, c.y + r * 0.05f)};
     dl->AddPolyline(z, 5, col(kText), 0, std::max(1.5f, 1.8f * s));
     ImGui::Dummy(ImVec2(h, h));
+    if (!withText) return;
     ImGui::SameLine();
     ImGui::PushFont(fonts().semibold);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("SURGE");
     ImGui::PopFont();
+}
+
+void App::drawTempoControls(bool vertical) {
+    const float s = uiScale();
+    if (vertical) ImGui::PushItemWidth(150 * s);
+    if (vertical) ImGui::TextDisabled("Tempo");
+    ImGui::SetNextItemWidth((vertical ? 170.0f : 70.0f) * s);
+    float bpm = float(project_.bpm);
+    ImGui::PushFont(fonts().mono);
+    const bool bpmChanged = ImGui::DragFloat("##bpm", &bpm, 0.05f, 20.0f, 999.0f, "%.2f BPM");
+    if (ImGui::IsItemActivated()) beginEdit("Tempo");  // antes de aplicar el cambio
+    if (bpmChanged) {
+        project_.bpm = std::clamp<double>(bpm, 20.0, 999.0);
+        dirty_ = true;
+    }
+    ImGui::PopFont();
+    ImGui::SetItemTooltip("Tempo del proyecto (arrastra o doble clic para escribir)");
+    if (!vertical) ImGui::SameLine();
+    if (vertical) ImGui::TextDisabled("Compas");
+    ImGui::SetNextItemWidth((vertical ? 170.0f : 54.0f) * s);
+    static const char* sigs[] = {"4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"};
+    static const int sigN[] = {4, 3, 6, 2, 5, 7, 12}, sigD[] = {4, 4, 8, 4, 4, 8, 8};
+    int cur = 0;
+    for (int i = 0; i < 7; ++i)
+        if (project_.timeSigNum == sigN[i] && project_.timeSigDen == sigD[i]) cur = i;
+    if (ImGui::Combo("##ts", &cur, sigs, 7)) {
+        beginEdit("Compas");
+        project_.timeSigNum = sigN[cur];
+        project_.timeSigDen = sigD[cur];
+        endEdit();
+    }
+    ImGui::SetItemTooltip("Compas");
+    if (!vertical) ImGui::SameLine();
+    if (vertical) ImGui::TextDisabled("Tonalidad");
+    ImGui::SetNextItemWidth((vertical ? 170.0f : 64.0f) * s);
+    static const char* keys[] = {"-",  "C",  "C#", "D",  "Eb", "E",   "F",   "G",   "F#", "Ab", "A",
+                                 "Bb", "B",  "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m",
+                                 "Am", "Bbm", "Bm"};
+    int kc = 0;
+    for (int i = 0; i < IM_ARRAYSIZE(keys); ++i)
+        if (project_.key == keys[i]) kc = i;
+    if (ImGui::Combo("##key", &kc, keys, IM_ARRAYSIZE(keys))) {
+        beginEdit("Tonalidad");
+        project_.key = kc == 0 ? "" : keys[kc];
+        endEdit();
+    }
+    ImGui::SetItemTooltip("Tonalidad declarada (la deteccion automatica llegara con el analisis de audio)");
+    if (vertical) {
+        drawSnapControl();
+        ImGui::PopItemWidth();
+    }
+}
+
+void App::drawSnapControl() {
+    const float s = uiScale();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Ajuste");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(108 * s);
+    if (ImGui::BeginCombo("##snap", snapModeName(snap_))) {
+        for (int i = 0; i < int(SnapMode::Count); ++i)
+            if (ImGui::Selectable(snapModeName(SnapMode(i)), int(snap_) == i)) snap_ = SnapMode(i);
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Ajuste a cuadricula (manten Alt para moverte libremente)");
 }
 
 void App::drawTopBar() {
@@ -54,13 +120,25 @@ void App::drawTopBar() {
                                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoScrollWithMouse)) {
         const float btn = ImGui::GetFrameHeight() + 2 * s;
+        // Pantallas estrechas (movil): solo transporte y acciones; el resto pasa al menu.
+        const bool compact = vp->Size.x < 1100 * s;
+        const bool medium = !compact && vp->Size.x < 1640 * s;  // sin estadisticas ni botones pendientes
+        const bool tiny = vp->Size.x < 520 * s;
         ImGui::SetCursorPosY((h - btn) * 0.5f);
-        drawLogo(s);
+        drawLogo(s, !tiny);
         vsep();
 
         // Proyecto y estado de guardado.
         ImGui::AlignTextToFramePadding();
-        if (hasProject_) {
+        if (compact) {
+            // Solo un punto de estado: verde guardado, amarillo cambios.
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float hh = ImGui::GetFrameHeight();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * s, p.y + hh / 2), 4 * s,
+                                                        col(!hasProject_ ? kText2 : dirty_ ? kYellow : kGreen));
+            ImGui::Dummy(ImVec2(10 * s, hh));
+            ImGui::SetItemTooltip("%s", !hasProject_ ? "Sin proyecto" : dirty_ ? "Cambios sin guardar" : "Guardado");
+        } else if (hasProject_) {
             ImGui::TextUnformatted(project_.name.c_str());
             ImGui::SameLine();
             if (dirty_)
@@ -73,6 +151,7 @@ void App::drawTopBar() {
         vsep();
 
         const bool hp = hasProject_;
+        if (!compact) {
         if (iconButton("undo", Icon::Undo, btn, false, !hp || !history_.canUndo(),
                        history_.canUndo() ? ("Deshacer: " + history_.undoLabel() + "  (Ctrl+Z)").c_str() : "Deshacer"))
             undo();
@@ -81,15 +160,18 @@ void App::drawTopBar() {
                        history_.canRedo() ? ("Rehacer: " + history_.redoLabel() + "  (Ctrl+Y)").c_str() : "Rehacer"))
             redo();
         vsep();
+        }
 
         // Transporte.
         const bool playing = engine_.playRequested();
         if (iconButton("start", Icon::ToStart, btn, false, !hp, "Ir al inicio (Inicio)")) seek(0);
+        if (!tiny) {
         ImGui::SameLine();
         if (iconButton("back", Icon::Back, btn, false, !hp, "Retroceder un compas")) {
             double bar = project_.samplesPerBar();
             int64_t cur = engine_.position();
             seek(int64_t(std::max(0.0, std::ceil(double(cur) / bar - 1.0001) * bar)));
+        }
         }
         ImGui::SameLine();
         if (iconButton("play", playing ? Icon::Pause : Icon::Play, btn, playing, !hp,
@@ -102,56 +184,34 @@ void App::drawTopBar() {
         ImGui::SameLine();
         if (iconButton("stop", Icon::Stop, btn, false, !hp, "Detener (vuelve a donde empezo; otra vez: al inicio)"))
             stopTransport();
-        ImGui::SameLine();
-        iconButton("rec", Icon::Record, btn, false, true,
-                   "Grabacion: pendiente (fase 3). El motor de entrada se implementa en la siguiente version.", kRed);
-        ImGui::SameLine();
-        if (iconButton("loop", Icon::Loop, btn, hp && project_.loopEnabled, !hp, "Loop (L)", kCyan)) toggleLoop();
-        ImGui::SameLine();
-        iconButton("metro", Icon::Metronome, btn, false, true, "Metronomo y cuenta previa: pendiente (fase 3)");
+        if (!compact && !medium) {
+            ImGui::SameLine();
+            iconButton("rec", Icon::Record, btn, false, true,
+                       "Grabacion: pendiente (fase 3). El motor de entrada se implementa en la siguiente version.", kRed);
+        }
+        if (!tiny) {
+            ImGui::SameLine();
+            if (iconButton("loop", Icon::Loop, btn, hp && project_.loopEnabled, !hp, "Loop (L)", kCyan)) toggleLoop();
+        }
+        if (!compact && !medium) {
+            ImGui::SameLine();
+            iconButton("metro", Icon::Metronome, btn, false, true, "Metronomo y cuenta previa: pendiente (fase 3)");
+        }
         vsep();
 
-        // Tempo / compas / tonalidad.
-        if (hp) {
-            ImGui::SetNextItemWidth(70 * s);
-            float bpm = float(project_.bpm);
+        if (hp && compact) {
+            // Posicion reducida (solo tiempo).
+            const int64_t pos = engine_.position();
             ImGui::PushFont(fonts().mono);
-            const bool bpmChanged = ImGui::DragFloat("##bpm", &bpm, 0.05f, 20.0f, 999.0f, "%.2f BPM");
-            if (ImGui::IsItemActivated()) beginEdit("Tempo");  // antes de aplicar el cambio
-            if (bpmChanged) {
-                project_.bpm = std::clamp<double>(bpm, 20.0, 999.0);
-                dirty_ = true;
-            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(vec(playing ? kGreen : kText), "%s", formatTime(double(pos) / project_.sampleRate).c_str());
             ImGui::PopFont();
-            ImGui::SetItemTooltip("Tempo del proyecto (arrastra o doble clic para escribir)");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(54 * s);
-            static const char* sigs[] = {"4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"};
-            static const int sigN[] = {4, 3, 6, 2, 5, 7, 12}, sigD[] = {4, 4, 8, 4, 4, 8, 8};
-            int cur = 0;
-            for (int i = 0; i < 7; ++i)
-                if (project_.timeSigNum == sigN[i] && project_.timeSigDen == sigD[i]) cur = i;
-            if (ImGui::Combo("##ts", &cur, sigs, 7)) {
-                beginEdit("Compas");
-                project_.timeSigNum = sigN[cur];
-                project_.timeSigDen = sigD[cur];
-                endEdit();
-            }
-            ImGui::SetItemTooltip("Compas");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(64 * s);
-            static const char* keys[] = {"-",  "C",  "C#", "D",  "Eb", "E",   "F",   "G",   "F#", "Ab", "A",
-                                         "Bb", "B",  "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m",
-                                         "Am", "Bbm", "Bm"};
-            int kc = 0;
-            for (int i = 0; i < IM_ARRAYSIZE(keys); ++i)
-                if (project_.key == keys[i]) kc = i;
-            if (ImGui::Combo("##key", &kc, keys, IM_ARRAYSIZE(keys))) {
-                beginEdit("Tonalidad");
-                project_.key = kc == 0 ? "" : keys[kc];
-                endEdit();
-            }
-            ImGui::SetItemTooltip("Tonalidad declarada (la deteccion automatica llegara con el analisis de audio)");
+            ImGui::SetItemTooltip("%s", formatBarsBeats(pos).c_str());
+        }
+
+        // Tempo / compas / tonalidad.
+        if (hp && !compact) {
+            drawTempoControls(false);
             vsep();
 
             // Posicion.
@@ -180,25 +240,21 @@ void App::drawTopBar() {
             ImGui::SetItemTooltip("Posicion: tiempo (min:seg.ms) y musical (compas.tiempo.milesimas)");
             vsep();
 
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("Ajuste");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(108 * s);
-            if (ImGui::BeginCombo("##snap", snapModeName(snap_))) {
-                for (int i = 0; i < int(SnapMode::Count); ++i)
-                    if (ImGui::Selectable(snapModeName(SnapMode(i)), int(snap_) == i)) snap_ = SnapMode(i);
-                ImGui::EndCombo();
-            }
-            ImGui::SetItemTooltip("Ajuste a cuadricula (manten Alt para moverte libremente)");
+            drawSnapControl();
         }
 
         // Lado derecho: estado y acciones.
-        const float rightW = 395 * s;
+        const float sp = ImGui::GetStyle().ItemSpacing.x;
+        const float rightW = compact  ? (btn + sp) * (tiny ? 3 : 4)
+                             : medium ? 12 * s + sp + (btn + sp) * 5
+                                      : 395 * s;
         float avail = (ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x);
         // Tras el ultimo elemento (no GetCursorPosX, que ya apunta a la linea siguiente).
         const float afterLast = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
         ImGui::SameLine(std::max(afterLast + 14 * s, avail - rightW));
         auto st = engine_.stats();
+        if (!compact) {
+        if (!medium) {
         ImGui::PushFont(fonts().mono);
         ImGui::AlignTextToFramePadding();
         unsigned cpuCol = st.cpuLoad > 0.8f ? kRed : (st.cpuLoad > 0.5f ? kYellow : kText2);
@@ -223,6 +279,7 @@ void App::drawTopBar() {
                               "fisica de ida y vuelta.");
         ImGui::PopFont();
         ImGui::SameLine();
+        }
         {
             ImVec2 p = ImGui::GetCursorScreenPos();
             float hh = ImGui::GetFrameHeight();
@@ -237,37 +294,62 @@ void App::drawTopBar() {
         ImGui::SameLine();
         if (iconButton("gpu", Icon::Monitor, btn, showMonitor_, false, "Monitor del sistema")) showMonitor_ = !showMonitor_;
         ImGui::SameLine();
-        if (iconButton("save", Icon::Save, btn, false, !hp, "Guardar (Ctrl+S)")) saveProject();
-        ImGui::SameLine();
+        }
+        if (compact) {
+            if (iconButton("import", Icon::Plus, btn, false, false, "Importar audio")) requestImportDialog();
+            ImGui::SameLine();
+        }
+        if (!tiny) {
+            if (iconButton("save", Icon::Save, btn, false, !hp, "Guardar (Ctrl+S)")) saveProject();
+            ImGui::SameLine();
+        }
         if (iconButton("export", Icon::Export, btn, false, !hp, "Exportar (Ctrl+E)")) showExport_ = true;
         ImGui::SameLine();
-        if (iconButton("ai", Icon::Spark, btn, showCommandPalette_, false,
-                       "Comandos de SURGE (Ctrl+K). El asistente conversacional se conectara a estos comandos.",
-                       kVioletHi))
-            showCommandPalette_ = true;
-        ImGui::SameLine();
+        if (!compact) {
+            if (iconButton("ai", Icon::Spark, btn, showCommandPalette_, false,
+                           "Comandos de SURGE (Ctrl+K). El asistente conversacional se conectara a estos comandos.",
+                           kVioletHi))
+                showCommandPalette_ = true;
+            ImGui::SameLine();
+        }
         if (iconButton("menu", Icon::Gear, btn, false, false, "Menu")) ImGui::OpenPopup("##mainmenu");
         if (ImGui::BeginPopup("##mainmenu")) {
-            if (ImGui::MenuItem("Nuevo proyecto...", "Ctrl+N")) showNewProject_ = true;
-            if (ImGui::MenuItem("Abrir proyecto...", "Ctrl+O")) {
-                auto r = platform::openProjectFile();
-                if (!r.available) {
-                    pathPromptTitle_ = "Abrir proyecto: ruta del archivo .surge";
-                    pathPromptCallback_ = [this](const std::string& p) { openProject(p); };
-                    showPathPrompt_ = true;
-                } else if (r.accepted && !r.paths.empty()) {
-                    openProject(r.paths[0]);
+            if (compact && hp) {
+                if (ImGui::MenuItem("Deshacer", nullptr, false, history_.canUndo())) undo();
+                if (ImGui::MenuItem("Rehacer", nullptr, false, history_.canRedo())) redo();
+                if (ImGui::BeginMenu("Tempo, compas y ajuste")) {
+                    drawTempoControls(true);
+                    ImGui::EndMenu();
                 }
+                if (ImGui::MenuItem("Loop", nullptr, project_.loopEnabled)) toggleLoop();
+                if (ImGui::MenuItem("Comandos de SURGE")) showCommandPalette_ = true;
+                ImGui::Separator();
             }
+            if (ImGui::MenuItem("Nuevo proyecto...", "Ctrl+N")) showNewProject_ = true;
+            if (ImGui::MenuItem("Abrir proyecto...", "Ctrl+O")) requestOpenProject();
             if (ImGui::MenuItem("Guardar", "Ctrl+S", false, hp)) saveProject();
             if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) {
                 auto r = platform::pickFolder("Carpeta donde crear el proyecto", settings_.projectsDir);
-                if (r.accepted && !r.paths.empty()) saveProjectAs(r.paths[0], project_.name);
-                else if (!r.available) toast("Sin dialogo de carpetas: se guarda en " + settings_.projectsDir, kText2);
+                if (r.accepted && !r.paths.empty()) {
+                    saveProjectAs(r.paths[0], project_.name);
+                } else if (!r.available) {
+                    // Sin dialogo de carpetas (web, Linux sin zenity): se pide solo el nombre.
+                    pathPromptTitle_ = "Guardar como: nombre del proyecto (se guarda en " +
+                                       std::string(platform::kIsWeb ? "este navegador" : settings_.projectsDir) + ")";
+                    std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
+                    pathPromptCallback_ = [this](const std::string& name) {
+                        if (name.empty()) return;
+                        beginEdit("Renombrar proyecto");
+                        project_.name = name;
+                        endEdit();
+                        saveProjectAs(settings_.projectsDir, name);
+                    };
+                    showPathPrompt_ = true;
+                }
             }
             if (ImGui::MenuItem("Importar audio...", "Ctrl+I", false, true)) requestImportDialog();
             if (ImGui::MenuItem("Exportar...", "Ctrl+E", false, hp)) showExport_ = true;
-            if (ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty()))
+            if (!platform::kIsWeb && ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty()))
                 platform::revealInFileManager(projectDir());
             if (ImGui::MenuItem("Cerrar proyecto", nullptr, false, hp)) {
                 if (dirty_)
@@ -287,7 +369,7 @@ void App::drawTopBar() {
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Espacio de trabajo")) {
-                for (const char* ws : {"Produccion", "Edicion", "Mezcla", "Voice Lab"})
+                for (const char* ws : {"Produccion", "Edicion", "Mezcla", "Voice Lab", "Movil"})
                     if (ImGui::MenuItem(ws, nullptr, lastWorkspace_ == ws)) pendingWorkspace_ = ws;
                 auto mine = listWorkspaces();
                 if (!mine.empty()) ImGui::Separator();
@@ -320,7 +402,9 @@ void App::drawTopBar() {
             ImGui::MenuItem("Copiar audio importado al proyecto al guardar", nullptr, &settings_.copyMediaIntoProject);
             ImGui::Separator();
             if (ImGui::MenuItem("Acerca de SURGE STUDIO AI")) showAbout_ = true;
-            if (ImGui::MenuItem("Salir")) {
+            if (platform::kIsWeb) {
+                if (ImGui::MenuItem("Descargar version completa para Windows")) platform::openUrl(kWindowsDownloadUrl);
+            } else if (ImGui::MenuItem("Salir")) {
                 if (requestQuit()) quitConfirmed_ = true;
             }
             ImGui::EndPopup();
@@ -340,6 +424,16 @@ void App::drawStatusBar() {
                                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
         auto st = engine_.stats();
         ImGui::AlignTextToFramePadding();
+        if (narrowScreen()) {
+            // Movil: una sola linea corta (el ultimo aviso o el estado del audio).
+            if (!statusLine_.empty())
+                ImGui::TextDisabled("%s", statusLine_.c_str());
+            else if (st.running)
+                ImGui::TextColored(vec(kText2), "%s  |  %.1f kHz", st.backend.c_str(), st.sampleRate / 1000.0);
+            else
+                ImGui::TextColored(vec(kRed), "Motor de audio detenido");
+            if (ImGui::IsItemClicked()) showAudioSettings_ = true;
+        } else {
         if (st.running) {
             if (st.nullBackend)
                 ImGui::TextColored(vec(kYellow), "Sin salida de audio (modo silencioso)");
@@ -369,6 +463,7 @@ void App::drawStatusBar() {
             float w = ImGui::CalcTextSize(statusLine_.c_str()).x;
             ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 20 * s, (ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x) - w));
             ImGui::TextDisabled("%s", statusLine_.c_str());
+        }
         }
     }
     ImGui::End();

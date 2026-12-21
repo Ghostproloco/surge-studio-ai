@@ -57,22 +57,31 @@ void App::drawHome() {
     // Fondo: degradado sutil y una onda decorativa generada (no es un dato).
     dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(0x15112A), col(0x0E1424), col(kBg),
                                 col(kBg));
-    const float contentW = std::min(ws.x - 80 * s, 1080 * s);
+    const bool narrow = ws.x < 700 * s;  // movil: una columna
+    const float contentW = narrow ? ws.x - 28 * s : std::min(ws.x - 80 * s, 1080 * s);
     const float x0 = (ws.x - contentW) * 0.5f;
 
-    ImGui::SetCursorPos(ImVec2(x0, 46 * s));
+    ImGui::SetCursorPos(ImVec2(x0, (narrow ? 18 : 46) * s));
     ImGui::PushFont(fonts().title);
     ImGui::TextUnformatted("SURGE STUDIO AI");
     ImGui::PopFont();
     ImGui::SetCursorPosX(x0);
     ImGui::TextColored(vec(kVioletHi), "Tu estudio. Tu voz. Tu sonido.");
     ImGui::SetCursorPosX(x0);
+    ImGui::PushTextWrapPos(x0 + contentW);
     ImGui::TextDisabled("Version %s  -  desarrollo temprano: las funciones aun no disponibles estan marcadas como pendientes.",
                         SURGE_VERSION_STRING);
+    if (platform::kIsWeb) {
+        ImGui::SetCursorPosX(x0);
+        ImGui::TextDisabled("Version web: tus proyectos y audios se guardan solo en este navegador. Nada se sube a "
+                            "ningun servidor.");
+    }
+    ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 18 * s));
 
     const float gap = 12 * s;
-    const float colW = (contentW - gap) / 2;
+    const int cols = narrow ? 1 : 2;
+    const float colW = narrow ? contentW : (contentW - gap) / 2;
     const ImVec2 card(colW, 62 * s);
     const float y0 = ImGui::GetCursorPosY();
 
@@ -97,26 +106,17 @@ void App::drawHome() {
         {"auto", Icon::Mixer, "Producir automaticamente", "AUTO PRODUCER", 0xF28C38, "Fase 10 - pendiente"},
     };
     for (int i = 0; i < 8; ++i) {
-        ImGui::SetCursorPos(ImVec2(x0 + (i % 2) * (colW + gap), y0 + (i / 2) * (card.y + gap)));
+        ImGui::SetCursorPos(ImVec2(x0 + (i % cols) * (colW + gap), y0 + (i / cols) * (card.y + gap)));
         if (actionCard(cards[i].id, cards[i].icon, cards[i].t, cards[i].st, card, cards[i].c, cards[i].pending)) {
             if (i == 0) showNewProject_ = true;
-            if (i == 1) {
-                auto r = platform::openProjectFile();
-                if (!r.available) {
-                    pathPromptTitle_ = "Abrir proyecto: ruta del archivo .surge";
-                    pathPromptCallback_ = [this](const std::string& p) { openProject(p); };
-                    showPathPrompt_ = true;
-                } else if (r.accepted && !r.paths.empty()) {
-                    openProject(r.paths[0]);
-                }
-            }
+            if (i == 1) requestOpenProject();
             if (i == 2) {
                 newUntitledProject();
                 requestImportDialog();
             }
         }
     }
-    ImGui::SetCursorPos(ImVec2(x0, y0 + 4 * (card.y + gap) + 10 * s));
+    ImGui::SetCursorPos(ImVec2(x0, y0 + (8 / cols) * (card.y + gap) + 10 * s));
 
     // Recientes + estado del sistema.
     const float y1 = ImGui::GetCursorPosY();
@@ -143,7 +143,10 @@ void App::drawHome() {
     if (!shown) ImGui::TextDisabled("Todavia no hay proyectos recientes.");
     ImGui::EndChild();
 
-    ImGui::SetCursorPos(ImVec2(x0 + colW + gap, y1));
+    if (narrow)
+        ImGui::SetCursorPos(ImVec2(x0, y1 + 230 * s + gap));
+    else
+        ImGui::SetCursorPos(ImVec2(x0 + colW + gap, y1));
     ImGui::BeginChild("##status", ImVec2(colW, 230 * s), ImGuiChildFlags_Borders);
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Estado del sistema");
@@ -175,20 +178,31 @@ void App::drawHome() {
             auto ext = e.path().extension();
             if (ext == ".pth" || ext == ".onnx" || ext == ".surgevoice" || ext == ".safetensors") ++n;
         }
-        row("Modelos de voz", std::to_string(n) + " en " + pathToUtf8(models.filename()), kText2);
+        if (!platform::kIsWeb) row("Modelos de voz", std::to_string(n) + " en " + pathToUtf8(models.filename()), kText2);
     }
     {
         fs::path probe = pathFromUtf8(settings_.projectsDir);
         std::error_code ec;
         while (!probe.empty() && !fs::exists(probe, ec)) probe = probe.parent_path();
-        row("Espacio libre", formatBytes(freeDiskBytes(probe.empty() ? fs::current_path(ec) : probe)), kText2);
+        if (!platform::kIsWeb) row("Espacio libre", formatBytes(freeDiskBytes(probe.empty() ? fs::current_path(ec) : probe)), kText2);
     }
     ImGui::EndChild();
 
     ImGui::SetCursorPosX(x0);
     ImGui::Dummy(ImVec2(0, 6 * s));
     ImGui::SetCursorPosX(x0);
-    ImGui::TextDisabled("Arrastra archivos de audio a esta ventana para crear un proyecto con ellos.   Ctrl+K: comandos.");
+    ImGui::PushTextWrapPos(x0 + contentW);
+    if (narrow)
+        ImGui::TextDisabled("Con dos dedos: desliza para moverte y pellizca para acercar la playlist.");
+    else
+        ImGui::TextDisabled("Arrastra archivos de audio a esta ventana para crear un proyecto con ellos.   Ctrl+K: comandos.");
+    if (platform::kIsWeb) {
+        ImGui::SetCursorPosX(x0);
+        ImGui::TextDisabled("La version completa para Windows (Voice Lab con GPU, mas rendimiento) se descarga desde el "
+                            "menu o en legendcourt.com/surge.");
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 20 * s));
     ImGui::End();
     ImGui::PopStyleColor();
 }
@@ -201,7 +215,7 @@ void App::drawNewProjectDialog() {
         newProjRate_ = settings_.sampleRate == 44100 ? 0 : 1;
     }
     const float s = uiScale();
-    ImGui::SetNextWindowSize(ImVec2(560 * s, 0));
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(560), 0));
     if (ImGui::BeginPopupModal("Nuevo proyecto", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextUnformatted("Nombre");
         ImGui::SetNextItemWidth(-1);
@@ -218,17 +232,17 @@ void App::drawNewProjectDialog() {
         }
         ImGui::Spacing();
         ImGui::TextUnformatted("Frecuencia de muestreo");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         ImGui::RadioButton("44,1 kHz", &newProjRate_, 0);
         ImGui::SameLine();
         ImGui::RadioButton("48 kHz", &newProjRate_, 1);
         ImGui::TextUnformatted("Tempo");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         ImGui::SetNextItemWidth(120 * s);
         ImGui::InputFloat("BPM##bpm", &newProjBpm_, 1.0f, 10.0f, "%.2f");
         newProjBpm_ = std::clamp(newProjBpm_, 20.0f, 999.0f);
         ImGui::TextUnformatted("Compas");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         ImGui::SetNextItemWidth(120 * s);
         ImGui::InputInt2("##ts", newProjTs_);
         newProjTs_[0] = std::clamp(newProjTs_[0], 1, 32);
@@ -263,25 +277,26 @@ void App::drawFirstRun() {
         showFirstRun_ = false;
     }
     const float s = uiScale();
-    ImGui::SetNextWindowSize(ImVec2(620 * s, 0));
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(620), 0));
     if (ImGui::BeginPopupModal("Bienvenido a SURGE STUDIO AI", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("Configuracion inicial. Puedes cambiar todo despues en el menu (icono de engranaje).");
         ImGui::Separator();
         ImGui::TextUnformatted("Idioma");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         ImGui::TextUnformatted("Espanol");
-        ImGui::SameLine();
+        if (!narrowScreen()) ImGui::SameLine();
         ImGui::TextDisabled("(ingles: preparado, traduccion pendiente)");
 
+        if (!platform::kIsWeb) {  // en el navegador no hay carpetas ni dispositivos que elegir
         ImGui::TextUnformatted("Carpeta de proyectos");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         static char dir[1024] = "";
         if (ImGui::IsWindowAppearing()) std::snprintf(dir, sizeof dir, "%s", settings_.projectsDir.c_str());
         ImGui::SetNextItemWidth(-1);
         if (ImGui::InputText("##pdir", dir, sizeof dir)) settings_.projectsDir = dir;
 
         ImGui::TextUnformatted("Salida de audio");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         static std::vector<std::string> outs;
         if (ImGui::IsWindowAppearing()) outs = engine_.outputDevices();
         ImGui::SetNextItemWidth(-1);
@@ -293,14 +308,16 @@ void App::drawFirstRun() {
                 if (ImGui::Selectable(o.c_str(), o == settings_.outputDevice)) settings_.outputDevice = o;
             ImGui::EndCombo();
         }
+        }
         ImGui::TextUnformatted("Frecuencia");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         int r = settings_.sampleRate == 44100 ? 0 : 1;
         if (ImGui::RadioButton("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
         ImGui::SameLine();
         if (ImGui::RadioButton("48 kHz", &r, 1)) settings_.sampleRate = 48000;
+        if (!platform::kIsWeb) {
         ImGui::TextUnformatted("Bufer");
-        ImGui::SameLine(200 * s);
+        labelGap(200);
         static const int sizes[] = {64, 128, 256, 512, 1024};
         ImGui::SetNextItemWidth(140 * s);
         if (ImGui::BeginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
@@ -311,6 +328,7 @@ void App::drawFirstRun() {
         }
         ImGui::SameLine();
         helpMarker("Bufer pequeno = menos latencia pero mas carga. 256 es un buen punto de partida.");
+        }
         ImGui::Separator();
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         ImGui::TextWrapped(
@@ -323,6 +341,7 @@ void App::drawFirstRun() {
             settings_.firstRunDone = true;
             std::string err;
             if (!saveSettings(settings_, err)) toast(err, kRed);
+            platform::persistStorage();
             applyAudioSettings();
             ImGui::CloseCurrentPopup();
         }

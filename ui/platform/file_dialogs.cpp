@@ -10,6 +10,8 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>
 #else
 #include <fcntl.h>
 #include <poll.h>
@@ -150,6 +152,8 @@ void revealInFileManager(const std::string& path) {
     ShellExecuteW(nullptr, L"open", widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void openUrl(const std::string& url) { revealInFileManager(url); }
+
 bool runProcessCapture(const std::vector<std::string>& args, std::string& output, int& exitCode, int timeoutMs) {
     std::wstring cmd;
     for (auto& a : args) {
@@ -202,6 +206,43 @@ bool runProcessCapture(const std::vector<std::string>& args, std::string& output
     CloseHandle(pi.hThread);
     CloseHandle(rd);
     return true;
+}
+
+#elif defined(__EMSCRIPTEN__)  // ------------------------------------------- WEB
+// En el navegador no hay dialogos de archivos sincronos: la importacion usa
+// el selector del navegador (asincrono, ver webPickAudioFiles) y los
+// proyectos viven en el almacenamiento del navegador (IndexedDB).
+
+DialogResult openAudioFiles(const std::string&, bool) { return {false, false, {}}; }
+DialogResult openProjectFile() { return {false, false, {}}; }
+DialogResult saveFile(const std::string&, const std::string&, const std::string&, const std::string&) {
+    return {false, false, {}};
+}
+DialogResult pickFolder(const std::string&, const std::string&) { return {false, false, {}}; }
+void revealInFileManager(const std::string&) {}
+bool runProcessCapture(const std::vector<std::string>&, std::string&, int& exitCode, int) {
+    exitCode = -1;
+    return false;
+}
+
+void webPickAudioFiles() {
+    EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickAudio) window.surgeWeb.pickAudio(); });
+}
+
+void webDownloadFile(const std::string& path, const std::string& name) {
+    EM_ASM(
+        {
+            if (window.surgeWeb && window.surgeWeb.download) window.surgeWeb.download(UTF8ToString($0), UTF8ToString($1));
+        },
+        path.c_str(), name.c_str());
+}
+
+void persistStorage() {
+    EM_ASM({ if (window.surgeWeb && window.surgeWeb.persist) window.surgeWeb.persist(); });
+}
+
+void openUrl(const std::string& url) {
+    EM_ASM({ window.open(UTF8ToString($0), "_blank", "noopener"); }, url.c_str());
 }
 
 #else  // ------------------------------------------------------------- POSIX
@@ -310,6 +351,14 @@ void revealInFileManager(const std::string& path) {
     runProcessCapture({"xdg-open", path}, out, code, 5000);
 }
 
+void openUrl(const std::string& url) { revealInFileManager(url); }
+
+#endif
+
+#ifndef __EMSCRIPTEN__
+void webPickAudioFiles() {}
+void webDownloadFile(const std::string&, const std::string&) {}
+void persistStorage() {}
 #endif
 
 }  // namespace surge::platform

@@ -45,8 +45,7 @@ void loadFonts(const std::string& assetsDir, float scale) {
         std::error_code ec;
         if (!fs::exists(p, ec)) return nullptr;
         ImFontConfig cfg;
-        cfg.OversampleH = 2;
-        cfg.OversampleV = 2;
+        cfg.OversampleH = cfg.OversampleV = scale >= 1.9f ? 1 : 2;  // en alta densidad no hace falta
         cfg.PixelSnapH = false;
         std::u8string u8 = p.u8string();
         return io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(u8.c_str()), size, &cfg, ranges);

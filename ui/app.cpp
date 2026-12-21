@@ -97,8 +97,12 @@ void App::beforeNewFrame() {
 }
 
 void App::rebuildFonts() {
-    loadFonts(assetsDir_, uiScale());
+    // Pantallas de alta densidad (movil, web): las letras se rasterizan a la
+    // densidad real y se dibujan a escala logica, para que se vean nitidas.
+    loadFonts(assetsDir_, uiScale() * fontRasterScale_);
+    ImGui::GetIO().FontGlobalScale = 1.0f / fontRasterScale_;
     applyStyle(uiScale());
+    if (platform::kIsWeb) ImGui::GetStyle().TouchExtraPadding = ImVec2(3 * uiScale(), 3 * uiScale());
     fontRebuild_ = false;
 }
 
@@ -110,6 +114,7 @@ void App::shutdown() {
     std::string err;
     ImGui::SaveIniSettingsToDisk(iniPath_.c_str());
     saveSettings(settings_, err);
+    platform::persistStorage();
     std::error_code ec;
     fs::remove(configDirectory() / "session.lock", ec);
     // Cierre limpio: el autoguardado ya no hace falta.
@@ -162,6 +167,7 @@ void App::applyAudioSettings() {
     if (wasPlaying) engine_.play();
     std::string err;
     saveSettings(settings_, err);
+    platform::persistStorage();
 }
 
 // ---------------------------------------------------------------------------
@@ -434,6 +440,7 @@ void App::newProject(const std::string& name, const std::string& parentDir, int 
     if (saveProjectFile(file, project_, pool_, err)) {
         settings_.addRecent(projectFile_);
         saveSettings(settings_, err);
+        platform::persistStorage();
         toast("Proyecto creado en " + pathToUtf8(file.parent_path()), kGreen, 5);
     } else {
         toast("No se pudo guardar: " + err, kRed, 8);
@@ -455,6 +462,7 @@ bool App::openProject(const std::string& file) {
     if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
     settings_.addRecent(file);
     saveSettings(settings_, err);
+    platform::persistStorage();
 
     // Decodificar medios en segundo plano.
     int missing = 0;
@@ -515,7 +523,9 @@ bool App::saveProject() {
     }
     dirty_ = false;
     settings_.addRecent(projectFile_);
-    toast("Guardado", kGreen, 2);
+    saveSettings(settings_, err);  // la lista de recientes no debe depender de cerrar bien (web: no hay cierre)
+    platform::persistStorage();
+    toast(platform::kIsWeb ? "Guardado en este navegador" : "Guardado", kGreen, 2);
     return true;
 }
 
@@ -553,6 +563,7 @@ void App::autosaveTick() {
         j["time"] = timestampIso();
         writeFileAtomic(dir / "recovery.json", j.dump(2), err);
         statusLine_ = "Autoguardado de recuperacion " + timestampIso().substr(11);
+        platform::persistStorage();
     }
 }
 
@@ -681,18 +692,16 @@ void App::importFiles(const std::vector<std::string>& files, const std::string& 
             DecodeProgress prog;
             std::string err;
             MediaInfo info;
-            std::atomic<bool> done{false};
-            std::thread mirror([&] {
-                while (!done.load()) {
+            decltype(decodeMedia(pathFromUtf8(f), rate, err, &prog, &info)) buf;
+            std::shared_ptr<PeakCache> peaks;
+            {
+                ProgressMirror mirror([&] {
                     job.progress.store(prog.fraction.load() * 0.9);
                     if (job.cancel.load()) prog.cancel.store(true);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-                }
-            });
-            auto buf = decodeMedia(pathFromUtf8(f), rate, err, &prog, &info);
-            std::shared_ptr<PeakCache> peaks = buf ? std::make_shared<PeakCache>(buf) : nullptr;
-            done.store(true);
-            mirror.join();
+                });
+                buf = decodeMedia(pathFromUtf8(f), rate, err, &prog, &info);
+                peaks = buf ? std::make_shared<PeakCache>(buf) : nullptr;
+            }
             if (!buf) return [this, name, err]() { toast("No se pudo importar " + name + ": " + err, kRed, 8); };
             auto item = std::make_shared<MediaItem>();
             item->id = newId();
@@ -708,7 +717,22 @@ void App::importFiles(const std::vector<std::string>& files, const std::string& 
     }
 }
 
+void App::requestOpenProject() {
+    auto r = platform::openProjectFile();
+    if (!r.available) {
+        // Sin dialogo nativo (web o Linux sin zenity): lista de proyectos de la carpeta de proyectos.
+        showProjectList_ = true;
+        return;
+    }
+    if (r.accepted && !r.paths.empty()) openProject(r.paths[0]);
+}
+
 void App::requestImportDialog() {
+    if (platform::kIsWeb) {
+        // Selector del navegador; los archivos llegan despues por onDropFiles.
+        platform::webPickAudioFiles();
+        return;
+    }
     auto r = platform::openAudioFiles("Importar audio", true);
     if (!r.available) {
         pathPromptTitle_ = "Importar audio: escribe la ruta completa del archivo";
@@ -800,8 +824,10 @@ void App::startExport() {
         toast("No hay nada que exportar en el rango elegido", kYellow, 6);
         return;
     }
-    fs::path dir = projectFile_.empty() ? pathFromUtf8(settings_.projectsDir) / "Exports"
-                                        : pathFromUtf8(projectDir()) / "Exports";
+    // En la web lo exportado no se guarda en el navegador: se descarga.
+    fs::path dir = platform::kIsWeb         ? fs::path("/tmp/surge-exports")
+                   : projectFile_.empty() ? pathFromUtf8(settings_.projectsDir) / "Exports"
+                                          : pathFromUtf8(projectDir()) / "Exports";
     std::error_code ec;
     fs::create_directories(dir, ec);
     std::string base = export_.fileName[0] ? sanitizeFileName(export_.fileName) : sanitizeFileName(project_.name);
@@ -844,24 +870,23 @@ void App::startExport() {
             ExportRequest r = req;
             r.path = (*items)[i].path;
             ExportProgress sub;
-            std::atomic<bool> done{false};
-            std::thread mirror([&] {
-                while (!done.load()) {
+            {
+                ProgressMirror mirror([&] {
                     double f = (double(i) + sub.fraction.load()) / double(items->size());
                     progress->fraction.store(f);
                     job.progress.store(f);
                     if (progress->cancel.load()) sub.cancel.store(true);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-                }
-            });
-            results->push_back(exportMix(*(*items)[i].graph, r, &sub));
-            done.store(true);
-            mirror.join();
+                });
+                results->push_back(exportMix(*(*items)[i].graph, r, &sub));
+            }
             if (!results->back().ok) break;
         }
         return [this, results]() {
             export_.running = false;
             export_.results = *results;
+            if (platform::kIsWeb)
+                for (const ExportResult& r : *results)
+                    if (r.ok) platform::webDownloadFile(pathToUtf8(r.path), pathToUtf8(r.path.filename()));
             bool allOk = !results->empty() && std::all_of(results->begin(), results->end(), [](const ExportResult& r) {
                 return r.ok && r.verify.allOk();
             });
@@ -920,10 +945,7 @@ void App::handleShortcuts() {
     const bool ctrl = io.KeyCtrl, shift = io.KeyShift;
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
     if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
-    if (ctrl && pressed(ImGuiKey_O)) {
-        auto r = platform::openProjectFile();
-        if (r.accepted && !r.paths.empty()) openProject(r.paths[0]);
-    }
+    if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
     if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
     if (!hasProject_) return;
     if (pressed(ImGuiKey_Space)) togglePlay();
@@ -1031,7 +1053,18 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
     ImGuiID center = dockId, left = 0, right = 0, bottom = 0;
     // Cada espacio muestra solo sus paneles; los demas se ocultan (no quedan flotando).
     showPlaylist_ = showBrowser_ = showInspector_ = showMixer_ = showVoiceLab_ = showHistory_ = showMonitor_ = false;
-    if (ws == "Mezcla") {
+    if (ws == "Movil") {
+        // Pantalla estrecha: playlist arriba y el resto en pestanas abajo.
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.42f, nullptr, &center);
+        ImGui::DockBuilderDockWindow("###playlist", center);
+        ImGui::DockBuilderDockWindow("###mixer", bottom);
+        ImGui::DockBuilderDockWindow("###browser", bottom);
+        ImGui::DockBuilderDockWindow("###inspector", bottom);
+        ImGui::DockBuilderDockWindow("###history", bottom);
+        ImGui::DockBuilderDockWindow("###voicelab", bottom);
+        right = bottom;
+        showPlaylist_ = showMixer_ = showBrowser_ = showInspector_ = true;
+    } else if (ws == "Mezcla") {
         bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.58f, nullptr, &center);
         right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
         ImGui::DockBuilderDockWindow("###mixer", bottom);
@@ -1078,6 +1111,15 @@ void App::drawDockspace() {
     // pantalla de inicio): se construye la de Produccion.
     ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
     if (!node || (node->IsLeafNode() && node->Windows.Size == 0)) resetLayout_ = true;
+    if (platform::kIsWeb) {
+        // En el navegador la ventana es la pagina: al pasar de ancha a estrecha
+        // (girar el movil, redimensionar) se cambia a la distribucion adecuada.
+        const int narrow = vp->WorkSize.x < 760 * uiScale() ? 1 : 0;
+        if (narrow != lastNarrow_) {
+            if (lastNarrow_ != -1 || narrow) pendingWorkspace_ = narrow ? "Movil" : "Produccion";
+            lastNarrow_ = narrow;
+        }
+    }
     if (resetLayout_ || !pendingWorkspace_.empty()) {
         buildDefaultLayout(dock, pendingWorkspace_.empty() ? "Produccion" : pendingWorkspace_);
         resetLayout_ = false;

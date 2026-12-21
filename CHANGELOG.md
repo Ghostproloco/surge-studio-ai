@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.1.0-web – 21-12-2026
+Versión para el navegador (ordenador y móvil) con el mismo código que la de escritorio.
+- Compilación a WebAssembly (Emscripten + WebGL2 + Web Audio), sin hilos: importar y exportar se hacen por partes en el hilo principal.
+- Proyectos, audio importado y ajustes guardados en el almacenamiento del navegador (IndexedDB). Nada se envía a ningún servidor.
+- Importar con el selector del navegador o arrastrando archivos a la página; exportar descarga el WAV.
+- Interfaz para pantallas estrechas: barra superior compacta (tempo, compás, ajuste y deshacer pasan al menú), espacio de trabajo "Movil" (playlist arriba, el resto en pestañas), inicio en una columna, diálogos a lo ancho.
+- Gestos táctiles: deslizar con un dedo en listas, dos dedos para moverse por la playlist, pellizcar para hacer zoom.
+- Texto nítido en pantallas de alta densidad.
+- Escritorio: barra superior intermedia para ventanas de 1100–1640 px; la lista de proyectos recientes se guarda al guardar el proyecto.
+- Menú: "Abrir proyecto" muestra la lista de proyectos cuando no hay diálogo de archivos; "Guardar como" pide el nombre.
+
 ## 0.1.0 – 21-12-2026
 Primera versión ejecutable.
 - Motor de audio en tiempo real con miniaudio y renderizador compartido con la exportación.

@@ -79,6 +79,11 @@ static void probeSection(App& app) {
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Entorno de IA local");
     ImGui::PopFont();
+    if (platform::kIsWeb) {
+        ImGui::TextWrapped("En el navegador no hay acceso a Python ni a la GPU de tu equipo. El entrenamiento y la "
+                           "conversion de voz funcionaran en la version de escritorio para Windows.");
+        return;
+    }
     ImGui::TextDisabled("Comprueba Python, PyTorch y la GPU sin descargar nada ni usar internet.");
     if (pr.running) {
         ImGui::BeginDisabled();
@@ -130,6 +135,7 @@ static void probeSection(App& app) {
 }
 
 static void modelsSection(App& app) {
+    if (platform::kIsWeb) return;  // sin carpeta de modelos en el navegador
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Biblioteca de modelos");
     ImGui::PopFont();

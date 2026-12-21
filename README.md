@@ -21,6 +21,12 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
 - Paleta de comandos internos (Ctrl+K), base del futuro asistente SURGE PRODUCER.
 - Voice Lab: diagnóstico real del entorno de IA local (Python, PyTorch, GPU) y biblioteca de modelos.
 
+## Versión web (navegador y móvil)
+
+La misma aplicación compilada a WebAssembly: `legendcourt.com/surge/` (portada) y
+`legendcourt.com/surge/app/` (la app). Guarda proyectos y audio en el navegador y no envía
+nada a ningún servidor. Se compila con `tools/build_web.sh` (ver `docs/BUILD.md`).
+
 ## Compilar
 
 Requisitos: CMake 3.20+, Ninja, compilador C++20.

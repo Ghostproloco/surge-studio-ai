@@ -37,6 +37,8 @@ add_library(surge_miniaudio STATIC engine/audio/miniaudio_impl.c)
 target_include_directories(surge_miniaudio PUBLIC ${SURGE_TP}/miniaudio)
 if(WIN32)
     target_link_libraries(surge_miniaudio PUBLIC ole32 winmm)
+elseif(EMSCRIPTEN)
+    # Navegador: Web Audio. Sin hilos (la pagina no necesita cabeceras COOP/COEP).
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(surge_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
@@ -75,6 +77,10 @@ if(WIN32)
     target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(surge_core PUBLIC psapi)
 endif()
+if(EMSCRIPTEN)
+    # Los trabajos (importar, exportar) se ejecutan por partes en el hilo principal.
+    target_compile_definitions(surge_core PUBLIC SURGE_NO_THREADS)
+endif()
 surge_warnings(surge_core)
 
 # ---------------------------------------------------------------------------
@@ -92,10 +98,18 @@ if(SURGE_BUILD_APP)
         set_target_properties(SDL2::SDL2main PROPERTIES
             IMPORTED_LOCATION ${SDL2_ROOT}/lib/libSDL2main.a)
         set(SURGE_SDL_DLL ${SDL2_ROOT}/bin/SDL2.dll)
+    elseif(EMSCRIPTEN)
+        add_library(SDL2::SDL2 INTERFACE IMPORTED)
+        set_target_properties(SDL2::SDL2 PROPERTIES
+            INTERFACE_COMPILE_OPTIONS "-sUSE_SDL=2"
+            INTERFACE_LINK_OPTIONS "-sUSE_SDL=2")
+        add_library(OpenGL::GL INTERFACE IMPORTED)
     else()
         find_package(SDL2 REQUIRED)
     endif()
-    find_package(OpenGL REQUIRED)
+    if(NOT EMSCRIPTEN)
+        find_package(OpenGL REQUIRED)
+    endif()
 
     add_library(surge_imgui STATIC
         ${SURGE_TP}/imgui/imgui.cpp
@@ -138,6 +152,18 @@ if(SURGE_BUILD_APP)
         endif()
     endif()
     surge_warnings(SurgeStudio)
+    if(EMSCRIPTEN)
+        set_target_properties(SurgeStudio PROPERTIES OUTPUT_NAME surge SUFFIX ".js")
+        target_link_options(SurgeStudio PRIVATE
+            -sUSE_SDL=2 -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
+            -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB
+            -sEXPORTED_FUNCTIONS=_main,_malloc,_free
+            -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString,stringToNewUTF8
+            -sMODULARIZE=0 -sENVIRONMENT=web -sEXIT_RUNTIME=0
+            -lidbfs.js
+            --preload-file ${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets)
+        return()
+    endif()
     add_custom_command(TARGET SurgeStudio POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:SurgeStudio>/assets
@@ -150,7 +176,7 @@ endif()
 # ---------------------------------------------------------------------------
 # Pruebas
 # ---------------------------------------------------------------------------
-if(SURGE_BUILD_TESTS)
+if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
     enable_testing()
     add_executable(surge_tests
         tests/unit/test_main.cpp

@@ -21,5 +21,16 @@ Descargar `SDL2-devel-2.30.11-VC.zip` de las publicaciones oficiales de SDL, def
 `SDL2_DIR` y abrir la carpeta con CMake. El `CMakeLists.txt` usa `find_package(SDL2)` cuando
 no es mingw. Pendiente de verificar.
 
+## Web (WebAssembly)
+Necesita emsdk (probado con Emscripten 7.0.5):
+```
+source <emsdk>/emsdk_env.sh
+tools/build_web.sh          # deja dist/web/app/{index.html,surge.js,surge.wasm,surge.data}
+```
+Si la red no deja descargar el port de SDL2, clona SDL `release-2.32.10` y usa
+`EMCC_LOCAL_PORTS="sdl2=/ruta/a/SDL"`. La página `web/app.html` es la plantilla
+(el script pone la versión en las URL para que el navegador no use una copia vieja).
+No hace falta ninguna cabecera especial en el servidor (no usa hilos).
+
 ## Prueba de la interfaz sin pantalla
 `tools/ui_smoke.sh <carpeta>` arranca la app en Xvfb con audio sintético y guarda capturas.

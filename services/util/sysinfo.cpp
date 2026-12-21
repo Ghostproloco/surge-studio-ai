@@ -7,6 +7,10 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten/heap.h>
+#include <sys/utsname.h>
+#include <unistd.h>
 #else
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -32,7 +36,9 @@ SystemInfo querySystemInfo() {
 }
 
 uint64_t processMemoryBytes() {
-#ifdef _WIN32
+#ifdef __EMSCRIPTEN__
+    return uint64_t(emscripten_get_heap_size());  // memoria reservada por el modulo WebAssembly
+#elif defined(_WIN32)
     PROCESS_MEMORY_COUNTERS pmc{};
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc)) return pmc.WorkingSetSize;
     return 0;

@@ -23,7 +23,11 @@
 - Archivo exportado comprobado aparte con Python: 48 kHz, 24 bits, 2 canales, 1 024 000 muestras (21,333 s) — coincide con el proyecto.
 - Compilación cruzada Windows x64 (mingw-w64 13, posix): `SurgeStudio.exe` y `surge_tests.exe` sin avisos; dependencias del .exe: solo DLL del sistema + `SDL2.dll` incluido.
 
+- **Versión web** (Chromium sin pantalla, WebGL por software): carga en < 1 s en local; PC 1440×900: primer arranque, importar 3 WAV con el selector del navegador, reproducir con medidores, guardar, exportar (descarga comprobada con Python: 48 kHz, 24 bits, 2 canales, 1 024 000 muestras, pico −1,2 dBFS) y recargar la página conservando ajustes y proyecto reciente. Emulación de iPhone 13 (toques reales de Chromium): inicio en una columna, desplazamiento con un dedo, importar, distribución "Movil", reproducir, pellizco (zoom), desplazamiento con dos dedos y menú.
+- Página pública `legendcourt.com/surge/` servida en local: abre la app en PC y móvil sin errores; el ZIP de Windows se descarga y su SHA-256 coincide.
+
 ## NO comprobado
+- **Versión web en iPhone y Android reales** (Safari de iOS, Chrome de Android), teclado en pantalla y audio real del móvil.
 - **No se ha ejecutado en Windows real** (ni el .exe ni `surge_tests.exe`; Wine no arranca en el contenedor de desarrollo).
 - **Sin hardware de audio real**: no se ha escuchado el resultado ni medido la latencia; WASAPI sin probar.
 - Diálogos nativos de abrir/guardar (Windows y zenity en Linux) sin probar; se probó el camino alternativo.

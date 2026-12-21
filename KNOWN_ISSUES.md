@@ -13,3 +13,11 @@
 8. Las pistas por separado se exportan siempre con la duración completa del rango (alineadas), incluso si la pista es corta.
 9. ASIO no disponible (licencia de Steinberg pendiente de decisión). WASAPI compartido sí.
 10. Grabación, efectos, afinación, conversión y entrenamiento de voz: pendientes (aparecen marcados en la app).
+
+## Versión web (navegador y móvil)
+11. **Sin probar en un iPhone ni en un Android reales.** Solo se probó en Chromium con emulación de iPhone 13 (toques y gestos simulados).
+12. El teclado en pantalla del móvil (para escribir nombres) usa un campo oculto; no está probado en dispositivos reales.
+13. El audio va por ScriptProcessorNode (obsoleto pero universal) con búfer de 2048 muestras (~43 ms a 48 kHz): más latencia que en Windows.
+14. El primer dedo de un pellizco cuenta como toque antes de que llegue el segundo (puede mover el cursor de reproducción).
+15. Todo se guarda en el navegador: si se borran los datos del sitio, se pierden los proyectos. El navegador puede limitar el espacio (sobre todo Safari en iPhone).
+16. Voice Lab no funciona en el navegador (necesita Python/GPU locales): se indica en la propia app.

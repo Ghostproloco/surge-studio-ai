@@ -1,11 +1,21 @@
-// SURGE STUDIO AI - punto de entrada de la aplicacion de escritorio.
-// Ventana nativa SDL2 + OpenGL 3 + Dear ImGui (con acoplamiento de paneles).
+// SURGE STUDIO AI - punto de entrada de la aplicacion.
+// Escritorio: ventana nativa SDL2 + OpenGL 3.3 + Dear ImGui (con acoplamiento de paneles).
+// Navegador (Emscripten): el mismo codigo sobre WebGL2 y Web Audio.
 
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#else
 #include <SDL_opengl.h>
+#endif
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -21,18 +31,282 @@
 #endif
 
 static std::string baseDirectory() {
+#ifdef __EMSCRIPTEN__
+    return "/";  // los recursos van empaquetados en /assets
+#else
     char* base = SDL_GetBasePath();
     std::string s = base ? base : "./";
     SDL_free(base);
     return s;
+#endif
 }
 
+// Gestos tactiles (pantallas tactiles y movil):
+//  - un dedo: SDL lo entrega como raton (tocar = clic, arrastrar = arrastrar);
+//    deslizar en vertical fuera de la playlist y el mezclador desplaza la lista;
+//  - dos dedos: desplazar = rueda (vertical y horizontal); pellizcar = zoom (Ctrl+rueda).
+struct TouchGestures {
+    struct Finger {
+        float x, y;
+    };
+    std::map<SDL_FingerID, Finger> fingers;
+    bool twoFinger = false;  // gesto de dos dedos en curso
+    bool oneScroll = false;  // desplazamiento con un dedo en curso
+    bool suppress = false;   // ignorar el raton emulado hasta levantar todos los dedos
+    float startX = 0, startY = 0, lastCx = 0, lastCy = 0, lastDist = 0;
+    // Lo acumulado entre fotogramas se entrega una sola vez por fotograma
+    // (muchos eventos sueltos saturarian la cola de entrada de ImGui).
+    float accWheelX = 0, accWheelY = 0, accZoom = 1, zoomX = 0, zoomY = 0;
+    bool posPending = false;
+    float posX = 0, posY = 0;
+
+    void flush(surge::App& app) {
+        ImGuiIO& io = ImGui::GetIO();
+        if (posPending) io.AddMousePosEvent(posX, posY);
+        posPending = false;
+        if (accWheelX != 0 || accWheelY != 0) io.AddMouseWheelEvent(accWheelX, accWheelY);
+        accWheelX = accWheelY = 0;
+        if (accZoom != 1.0f) {
+            app.pinchZoom_ *= accZoom;
+            app.pinchX_ = zoomX;
+            app.pinchY_ = zoomY;
+        }
+        accZoom = 1;
+    }
+
+    static bool isPlaylistOrMixer(ImGuiWindow* w) {
+        for (; w; w = w->ParentWindow) {
+            std::string n = w->Name;
+            if (n.find("###playlist") != std::string::npos || n.find("###mixer") != std::string::npos) return true;
+        }
+        return false;
+    }
+
+    void centroid(float& cx, float& cy, float& dist) const {
+        cx = cy = dist = 0;
+        if (fingers.size() < 2) return;
+        auto a = fingers.begin(), b = std::next(a);
+        cx = (a->second.x + b->second.x) * 0.5f;
+        cy = (a->second.y + b->second.y) * 0.5f;
+        dist = std::hypot(a->second.x - b->second.x, a->second.y - b->second.y);
+    }
+
+    // Devuelve true si el evento no debe llegar a ImGui.
+    bool process(const SDL_Event& ev, SDL_Window* window) {
+        ImGuiIO& io = ImGui::GetIO();
+        int ww = 1, wh = 1;
+        SDL_GetWindowSize(window, &ww, &wh);
+        const bool touchMouse =
+            (ev.type == SDL_MOUSEMOTION && ev.motion.which == SDL_TOUCH_MOUSEID) ||
+            ((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) && ev.button.which == SDL_TOUCH_MOUSEID);
+        if (touchMouse) return suppress;
+        if (ev.type == SDL_FINGERDOWN) {
+            const float x = ev.tfinger.x * ww, y = ev.tfinger.y * wh;
+            fingers[ev.tfinger.fingerId] = {x, y};
+            if (fingers.size() == 1) {
+                startX = lastCx = x;
+                startY = lastCy = y;
+            } else if (fingers.size() == 2) {
+                // Empieza un gesto de dos dedos: se suelta el clic del primer dedo.
+                twoFinger = true;
+                oneScroll = false;
+                suppress = true;
+                io.AddMouseButtonEvent(0, false);
+                centroid(lastCx, lastCy, lastDist);
+                posPending = true;
+                posX = lastCx;
+                posY = lastCy;
+            }
+            return false;
+        }
+        if (ev.type == SDL_FINGERUP) {
+            fingers.erase(ev.tfinger.fingerId);
+            if (fingers.size() < 2) twoFinger = false;
+            if (fingers.empty()) {
+                oneScroll = false;
+                suppress = false;
+            }
+            return false;
+        }
+        if (ev.type != SDL_FINGERMOTION) return false;
+        auto it = fingers.find(ev.tfinger.fingerId);
+        if (it == fingers.end()) return false;
+        it->second = {ev.tfinger.x * ww, ev.tfinger.y * wh};
+        const float fs = ImGui::GetFontSize() > 0 ? ImGui::GetFontSize() : 15.0f;
+        if (twoFinger && fingers.size() >= 2) {
+            float cx, cy, d;
+            centroid(cx, cy, d);
+            const float dx = cx - lastCx, dy = cy - lastCy;
+            posPending = true;
+            posX = cx;
+            posY = cy;
+            accWheelX += dx / (4 * fs);
+            accWheelY += dy / (4 * fs);
+            if (lastDist > 1 && d > 1) {
+                accZoom *= d / lastDist;
+                zoomX = cx;
+                zoomY = cy;
+            }
+            lastDist = d;
+            lastCx = cx;
+            lastCy = cy;
+            return false;
+        }
+        if (fingers.size() == 1) {
+            const float x = it->second.x, y = it->second.y;
+            if (!oneScroll && !suppress) {
+                ImGuiContext& g = *GImGui;
+                const float mdx = x - startX, mdy = y - startY;
+                if (std::fabs(mdy) > 14 && std::fabs(mdy) > 2 * std::fabs(mdx) && !isPlaylistOrMixer(g.HoveredWindow) &&
+                    !io.WantTextInput) {
+                    // Deslizar en vertical: se cancela el clic y se desplaza.
+                    oneScroll = true;
+                    suppress = true;
+                    ImGui::ClearActiveID();
+                    io.AddMouseButtonEvent(0, false);
+                    lastCy = y;
+                }
+            }
+            if (oneScroll) {
+                const float dy = y - lastCy;
+                accWheelY += dy / (5 * fs);
+                lastCy = y;
+            }
+        }
+        return false;
+    }
+};
+
+struct MainLoop {
+    SDL_Window* window = nullptr;
+    SDL_GLContext gl = nullptr;
+    surge::App* app = nullptr;
+    std::vector<std::string> droppedFiles, startupFiles;
+    TouchGestures touch;
+    int busyFrames = 3;
+    bool running = true;
+
+    bool idle() const {
+        return !app->engine_.isPlaying() && !app->engine_.playRequested() && !app->jobs_.busy() &&
+               !app->engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
+               busyFrames == 0;
+    }
+
+    void handle(SDL_Event& ev) {
+        if (touch.process(ev, window)) return;
+        ImGui_ImplSDL2_ProcessEvent(&ev);
+        if (ev.type == SDL_QUIT || (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE &&
+                                    ev.window.windowID == SDL_GetWindowID(window))) {
+            if (app->requestQuit()) running = false;
+        }
+        // Varios archivos soltados a la vez llegan entre DROPBEGIN y
+        // DROPCOMPLETE: se importan juntos para conservar su orden.
+        if (ev.type == SDL_DROPBEGIN) droppedFiles.clear();
+        if (ev.type == SDL_DROPFILE) {
+            droppedFiles.emplace_back(ev.drop.file);
+            SDL_free(ev.drop.file);
+        }
+        if (ev.type == SDL_DROPCOMPLETE && !droppedFiles.empty()) {
+            app->onDropFiles(droppedFiles);
+            droppedFiles.clear();
+        }
+    }
+
+    void render() {
+        touch.flush(*app);
+        if (app->needsFontRebuild()) {
+            ImGui_ImplOpenGL3_DestroyFontsTexture();
+            app->rebuildFonts();
+            ImGui_ImplOpenGL3_CreateFontsTexture();
+        }
+        app->beforeNewFrame();
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+        app->frame();
+        ImGui::Render();
+        int dw, dh;
+        SDL_GL_GetDrawableSize(window, &dw, &dh);
+        glViewport(0, 0, dw, dh);
+        glClearColor(0.043f, 0.051f, 0.071f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        SDL_GL_SwapWindow(window);
+        if (!startupFiles.empty()) {
+            app->onDropFiles(startupFiles);
+            startupFiles.clear();
+        }
+    }
+
+#ifdef __EMSCRIPTEN__
+    // Un paso por fotograma del navegador. En reposo apenas se redibuja (ahorra bateria).
+    double lastFrame = 0;
+    int lastW = 0, lastH = 0;
+    void webStep() {
+        // La pagina cambia de tamano (girar el movil, redimensionar): se ajusta la ventana.
+        double cw = 0, ch = 0;
+        emscripten_get_element_css_size("#canvas", &cw, &ch);
+        if (int(cw) != lastW || int(ch) != lastH) {
+            lastW = int(cw);
+            lastH = int(ch);
+            if (lastW > 0 && lastH > 0) SDL_SetWindowSize(window, lastW, lastH);
+            busyFrames = 3;
+        }
+        SDL_Event ev;
+        bool any = false;
+        while (SDL_PollEvent(&ev)) {
+            handle(ev);
+            any = true;
+        }
+        // Tras cualquier evento se dibujan varios fotogramas seguidos: ImGui necesita
+        // uno o dos para asentar los cambios (cerrar un dialogo, soltar un boton).
+        if (any) busyFrames = 10;
+        const double now = emscripten_get_now();
+        if (idle() && now - lastFrame < 250) return;  // en reposo: 4 fotogramas por segundo
+        if (busyFrames > 0) --busyFrames;
+        lastFrame = now;
+        render();
+    }
+#endif
+};
+
+#ifdef __EMSCRIPTEN__
+static MainLoop* g_loop = nullptr;
+extern "C" {
+// Funciones que llama la pagina (window.surgeWeb).
+EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8) {
+    if (!g_loop || !listUtf8) return;
+    std::vector<std::string> files;
+    std::string cur;
+    for (const char* p = listUtf8;; ++p) {
+        if (*p == '\n' || *p == 0) {
+            if (!cur.empty()) files.push_back(cur);
+            cur.clear();
+            if (*p == 0) break;
+        } else {
+            cur += *p;
+        }
+    }
+    if (!files.empty()) g_loop->app->onDropFiles(files);
+    g_loop->busyFrames = 3;
+}
+EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() { return g_loop && g_loop->app->isDirty() ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int surge_web_wants_text() {
+    return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput ? 1 : 0;
+}
+EMSCRIPTEN_KEEPALIVE void surge_web_wake() {
+    if (g_loop) g_loop->busyFrames = 3;
+}
+}
+static void webStepThunk(void* p) { static_cast<MainLoop*>(p)->webStep(); }
+#endif
+
 int main(int argc, char** argv) {
+    static MainLoop loop;  // static: en el navegador sigue viva tras salir de main
     // Archivos pasados al ejecutable ("Abrir con", arrastrar sobre el .exe).
     // SDL2main entrega argv en UTF-8 tambien en Windows.
-    std::vector<std::string> startupFiles;
     for (int i = 1; i < argc; ++i)
-        if (argv[i] && argv[i][0] != '-') startupFiles.emplace_back(argv[i]);
+        if (argv[i] && argv[i][0] != '-') loop.startupFiles.emplace_back(argv[i]);
 #ifdef _WIN32
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 #endif
@@ -45,43 +319,59 @@ int main(int argc, char** argv) {
     }
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
+#ifdef __EMSCRIPTEN__
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    const char* glslVersion = "#version 300 es";
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    const char* glslVersion = "#version 330 core";
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-    const char* glslVersion = "#version 330 core";
 
+#ifdef _WIN32
     float dpi = 96.0f;
     if (SDL_GetDisplayDPI(0, &dpi, nullptr, nullptr) != 0 || dpi <= 0) dpi = 96.0f;
-#ifdef _WIN32
     float dpiScale = dpi / 96.0f;
 #else
-    float dpiScale = 1.0f;  // en Linux el escalado lo gestiona el usuario en Preferencias
+    float dpiScale = 1.0f;  // Linux: el escalado lo gestiona el usuario; web: lo aplica el navegador
 #endif
+#ifdef __EMSCRIPTEN__
+    // El lienzo ocupa toda la pagina; la densidad de pixeles la aplica SDL (ALLOW_HIGHDPI).
+    double cssW = 0, cssH = 0;
+    emscripten_get_element_css_size("#canvas", &cssW, &cssH);
+    int w = std::max(300, int(cssW)), h = std::max(300, int(cssH));
+#else
     SDL_Rect usable{0, 0, 1600, 900};
     SDL_GetDisplayUsableBounds(0, &usable);
     int w = std::min(usable.w, int(1600 * dpiScale)), h = std::min(usable.h, int(940 * dpiScale));
-    SDL_Window* window = SDL_CreateWindow(
-        "SURGE STUDIO AI", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+#endif
+    loop.window = SDL_CreateWindow("SURGE STUDIO AI", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+                                   SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    SDL_Window* window = loop.window;
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SURGE STUDIO AI",
                                  "No se pudo crear la ventana (OpenGL 3.3 necesario).", nullptr);
         return 1;
     }
+#ifndef __EMSCRIPTEN__
     SDL_SetWindowMinimumSize(window, 1024, 640);
     if (w >= usable.w - 40) SDL_MaximizeWindow(window);
-    SDL_GLContext gl = SDL_GL_CreateContext(window);
-    if (!gl) {
+#endif
+    loop.gl = SDL_GL_CreateContext(window);
+    if (!loop.gl) {
         std::fprintf(stderr, "SDL_GL_CreateContext: %s\n", SDL_GetError());
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SURGE STUDIO AI",
                                  "Tu tarjeta grafica o su controlador no ofrece OpenGL 3.3.", window);
         return 1;
     }
-    SDL_GL_MakeCurrent(window, gl);
+    SDL_GL_MakeCurrent(window, loop.gl);
     SDL_GL_SetSwapInterval(1);
 
     IMGUI_CHECKVERSION();
@@ -91,84 +381,60 @@ int main(int argc, char** argv) {
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.ConfigDockingWithShift = false;
 
-    ImGui_ImplSDL2_InitForOpenGL(window, gl);
+    ImGui_ImplSDL2_InitForOpenGL(window, loop.gl);
     ImGui_ImplOpenGL3_Init(glslVersion);
 
     const std::string base = baseDirectory();
-    surge::App app(window, base + "assets", base);
+    static surge::App app(window, base + "assets", base);
+    loop.app = &app;
     app.dpiScale_ = dpiScale;
-    app.glRenderer_ = reinterpret_cast<const char*>(glGetString(GL_RENDERER) ? glGetString(GL_RENDERER) : (const GLubyte*)"");
+#ifdef __EMSCRIPTEN__
+    {
+        int dw = 0, dh = 0;
+        SDL_GL_GetDrawableSize(window, &dw, &dh);
+        app.fontRasterScale_ = std::clamp(float(dw) / float(std::max(1, w)), 1.0f, 2.0f);
+    }
+#endif
+    const GLubyte* renderer = glGetString(GL_RENDERER);
+    app.glRenderer_ = renderer ? reinterpret_cast<const char*>(renderer) : "";
     app.init();
 
-    std::vector<std::string> droppedFiles;
-    int busyFrames = 3;
-    bool running = true;
-    while (running) {
+#ifdef __EMSCRIPTEN__
+    g_loop = &loop;
+    EM_ASM({
+        if (window.surgeWeb && window.surgeWeb.ready) window.surgeWeb.ready();
+    });
+    emscripten_set_main_loop_arg(webStepThunk, &loop, 0, false);
+    return 0;
+#else
+    while (loop.running) {
         SDL_Event ev;
         // En reposo se espera a eventos (no gasta CPU). Pero ImGui reparte
         // las pulsaciones en varios fotogramas: mientras queden en su cola,
         // o justo despues de un evento, se siguen dibujando fotogramas.
-        bool idle = !app.engine_.isPlaying() && !app.engine_.playRequested() && !app.jobs_.busy() &&
-                    !app.engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
-                    busyFrames == 0;
-        if (busyFrames > 0) --busyFrames;
+        const bool idle = loop.idle();
+        if (loop.busyFrames > 0) --loop.busyFrames;
         bool got = idle ? SDL_WaitEventTimeout(&ev, 50) : SDL_PollEvent(&ev);
-        if (got) busyFrames = 3;
+        if (got) loop.busyFrames = 3;
         while (got) {
-            ImGui_ImplSDL2_ProcessEvent(&ev);
-            if (ev.type == SDL_QUIT ||
-                (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE &&
-                 ev.window.windowID == SDL_GetWindowID(window))) {
-                if (app.requestQuit()) running = false;
-            }
-            // Varios archivos soltados a la vez llegan entre DROPBEGIN y
-            // DROPCOMPLETE: se importan juntos para conservar su orden.
-            if (ev.type == SDL_DROPBEGIN) droppedFiles.clear();
-            if (ev.type == SDL_DROPFILE) {
-                droppedFiles.emplace_back(ev.drop.file);
-                SDL_free(ev.drop.file);
-            }
-            if (ev.type == SDL_DROPCOMPLETE && !droppedFiles.empty()) {
-                app.onDropFiles(droppedFiles);
-                droppedFiles.clear();
-            }
+            loop.handle(ev);
             got = SDL_PollEvent(&ev);
         }
-        if (app.quitConfirmed()) running = false;
+        if (app.quitConfirmed()) loop.running = false;
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
             SDL_Delay(30);
             continue;
         }
-        if (app.needsFontRebuild()) {
-            ImGui_ImplOpenGL3_DestroyFontsTexture();
-            app.rebuildFonts();
-            ImGui_ImplOpenGL3_CreateFontsTexture();
-        }
-        app.beforeNewFrame();
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplSDL2_NewFrame();
-        ImGui::NewFrame();
-        app.frame();
-        ImGui::Render();
-        int dw, dh;
-        SDL_GL_GetDrawableSize(window, &dw, &dh);
-        glViewport(0, 0, dw, dh);
-        glClearColor(0.043f, 0.051f, 0.071f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        SDL_GL_SwapWindow(window);
-        if (!startupFiles.empty()) {
-            app.onDropFiles(startupFiles);
-            startupFiles.clear();
-        }
+        loop.render();
     }
 
     app.shutdown();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
-    SDL_GL_DeleteContext(gl);
+    SDL_GL_DeleteContext(loop.gl);
     SDL_DestroyWindow(window);
     SDL_Quit();
     return 0;
+#endif
 }

@@ -27,6 +27,7 @@ void App::drawDialogs() {
     drawAbout();
     drawQuitConfirm();
     drawPathPrompt();
+    drawProjectList();
     drawSaveWorkspace();
 
     // Recuperacion tras cierre inesperado.
@@ -64,14 +65,14 @@ void App::drawDialogs() {
 void App::drawAudioSettings() {
     if (!showAudioSettings_) return;
     const float s = uiScale();
-    ImGui::SetNextWindowSize(ImVec2(560 * s, 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(560), 0), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::Begin("Audio y dispositivos", &showAudioSettings_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
         static std::vector<std::string> outs;
         if (ImGui::IsWindowAppearing() || ImGui::Button("Volver a detectar dispositivos")) outs = engine_.outputDevices();
         ImGui::Separator();
         ImGui::TextUnformatted("Salida");
-        ImGui::SameLine(170 * s);
+        labelGap(170);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
                                                                       : settings_.outputDevice.c_str())) {
@@ -82,7 +83,7 @@ void App::drawAudioSettings() {
             ImGui::EndCombo();
         }
         ImGui::TextUnformatted("Bufer");
-        ImGui::SameLine(170 * s);
+        labelGap(170);
         static const int sizes[] = {32, 64, 128, 256, 512, 1024};
         ImGui::SetNextItemWidth(160 * s);
         if (ImGui::BeginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
@@ -92,7 +93,7 @@ void App::drawAudioSettings() {
             ImGui::EndCombo();
         }
         ImGui::TextUnformatted("Frecuencia");
-        ImGui::SameLine(170 * s);
+        labelGap(170);
         if (hasProject_) {
             ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
             ImGui::SameLine();
@@ -150,7 +151,7 @@ void App::drawAudioSettings() {
 void App::drawExportDialog() {
     if (!showExport_) return;
     const float s = uiScale();
-    ImGui::SetNextWindowSizeConstraints(ImVec2(600 * s, 0), ImVec2(600 * s, ImGui::GetMainViewport()->WorkSize.y));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(dialogWidth(600), 0), ImVec2(dialogWidth(600), ImGui::GetMainViewport()->WorkSize.y));
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::Begin("Exportar###exportwin", &showExport_,
                      ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -170,7 +171,7 @@ void App::drawExportDialog() {
             std::snprintf(export_.fileName, sizeof export_.fileName, "%s", project_.name.c_str());
         ImGui::BeginDisabled(export_.running);
         ImGui::TextUnformatted("Rango");
-        ImGui::SameLine(160 * s);
+        labelGap(160);
         const bool hasLoop = project_.loopEnd > project_.loopStart;
         const bool hasClip = project_.findClip(selectedClip_) != nullptr;
         if ((export_.range == 1 && !hasLoop) || (export_.range == 2 && !hasClip)) export_.range = 0;
@@ -184,7 +185,7 @@ void App::drawExportDialog() {
             ImGui::RadioButton("Clip seleccionado", &export_.range, 2);
         }
         ImGui::TextUnformatted("Formato");
-        ImGui::SameLine(160 * s);
+        labelGap(160);
         static const char* fmts[] = {"WAV PCM 16 bits", "WAV PCM 24 bits", "WAV 32 bits flotante"};
         ImGui::SetNextItemWidth(220 * s);
         ImGui::Combo("##fmt", &export_.format, fmts, 3);
@@ -193,10 +194,10 @@ void App::drawExportDialog() {
         ImGui::Checkbox("Dither TPDF", &export_.dither);
         ImGui::EndDisabled();
         ImGui::TextUnformatted("Frecuencia");
-        ImGui::SameLine(160 * s);
+        labelGap(160);
         ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
         ImGui::TextUnformatted("Normalizar");
-        ImGui::SameLine(160 * s);
+        labelGap(160);
         ImGui::Checkbox("##norm", &export_.normalize);
         ImGui::SameLine();
         ImGui::BeginDisabled(!export_.normalize);
@@ -204,14 +205,17 @@ void App::drawExportDialog() {
         ImGui::SliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
         ImGui::EndDisabled();
         ImGui::TextUnformatted("Pistas por separado");
-        ImGui::SameLine(160 * s);
+        labelGap(160);
         ImGui::Checkbox("Exportar cada pista como archivo (stems)", &export_.stems);
         ImGui::TextUnformatted("Nombre");
-        ImGui::SameLine(160 * s);
+        labelGap(160);
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
         std::string dir = projectFile_.empty() ? settings_.projectsDir + "/Exports" : projectDir() + "/Exports";
-        ImGui::TextDisabled("Destino: %s", dir.c_str());
+        if (platform::kIsWeb)
+            ImGui::TextDisabled("Destino: se descarga en tu dispositivo (carpeta de descargas del navegador).");
+        else
+            ImGui::TextDisabled("Destino: %s", dir.c_str());
         pendingBadge("FLAC y MP3, colas de efectos y mastering: fases posteriores.");
         ImGui::EndDisabled();
         ImGui::Separator();
@@ -269,7 +273,8 @@ void App::drawExportDialog() {
                                    r.levels.samplePeakDb);
             else if (r.levels.truePeakDb > 0.0)
                 ImGui::TextColored(vec(kYellow), "Aviso: hay picos entre muestras por encima de 0 dBTP (posible saturacion al convertir).");
-            if (ImGui::SmallButton("Abrir carpeta")) platform::revealInFileManager(pathToUtf8(r.path.parent_path()));
+            if (!platform::kIsWeb && ImGui::SmallButton("Abrir carpeta"))
+                platform::revealInFileManager(pathToUtf8(r.path.parent_path()));
             ImGui::PopID();
         }
         if (!export_.results.empty()) ImGui::EndChild();
@@ -654,7 +659,7 @@ void App::drawCommandPalette() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x / 2, vp->WorkPos.y + 60 * s), ImGuiCond_Always,
                             ImVec2(0.5f, 0));
-    ImGui::SetNextWindowSize(ImVec2(620 * s, 0));
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(620), 0));
     if (ImGui::BeginPopup("##palette")) {
         ImGui::PushFont(fonts().semibold);
         ImGui::TextUnformatted("Comandos de SURGE");
@@ -817,7 +822,7 @@ void App::drawPathPrompt() {
         ImGui::OpenPopup("Ruta");
         showPathPrompt_ = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(640 * uiScale(), 0));
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(640), 0));
     if (ImGui::BeginPopupModal("Ruta", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("%s", pathPromptTitle_.c_str());
         ImGui::TextDisabled("No hay dialogo de archivos del sistema disponible. Tambien puedes usar el Navegador.");
@@ -857,6 +862,56 @@ void App::drawSaveWorkspace() {
         if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+}
+
+}  // namespace surge
+
+namespace surge {
+
+// Lista de proyectos de la carpeta de proyectos (web, o escritorio sin dialogo nativo).
+void App::drawProjectList() {
+    if (showProjectList_) {
+        ImGui::OpenPopup("Mis proyectos");
+        showProjectList_ = false;
+    }
+    const float s = uiScale();
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(560 * s, vp->WorkSize.x - 16), 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Mis proyectos", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    ImGui::TextDisabled("%s", platform::kIsWeb ? "Proyectos guardados en este navegador" : settings_.projectsDir.c_str());
+    struct Entry {
+        std::string name, file;
+        fs::file_time_type time;
+    };
+    std::vector<Entry> list;
+    std::error_code ec;
+    for (auto& d : fs::directory_iterator(pathFromUtf8(settings_.projectsDir), ec)) {
+        if (!d.is_directory(ec)) continue;
+        for (auto& f : fs::directory_iterator(d.path(), ec))
+            if (f.path().extension() == ".surge") {
+                std::error_code e2;
+                list.push_back({pathToUtf8(f.path().stem()), pathToUtf8(f.path()), fs::last_write_time(f.path(), e2)});
+            }
+    }
+    std::sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) { return a.time > b.time; });
+    ImGui::BeginChild("##plist", ImVec2(0, std::min(320 * s, 40 * s + 34 * s * float(list.size()))));
+    if (list.empty()) ImGui::TextDisabled("Todavia no hay proyectos guardados.");
+    for (auto& e : list) {
+        ImGui::PushID(e.file.c_str());
+        if (ImGui::Selectable(e.name.c_str(), false, 0, ImVec2(0, 28 * s))) {
+            if (dirty_) {
+                toast("Guarda el proyecto actual antes de abrir otro", kYellow, 6);
+            } else {
+                openProject(e.file);
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (ImGui::Button("Cerrar", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 }  // namespace surge
