@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.2.0 – en desarrollo
+## 0.2.0 – 21-12-2026
 Edición avanzada de clips.
 - Selección de varios clips: Ctrl/Mayús + clic añade o quita; arrastrar en una zona vacía dibuja un recuadro de selección; Ctrl+A selecciona todos; Esc quita la selección.
 - Mover en grupo: al arrastrar un clip seleccionado se mueven todos, conservando la separación entre ellos y entre pistas (con ajuste a la rejilla).

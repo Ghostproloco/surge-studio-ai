@@ -40,7 +40,7 @@
 - Memoria del proceso: ~164 MB con el proyecto de prueba (la mayor parte es el render OpenGL por software).
 - Carga DSP en reproducción: 0 % mostrado (por debajo de la resolución del indicador).
 
-## v0.2 en desarrollo (21-12-2026)
+## v0.2.0 (21-12-2026)
 Hecho: selección múltiple (Ctrl/Mayús + clic, recuadro, Ctrl+A, Esc), mover en grupo, copiar/cortar/pegar,
 empujar con flechas, borrar/dividir/duplicar/silenciar en grupo, menú "Edición de clips", pulsación larga
 táctil = menú contextual, submenús desplegables en táctil/pantalla estrecha, exportar FLAC 16/24 bits, crossfades automáticos, automatización de volumen por pista.
@@ -54,6 +54,10 @@ Automatización: 3 pruebas (rampa en dB, silencio, mismo resultado por bloques d
 límites de puntos, guardar/abrir); en Linux (Xvfb) añadir, arrastrar, borrar con doble clic y clic derecho,
 deshacer; en la web con emulación de iPhone 13: botón A, añadir puntos tocando, borrar manteniendo el dedo,
 pulsación larga en zona vacía abre el menú sin crear punto.
+Web 0.2.0 en Chromium (PC 1440x900): importar 3 WAV, exportar FLAC 24 bits y descargarlo: mismo archivo
+que en escritorio (2 560 180 bytes), ffmpeg valida CRC y MD5, pico −1,2 dBFS, media −14,2 dB.
+Windows: compila (MinGW, sin avisos) y se empaqueta `SurgeStudioAI-0.2.0-Portable-x64.zip`
+(SHA-256 93e8f508…4526); las pruebas del .exe NO se ejecutaron (Wine no arranca en el contenedor).
 NO comprobado: móvil real, Windows real.
 
 ## Pendiente inmediato (v0.2)

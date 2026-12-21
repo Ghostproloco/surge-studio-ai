@@ -3,8 +3,8 @@
 | Versión | Contenido | Estado |
 |---|---|---|
 | **0.1** | Motor de audio, interfaz nativa, importación, reproducción, primera exportación verificada | **Hecha** (ver `DEVELOPMENT_STATE.md`) |
-| 0.2 | Edición de clips avanzada (selección múltiple, copiar/pegar, crossfades, nudge, rejilla de tiempo), automatización básica de volumen, exportar FLAC | Siguiente |
-| 0.3 | Grabación: entrada de audio, armado, monitorización, tomas/comping, metrónomo, latencia de ida y vuelta medida | Pendiente |
+| 0.2 | Edición de clips avanzada (selección múltiple, copiar/pegar, crossfades, nudge, rejilla de tiempo), automatización básica de volumen, exportar FLAC | Hecho (21-12-2026) |
+| 0.3 | Grabación: entrada de audio, armado, monitorización, tomas/comping, metrónomo, latencia de ida y vuelta medida | Siguiente |
 | 0.4 | Plugins SURGE: EQ paramétrico, compresor, de-esser, puerta, reverb, delay, saturación, limitador; inserciones y envíos, buses | Pendiente |
 | 0.5 | Voice Lab: conversión de voz local sobre clips | Pendiente |
 | 0.6 | Voice Lab: dataset y entrenamiento | Pendiente |
