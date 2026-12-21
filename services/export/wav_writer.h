@@ -21,6 +21,19 @@ struct WavWriteOptions {
     uint32_t ditherSeed = 0x5EED;
 };
 
+// Cuantizador comun a WAV y FLAC: mismo dither TPDF (+-1 LSB) y mismo redondeo,
+// de modo que un WAV y un FLAC exportados con las mismas opciones tienen las mismas muestras.
+class SampleQuantizer {
+public:
+    SampleQuantizer(WavFormat format, bool dither, uint32_t seed);
+    int32_t operator()(float x);  // solo Pcm16/Pcm24
+private:
+    uint32_t s_;
+    bool dither_;
+    double scale_, maxV_, minV_;
+    float rnd();
+};
+
 bool writeWav(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error);
 
 }  // namespace surge

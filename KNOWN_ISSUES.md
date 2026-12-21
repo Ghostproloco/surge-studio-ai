@@ -26,3 +26,4 @@
 ## Edición (v0.2 en desarrollo)
 18. Los clips pueden solaparse en la misma pista al pegar o mover: suenan los dos a la vez (todavía no hay crossfade automático).
 19. En el táctil, tras soltar el dedo el puntero se queda donde se tocó y puede dejar visible una ayuda emergente.
+20. El FLAC propio comprime algo menos que el programa `flac` oficial (no usa LPC). Es FLAC estándar y sin pérdida.

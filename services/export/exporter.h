@@ -18,6 +18,7 @@ namespace surge {
 struct ExportRequest {
     fs::path path;
     WavWriteOptions wav;
+    bool flac = false;             // FLAC sin perdida (solo 16/24 bits) en lugar de WAV
     int64_t start = 0;
     int64_t end = 0;               // exclusivo
     bool normalize = false;        // normalizar a 'normalizeTargetDb' de pico de muestra

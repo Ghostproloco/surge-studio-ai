@@ -138,7 +138,7 @@
   function download(path, name) {
     try {
       var data = FS.readFile(path);
-      var blob = new Blob([data], { type: /\.wav$/i.test(name) ? 'audio/wav' : 'application/octet-stream' });
+      var blob = new Blob([data], { type: /\.wav$/i.test(name) ? 'audio/wav' : (/\.flac$/i.test(name) ? 'audio/flac' : 'application/octet-stream') });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url; a.download = name; a.rel = 'noopener';

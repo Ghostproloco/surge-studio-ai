@@ -11,6 +11,7 @@ Edición avanzada de clips.
 - Táctil: mantener el dedo quieto abre el menú contextual (como el clic derecho).
 - Táctil y pantallas estrechas: los submenús se despliegan dentro del menú (los flotantes no se abrían al tocar).
 - El inspector indica cuántos clips hay seleccionados.
+- Exportar a FLAC (16 o 24 bits, sin pérdida) con un codificador propio sin dependencias: predictores fijos, código Rice por particiones, decorrelación estéreo, CRC por trama y MD5 del audio. Mismo dither que el WAV; se vuelve a abrir y se verifica como el WAV. En la web se descarga el .flac.
 
 ## 0.1.0-web – 21-12-2026
 Versión para el navegador (ordenador y móvil) con el mismo código que la de escritorio.

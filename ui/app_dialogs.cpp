@@ -186,9 +186,10 @@ void App::drawExportDialog() {
         }
         ImGui::TextUnformatted("Formato");
         labelGap(160);
-        static const char* fmts[] = {"WAV PCM 16 bits", "WAV PCM 24 bits", "WAV 32 bits flotante"};
+        static const char* fmts[] = {"WAV PCM 16 bits", "WAV PCM 24 bits", "WAV 32 bits flotante", "FLAC 16 bits",
+                                     "FLAC 24 bits"};
         ImGui::SetNextItemWidth(220 * s);
-        ImGui::Combo("##fmt", &export_.format, fmts, 3);
+        ImGui::Combo("##fmt", &export_.format, fmts, 5);
         ImGui::SameLine();
         ImGui::BeginDisabled(export_.format == 2);
         ImGui::Checkbox("Dither TPDF", &export_.dither);
@@ -216,7 +217,7 @@ void App::drawExportDialog() {
             ImGui::TextDisabled("Destino: se descarga en tu dispositivo (carpeta de descargas del navegador).");
         else
             ImGui::TextDisabled("Destino: %s", dir.c_str());
-        pendingBadge("FLAC y MP3, colas de efectos y mastering: fases posteriores.");
+        pendingBadge("MP3, colas de efectos y mastering: fases posteriores.");
         ImGui::EndDisabled();
         ImGui::Separator();
         if (!export_.running) {

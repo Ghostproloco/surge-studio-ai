@@ -27,18 +27,37 @@ void put32(std::vector<uint8_t>& v, uint32_t x) {
 }
 void putTag(std::vector<uint8_t>& v, const char* t) { v.insert(v.end(), t, t + 4); }
 
-// Generador xorshift32 para el dither (determinista y sin bloqueo).
-struct Rng {
-    uint32_t s;
-    float next() {
-        s ^= s << 13;
-        s ^= s >> 17;
-        s ^= s << 5;
-        return float(s) * (1.0f / 4294967296.0f);  // [0,1)
-    }
-};
-
 }  // namespace
+
+SampleQuantizer::SampleQuantizer(WavFormat format, bool dither, uint32_t seed)
+    : s_(seed ? seed : 1u), dither_(dither && format != WavFormat::Float32) {
+    // Convencion simetrica habitual (x * 2^(N-1)), recortando en el maximo positivo.
+    scale_ = format == WavFormat::Pcm16 ? 32768.0 : 8388608.0;
+    maxV_ = scale_ - 1.0;
+    minV_ = -scale_;
+}
+
+// Generador xorshift32 para el dither (determinista y sin bloqueo).
+float SampleQuantizer::rnd() {
+    s_ ^= s_ << 13;
+    s_ ^= s_ >> 17;
+    s_ ^= s_ << 5;
+    return float(s_) * (1.0f / 4294967296.0f);  // [0,1)
+}
+
+int32_t SampleQuantizer::operator()(float x) {
+    if (!std::isfinite(x)) x = 0.0f;
+    double v = double(x) * scale_;
+    if (dither_) {  // TPDF +-1 LSB (orden de evaluacion fijo: igual en todos los compiladores)
+        const double a = rnd();
+        const double b = rnd();
+        v += a - b;
+    }
+    v = std::floor(v + 0.5);
+    if (v > maxV_) v = maxV_;
+    if (v < minV_) v = minV_;
+    return int32_t(v);
+}
 
 bool writeWav(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error) {
     const int nch = buf.numChannels();
@@ -87,30 +106,20 @@ bool writeWav(const fs::path& path, const AudioBuffer& buf, const WavWriteOption
     }
     f.write(reinterpret_cast<const char*>(header.data()), std::streamsize(header.size()));
 
-    Rng rng{opt.ditherSeed ? opt.ditherSeed : 1u};
-    const bool dither = opt.dither && opt.format != WavFormat::Float32;
-    // Convencion simetrica habitual (x * 2^(N-1)), recortando en el maximo positivo.
-    const double scale = opt.format == WavFormat::Pcm16 ? 32768.0 : 8388608.0;
-    const double maxV = scale - 1.0;
-    const double minV = -scale;
+    SampleQuantizer quant(opt.format, opt.dither, opt.ditherSeed);
 
     std::vector<uint8_t> chunk;
     chunk.reserve(size_t(8192) * size_t(nch) * size_t(bytesPerSample));
     for (int64_t i = 0; i < buf.frames; ++i) {
         for (int c = 0; c < nch; ++c) {
             float x = buf.channel(c)[i];
-            if (!std::isfinite(x)) x = 0.0f;
             if (opt.format == WavFormat::Float32) {
+                if (!std::isfinite(x)) x = 0.0f;
                 uint32_t bits;
                 std::memcpy(&bits, &x, 4);
                 put32(chunk, bits);
             } else {
-                double v = double(x) * scale;
-                if (dither) v += double(rng.next()) - double(rng.next());  // TPDF +-1 LSB
-                v = std::floor(v + 0.5);
-                if (v > maxV) v = maxV;
-                if (v < minV) v = minV;
-                int32_t s = int32_t(v);
+                const int32_t s = quant(x);
                 if (opt.format == WavFormat::Pcm16) {
                     put16(chunk, uint16_t(int16_t(s)));
                 } else {

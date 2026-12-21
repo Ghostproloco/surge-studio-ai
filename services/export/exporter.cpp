@@ -1,5 +1,7 @@
 #include "services/export/exporter.h"
 
+#include "services/export/flac_writer.h"
+
 #include <chrono>
 #include <cmath>
 
@@ -84,7 +86,7 @@ ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, Expor
     }
     r.levels = measureLevels(*buf);
     if (progress) progress->fraction.store(0.85);
-    if (!writeWav(req.path, *buf, req.wav, r.error)) return r;
+    if (req.flac ? !writeFlac(req.path, *buf, req.wav, r.error) : !writeWav(req.path, *buf, req.wav, r.error)) return r;
     if (progress) progress->fraction.store(0.92);
     r.verify = verifyExport(req.path, *buf, req.wav.format);
     if (progress) progress->fraction.store(1.0);

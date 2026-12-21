@@ -60,6 +60,7 @@ add_library(surge_core STATIC
     dsp/analysis/loudness.cpp
     services/projects/project_io.cpp
     services/export/wav_writer.cpp
+    services/export/flac_writer.cpp
     services/export/exporter.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
@@ -185,7 +186,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_project.cpp
         tests/unit/test_peaks.cpp
         tests/unit/test_engine.cpp
-        tests/unit/test_edit.cpp)
+        tests/unit/test_edit.cpp
+        tests/unit/test_flac.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)

@@ -979,6 +979,8 @@ void App::startExport() {
     std::error_code ec;
     fs::create_directories(dir, ec);
     std::string base = export_.fileName[0] ? sanitizeFileName(export_.fileName) : sanitizeFileName(project_.name);
+    const bool flac = export_.format >= 3;
+    const std::string ext = flac ? ".flac" : ".wav";
 
     struct Item {
         std::unique_ptr<RenderGraph> graph;
@@ -986,7 +988,7 @@ void App::startExport() {
     };
     auto items = std::make_shared<std::vector<Item>>();
     if (!export_.stems) {
-        items->push_back({buildRenderGraph(project_, pool_, slots_), uniquePath(dir / pathFromUtf8(base + ".wav"))});
+        items->push_back({buildRenderGraph(project_, pool_, slots_), uniquePath(dir / pathFromUtf8(base + ext))});
     } else {
         for (const Track& t : project_.tracks) {
             if (t.clips.empty()) continue;
@@ -997,13 +999,16 @@ void App::startExport() {
             }
             TrackSlots tmp;
             items->push_back({buildRenderGraph(solo, pool_, tmp),
-                              uniquePath(dir / pathFromUtf8(base + " - " + sanitizeFileName(t.name) + ".wav"))});
+                              uniquePath(dir / pathFromUtf8(base + " - " + sanitizeFileName(t.name) + ext))});
         }
     }
     ExportRequest req;
     req.start = start;
     req.end = end;
-    req.wav.format = export_.format == 0 ? WavFormat::Pcm16 : (export_.format == 1 ? WavFormat::Pcm24 : WavFormat::Float32);
+    req.flac = flac;
+    req.wav.format = (export_.format == 0 || export_.format == 3) ? WavFormat::Pcm16
+                     : (export_.format == 1 || export_.format == 4) ? WavFormat::Pcm24
+                                                                    : WavFormat::Float32;
     req.wav.dither = export_.dither;
     req.normalize = export_.normalize;
     req.normalizeTargetDb = export_.normalizeDb;
