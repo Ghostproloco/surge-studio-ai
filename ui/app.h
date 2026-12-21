@@ -97,6 +97,10 @@ public:
     MediaPool pool_;
     History history_;
     TrackSlots slots_;
+    FxRegistry fxReg_;          // procesadores de efectos de la reproduccion (estado entre grafos)
+    std::string selectedFx_;    // efecto abierto en el editor
+    bool showFxEditor_ = false, focusFxEditor_ = false;
+    std::map<std::string, float> grHold_;  // reduccion de ganancia mostrada por efecto (dB)
     bool hasProject_ = false;
     std::string projectFile_;   // vacio si nunca se ha guardado
     bool dirty_ = false;
@@ -352,5 +356,12 @@ void drawMixer(App& app);
 void drawBrowser(App& app);
 void drawInspector(App& app);
 void drawVoiceLab(App& app);
+void drawFxEditor(App& app);
+// Lista de efectos de una cadena (mezclador e inspector).
+void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);
+// Salida y envios de una pista.
+void drawTrackRouting(App& app, Track& t, bool compact);
+// Crea un bus vacio (0), con reverb (1) o con delay (2). Entre beginEdit/endEdit.
+std::string createFxBus(App& app, int kind);
 
 }  // namespace surge

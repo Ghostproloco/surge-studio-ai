@@ -218,10 +218,18 @@ static void trackInspector(App& app, Track& t) {
         ImGui::SameLine();
         ImGui::TextDisabled("(Ctrl+R graba)");
     }
-    infoRow(app, "Salida", "Master");
+    ImGui::Separator();
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted("Efectos SURGE");
+    ImGui::PopFont();
+    ImGui::TextDisabled("En orden de procesado, antes del fader.");
+    drawFxChain(app, t.inserts, "insp", false, true);
+    if (!app.project_.findTrack(t.id)) return;
+    ImGui::Spacing();
+    ImGui::TextDisabled("Salida y envios");
+    drawTrackRouting(app, t, false);
     ImGui::Separator();
     ImGui::TextDisabled("Proximamente en esta pista");
-    pendingBadge("Cadena de efectos SURGE (fase 4)");
     pendingBadge("Afinacion SURGE TUNE (fase 7)");
     pendingBadge("Modelo de voz y conversion (fase 5)");
 }

@@ -43,10 +43,51 @@ static uint32_t parseColor(const std::string& s, uint32_t fallback) {
     return fallback;
 }
 
+static json effectsToJson(const std::vector<Effect>& chain) {
+    json arr = json::array();
+    for (const Effect& e : chain) {
+        const FxInfo& info = fxInfo(e.type);
+        json params = json::object();
+        for (int i = 0; i < info.numParams; ++i) params[info.params[i].key] = e.params[size_t(i)];
+        arr.push_back({{"id", e.id}, {"type", info.key}, {"enabled", e.enabled}, {"params", params}});
+    }
+    return arr;
+}
+
+// Efectos desconocidos (de una version futura) se descartan; parametros ausentes toman su
+// valor por defecto y los fuera de rango se limitan.
+static std::vector<Effect> effectsFromJson(const json& arr) {
+    std::vector<Effect> out;
+    if (!arr.is_array()) return out;
+    for (const json& je : arr) {
+        if (int(out.size()) >= kMaxInserts) break;
+        if (!je.is_object()) continue;
+        Effect e;
+        if (!fxTypeFromKey(je.value("type", ""), e.type)) continue;
+        e.id = je.value("id", newId());
+        if (e.id.empty()) e.id = newId();
+        e.enabled = je.value("enabled", true);
+        e.params = fxDefaults(e.type);
+        const FxInfo& info = fxInfo(e.type);
+        if (je.contains("params") && je["params"].is_object())
+            for (int i = 0; i < info.numParams; ++i) {
+                const json& jp = je["params"];
+                auto it = jp.find(info.params[i].key);
+                if (it != jp.end() && it->is_number())
+                    e.params[size_t(i)] = fxClampParam(e.type, i, it->get<float>());
+            }
+        out.push_back(e);
+    }
+    return out;
+}
+
 std::string serializeProject(const Project& p, const MediaPool& pool, const fs::path& projectDir) {
     json j;
     j["format"] = "surge-project";
-    j["version"] = Project::kFormatVersion;
+    // Un proyecto sin efectos, envios ni buses se guarda en el formato 1: lo abren versiones anteriores.
+    bool usesV2 = !p.buses.empty() || !p.masterInserts.empty();
+    for (auto& t : p.tracks) usesV2 = usesV2 || !t.inserts.empty() || !t.sends.empty() || !t.outputBus.empty();
+    j["version"] = usesV2 ? Project::kFormatVersion : 1;
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;
     j["name"] = p.name;
@@ -116,9 +157,30 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
             }
         }
         jt["clips"] = clips;
+        if (!t.inserts.empty()) jt["inserts"] = effectsToJson(t.inserts);
+        if (!t.sends.empty()) {
+            json sends = json::array();
+            for (const Send& sd : t.sends)
+                sends.push_back({{"bus", sd.busId}, {"levelDb", sd.levelDb}, {"preFader", sd.preFader}});
+            jt["sends"] = sends;
+        }
+        if (!t.outputBus.empty()) jt["output"] = t.outputBus;
         tracks.push_back(jt);
     }
     j["tracks"] = tracks;
+    if (!p.buses.empty()) {
+        json buses = json::array();
+        for (const Bus& b : p.buses)
+            buses.push_back({{"id", b.id},
+                             {"name", b.name},
+                             {"color", colorHex(b.color)},
+                             {"volumeDb", b.volumeDb},
+                             {"pan", b.pan},
+                             {"mute", b.mute},
+                             {"inserts", effectsToJson(b.inserts)}});
+        j["buses"] = buses;
+    }
+    if (!p.masterInserts.empty()) j["masterInserts"] = effectsToJson(p.masterInserts);
     json markers = json::array();
     for (auto& m : p.markers) markers.push_back({{"id", m.id}, {"name", m.name}, {"position", m.position}});
     j["markers"] = markers;
@@ -216,7 +278,37 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 c.takeNo = std::max(0, jc.value("takeNo", 0));
                 if (c.length > 0) t.clips.push_back(c);
             }
+            t.inserts = effectsFromJson(jt.value("inserts", json::array()));
+            for (auto& js : jt.value("sends", json::array())) {
+                if (!js.is_object() || int(t.sends.size()) >= kMaxSends) continue;
+                Send sd;
+                sd.busId = js.value("bus", "");
+                sd.levelDb = std::clamp(js.value("levelDb", -12.0f), kAutoMinDb, kAutoMaxDb);
+                sd.preFader = js.value("preFader", false);
+                if (!sd.busId.empty()) t.sends.push_back(sd);
+            }
+            t.outputBus = jt.value("output", "");
             p.tracks.push_back(std::move(t));
+        }
+        for (auto& jb : j.value("buses", json::array())) {
+            if (!jb.is_object() || int(p.buses.size()) >= kMaxBuses) continue;
+            Bus b;
+            b.id = jb.value("id", newId());
+            b.name = jb.value("name", "Bus");
+            b.color = parseColor(jb.value("color", ""), 0x3FB8FF);
+            b.volumeDb = std::clamp(jb.value("volumeDb", 0.0f), -120.0f, 12.0f);
+            b.pan = std::clamp(jb.value("pan", 0.0f), -1.0f, 1.0f);
+            b.mute = jb.value("mute", false);
+            b.inserts = effectsFromJson(jb.value("inserts", json::array()));
+            p.buses.push_back(std::move(b));
+        }
+        p.masterInserts = effectsFromJson(j.value("masterInserts", json::array()));
+        // Envios y salidas a buses que no existen: se quitan.
+        for (auto& t : p.tracks) {
+            t.sends.erase(std::remove_if(t.sends.begin(), t.sends.end(),
+                                         [&](const Send& sd) { return !p.findBus(sd.busId); }),
+                          t.sends.end());
+            if (!t.outputBus.empty() && !p.findBus(t.outputBus)) t.outputBus.clear();
         }
         for (auto& jm : j.value("markers", json::array()))
             p.markers.push_back({jm.value("id", newId()), jm.value("name", ""), jm.value("position", int64_t(0))});

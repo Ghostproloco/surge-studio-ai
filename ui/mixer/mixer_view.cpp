@@ -1,4 +1,5 @@
-// Mezclador: un canal por pista + master, con faders, panorama y medidores reales.
+// Mezclador: un canal por pista, buses y master, con efectos, envios, faders,
+// panorama y medidores reales.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -39,9 +40,10 @@ void drawMixer(App& app) {
     const float stripH = std::max(220 * s, availH);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
+    std::string removeBusId;
     auto strip = [&](const char* id, const std::string& name, unsigned color, float* volDb, float* pan, bool* mute,
                      bool* solo, bool* invert, const MeterState& meter, bool selected, bool isMaster,
-                     const std::string& trackId) {
+                     const std::string& trackId, std::vector<Effect>* chain, Track* track, Bus* bus) {
         ImGui::PushID(id);
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImGui::BeginGroup();
@@ -58,11 +60,26 @@ void drawMixer(App& app) {
         dl->AddText(ImVec2(p0.x + 6 * s, p0.y + 8 * s), col(kText), name.c_str());
         dl->PopClipRect();
         ImGui::PopFont();
-        if (!isMaster && ImGui::IsItemClicked()) {
+        if (track && ImGui::IsItemClicked()) {
             app.selectedTrack_ = trackId;
             app.selectedClip_.clear();
         }
-        ImGui::SetItemTooltip("%s", name.c_str());
+        ImGui::SetItemTooltip(bus ? "%s\nClic derecho: renombrar o quitar el bus" : "%s", name.c_str());
+        if (bus && ImGui::BeginPopupContextItem("busctx")) {
+            static char buf[96];
+            if (ImGui::IsWindowAppearing()) std::snprintf(buf, sizeof buf, "%s", bus->name.c_str());
+            ImGui::TextDisabled("Nombre del bus");
+            ImGui::SetNextItemWidth(180 * s);
+            if (ImGui::InputText("##busname", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue) && buf[0]) {
+                app.beginEdit("Renombrar bus");
+                bus->name = buf;
+                app.endEdit();
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::MenuItem("Quitar bus")) removeBusId = bus->id;
+            ImGui::SetItemTooltip("Las pistas que salian por el bus vuelven al master y sus envios se quitan");
+            ImGui::EndPopup();
+        }
 
         // Panorama.
         float y = p0.y + 8 * s + ImGui::GetTextLineHeight() + 6 * s;
@@ -86,7 +103,13 @@ void drawMixer(App& app) {
         // Botones.
         ImGui::SetCursorScreenPos(ImVec2(p0.x + 6 * s, y));
         const ImVec2 bs((stripW - 12 * s - 8 * s) / 3, 18 * s);
-        if (mute) {
+        if (mute && !solo) {
+            if (chipButton("M", *mute, kYellow, bs, "Silenciar el bus")) {
+                app.beginEdit("Mute");
+                *mute = !*mute;
+                app.endEdit();
+            }
+        } else if (mute) {
             if (chipButton("M", *mute, kYellow, bs, "Silenciar")) {
                 app.beginEdit("Mute");
                 *mute = !*mute;
@@ -107,7 +130,30 @@ void drawMixer(App& app) {
         } else {
             ImGui::Dummy(bs);
         }
-        y += bs.y + 8 * s;
+        y += bs.y + 6 * s;
+
+        // Efectos (inserciones), salida y envios.
+        if (chain) {
+            const float rowH = 17 * s + ImGui::GetStyle().ItemSpacing.y * 0.5f;
+            int rows = int(chain->size()) + (int(chain->size()) < kMaxInserts ? 1 : 0);
+            if (track) rows += 1 + int(track->sends.size()) + (int(track->sends.size()) < kMaxSends ? 1 : 0);
+            // El fader conserva al menos 100 px; si no cabe todo, la lista se desplaza con la rueda.
+            const float faderRoom = p0.y + stripH - (ImGui::GetFrameHeight() + 12 * s) - y - 6 * s;
+            const float areaH = std::min(rows * (rowH + 2 * s) + 4 * s, std::max(36 * s, faderRoom - 100 * s));
+            ImGui::SetCursorScreenPos(ImVec2(p0.x + 4 * s, y));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * s, 2 * s));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 5 * s);
+            ImGui::BeginChild("fx", ImVec2(stripW - 8 * s, areaH), ImGuiChildFlags_None);
+            drawFxChain(app, *chain, "ins", true, track != nullptr);
+            if (track) {
+                ImGui::Dummy(ImVec2(1, 2 * s));
+                drawTrackRouting(app, *track, true);
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar(3);
+            y += areaH + 6 * s;
+        }
 
         // Fader + medidor.
         const float readH = ImGui::GetFrameHeight() + 8 * s;
@@ -137,7 +183,47 @@ void drawMixer(App& app) {
         int slot = app.slots_.find(t.id);
         MeterState ms = slot >= 0 ? app.trackMeters_[slot] : MeterState();
         strip(t.id.c_str(), t.name, t.color, &t.volumeDb, &t.pan, &t.mute, &t.solo, &t.polarityInvert, ms,
-              app.selectedTrack_ == t.id, false, t.id);
+              app.selectedTrack_ == t.id, false, t.id, &t.inserts, &t, nullptr);
+        ImGui::SameLine(0, 0);
+    }
+    // Buses.
+    if (!P.buses.empty()) {
+        ImVec2 bp = ImGui::GetCursorScreenPos();
+        dl->AddLine(ImVec2(bp.x + 4 * s, bp.y), ImVec2(bp.x + 4 * s, bp.y + stripH), col(kBorder), 2.0f);
+        ImGui::Dummy(ImVec2(12 * s, stripH));
+        ImGui::SameLine(0, 0);
+    }
+    for (Bus& b : P.buses) {
+        int slot = app.slots_.find(b.id);
+        MeterState ms = slot >= 0 ? app.trackMeters_[slot] : MeterState();
+        strip(b.id.c_str(), b.name, b.color, &b.volumeDb, &b.pan, &b.mute, nullptr, nullptr, ms, false, false, "",
+              &b.inserts, nullptr, &b);
+        ImGui::SameLine(0, 0);
+    }
+    if (!removeBusId.empty()) {
+        app.beginEdit("Quitar bus");
+        edit::removeBus(P, removeBusId);
+        app.endEdit();
+    }
+    // Nuevo bus.
+    {
+        ImGui::BeginGroup();
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+        if (ImGui::Button("+ Bus", ImVec2(52 * s, 26 * s))) ImGui::OpenPopup("addbus");
+        ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("Crear un bus: suma de pistas (por su salida) o retorno de efectos (por envios)");
+        if (ImGui::BeginPopup("addbus")) {
+            const char* kinds[] = {"Bus vacio", "Bus con reverb", "Bus con delay"};
+            for (int k = 0; k < 3; ++k)
+                if (ImGui::MenuItem(kinds[k], nullptr, false, int(P.buses.size()) < kMaxBuses)) {
+                    app.beginEdit("Crear bus");
+                    createFxBus(app, k);
+                    app.endEdit();
+                }
+            ImGui::EndPopup();
+        }
+        ImGui::Dummy(ImVec2(52 * s, stripH - 26 * s - ImGui::GetStyle().ItemSpacing.y));
+        ImGui::EndGroup();
         ImGui::SameLine(0, 0);
     }
     if (P.tracks.empty()) {
@@ -153,7 +239,7 @@ void drawMixer(App& app) {
     ImGui::Dummy(ImVec2(12 * s, stripH));
     ImGui::SameLine(0, 0);
     strip("master", "MASTER", kViolet, &P.masterVolumeDb, nullptr, nullptr, nullptr, nullptr, app.masterMeter_, false,
-          true, "");
+          true, "", &P.masterInserts, nullptr, nullptr);
     ImGui::SameLine(0, 0);
     // Lectura de nivel del master.
     ImGui::BeginGroup();
@@ -164,8 +250,6 @@ void drawMixer(App& app) {
     ImGui::PopFont();
     ImGui::TextDisabled("dBFS de muestra.");
     ImGui::TextDisabled("LUFS/True Peak: en la exportacion.");
-    ImGui::Spacing();
-    pendingBadge("Inserts, envios y buses: fase 4");
     ImGui::EndGroup();
     ImGui::End();
 }

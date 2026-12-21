@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "dsp/analysis/peak_cache.h"
+#include "dsp/effects/fx_params.h"
 #include "engine/audio/audio_buffer.h"
 #include "engine/audio/media_decoder.h"
 
@@ -69,6 +70,32 @@ float automationDbAt(const std::vector<AutoPoint>& pts, int64_t pos);
 // Ganancia lineal de un valor de automatizacion.
 float automationGain(float db);
 
+// Efecto insertado en una cadena (pista, bus o master).
+struct Effect {
+    std::string id;
+    FxType type = FxType::Eq;
+    bool enabled = true;
+    FxParams params{};
+};
+
+// Envio de una pista a un bus (retorno de efectos).
+struct Send {
+    std::string busId;
+    float levelDb = -12.0f;  // <= kAutoMinDb: silencio
+    bool preFader = false;   // antes del fader (no le afectan el volumen ni la automatizacion)
+};
+
+// Bus: suma de pistas (por su salida o por envios). Sale siempre al master.
+struct Bus {
+    std::string id;
+    std::string name;
+    uint32_t color = 0x3FB8FF;
+    float volumeDb = 0.0f;
+    float pan = 0.0f;
+    bool mute = false;
+    std::vector<Effect> inserts;
+};
+
 struct Track {
     std::string id;
     std::string name;
@@ -83,6 +110,9 @@ struct Track {
     float height = 84.0f;   // altura en pixeles logicos en la Playlist
     std::vector<Clip> clips;
     std::vector<AutoPoint> volumeAuto;  // ordenados por posicion
+    std::vector<Effect> inserts;        // en orden de procesado, antes del fader
+    std::vector<Send> sends;
+    std::string outputBus;              // vacio = master
 };
 
 struct Marker {
@@ -92,7 +122,7 @@ struct Marker {
 };
 
 struct Project {
-    static constexpr int kFormatVersion = 1;
+    static constexpr int kFormatVersion = 2;  // 2: efectos, envios y buses
 
     std::string id;
     std::string name = "Proyecto sin titulo";
@@ -108,12 +138,19 @@ struct Project {
     int64_t loopStart = 0;
     int64_t loopEnd = 0;
     std::vector<Track> tracks;
+    std::vector<Bus> buses;
+    std::vector<Effect> masterInserts;  // antes del fader del master
     std::vector<Marker> markers;
 
     Track* findTrack(const std::string& id);
     const Track* findTrack(const std::string& id) const;
     Clip* findClip(const std::string& id, Track** owner = nullptr);
     const Clip* findClip(const std::string& id) const;
+    Bus* findBus(const std::string& id);
+    const Bus* findBus(const std::string& id) const;
+    int busIndex(const std::string& id) const;
+    // Busca un efecto en cualquier cadena. 'chain' recibe la cadena que lo contiene.
+    Effect* findEffect(const std::string& id, std::vector<Effect>** chain = nullptr);
     // Final del ultimo clip.
     int64_t contentEnd() const;
     double samplesPerBeat() const { return sampleRate * 60.0 / (bpm > 0 ? bpm : 120.0); }
@@ -213,6 +250,25 @@ std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId
 std::vector<std::string> takeAlternatives(const Project& p, const std::string& clipId);
 // Hace sonar esa toma y silencia sus alternativas. false si el clip no es de ningun grupo.
 bool chooseTake(Project& p, const std::string& clipId);
+
+// ---- Efectos, envios y buses ----
+// Anade un efecto con sus valores por defecto al final de la cadena. Devuelve su id
+// ("" si la cadena ya tiene kMaxInserts efectos).
+std::string addEffect(std::vector<Effect>& chain, FxType type);
+bool removeEffect(Project& p, const std::string& effectId);
+// Mueve el efecto 'delta' posiciones dentro de su cadena.
+bool moveEffect(Project& p, const std::string& effectId, int delta);
+// Copia de una cadena con ids nuevos (duplicar pista, plantillas).
+std::vector<Effect> cloneChain(const std::vector<Effect>& chain);
+// Cadena basica de voz: corte de graves, de-esser, compresor y EQ de presencia.
+bool addVocalChain(std::vector<Effect>& chain);
+std::string addBus(Project& p, const std::string& name);
+// Quita el bus y los envios y salidas que apuntaban a el.
+bool removeBus(Project& p, const std::string& busId);
+// Crea o actualiza el envio de la pista al bus. false si el bus no existe o no caben mas envios.
+bool setSend(Project& p, const std::string& trackId, const std::string& busId, float levelDb, bool preFader);
+bool removeSend(Project& p, const std::string& trackId, const std::string& busId);
+bool setTrackOutput(Project& p, const std::string& trackId, const std::string& busId);
 }  // namespace edit
 
 }  // namespace surge

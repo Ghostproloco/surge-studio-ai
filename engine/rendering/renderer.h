@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #include "engine/rendering/render_graph.h"
 
@@ -39,19 +40,35 @@ public:
 
 private:
     void renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters);
+    // Pista con efectos o envios: suma estereo antes del fader, inserciones, fader/panorama.
+    void renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos, int n, bool anyMono, bool anyStereo,
+                       bool automated, float* outL, float* outR, Meters* meters);
+    void runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx);
+    float* busL(int b) { return busBuf_.data() + size_t(b) * 2 * kMaxBlock; }
+    float* busR(int b) { return busBuf_.data() + (size_t(b) * 2 + 1) * kMaxBlock; }
 
     float mono_[kMaxBlock];
     float stL_[kMaxBlock];
     float stR_[kMaxBlock];
     float autoGain_[kMaxBlock];
+    float preL_[kMaxBlock];
+    float preR_[kMaxBlock];
+    float dryL_[kMaxBlock];
+    float dryR_[kMaxBlock];
+    std::vector<float> busBuf_;  // kMaxBuses x 2 x kMaxBlock (en el monton)
     struct SlotState {
         float c[4] = {0, 0, 0, 0};  // monoL, monoR, stereoL, stereoR
+        float pol = 1.0f;           // polaridad suavizada (pistas con efectos)
+        float aud = 1.0f;           // mute/solo suavizado (envios antes del fader)
+        float send[kMaxSends] = {};
         bool init = false;
     };
     SlotState slots_[kMaxTracks];
     float master_ = 1.0f;
     bool masterInit_ = false;
     float smoothK_ = 0.004f;
+    int sampleRate_ = 48000;
+    uint32_t epoch_ = 1;  // reset() lo incrementa: los efectos vacian su estado al verlo cambiar
 };
 
 }  // namespace surge

@@ -89,6 +89,40 @@ const Clip* Project::findClip(const std::string& cid) const {
     return nullptr;
 }
 
+Bus* Project::findBus(const std::string& bid) {
+    for (auto& b : buses)
+        if (b.id == bid) return &b;
+    return nullptr;
+}
+
+const Bus* Project::findBus(const std::string& bid) const {
+    for (auto& b : buses)
+        if (b.id == bid) return &b;
+    return nullptr;
+}
+
+int Project::busIndex(const std::string& bid) const {
+    for (size_t i = 0; i < buses.size(); ++i)
+        if (buses[i].id == bid) return int(i);
+    return -1;
+}
+
+Effect* Project::findEffect(const std::string& eid, std::vector<Effect>** chain) {
+    auto look = [&](std::vector<Effect>& c) -> Effect* {
+        for (auto& e : c)
+            if (e.id == eid) {
+                if (chain) *chain = &c;
+                return &e;
+            }
+        return nullptr;
+    };
+    for (auto& t : tracks)
+        if (Effect* e = look(t.inserts)) return e;
+    for (auto& b : buses)
+        if (Effect* e = look(b.inserts)) return e;
+    return look(masterInserts);
+}
+
 int64_t Project::contentEnd() const {
     int64_t e = 0;
     for (auto& t : tracks)
@@ -158,6 +192,7 @@ std::string duplicateTrack(Project& p, const std::string& trackId) {
     copy.solo = false;
     copy.armed = false;
     for (auto& c : copy.clips) c.id = newId();
+    copy.inserts = cloneChain(copy.inserts);
     size_t idx = size_t(it - p.tracks.begin()) + 1;
     p.tracks.insert(p.tracks.begin() + long(idx), std::move(copy));
     return p.tracks[idx].id;
@@ -476,6 +511,126 @@ bool chooseTake(Project& p, const std::string& clipId) {
     for (auto& t : p.tracks)
         for (auto& c : t.clips)
             if (std::find(alts.begin(), alts.end(), c.id) != alts.end()) c.muted = c.id != clipId;
+    return true;
+}
+
+// ---- Efectos, envios y buses ----
+
+std::string addEffect(std::vector<Effect>& chain, FxType type) {
+    if (int(chain.size()) >= kMaxInserts || int(type) < 0 || type >= FxType::Count) return {};
+    Effect e;
+    e.id = newId();
+    e.type = type;
+    e.params = fxDefaults(type);
+    chain.push_back(e);
+    return e.id;
+}
+
+bool removeEffect(Project& p, const std::string& effectId) {
+    std::vector<Effect>* chain = nullptr;
+    if (!p.findEffect(effectId, &chain)) return false;
+    chain->erase(std::remove_if(chain->begin(), chain->end(), [&](const Effect& e) { return e.id == effectId; }),
+                 chain->end());
+    return true;
+}
+
+bool moveEffect(Project& p, const std::string& effectId, int delta) {
+    std::vector<Effect>* chain = nullptr;
+    Effect* e = p.findEffect(effectId, &chain);
+    if (!e) return false;
+    const int from = int(e - chain->data());
+    const int to = std::clamp(from + delta, 0, int(chain->size()) - 1);
+    if (to == from) return false;
+    Effect moved = (*chain)[size_t(from)];
+    chain->erase(chain->begin() + from);
+    chain->insert(chain->begin() + to, moved);
+    return true;
+}
+
+std::vector<Effect> cloneChain(const std::vector<Effect>& chain) {
+    std::vector<Effect> out = chain;
+    for (auto& e : out) e.id = newId();
+    return out;
+}
+
+bool addVocalChain(std::vector<Effect>& chain) {
+    if (int(chain.size()) + 4 > kMaxInserts) return false;
+    using namespace fxp;
+    Effect* e = nullptr;
+    auto add = [&](FxType t) {
+        addEffect(chain, t);
+        e = &chain.back();
+    };
+    add(FxType::Eq);  // limpieza: corte de graves y algo menos de barro
+    e->params[EqHpf] = 90;
+    e->params[EqP1F] = 300;
+    e->params[EqP1G] = -2;
+    e->params[EqP1Q] = 1.2f;
+    add(FxType::DeEsser);
+    add(FxType::Compressor);
+    e->params[CompThr] = -20;
+    e->params[CompRatio] = 3;
+    e->params[CompAtk] = 8;
+    e->params[CompRel] = 100;
+    e->params[CompMakeup] = 3;
+    add(FxType::Eq);  // presencia y aire
+    e->params[EqP3F] = 4000;
+    e->params[EqP3G] = 2;
+    e->params[EqP3Q] = 0.8f;
+    e->params[EqHsF] = 10000;
+    e->params[EqHsG] = 2;
+    return true;
+}
+
+std::string addBus(Project& p, const std::string& name) {
+    if (int(p.buses.size()) >= kMaxBuses) return {};
+    Bus b;
+    b.id = newId();
+    b.name = name.empty() ? "Bus " + std::to_string(p.buses.size() + 1) : name;
+    p.buses.push_back(b);
+    return b.id;
+}
+
+bool removeBus(Project& p, const std::string& busId) {
+    const int idx = p.busIndex(busId);
+    if (idx < 0) return false;
+    p.buses.erase(p.buses.begin() + idx);
+    for (auto& t : p.tracks) {
+        t.sends.erase(std::remove_if(t.sends.begin(), t.sends.end(), [&](const Send& s) { return s.busId == busId; }),
+                      t.sends.end());
+        if (t.outputBus == busId) t.outputBus.clear();
+    }
+    return true;
+}
+
+bool setSend(Project& p, const std::string& trackId, const std::string& busId, float levelDb, bool preFader) {
+    Track* t = p.findTrack(trackId);
+    if (!t || !p.findBus(busId)) return false;
+    levelDb = std::clamp(levelDb, kAutoMinDb, kAutoMaxDb);
+    for (auto& s : t->sends)
+        if (s.busId == busId) {
+            s.levelDb = levelDb;
+            s.preFader = preFader;
+            return true;
+        }
+    if (int(t->sends.size()) >= kMaxSends) return false;
+    t->sends.push_back({busId, levelDb, preFader});
+    return true;
+}
+
+bool removeSend(Project& p, const std::string& trackId, const std::string& busId) {
+    Track* t = p.findTrack(trackId);
+    if (!t) return false;
+    const size_t before = t->sends.size();
+    t->sends.erase(std::remove_if(t->sends.begin(), t->sends.end(), [&](const Send& s) { return s.busId == busId; }),
+                   t->sends.end());
+    return t->sends.size() != before;
+}
+
+bool setTrackOutput(Project& p, const std::string& trackId, const std::string& busId) {
+    Track* t = p.findTrack(trackId);
+    if (!t || (!busId.empty() && !p.findBus(busId))) return false;
+    t->outputBus = busId;
     return true;
 }
 

@@ -410,6 +410,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Navegador", nullptr, &showBrowser_);
                 ImGui::MenuItem("Inspector", nullptr, &showInspector_);
                 ImGui::MenuItem("Mezclador", nullptr, &showMixer_);
+                ImGui::MenuItem("Editor de efectos", nullptr, &showFxEditor_);
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
                 ImGui::MenuItem("Monitor del sistema", nullptr, &showMonitor_);

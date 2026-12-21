@@ -142,7 +142,7 @@ void App::drawAudioSettings() {
             std::snprintf(b, sizeof b, "%.2f ms (estimacion por bufer, no medicion fisica)", st.reportedOutputLatencyMs);
             row("Latencia de salida", st.running ? b : "-");
             row("Entrada", st.inputRunning ? st.inputDeviceName : (settings_.inputEnabled ? "no disponible" : "desactivada"));
-            row("Latencia de efectos", "0 muestras (todavia no hay efectos con retardo)");
+            row("Latencia de efectos", "0 muestras (los efectos SURGE no anaden retardo)");
             std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
             row("Carga del callback", b);
             row("Sobrecargas (>90 %)", std::to_string(st.overloads));
@@ -200,6 +200,24 @@ void App::drawExportDialog() {
             ImGui::SameLine();
             ImGui::RadioButton("Clip seleccionado", &export_.range, 2);
         }
+        if (export_.range == 0) {
+            // Misma estimacion que el grafo de render (cola hasta -60 dB de reverb y delay).
+            auto chainTail = [&](const std::vector<Effect>& c) {
+                double t = 0;
+                for (const Effect& e : c)
+                    if (e.enabled) t += fxTailSeconds(e.type, e.params, project_.bpm);
+                return t;
+            };
+            double tt = 0, bt = 0;
+            for (const Track& t : project_.tracks) tt = std::max(tt, chainTail(t.inserts));
+            for (const Bus& b : project_.buses) bt = std::max(bt, chainTail(b.inserts));
+            const double tail = std::min(60.0, tt + bt + chainTail(project_.masterInserts));
+            if (tail > 0.0) {
+                ImGui::Dummy(ImVec2(1, 0));
+                labelGap(160);
+                ImGui::TextDisabled("Incluye %.1f s de cola de reverb/delay tras el ultimo clip", tail);
+            }
+        }
         ImGui::TextUnformatted("Formato");
         labelGap(160);
         static const char* fmts[] = {"WAV PCM 16 bits", "WAV PCM 24 bits", "WAV 32 bits flotante", "FLAC 16 bits",
@@ -233,7 +251,7 @@ void App::drawExportDialog() {
             ImGui::TextDisabled("Destino: se descarga en tu dispositivo (carpeta de descargas del navegador).");
         else
             ImGui::TextDisabled("Destino: %s", dir.c_str());
-        pendingBadge("MP3, colas de efectos y mastering: fases posteriores.");
+        pendingBadge("MP3 y mastering automatico: fases posteriores.");
         ImGui::EndDisabled();
         ImGui::Separator();
         if (!export_.running) {
@@ -633,6 +651,73 @@ void App::registerCommands() {
              startLatencyMeasurement();
              r = lat_.running ? "Midiendo (unos 3 s)..." : "No se pudo medir: revisa la entrada";
              return lat_.running;
+         }},
+        {"fx.add", "Anadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter",
+         [this, needProject](const std::string& arg, std::string& r) {
+             if (!needProject(r)) return false;
+             Track* t = project_.findTrack(selectedTrack_);
+             FxType type;
+             if (!t) {
+                 r = "Selecciona una pista";
+                 return false;
+             }
+             if (!fxTypeFromKey(arg, type)) {
+                 r = "Efecto desconocido. Usa: eq, compressor, deesser, gate, reverb, delay, saturation o limiter";
+                 return false;
+             }
+             beginEdit(std::string("Anadir ") + fxInfo(type).name);
+             const std::string id = edit::addEffect(t->inserts, type);
+             endEdit();
+             if (id.empty()) {
+                 r = "La cadena de la pista esta llena";
+                 return false;
+             }
+             selectedFx_ = id;
+             showFxEditor_ = focusFxEditor_ = true;
+             r = std::string(fxInfo(type).name) + " anadido a " + t->name;
+             return true;
+         }},
+        {"fx.vocal_chain", "Anadir la cadena de voz basica a la pista seleccionada", "",
+         [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             Track* t = project_.findTrack(selectedTrack_);
+             if (!t) {
+                 r = "Selecciona una pista";
+                 return false;
+             }
+             beginEdit("Cadena de voz basica");
+             const bool ok = edit::addVocalChain(t->inserts);
+             endEdit();
+             r = ok ? "Cadena de voz anadida a " + t->name : "No caben 4 efectos mas en la cadena";
+             return ok;
+         }},
+        {"fx.master_limiter", "Anadir un limitador al master", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             beginEdit("Limitador en el master");
+             const std::string id = edit::addEffect(project_.masterInserts, FxType::Limiter);
+             endEdit();
+             if (id.empty()) {
+                 r = "La cadena del master esta llena";
+                 return false;
+             }
+             selectedFx_ = id;
+             showFxEditor_ = focusFxEditor_ = true;
+             r = "Limitador anadido al master";
+             return true;
+         }},
+        {"bus.create", "Crear un bus", "vacio|reverb|delay", [this, needProject](const std::string& arg, std::string& r) {
+             if (!needProject(r)) return false;
+             const int kind = arg == "reverb" ? 1 : arg == "delay" ? 2 : 0;
+             beginEdit("Crear bus");
+             const std::string id = createFxBus(*this, kind);
+             endEdit();
+             r = id.empty() ? "No caben mas buses" : "Bus creado: " + project_.findBus(id)->name;
+             return !id.empty();
+         }},
+        {"view.fx_editor", "Mostrar el editor de efectos", "", [this](const std::string&, std::string& r) {
+             showFxEditor_ = focusFxEditor_ = true;
+             r = "Editor de efectos";
+             return true;
          }},
         {"transport.loop", "Activar/desactivar loop", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;

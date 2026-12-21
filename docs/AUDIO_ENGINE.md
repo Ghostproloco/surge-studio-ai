@@ -1,4 +1,4 @@
-# Motor de audio de SURGE STUDIO AI (v0.3)
+# Motor de audio de SURGE STUDIO AI (v0.4)
 
 ## Capas
 1. **Dispositivo** (`engine/audio/audio_engine.*`): miniaudio. En Windows usa WASAPI (modo
@@ -25,9 +25,9 @@ reordenar pistas.
 - Pista: volumen con suavizado de un polo (~5 ms) para evitar clics, polaridad, mute/solo.
 - Panorama: ley de potencia constante (-3 dB al centro) para fuentes mono; balance para
   fuentes estéreo (no se mezcla un canal en el otro).
-- Master: volumen suavizado, protección contra NaN/Inf (se sustituyen por 0 y se cuentan).
-  **No hay limitador**: si la mezcla supera 0 dBFS, el medidor se pone rojo y la exportación
-  PCM lo avisa como saturación.
+- Master: inserciones (si hay), volumen suavizado, protección contra NaN/Inf (se sustituyen por 0
+  y se cuentan). Sin un Limitador en el master, si la mezcla supera 0 dBFS el medidor se pone rojo
+  y la exportación PCM lo avisa como saturación.
 
 ## Transporte
 - Reproducir/parar/localizar con rampas cortas (sin clics).
@@ -113,6 +113,51 @@ reordenar pistas.
   muestras con búfer de 256 y 3585 con búfer de 1024, idénticas en 3 mediciones seguidas. Con la
   CPU muy cargada el propio PulseAudio varía su latencia y la medición se rechaza como inestable.
 
+## Efectos, inserciones, envíos y buses (v0.4)
+- **Modelo** (`engine/timeline/project.h`): `Effect` (id, tipo, activo, 16 parámetros), `Track::inserts`,
+  `Track::sends` (bus, nivel en dB, antes/después del fader), `Track::outputBus`, `Bus` (volumen,
+  panorama, mute, inserciones) y `Project::masterInserts`. Máximo 8 efectos por cadena, 8 envíos por
+  pista y 32 buses. Las tablas de parámetros (nombre, unidad, rango, escala, valor por defecto) están en
+  `dsp/effects/fx_params.*`; el proyecto guarda los parámetros por clave, así que reordenar la tabla
+  no rompe proyectos.
+- **Procesadores** (`dsp/effects/fx_processor.*`): una clase por efecto. Toda la memoria (líneas de
+  retardo de reverb y delay, hasta 4 s) se reserva en el constructor, en el hilo de interfaz.
+  `process()` y `reset()` no reservan ni bloquean.
+- **Estado entre grafos**: el `RenderGraph` lleva solo los parámetros y un puntero al procesador. Los
+  procesadores viven en un `FxRegistry` (por id de efecto) que la interfaz reutiliza al construir cada
+  grafo, así que mover un control no corta la cola de la reverb ni reinicia envolventes; el grafo los
+  mantiene vivos (`keepAliveFx`) mientras el hilo de audio pueda usarlos. Cada exportación usa
+  procesadores nuevos (estado limpio y ningún procesador compartido entre hilos).
+- **Suavizado y determinismo**: los parámetros se suavizan con una constante de 30 ms (en escala
+  logarítmica para frecuencias y tiempos) y los coeficientes se recalculan cada 32 muestras contadas
+  desde el último `reset()`. Por eso el resultado es idéntico con cualquier tamaño de bloque
+  (comprobado bit a bit con bloques de 7, 333, 1000 y 2048 muestras).
+- **Activar/puentear**: fundido lineal de 10 ms entre la señal directa y la procesada. Al activar un
+  efecto puenteado se vacía su estado. Las colas se vacían al empezar a reproducir (`Renderer::reset`
+  incrementa una época que cada procesador compara).
+- **Seguridad**: si la salida de una cadena contiene NaN o infinito, se vacían sus efectos y ese bloque
+  sale en silencio (un valor inválido no puede quedarse circulando en una realimentación). Los
+  números subnormales se ponen a cero en las realimentaciones.
+- **Flujo de señal de una pista con efectos o envíos**: clips → suma estéreo antes del fader (las
+  fuentes mono entran por los dos canales) → polaridad → inserciones → automatización, volumen y
+  panorama (ley de potencia constante si todas las fuentes de la pista son mono; balance si hay alguna
+  estéreo) → salida (master o bus). Envío antes del fader: tras las inserciones, sin fader ni
+  automatización pero sí con mute/solo; después del fader: la señal de salida. Una pista sin efectos ni
+  envíos usa exactamente el camino de la 0.3.
+- **Buses**: se suman las pistas y envíos → inserciones del bus → volumen y balance → master. Las
+  inserciones del master van antes del fader del master.
+- **Algoritmos**: biquads del "Audio EQ Cookbook" (R. Bristow-Johnson) en doble precisión; corte de
+  graves del EQ = Butterworth de 4.º orden (dos secciones). Compresor feed-forward con detector de
+  pico (caída de 5 ms), curva de rodilla suave en dB y suavizado de ataque/liberación de la ganancia.
+  De-esser: detector tras un paso alto de 2.º orden; en modo "solo agudos" aplica una estantería de
+  agudos cuyo nivel sigue a la reducción (sin desfase entre bandas). Reverb con la afinación pública
+  de Freeverb (8 filtros peine con amortiguación + 4 pasatodo por canal, escalados a la frecuencia
+  del proyecto). Delay con interpolación lineal. Limitador: ganancia instantánea = techo / pico con
+  recuperación exponencial; el techo es de pico de muestra.
+- **Cola en la exportación**: `RenderGraph::tailFrames` estima la cola (reverb: tiempo hasta −60 dB
+  del filtro peine más largo; delay: repeticiones hasta −60 dB) y "Proyecto completo" la añade al final.
+
 ## Pendiente
-ASIO, inserciones y envíos (fase 4), compensación de retardo de plugins, congelado de pistas,
+ASIO, automatización de parámetros de efectos, sidechain, compensación de retardo de plugins
+(los efectos actuales no tienen latencia), congelado de pistas,
 remuestreo de alta calidad, pinchazo automático (punch in/out), grabar varias pistas a la vez.

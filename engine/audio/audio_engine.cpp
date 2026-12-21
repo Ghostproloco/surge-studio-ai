@@ -408,6 +408,8 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
             }
             rtPlaying_ = true;
             playing_.store(true, std::memory_order_release);
+            // Al arrancar, los efectos empiezan sin colas de la reproduccion anterior.
+            renderer_.reset();
             g0 = 0.0f;
             impl_->rampIn = false;
             countInLeft_ = countInRequest_.exchange(0, std::memory_order_acq_rel);

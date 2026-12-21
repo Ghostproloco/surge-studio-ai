@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -59,6 +59,8 @@ add_library(surge_core STATIC
     dsp/analysis/peak_cache.cpp
     dsp/analysis/loudness.cpp
     dsp/analysis/latency.cpp
+    dsp/effects/fx_params.cpp
+    dsp/effects/fx_processor.cpp
     services/projects/project_io.cpp
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
@@ -133,6 +135,7 @@ if(SURGE_BUILD_APP)
         ui/app_record.cpp
         ui/timeline/playlist_view.cpp
         ui/mixer/mixer_view.cpp
+        ui/mixer/fx_ui.cpp
         ui/components/widgets.cpp
         ui/components/browser_panel.cpp
         ui/components/inspector_panel.cpp
@@ -190,7 +193,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_engine.cpp
         tests/unit/test_edit.cpp
         tests/unit/test_flac.cpp
-        tests/unit/test_record.cpp)
+        tests/unit/test_record.cpp
+        tests/unit/test_fx.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)

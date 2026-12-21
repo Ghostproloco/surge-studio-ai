@@ -30,7 +30,7 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
 ## Estructura
 - `engine/` motor: `audio/` (dispositivo, decodificación, búfer), `timeline/` (modelo de
   proyecto, edición, historial), `rendering/` (grafo y mezclador compartido).
-- `dsp/` procesado y análisis (picos, sonoridad). Futuro: plugins SURGE.
+- `dsp/` procesado y análisis (picos, sonoridad, latencia) y `dsp/effects/` (efectos SURGE).
 - `services/` proyecto (E/S, carpetas), exportación, trabajos en segundo plano, ajustes,
   biblioteca, utilidades.
 - `ui/` interfaz Dear ImGui (tema, componentes, Playlist, mezclador, Voice Lab, diálogos).

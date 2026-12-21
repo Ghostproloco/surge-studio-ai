@@ -188,7 +188,7 @@ void App::applyAudioSettings() {
 // ---------------------------------------------------------------------------
 
 void App::republish() {
-    engine_.publish(buildRenderGraph(project_, pool_, slots_));
+    engine_.publish(buildRenderGraph(project_, pool_, slots_, &fxReg_));
     engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
 }
 
@@ -569,6 +569,9 @@ static void resetSession(App& a) {
     a.pool_.clear();
     a.history_.clear();
     a.slots_ = TrackSlots();
+    a.fxReg_ = FxRegistry();  // el grafo vivo mantiene los procesadores mientras los use
+    a.selectedFx_.clear();
+    a.grHold_.clear();
     a.selectedClip_.clear();
     a.selectedTrack_.clear();
     a.viewStart_ = 0;
@@ -1029,6 +1032,12 @@ void App::startExport() {
                               uniquePath(dir / pathFromUtf8(base + " - " + sanitizeFileName(t.name) + ext))});
         }
     }
+    // Proyecto completo: se incluye la cola de reverb y delay tras el ultimo clip.
+    if (export_.range == 0) {
+        int64_t tail = 0;
+        for (const Item& it : *items) tail = std::max(tail, it.graph->tailFrames);
+        end += tail;
+    }
     ExportRequest req;
     req.start = start;
     req.end = end;
@@ -1100,6 +1109,31 @@ void App::updateMeters() {
         MeterState& m = trackMeters_[s];
         upd(m, 0, mt.trackPeak[s][0].exchange(0.0f));
         upd(m, 1, mt.trackPeak[s][1].exchange(0.0f));
+    }
+    for (const Bus& b : project_.buses) {
+        int s = slots_.find(b.id);
+        if (s < 0) continue;
+        MeterState& m = trackMeters_[s];
+        upd(m, 0, mt.trackPeak[s][0].exchange(0.0f));
+        upd(m, 1, mt.trackPeak[s][1].exchange(0.0f));
+    }
+    // Reduccion de ganancia de los efectos de dinamica: pico con caida de 20 dB/s.
+    {
+        std::map<std::string, float> next;
+        auto grOf = [&](const std::vector<Effect>& chain) {
+            for (const Effect& e : chain) {
+                if (!fxInfo(e.type).dynamics) continue;
+                FxProcessor* pr = fxReg_.find(e.id);
+                const float v = pr ? pr->takeGainReductionDb() : 0.0f;
+                auto it = grHold_.find(e.id);
+                const float prev = it == grHold_.end() ? 0.0f : it->second;
+                next[e.id] = std::min(v, std::min(0.0f, prev + 20.0f * float(dt)));
+            }
+        };
+        for (const Track& t : project_.tracks) grOf(t.inserts);
+        for (const Bus& b : project_.buses) grOf(b.inserts);
+        grOf(project_.masterInserts);
+        grHold_.swap(next);
     }
     upd(masterMeter_, 0, mt.masterPeak[0].exchange(0.0f));
     upd(masterMeter_, 1, mt.masterPeak[1].exchange(0.0f));
@@ -1326,6 +1360,7 @@ void App::drawDockspace() {
     if (showInspector_) drawInspector(*this);
     if (showMixer_) drawMixer(*this);
     if (showVoiceLab_) drawVoiceLab(*this);
+    if (showFxEditor_) drawFxEditor(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();
 }

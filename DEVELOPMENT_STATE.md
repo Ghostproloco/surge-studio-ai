@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 0.3.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 0.4.0 · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -90,6 +90,35 @@ Comprobado:
   (SHA-256 77e7d459…2488). Las pruebas del .exe NO se ejecutaron (Wine no arranca en el contenedor).
 NO comprobado: hardware real (micrófono, interfaz, WASAPI), Windows real, iPhone/Android reales, Safari.
 
+## v0.4.0 (21-12-2026) — Efectos SURGE, inserciones, envíos y buses
+Hecho: 8 efectos propios (EQ paramétrico, compresor, de-esser, puerta, reverb, delay, saturación, limitador
+de pico de muestra), hasta 8 inserciones por pista, bus y master con orden, puenteo con fundido de 10 ms y
+suavizado de parámetros (30 ms), envíos pre/post fader a buses (hasta 8 por pista, 32 buses), salida de
+pista a bus, buses con reverb o delay en un paso, "Cadena de voz básica", editor de efectos con curva del EQ
+y medidor de reducción de ganancia, guardado de proyecto formato 2 (formato 1 si no se usan efectos), cola
+de efectos al exportar el proyecto completo y 5 comandos nuevos. Ver `docs/AUDIO_ENGINE.md`.
+Comprobado:
+- 98 pruebas unitarias, 0 fallos (29 nuevas: transparencia del EQ plano, pico de +6 dB a 1 kHz, paso alto
+  −3 dB en el corte y < −45 dB a 50 Hz, compresor −17,5 dB ±0,7 con su reducción, de-esser 14 kHz −14 dB ±1
+  y 200 Hz intacto, puerta, techo exacto del limitador, ecos del delay en la muestra exacta y sincronía a
+  90 bpm, reverb con cola estéreo y pre-retardo, armónicos de la saturación sin DC, independencia del tamaño
+  de bloque bit a bit en los 8 efectos y en la mezcla completa, envíos/buses/mute/salida/master, guardar y
+  abrir).
+- App Linux (Xvfb + PulseAudio): cadena de voz añadida desde "+ FX", bus con reverb y envío desde el
+  Inspector; reproduciendo, el medidor del bus se mueve y el compresor muestra −8,7 dB de reducción;
+  la curva del EQ sigue a los deslizadores; exportación con cola de reverb (21,333 s + 1,67 s, últimos
+  0,2 s a −129 dB) y verificación correcta.
+- Web (Chromium, micrófono simulado): PC 1440×900 (cadena de voz con Ctrl+K, bus con reverb, reducción de
+  ganancia en vivo, sin errores en la página) y emulación de iPhone 13 (grabar una toma, "+ FX" → cadena de
+  voz, abrir el editor; se corrigió que la ventana se salía de la pantalla).
+- Windows: compila sin avisos y se empaqueta `SurgeStudioAI-0.4.0-Portable-x64.zip`
+  (SHA-256 d2371db0…cae1). Las pruebas del .exe NO se ejecutaron (Wine no arranca en el contenedor).
+Rendimiento: 32 pistas × 5 efectos + 2 buses + 3 en el master: 5,7 veces tiempo real en un núcleo
+(17,5 % de un núcleo Xeon a 2,1 GHz).
+NO comprobado: hardware real, Windows real, iPhone/Android reales, Safari, consumo de CPU en el móvil.
+
 ## Pendiente inmediato
-Ver `ROADMAP.md` (siguiente: 0.4, plugins SURGE). De la 0.3 queda: ASIO, punch in/out con región,
-grabar varias pistas a la vez. Además: remuestreador de alta calidad, prueba en Windows real.
+Ver `ROADMAP.md` (siguiente: 0.5, Voice Lab). De la 0.4 queda: automatización de parámetros de efectos,
+sidechain, bus a bus, preajustes propios, sobremuestreo en la saturación, limitador con anticipación y techo
+true peak. De la 0.3: ASIO, punch in/out con región, grabar
+varias pistas a la vez. Además: remuestreador de alta calidad, prueba en Windows real.

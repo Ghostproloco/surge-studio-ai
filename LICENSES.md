@@ -29,6 +29,13 @@ Los paquetes de Python (PyTorch BSD-3, NumPy BSD-3, etc.) se instalarán en un e
 en el equipo del usuario, no se distribuyen dentro del instalador. Cada modelo base que se
 utilice se añadirá aquí con su licencia antes de integrarlo.
 
+## Algoritmos de los efectos SURGE (v0.4)
+Implementación propia, sin código de terceros. Se usan fórmulas y constantes publicadas:
+- Coeficientes de los filtros biquad: "Audio EQ Cookbook" de Robert Bristow-Johnson (fórmulas de
+  dominio público).
+- Afinación de la reverb (longitudes de los filtros peine y pasatodo, separación estéreo y escalas):
+  las de Freeverb, de Jezar at Dreampoint, publicado como dominio público.
+
 ## Contenido propio
 Iconos vectoriales, tema visual y logotipo dibujados en código por el proyecto (sin recursos de terceros).
 

@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.4.0 – 21-12-2026
+Efectos SURGE, inserciones, envíos y buses.
+- Ocho efectos propios: EQ paramétrico (corte de graves de 24 dB/oct, estantería de graves, tres bandas con Q, estantería de agudos, corte de agudos de 12 dB/oct y salida), compresor (estéreo enlazado, rodilla suave, ataque/liberación, ganancia de salida, mezcla en paralelo), de-esser (detección por paso alto; reduce solo los agudos con una estantería dinámica o toda la señal; modo "escuchar sibilancia"), puerta de ruido (umbral, histéresis, ataque, mantener, liberación, atenuación), reverb (red de filtros peine y pasatodo con pre-retardo, anchura y filtros en la señal procesada), delay estéreo (tiempo libre o sincronizado al tempo, ping-pong, filtros en la realimentación), saturación (suave, cinta, válvula y dura) y limitador de pico de muestra sin latencia.
+- Inserciones: hasta 8 efectos por pista, por bus y en el master, en el orden que se elija (subir/bajar), cada uno activable o puenteable con un fundido de 10 ms (sin clics).
+- Buses: botón "+ Bus" del mezclador (vacío, con reverb o con delay). Una pista puede salir por un bus (selector "> Master" de la tira o "Salida" del Inspector) y enviar a varios buses con su nivel, antes o después del fader. Los buses tienen volumen, panorama, mute, efectos y medidor; clic derecho en el nombre para renombrar o quitar.
+- Editor de efectos (ventana "Efecto"): todos los parámetros con su unidad, clic derecho para volver al valor por defecto, "Restablecer", mover en la cadena y quitar. Medidor de reducción de ganancia en vivo para compresor, de-esser, puerta y limitador (también como barrita roja en la lista). Curva de respuesta del EQ calculada con los mismos coeficientes que el procesado.
+- "Cadena de voz básica" en el menú "+ FX" de una pista: EQ de limpieza, de-esser, compresor y EQ de presencia con ajustes de partida.
+- Los parámetros se suavizan (sin escalones al mover un control) y el resultado no depende del tamaño de bloque: la exportación suena igual que la reproducción.
+- Exportar el proyecto completo incluye la cola de reverb y delay tras el último clip (el diálogo dice cuántos segundos).
+- Proyecto: efectos, envíos, salidas y buses se guardan en el `.surge` (formato 2). Un proyecto sin efectos ni buses se sigue guardando en el formato 1, que abre la 0.3. Deshacer/rehacer en todos los cambios.
+- En pantallas estrechas (móvil) el editor de efectos se abre a todo el ancho; en pantallas táctiles, la pulsación larga hace de clic derecho.
+- Comandos nuevos (Ctrl+K): fx.add, fx.vocal_chain, fx.master_limiter, bus.create, view.fx_editor. Menú Ver → Editor de efectos.
+
 ## 0.3.0 – 21-12-2026
 Grabación.
 - Entrada de audio: el dispositivo se abre en modo dúplex (salida y entrada a la vez); elección de entrada en escritorio, micrófono del sistema en la web (pide permiso). Si la entrada no se puede abrir, la salida sigue funcionando y se explica el motivo.

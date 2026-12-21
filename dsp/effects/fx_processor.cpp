@@ -1,0 +1,649 @@
+#include "dsp/effects/fx_processor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace surge {
+
+using namespace fxp;
+
+namespace {
+
+inline float dbLin(float db) { return std::exp(db * 0.115129254649702f); }  // 10^(db/20)
+inline float linDb(float x) { return 20.0f * std::log10(std::max(x, 1e-12f)); }
+inline float flushDenormal(float x) { return std::fabs(x) < 1e-20f ? 0.0f : x; }
+// Coeficiente de una envolvente de un polo con constante de tiempo 'ms'.
+inline float envCoef(double ms, double fs) { return ms <= 0.0 ? 0.0f : float(std::exp(-1.0 / (ms * 0.001 * fs))); }
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Base
+// ---------------------------------------------------------------------------
+
+FxProcessor::FxProcessor(FxType t, int sampleRate)
+    : type_(t), sr_(std::max(8000, sampleRate)), fs_(double(std::max(8000, sampleRate))) {
+    // Suavizado de parametros: constante de tiempo de 30 ms, aplicada cada kSub muestras.
+    a_ = float(1.0 - std::exp(-double(kSub) / (0.030 * fs_)));
+}
+
+void FxProcessor::reset() {
+    first_ = true;
+    phase_ = 0;
+    onReset();
+}
+
+void FxProcessor::controlTick(const FxParams& p, const FxContext& ctx) {
+    const FxInfo& info = fxInfo(type_);
+    bool changed = first_ || ctx.bpm != lastBpm_;
+    for (int i = 0; i < info.numParams; ++i) {
+        const FxParamInfo& pi = info.params[i];
+        float t = p[size_t(i)];
+        if (!std::isfinite(t)) t = pi.def;
+        t = std::clamp(t, pi.min, pi.max);
+        float& s = sm_[i];
+        if (first_) {
+            s = t;
+            continue;
+        }
+        if (s == t) continue;
+        changed = true;
+        switch (pi.scale) {
+            case FxScale::Choice:
+            case FxScale::Toggle: s = t; break;
+            case FxScale::Log:
+                s = s * std::pow(t / s, a_);
+                if (std::fabs(s / t - 1.0f) < 1e-4f) s = t;
+                break;
+            default:
+                s += (t - s) * a_;
+                if (std::fabs(t - s) < 1e-4f * (pi.max - pi.min)) s = t;
+                break;
+        }
+    }
+    first_ = false;
+    lastBpm_ = ctx.bpm;
+    if (changed) onParams(sm_, ctx);
+}
+
+void FxProcessor::process(float* L, float* R, int n, const FxParams& p, const FxContext& ctx) {
+    int i = 0;
+    while (i < n) {
+        if (phase_ == 0) {
+            controlTick(p, ctx);
+            onSubBlock();
+        }
+        const int m = std::min(n - i, kSub - phase_);
+        run(L + i, R + i, m);
+        i += m;
+        phase_ = (phase_ + m) % kSub;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EQ parametrico
+// ---------------------------------------------------------------------------
+
+void EqDesign::design(const float* v, double sr) {
+    // Corte de graves de 24 dB/octava (Butterworth de 4.o orden en dos secciones).
+    on[Hp1] = on[Hp2] = v[EqHpf] > 20.5f;
+    if (on[Hp1]) {
+        band[Hp1].design(BqType::HighPass, v[EqHpf], 0.541196100, 0, sr);
+        band[Hp2].design(BqType::HighPass, v[EqHpf], 1.306562965, 0, sr);
+    }
+    on[Ls] = std::fabs(v[EqLsG]) > 0.01f;
+    if (on[Ls]) band[Ls].design(BqType::LowShelf, v[EqLsF], 0.70710678, v[EqLsG], sr);
+    const int pf[3] = {EqP1F, EqP2F, EqP3F};
+    for (int k = 0; k < 3; ++k) {
+        on[P1 + k] = std::fabs(v[pf[k] + 1]) > 0.01f;
+        if (on[P1 + k]) band[P1 + k].design(BqType::Peak, v[pf[k]], v[pf[k] + 2], v[pf[k] + 1], sr);
+    }
+    on[Hs] = std::fabs(v[EqHsG]) > 0.01f;
+    if (on[Hs]) band[Hs].design(BqType::HighShelf, v[EqHsF], 0.70710678, v[EqHsG], sr);
+    // Corte de agudos de 12 dB/octava.
+    on[Lp] = v[EqLpf] < 19999.0f;
+    if (on[Lp]) band[Lp].design(BqType::LowPass, v[EqLpf], 0.70710678, 0, sr);
+    outGain = dbLin(v[EqOut]);
+}
+
+double EqDesign::magnitudeDb(double f, double sr) const {
+    double db = 20.0 * std::log10(std::max(1e-9f, outGain));
+    for (int b = 0; b < NumBands; ++b)
+        if (on[b]) db += band[b].magnitudeDb(f, sr);
+    return db;
+}
+
+namespace {
+
+class EqFx final : public FxProcessor {
+public:
+    explicit EqFx(int sr) : FxProcessor(FxType::Eq, sr) {}
+
+protected:
+    void onReset() override {
+        for (auto& b : d_.band) b.clear();
+    }
+    void onParams(const float* v, const FxContext&) override {
+        bool was[EqDesign::NumBands];
+        std::memcpy(was, d_.on, sizeof was);
+        // Los coeficientes cambian; el estado de cada filtro se conserva.
+        EqDesign nd;
+        for (int b = 0; b < EqDesign::NumBands; ++b) {
+            std::memcpy(nd.band[b].z1, d_.band[b].z1, sizeof nd.band[b].z1);
+            std::memcpy(nd.band[b].z2, d_.band[b].z2, sizeof nd.band[b].z2);
+        }
+        nd.design(v, fs_);
+        for (int b = 0; b < EqDesign::NumBands; ++b)
+            if (nd.on[b] && !was[b]) nd.band[b].clear();  // banda que se activa: sin estado viejo
+        d_ = nd;
+    }
+    void run(float* L, float* R, int n) override {
+        for (int b = 0; b < EqDesign::NumBands; ++b) {
+            if (!d_.on[b]) continue;
+            Biquad& q = d_.band[b];
+            for (int i = 0; i < n; ++i) {
+                L[i] = q.tick(L[i], 0);
+                R[i] = q.tick(R[i], 1);
+            }
+        }
+        if (d_.outGain != 1.0f)
+            for (int i = 0; i < n; ++i) {
+                L[i] *= d_.outGain;
+                R[i] *= d_.outGain;
+            }
+    }
+
+private:
+    EqDesign d_;
+};
+
+// ---------------------------------------------------------------------------
+// Compresor (feed-forward, estereo enlazado, rodilla suave)
+// ---------------------------------------------------------------------------
+
+class CompFx final : public FxProcessor {
+public:
+    explicit CompFx(int sr) : FxProcessor(FxType::Compressor, sr) { detRel_ = envCoef(5.0, fs_); }
+
+protected:
+    void onReset() override {
+        det_ = 0.0f;
+        gs_ = 0.0f;
+    }
+    void onParams(const float* v, const FxContext&) override {
+        thr_ = v[CompThr];
+        slope_ = 1.0f / std::max(1.0f, v[CompRatio]) - 1.0f;
+        knee_ = v[CompKnee];
+        makeup_ = dbLin(v[CompMakeup]);
+        mix_ = v[CompMix] / 100.0f;
+        atk_ = envCoef(v[CompAtk], fs_);
+        rel_ = envCoef(v[CompRel], fs_);
+    }
+    float gainComputer(float x) const {
+        const float o = x - thr_;
+        if (knee_ > 0.0f && 2.0f * std::fabs(o) <= knee_) {
+            const float t = o + knee_ * 0.5f;
+            return slope_ * t * t / (2.0f * knee_);
+        }
+        return o > 0.0f ? slope_ * o : 0.0f;
+    }
+    void run(float* L, float* R, int n) override {
+        float minG = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            const float x = std::max(std::fabs(L[i]), std::fabs(R[i]));
+            det_ = std::max(x, det_ * detRel_);
+            const float gc = gainComputer(linDb(det_));
+            gs_ = gc < gs_ ? atk_ * gs_ + (1.0f - atk_) * gc : rel_ * gs_ + (1.0f - rel_) * gc;
+            minG = std::min(minG, gs_);
+            const float g = (1.0f - mix_) + mix_ * dbLin(gs_) * makeup_;
+            L[i] *= g;
+            R[i] *= g;
+        }
+        det_ = flushDenormal(det_);
+        reportGr(minG);
+    }
+
+private:
+    float det_ = 0, gs_ = 0, detRel_ = 0;
+    float thr_ = 0, slope_ = 0, knee_ = 0, makeup_ = 1, mix_ = 1, atk_ = 0, rel_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// De-esser (deteccion por paso alto; reduce solo los agudos o toda la senal)
+// ---------------------------------------------------------------------------
+
+class DeEssFx final : public FxProcessor {
+public:
+    explicit DeEssFx(int sr) : FxProcessor(FxType::DeEsser, sr) {
+        detRel_ = envCoef(10.0, fs_);
+        atk_ = envCoef(1.0, fs_);
+        rel_ = envCoef(60.0, fs_);
+    }
+
+protected:
+    void onReset() override {
+        hp_.clear();
+        shelf_.clear();
+        det_ = 0;
+        gs_ = 0;
+        shelfDb_ = 0;
+    }
+    void onParams(const float* v, const FxContext&) override {
+        Biquad nb;
+        nb.design(BqType::HighPass, v[DsFreq], 0.70710678, 0, fs_);
+        std::memcpy(nb.z1, hp_.z1, sizeof nb.z1);
+        std::memcpy(nb.z2, hp_.z2, sizeof nb.z2);
+        hp_ = nb;
+        if (freq_ != v[DsFreq]) {
+            freq_ = v[DsFreq];
+            if (shelfDb_ != 0.0f) designShelf(shelfDb_);
+        }
+        thr_ = v[DsThr];
+        range_ = v[DsRange];
+        split_ = v[DsMode] < 0.5f;
+        listen_ = v[DsListen] >= 0.5f;
+    }
+    void designShelf(float db) {
+        Biquad nb;
+        nb.design(BqType::HighShelf, freq_, 0.70710678, db, fs_);
+        std::memcpy(nb.z1, shelf_.z1, sizeof nb.z1);
+        std::memcpy(nb.z2, shelf_.z2, sizeof nb.z2);
+        shelf_ = nb;
+        shelfDb_ = db;
+    }
+    // Modo "solo agudos": estanteria de agudos dinamica (sin desfase entre bandas),
+    // con la reduccion calculada al principio de cada tramo de 32 muestras.
+    void onSubBlock() override {
+        if (split_ && !listen_ && std::fabs(gs_ - shelfDb_) > 0.05f) {
+            if (shelfDb_ == 0.0f) shelf_.clear();
+            designShelf(gs_ > -0.05f ? 0.0f : gs_);
+        }
+    }
+    void run(float* L, float* R, int n) override {
+        const bool shelfOn = split_ && !listen_ && shelfDb_ != 0.0f;
+        float minG = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            const float hl = hp_.tick(L[i], 0), hr = hp_.tick(R[i], 1);
+            det_ = std::max(std::max(std::fabs(hl), std::fabs(hr)), det_ * detRel_);
+            const float over = linDb(det_) - thr_;
+            const float target = over > 0.0f ? -std::min(range_, over) : 0.0f;
+            gs_ = target < gs_ ? atk_ * gs_ + (1.0f - atk_) * target : rel_ * gs_ + (1.0f - rel_) * target;
+            minG = std::min(minG, gs_);
+            if (listen_) {
+                L[i] = hl;
+                R[i] = hr;
+                continue;
+            }
+            if (split_) {
+                if (shelfOn) {
+                    L[i] = shelf_.tick(L[i], 0);
+                    R[i] = shelf_.tick(R[i], 1);
+                }
+            } else {
+                const float g = dbLin(gs_);
+                L[i] *= g;
+                R[i] *= g;
+            }
+        }
+        det_ = flushDenormal(det_);
+        reportGr(minG);
+    }
+
+private:
+    Biquad hp_, shelf_;
+    float shelfDb_ = 0, freq_ = 0;
+    float det_ = 0, gs_ = 0, detRel_ = 0, atk_ = 0, rel_ = 0;
+    float thr_ = -30, range_ = 8;
+    bool split_ = true, listen_ = false;
+};
+
+// ---------------------------------------------------------------------------
+// Puerta de ruido
+// ---------------------------------------------------------------------------
+
+class GateFx final : public FxProcessor {
+public:
+    explicit GateFx(int sr) : FxProcessor(FxType::Gate, sr) { detRel_ = envCoef(10.0, fs_); }
+
+protected:
+    void onReset() override {
+        det_ = 0;
+        g_ = 1.0f;
+        open_ = false;
+        holdLeft_ = 0;
+    }
+    void onParams(const float* v, const FxContext&) override {
+        thr_ = v[GateThr];
+        closeThr_ = v[GateThr] - v[GateHyst];
+        floor_ = dbLin(-v[GateRange]);
+        atk_ = envCoef(v[GateAtk], fs_);
+        rel_ = envCoef(v[GateRel], fs_);
+        hold_ = int(v[GateHold] * 0.001 * fs_);
+    }
+    void run(float* L, float* R, int n) override {
+        float minG = 1.0f;
+        for (int i = 0; i < n; ++i) {
+            const float x = std::max(std::fabs(L[i]), std::fabs(R[i]));
+            det_ = std::max(x, det_ * detRel_);
+            const float lvl = linDb(det_);
+            if (lvl >= thr_) {
+                open_ = true;
+                holdLeft_ = hold_;
+            } else if (holdLeft_ > 0) {
+                --holdLeft_;
+            } else if (lvl < closeThr_) {
+                open_ = false;
+            }
+            const float target = open_ ? 1.0f : floor_;
+            g_ = target > g_ ? atk_ * g_ + (1.0f - atk_) * target : rel_ * g_ + (1.0f - rel_) * target;
+            minG = std::min(minG, g_);
+            L[i] *= g_;
+            R[i] *= g_;
+        }
+        det_ = flushDenormal(det_);
+        reportGr(linDb(minG));
+    }
+
+private:
+    float det_ = 0, detRel_ = 0, g_ = 1, thr_ = -45, closeThr_ = -49, floor_ = 0.01f, atk_ = 0, rel_ = 0;
+    int hold_ = 0, holdLeft_ = 0;
+    bool open_ = false;
+};
+
+// ---------------------------------------------------------------------------
+// Reverb: red de Schroeder-Moorer con la afinacion publica de "Freeverb"
+// (Jezar at Dreampoint, dominio publico). Implementacion propia.
+// ---------------------------------------------------------------------------
+
+class RevFx final : public FxProcessor {
+public:
+    explicit RevFx(int sr) : FxProcessor(FxType::Reverb, sr) {
+        static const int kComb[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+        static const int kAp[4] = {556, 441, 341, 225};
+        const double k = fs_ / 44100.0;
+        for (int c = 0; c < 2; ++c) {
+            const int spread = c ? 23 : 0;
+            for (int j = 0; j < 8; ++j) comb_[c][j].buf.assign(size_t(std::max(4.0, (kComb[j] + spread) * k)), 0.0f);
+            for (int j = 0; j < 4; ++j) ap_[c][j].buf.assign(size_t(std::max(4.0, (kAp[j] + spread) * k)), 0.0f);
+        }
+        pre_.assign(size_t(0.2 * fs_) + 4, 0.0f);
+    }
+
+protected:
+    struct Line {
+        std::vector<float> buf;
+        size_t idx = 0;
+        float store = 0.0f;
+    };
+    void onReset() override {
+        for (auto& ch : comb_)
+            for (auto& l : ch) {
+                std::fill(l.buf.begin(), l.buf.end(), 0.0f);
+                l.idx = 0;
+                l.store = 0;
+            }
+        for (auto& ch : ap_)
+            for (auto& l : ch) {
+                std::fill(l.buf.begin(), l.buf.end(), 0.0f);
+                l.idx = 0;
+            }
+        std::fill(pre_.begin(), pre_.end(), 0.0f);
+        preW_ = 0;
+        lo_.clear();
+        hi_.clear();
+    }
+    void onParams(const float* v, const FxContext&) override {
+        fb_ = 0.7f + 0.28f * v[RevSize] / 100.0f;
+        damp1_ = 0.4f * v[RevDamp] / 100.0f;
+        damp2_ = 1.0f - damp1_;
+        const float w = v[RevWidth] / 100.0f;
+        wet1_ = 0.5f * w + 0.5f;
+        wet2_ = 0.5f * (1.0f - w);
+        mix_ = v[RevMix] / 100.0f;
+        preN_ = std::min(pre_.size() - 1, size_t(v[RevPre] * 0.001 * fs_));
+        loOn_ = v[RevLowCut] > 20.5f;
+        hiOn_ = v[RevHighCut] < 19999.0f;
+        Biquad a = lo_, b = hi_;
+        if (loOn_) a.design(BqType::HighPass, v[RevLowCut], 0.70710678, 0, fs_);
+        if (hiOn_) b.design(BqType::LowPass, v[RevHighCut], 0.70710678, 0, fs_);
+        lo_ = a;
+        hi_ = b;
+    }
+    void run(float* L, float* R, int n) override {
+        const size_t pn = pre_.size();
+        for (int i = 0; i < n; ++i) {
+            float in = (L[i] + R[i]) * 0.015f;
+            // Pre-retardo.
+            pre_[preW_] = in;
+            size_t rd = preW_ + pn - preN_;
+            if (rd >= pn) rd -= pn;
+            in = pre_[rd];
+            if (++preW_ == pn) preW_ = 0;
+            float out[2];
+            for (int c = 0; c < 2; ++c) {
+                float acc = 0.0f;
+                for (Line& l : comb_[c]) {
+                    const float y = l.buf[l.idx];
+                    l.store = flushDenormal(y * damp2_ + l.store * damp1_);
+                    l.buf[l.idx] = in + l.store * fb_;
+                    if (++l.idx == l.buf.size()) l.idx = 0;
+                    acc += y;
+                }
+                for (Line& l : ap_[c]) {
+                    const float b = l.buf[l.idx];
+                    l.buf[l.idx] = flushDenormal(acc + b * 0.5f);
+                    if (++l.idx == l.buf.size()) l.idx = 0;
+                    acc = b - acc;
+                }
+                out[c] = acc;
+            }
+            float wl = out[0] * wet1_ + out[1] * wet2_;
+            float wr = out[1] * wet1_ + out[0] * wet2_;
+            if (loOn_) {
+                wl = lo_.tick(wl, 0);
+                wr = lo_.tick(wr, 1);
+            }
+            if (hiOn_) {
+                wl = hi_.tick(wl, 0);
+                wr = hi_.tick(wr, 1);
+            }
+            // Escala de salida de la red (x3, como en el diseno original).
+            L[i] = L[i] * (1.0f - mix_) + wl * 3.0f * mix_;
+            R[i] = R[i] * (1.0f - mix_) + wr * 3.0f * mix_;
+        }
+    }
+
+private:
+    Line comb_[2][8];
+    Line ap_[2][4];
+    std::vector<float> pre_;
+    size_t preW_ = 0, preN_ = 0;
+    Biquad lo_, hi_;
+    bool loOn_ = false, hiOn_ = false;
+    float fb_ = 0.85f, damp1_ = 0.2f, damp2_ = 0.8f, wet1_ = 1, wet2_ = 0, mix_ = 0.25f;
+};
+
+// ---------------------------------------------------------------------------
+// Delay estereo con ping-pong y filtros en la realimentacion
+// ---------------------------------------------------------------------------
+
+class DelayFx final : public FxProcessor {
+public:
+    explicit DelayFx(int sr) : FxProcessor(FxType::Delay, sr) {
+        len_ = size_t(4.0 * fs_) + 8;  // hasta 4 s (1 compas a 60 BPM)
+        buf_[0].assign(len_, 0.0f);
+        buf_[1].assign(len_, 0.0f);
+    }
+
+protected:
+    void onReset() override {
+        std::fill(buf_[0].begin(), buf_[0].end(), 0.0f);
+        std::fill(buf_[1].begin(), buf_[1].end(), 0.0f);
+        w_ = 0;
+        lo_.clear();
+        hi_.clear();
+    }
+    void onParams(const float* v, const FxContext& ctx) override {
+        const int sync = int(std::lround(v[DlySync]));
+        const double sec = sync > 0 ? delaySyncBeats(sync) * 60.0 / (ctx.bpm > 0 ? ctx.bpm : 120.0)
+                                    : double(v[DlyTime]) / 1000.0;
+        d_ = std::clamp(sec * fs_, 1.0, double(len_ - 4));
+        fb_ = v[DlyFb] / 100.0f;
+        ping_ = v[DlyPing] >= 0.5f;
+        mix_ = v[DlyMix] / 100.0f;
+        loOn_ = v[DlyLowCut] > 20.5f;
+        hiOn_ = v[DlyHighCut] < 19999.0f;
+        Biquad a = lo_, b = hi_;
+        if (loOn_) a.design(BqType::HighPass, v[DlyLowCut], 0.70710678, 0, fs_);
+        if (hiOn_) b.design(BqType::LowPass, v[DlyHighCut], 0.70710678, 0, fs_);
+        lo_ = a;
+        hi_ = b;
+    }
+    inline float read(int c) const {
+        double rp = double(w_) - d_;
+        if (rp < 0) rp += double(len_);
+        size_t i0 = size_t(rp);
+        const float fr = float(rp - double(i0));
+        if (i0 >= len_) i0 -= len_;
+        size_t i1 = i0 + 1;
+        if (i1 == len_) i1 = 0;
+        return buf_[c][i0] + (buf_[c][i1] - buf_[c][i0]) * fr;
+    }
+    void run(float* L, float* R, int n) override {
+        for (int i = 0; i < n; ++i) {
+            float dl = read(0), dr = read(1);
+            if (loOn_) {
+                dl = lo_.tick(dl, 0);
+                dr = lo_.tick(dr, 1);
+            }
+            if (hiOn_) {
+                dl = hi_.tick(dl, 0);
+                dr = hi_.tick(dr, 1);
+            }
+            float wl, wr;
+            if (ping_) {
+                wl = 0.5f * (L[i] + R[i]) + fb_ * dr;
+                wr = fb_ * dl;
+            } else {
+                wl = L[i] + fb_ * dl;
+                wr = R[i] + fb_ * dr;
+            }
+            buf_[0][w_] = flushDenormal(wl);
+            buf_[1][w_] = flushDenormal(wr);
+            if (++w_ == len_) w_ = 0;
+            L[i] = L[i] * (1.0f - mix_) + dl * mix_;
+            R[i] = R[i] * (1.0f - mix_) + dr * mix_;
+        }
+    }
+
+private:
+    std::vector<float> buf_[2];
+    size_t len_ = 0, w_ = 0;
+    double d_ = 1;
+    float fb_ = 0, mix_ = 0.25f;
+    bool ping_ = false, loOn_ = false, hiOn_ = false;
+    Biquad lo_, hi_;
+};
+
+// ---------------------------------------------------------------------------
+// Saturacion (sin sobremuestreo: ver KNOWN_ISSUES)
+// ---------------------------------------------------------------------------
+
+class SatFx final : public FxProcessor {
+public:
+    explicit SatFx(int sr) : FxProcessor(FxType::Saturation, sr) {
+        dcR_ = float(1.0 - 2.0 * 3.14159265358979 * 10.0 / fs_);
+    }
+
+protected:
+    void onReset() override {
+        x1_[0] = x1_[1] = y1_[0] = y1_[1] = 0.0f;
+    }
+    void onParams(const float* v, const FxContext&) override {
+        drive_ = dbLin(v[SatDrive]);
+        curve_ = int(std::lround(v[SatType]));
+        out_ = dbLin(v[SatOut]);
+        mix_ = v[SatMix] / 100.0f;
+    }
+    inline float shape(float x, int c) {
+        switch (curve_) {
+            case 1: return x / (1.0f + std::fabs(x));  // cinta: rodilla mas abierta
+            case 2: {                                   // valvula: asimetrica (armonicos pares)
+                static const float k = std::tanh(0.2f);
+                const float y = std::tanh(x + 0.2f) - k;
+                // Bloqueo de continua (10 Hz).
+                const float o = y - x1_[c] + dcR_ * y1_[c];
+                x1_[c] = y;
+                y1_[c] = flushDenormal(o);
+                return o;
+            }
+            case 3: return std::clamp(x, -1.0f, 1.0f);  // dura
+            default: return std::tanh(x);                // suave
+        }
+    }
+    void run(float* L, float* R, int n) override {
+        for (int i = 0; i < n; ++i) {
+            const float wl = shape(L[i] * drive_, 0), wr = shape(R[i] * drive_, 1);
+            L[i] = (L[i] * (1.0f - mix_) + wl * mix_) * out_;
+            R[i] = (R[i] * (1.0f - mix_) + wr * mix_) * out_;
+        }
+    }
+
+private:
+    float drive_ = 1, out_ = 1, mix_ = 1, dcR_ = 0.999f;
+    int curve_ = 0;
+    float x1_[2] = {0, 0}, y1_[2] = {0, 0};
+};
+
+// ---------------------------------------------------------------------------
+// Limitador de pico de muestra sin anticipacion (0 muestras de latencia)
+// ---------------------------------------------------------------------------
+
+class LimFx final : public FxProcessor {
+public:
+    explicit LimFx(int sr) : FxProcessor(FxType::Limiter, sr) {}
+
+protected:
+    void onReset() override { g_ = 1.0f; }
+    void onParams(const float* v, const FxContext&) override {
+        in_ = dbLin(v[LimGain]);
+        ceil_ = dbLin(v[LimCeil]);
+        rel_ = envCoef(v[LimRel], fs_);
+    }
+    void run(float* L, float* R, int n) override {
+        float minG = 1.0f;
+        for (int i = 0; i < n; ++i) {
+            const float l = L[i] * in_, r = R[i] * in_;
+            const float a = std::max(std::fabs(l), std::fabs(r));
+            g_ = 1.0f - (1.0f - g_) * rel_;  // recuperacion
+            if (a * g_ > ceil_) g_ = ceil_ / a;
+            minG = std::min(minG, g_);
+            // El recorte final solo absorbe el redondeo de coma flotante.
+            L[i] = std::clamp(l * g_, -ceil_, ceil_);
+            R[i] = std::clamp(r * g_, -ceil_, ceil_);
+        }
+        reportGr(linDb(minG));
+    }
+
+private:
+    float g_ = 1, in_ = 1, ceil_ = 0.89f, rel_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<FxProcessor> createFxProcessor(FxType t, int sr) {
+    switch (t) {
+        case FxType::Eq: return std::make_unique<EqFx>(sr);
+        case FxType::Compressor: return std::make_unique<CompFx>(sr);
+        case FxType::DeEsser: return std::make_unique<DeEssFx>(sr);
+        case FxType::Gate: return std::make_unique<GateFx>(sr);
+        case FxType::Reverb: return std::make_unique<RevFx>(sr);
+        case FxType::Delay: return std::make_unique<DelayFx>(sr);
+        case FxType::Saturation: return std::make_unique<SatFx>(sr);
+        case FxType::Limiter: return std::make_unique<LimFx>(sr);
+        default: return nullptr;
+    }
+}
+
+}  // namespace surge

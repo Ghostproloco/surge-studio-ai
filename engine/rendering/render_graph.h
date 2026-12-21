@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "dsp/effects/fx_processor.h"
 #include "engine/timeline/project.h"
 
 namespace surge {
@@ -37,23 +38,72 @@ struct GClip {
 // suena encima sin fundido.
 void computeAutoCrossfades(std::vector<GClip>& clips);
 
+// Efecto de una cadena: el procesador (con su estado) vive fuera del grafo y se
+// reutiliza entre grafos sucesivos; el grafo solo lleva los parametros.
+struct GFx {
+    FxProcessor* proc = nullptr;
+    bool enabled = true;
+    FxParams params{};
+};
+
+struct GSend {
+    int bus = 0;          // indice en RenderGraph::buses
+    float gain = 0.0f;    // lineal
+    bool preFader = false;
+};
+
 struct GTrack {
     int slot = 0;           // indice estable para estado de suavizado y medidores
     float volume = 1.0f;    // lineal, sin mute/solo
     float pan = 0.0f;
     bool audible = true;    // resultado de mute/solo
     bool invert = false;
+    bool monoSource = true; // todos los clips son mono (ley de panorama tras los efectos)
+    int outBus = -1;        // -1 = master
     std::vector<GClip> clips;  // ordenados por inicio
     std::vector<AutoPoint> volumeAuto;  // automatizacion de volumen (vacia = sin automatizacion)
+    std::vector<GFx> fx;
+    std::vector<GSend> sends;
+};
+
+struct GBus {
+    int slot = 0;
+    float volume = 1.0f;
+    float pan = 0.0f;
+    bool audible = true;
+    std::vector<GFx> fx;
 };
 
 struct RenderGraph {
     uint64_t generation = 0;
     int sampleRate = 48000;
+    double bpm = 120.0;
     float masterVolume = 1.0f;
     int64_t contentEnd = 0;
+    // Cola de los efectos de tiempo (reverb, delay) tras el final del contenido.
+    int64_t tailFrames = 0;
     std::vector<GTrack> tracks;
+    std::vector<GBus> buses;
+    std::vector<GFx> masterFx;
     std::vector<AudioBufferPtr> keepAlive;
+    std::vector<std::shared_ptr<FxProcessor>> keepAliveFx;
+};
+
+// Procesadores de efectos por id de efecto (hilo de interfaz). Conserva el estado
+// (colas de reverb, envolventes) entre grafos sucesivos. Cada consumidor (la
+// reproduccion, cada exportacion) usa su propio registro: un procesador nunca se
+// usa desde dos hilos a la vez.
+class FxRegistry {
+public:
+    std::shared_ptr<FxProcessor> get(const std::string& effectId, FxType type, int sampleRate);
+    // Suelta los procesadores que ya no usa ningun efecto (el grafo vivo los mantiene
+    // mientras los necesite).
+    void retainOnly(const std::vector<std::string>& ids);
+    FxProcessor* find(const std::string& effectId) const;
+    size_t size() const { return map_.size(); }
+
+private:
+    std::map<std::string, std::shared_ptr<FxProcessor>> map_;
 };
 
 // Asigna un 'slot' estable a cada pista (hilo de interfaz).
@@ -69,7 +119,9 @@ private:
     std::map<std::string, int> map_;
 };
 
-std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const MediaPool& pool, TrackSlots& slots);
+// Con 'fx' = nullptr se usan procesadores nuevos (exportacion, pruebas).
+std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const MediaPool& pool, TrackSlots& slots,
+                                              FxRegistry* fx = nullptr);
 
 // Ley de panorama: constante en potencia (-3 dB en el centro) para fuentes
 // mono; balance (0 dB en el centro) para fuentes estereo.

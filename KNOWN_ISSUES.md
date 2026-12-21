@@ -2,8 +2,9 @@
 
 1. **Sin probar en Windows real ni con tarjeta de sonido real.** Es la primera prueba que hay que hacer.
 2. El ejecutable no está firmado: Windows SmartScreen avisará la primera vez.
-3. No hay limitador en el master: si la suma pasa de 0 dBFS, el WAV PCM sale recortado.
-   La app lo avisa en rojo en el informe de exportación. Solución: bajar el master o activar Normalizar.
+3. El master no lleva limitador por defecto: si la suma pasa de 0 dBFS, el WAV PCM sale recortado.
+   La app lo avisa en rojo en el informe de exportación. Solución: bajar el master, activar Normalizar
+   o (desde la 0.4) poner un Limitador en el master.
 4. Remuestreo al importar con el filtro lineal de miniaudio (orden 8): correcto para trabajar,
    no de calidad de masterización. Un original que ya llega a 0 dBFS puede superar ligeramente 0 dBFS tras remuestrear.
 5. Guardar un proyecto sin título lo guarda como "Proyecto sin titulo" en la carpeta de proyectos
@@ -36,3 +37,13 @@
 25. La toma se guarda también en memoria mientras se graba (≈ 11,5 MB por minuto en mono a 48 kHz).
 26. Al deshacer una toma el archivo queda en la carpeta de grabaciones (a propósito: nunca se borran grabaciones); no hay todavía un gestor para limpiarlas.
 
+## Efectos (v0.4)
+27. La saturación no usa sobremuestreo: con mucha saturación y agudos fuertes aparece aliasing (armónicos que se reflejan por debajo de la frecuencia de Nyquist).
+28. El limitador no tiene anticipación (0 muestras de latencia): garantiza el techo de **pico de muestra**, no de true peak, y con transitorios muy rápidos recorta de golpe (puede distorsionar un poco). Para entregar a plataformas, revisa el True Peak del informe de exportación.
+29. La reverb es algorítmica (red de filtros peine y pasatodo con la afinación pública de Freeverb), con la entrada sumada a mono. No hay reverbs de convolución.
+30. Los parámetros de los efectos no se pueden automatizar todavía; no hay sidechain; los buses salen siempre al master (sin bus a bus); no hay preajustes guardados por el usuario.
+31. Las colas de reverb y delay se vacían al empezar a reproducir; si se salta a otra posición con la reproducción en marcha, la cola sigue sonando sobre la nueva posición.
+32. Cambiar la sincronía del delay (o el tempo) cambia el tiempo de golpe: puede oírse un pequeño salto en los ecos.
+33. Exportar pistas por separado: cada archivo lleva su pista con sus efectos y los retornos de los buses a los que envía; los buses no tienen archivo propio.
+34. Un proyecto que usa efectos, envíos o buses se guarda en el formato 2: la versión 0.3 no lo abre (avisa de versión no compatible).
+35. Rendimiento medido en el contenedor de desarrollo (Xeon 2,1 GHz, un núcleo): 32 pistas con 5 efectos cada una, 2 buses con reverb y delay y 3 efectos en el master = 17,5 % de un núcleo (5,7 veces tiempo real). En la web (WebAssembly, sin hilos) cuesta más; sin medir en móviles reales.

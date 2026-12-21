@@ -5,8 +5,8 @@
 | **0.1** | Motor de audio, interfaz nativa, importación, reproducción, primera exportación verificada | **Hecha** (ver `DEVELOPMENT_STATE.md`) |
 | 0.2 | Edición de clips avanzada (selección múltiple, copiar/pegar, crossfades, nudge, rejilla de tiempo), automatización básica de volumen, exportar FLAC | Hecho (21-12-2026) |
 | 0.3 | Grabación: entrada de audio, armado, monitorización, tomas/comping, metrónomo, latencia de ida y vuelta medida | Hecho (21-12-2026). Pendiente de esta fase: ASIO, pinchazo automático (punch in/out con región), grabar varias pistas a la vez |
-| 0.4 | Plugins SURGE: EQ paramétrico, compresor, de-esser, puerta, reverb, delay, saturación, limitador; inserciones y envíos, buses | Siguiente |
-| 0.5 | Voice Lab: conversión de voz local sobre clips | Pendiente |
+| 0.4 | Plugins SURGE: EQ paramétrico, compresor, de-esser, puerta, reverb, delay, saturación, limitador; inserciones y envíos, buses | Hecho (21-12-2026). Pendiente de esta fase: automatización de parámetros de efectos, sidechain, bus a bus, preajustes propios, sobremuestreo en saturación, limitador con anticipación y techo true peak |
+| 0.5 | Voice Lab: conversión de voz local sobre clips | Siguiente |
 | 0.6 | Voice Lab: dataset y entrenamiento | Pendiente |
 | 0.7 | SURGE TUNE: detección de tono y editor de afinación | Pendiente |
 | 0.8 | Separación de stems, restauración (ruido, clics), letras | Pendiente |
