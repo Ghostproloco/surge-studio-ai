@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/timeline/midi_edit.h"
+
 namespace surge {
 
 int TrackSlots::slotFor(const std::string& trackId) {
@@ -82,8 +84,31 @@ FxProcessor* FxRegistry::find(const std::string& id) const {
     return it == map_.end() ? nullptr : it->second.get();
 }
 
+std::shared_ptr<InstrumentProcessor> InstrumentRegistry::get(const std::string& id, InstrumentType type, int sr) {
+    auto it = map_.find(id);
+    if (it != map_.end() && it->second && it->second->type() == type && it->second->sampleRate() == sr)
+        return it->second;
+    auto p = std::make_shared<InstrumentProcessor>(type, sr);
+    map_[id] = p;
+    return p;
+}
+
+void InstrumentRegistry::retainOnly(const std::vector<std::string>& ids) {
+    for (auto it = map_.begin(); it != map_.end();) {
+        if (std::find(ids.begin(), ids.end(), it->first) == ids.end())
+            it = map_.erase(it);
+        else
+            ++it;
+    }
+}
+
+InstrumentProcessor* InstrumentRegistry::find(const std::string& id) const {
+    auto it = map_.find(id);
+    return it == map_.end() ? nullptr : it->second.get();
+}
+
 std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const MediaPool& pool, TrackSlots& slots,
-                                              FxRegistry* fxReg) {
+                                              FxRegistry* fxReg, InstrumentRegistry* instReg) {
     auto g = std::make_unique<RenderGraph>();
     g->sampleRate = project.sampleRate;
     g->bpm = project.bpm;
@@ -93,6 +118,9 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
 
     FxRegistry local;
     FxRegistry& reg = fxReg ? *fxReg : local;
+    InstrumentRegistry localInst;
+    InstrumentRegistry& ireg = instReg ? *instReg : localInst;
+    std::vector<std::string> usedInst;
     std::vector<std::string> usedFx;
     // Convierte una cadena del proyecto; devuelve la cola (segundos) de sus efectos activos.
     auto chain = [&](const std::vector<Effect>& src, std::vector<GFx>& dst) {
@@ -163,6 +191,47 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
         trackTail = std::max(trackTail, chain(t.inserts, gt.fx));
         gt.chainLatency = chainLatency(t.inserts);
         gt.readAhead = gt.chainLatency + (gt.outBus >= 0 ? busLat[size_t(gt.outBus)] : 0) + masterLat;
+        if (t.isInstrument()) {
+            auto proc = ireg.get(t.id, t.instrument.type, project.sampleRate);
+            usedInst.push_back(t.id);
+            gt.inst = proc.get();
+            for (int i = 0; i < kInstMaxParams; ++i)
+                gt.instParams[size_t(i)] = instrumentClampParam(t.instrument.type, i, t.instrument.params[size_t(i)]);
+            gt.monoSource = false;
+            double tail = instrumentTailSeconds(t.instrument.type, gt.instParams);
+            if (t.instrument.type == InstrumentType::Sampler && !t.instrument.sampleMediaId.empty()) {
+                auto m = pool.get(t.instrument.sampleMediaId);
+                if (m && m->buffer && m->buffer->frames > 1) {
+                    const AudioBuffer& b = *m->buffer;
+                    gt.sample.channels = std::min(2, b.numChannels());
+                    gt.sample.ch[0] = b.channel(0);
+                    gt.sample.ch[1] = gt.sample.channels > 1 ? b.channel(1) : nullptr;
+                    gt.sample.frames = b.frames;
+                    g->keepAlive.push_back(m->buffer);
+                    // Sonar entera: la cola puede durar toda la muestra (a la altura mas grave posible).
+                    if (gt.instParams[size_t(instp::SaOneShot)] >= 0.5f)
+                        tail += std::min(30.0, double(b.frames) / project.sampleRate * 4.0);
+                }
+            }
+            trackTail = std::max(trackTail, tail);
+            for (const Clip& c : t.clips) {
+                if (c.muted || !c.midi || c.length <= 0) continue;
+                const float cg = dbToLin(c.gainDb);
+                for (const auto& n : midi::audibleNotes(c)) {
+                    InstNote in;
+                    in.start = n.start;
+                    in.end = n.end;
+                    in.pitch = uint8_t(std::clamp(n.pitch, 0, 127));
+                    in.velocity = std::clamp(float(n.velocity) / 127.0f * cg, 0.0f, 1.0f);
+                    gt.notes.push_back(in);
+                }
+            }
+            std::stable_sort(gt.notes.begin(), gt.notes.end(),
+                             [](const InstNote& a, const InstNote& b) { return a.start < b.start; });
+            g->keepAliveInst.push_back(std::move(proc));
+            g->tracks.push_back(std::move(gt));
+            continue;
+        }
         for (const Clip& c : t.clips) {
             if (c.muted || c.length <= 0) continue;
             auto m = pool.get(c.mediaId);
@@ -193,6 +262,7 @@ std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const Medi
     const double masterTail = chain(project.masterInserts, g->masterFx);
     g->tailFrames = int64_t(std::min(60.0, trackTail + busTail + masterTail) * project.sampleRate);
     if (fxReg) fxReg->retainOnly(usedFx);
+    if (instReg) instReg->retainOnly(usedInst);
     return g;
 }
 

@@ -87,7 +87,9 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     // Un proyecto sin efectos, envios ni buses se guarda en el formato 1: lo abren versiones anteriores.
     bool usesV2 = !p.buses.empty() || !p.masterInserts.empty();
     for (auto& t : p.tracks) usesV2 = usesV2 || !t.inserts.empty() || !t.sends.empty() || !t.outputBus.empty();
-    j["version"] = usesV2 ? Project::kFormatVersion : 1;
+    // Igual con el 3: solo si hay pistas de instrumento (las versiones 0.8 y anteriores no las abren).
+    const bool usesV3 = std::any_of(p.tracks.begin(), p.tracks.end(), [](const Track& t) { return t.isInstrument(); });
+    j["version"] = usesV3 ? 3 : (usesV2 ? 2 : 1);
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;
     j["name"] = p.name;
@@ -103,6 +105,10 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
 
     // Solo se guardan los medios usados por algun clip.
     std::vector<std::string> used;
+    for (auto& t : p.tracks)
+        if (t.isInstrument() && !t.instrument.sampleMediaId.empty() &&
+            std::find(used.begin(), used.end(), t.instrument.sampleMediaId) == used.end())
+            used.push_back(t.instrument.sampleMediaId);
     for (auto& t : p.tracks)
         for (auto& c : t.clips)
             for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId,
@@ -153,6 +159,12 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                              {"fadeIn", c.fadeIn},
                              {"fadeOut", c.fadeOut},
                              {"muted", c.muted}});
+            if (c.midi) {
+                clips.back()["midi"] = true;
+                json notes = json::array();
+                for (const MidiNote& n : c.notes) notes.push_back(json::array({n.start, n.length, n.pitch, n.velocity}));
+                clips.back()["notes"] = notes;
+            }
             if (!c.takeGroup.empty()) {
                 clips.back()["takeGroup"] = c.takeGroup;
                 clips.back()["takeNo"] = c.takeNo;
@@ -194,6 +206,13 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
             jt["sends"] = sends;
         }
         if (!t.outputBus.empty()) jt["output"] = t.outputBus;
+        if (t.isInstrument()) {
+            const InstrumentInfo& ii = instrumentInfo(t.instrument.type);
+            json params = json::object();
+            for (int i = 0; i < ii.numParams; ++i) params[ii.params[i].key] = t.instrument.params[size_t(i)];
+            jt["kind"] = "instrument";
+            jt["instrument"] = {{"type", ii.key}, {"params", params}, {"sample", t.instrument.sampleMediaId}};
+        }
         tracks.push_back(jt);
     }
     j["tracks"] = tracks;
@@ -362,6 +381,27 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                         base == (r.active ? r.restoredMediaId : r.sourceMediaId))
                         c.restore = std::move(r);
                 }
+                if (jc.value("midi", false)) {
+                    c.midi = true;
+                    c.mediaId.clear();
+                    c.tune = ClipTune{};
+                    c.restore = ClipRestore{};
+                    c.fadeIn = c.fadeOut = 0;
+                    for (auto& jn : jc.value("notes", json::array())) {
+                        if (!jn.is_array() || jn.size() != 4) continue;
+                        bool ok = true;
+                        for (auto& v : jn) ok = ok && v.is_number_integer();
+                        if (!ok) continue;
+                        MidiNote n;
+                        n.start = jn[0].get<int64_t>();
+                        n.length = jn[1].get<int64_t>();
+                        n.pitch = jn[2].get<int>();
+                        n.velocity = jn[3].get<int>();
+                        if (n.start < 0 || n.length <= 0 || n.pitch < 0 || n.pitch > 127) continue;
+                        n.velocity = std::clamp(n.velocity, 1, 127);
+                        c.notes.push_back(n);
+                    }
+                }
                 if (c.length > 0) t.clips.push_back(c);
             }
             t.inserts = effectsFromJson(jt.value("inserts", json::array()));
@@ -374,6 +414,27 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 if (!sd.busId.empty()) t.sends.push_back(sd);
             }
             t.outputBus = jt.value("output", "");
+            if (jt.value("kind", "") == "instrument" && jt.contains("instrument") && jt["instrument"].is_object()) {
+                const json& ji = jt["instrument"];
+                InstrumentType it;
+                if (instrumentTypeFromKey(ji.value("type", ""), it)) {
+                    t.kind = TrackKind::Instrument;
+                    t.instrument.type = it;
+                    t.instrument.params = instrumentDefaults(it);
+                    const InstrumentInfo& ii = instrumentInfo(it);
+                    if (ji.contains("params") && ji["params"].is_object())
+                        for (int i = 0; i < ii.numParams; ++i) {
+                            auto f = ji["params"].find(ii.params[i].key);
+                            if (f != ji["params"].end() && f->is_number())
+                                t.instrument.params[size_t(i)] = instrumentClampParam(it, i, f->get<float>());
+                        }
+                    t.instrument.sampleMediaId = ji.value("sample", "");
+                }
+            }
+            // Un clip que no corresponde al tipo de pista (MIDI en audio o al reves) se descarta.
+            t.clips.erase(std::remove_if(t.clips.begin(), t.clips.end(),
+                                         [&](const Clip& c) { return !edit::clipFitsTrack(c, t); }),
+                          t.clips.end());
             p.tracks.push_back(std::move(t));
         }
         for (auto& jb : j.value("buses", json::array())) {

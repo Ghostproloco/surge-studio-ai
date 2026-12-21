@@ -36,10 +36,14 @@ public:
     void setSampleRate(int sr);
 
     // Escribe 'frames' muestras (sobrescribe outL/outR) empezando en 'pos'.
-    void render(const RenderGraph& g, int64_t pos, int frames, float* outL, float* outR, Meters* meters);
+    // 'timeline' = false (transporte parado): solo suenan los instrumentos con notas en vivo o
+    // colas, por sus pistas, buses y master; no se leen clips ni notas.
+    void render(const RenderGraph& g, int64_t pos, int frames, float* outL, float* outR, Meters* meters,
+                bool timeline = true);
 
 private:
-    void renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters);
+    void renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters,
+                     bool timeline);
     // Pista con efectos o envios: suma estereo antes del fader, inserciones, fader/panorama.
     void renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos, int n, bool anyMono, bool anyStereo,
                        bool automated, float* outL, float* outR, Meters* meters);

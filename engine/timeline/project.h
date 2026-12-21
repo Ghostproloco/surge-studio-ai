@@ -14,6 +14,7 @@
 
 #include "dsp/analysis/peak_cache.h"
 #include "dsp/effects/fx_params.h"
+#include "dsp/instruments/instrument.h"
 #include "engine/audio/audio_buffer.h"
 #include "engine/audio/media_decoder.h"
 
@@ -80,6 +81,20 @@ struct ClipRestore {
     bool anything() const { return noise || clicks || humHz > 0 || declip; }
 };
 
+// Nota MIDI de un clip (fase 9). 'start' es relativo al origen del clip (clip.start -
+// clip.offset), igual que una muestra dentro de un medio: recortar o dividir el clip no
+// mueve las notas en el tiempo. Solo suenan las que empiezan dentro del clip; las que
+// pasan de su final se cortan ahi.
+struct MidiNote {
+    int64_t start = 0;
+    int64_t length = 0;
+    int pitch = 60;     // 0..127
+    int velocity = 100; // 1..127
+    bool operator==(const MidiNote& o) const {
+        return start == o.start && length == o.length && pitch == o.pitch && velocity == o.velocity;
+    }
+};
+
 struct Clip {
     std::string id;
     std::string mediaId;
@@ -96,6 +111,9 @@ struct Clip {
     int takeNo = 0;  // 1, 2, 3... en orden de grabacion (0 = no es una toma)
     ClipTune tune;   // SURGE TUNE (vacio si no esta afinado)
     ClipRestore restore;  // restauracion (vacio si no esta restaurado)
+    // Clip MIDI (solo en pistas de instrumento): no tiene medio; suena con el instrumento.
+    bool midi = false;
+    std::vector<MidiNote> notes;  // sin orden fijo (el indice identifica la nota al editar)
 
     int64_t end() const { return start + length; }
 };
@@ -140,6 +158,15 @@ struct Bus {
     std::vector<Effect> inserts;
 };
 
+// Instrumento de una pista de instrumento.
+struct Instrument {
+    InstrumentType type = InstrumentType::Synth;
+    InstParams params = instrumentDefaults(InstrumentType::Synth);
+    std::string sampleMediaId;  // Sampler: audio que toca
+};
+
+enum class TrackKind { Audio, Instrument };
+
 struct Track {
     std::string id;
     std::string name;
@@ -157,6 +184,9 @@ struct Track {
     std::vector<Effect> inserts;        // en orden de procesado, antes del fader
     std::vector<Send> sends;
     std::string outputBus;              // vacio = master
+    TrackKind kind = TrackKind::Audio;  // las de instrumento llevan clips MIDI
+    Instrument instrument;
+    bool isInstrument() const { return kind == TrackKind::Instrument; }
 };
 
 struct Marker {
@@ -173,7 +203,7 @@ struct LyricLine {
 };
 
 struct Project {
-    static constexpr int kFormatVersion = 2;  // 2: efectos, envios y buses
+    static constexpr int kFormatVersion = 3;  // 2: efectos, envios y buses; 3: instrumentos y MIDI
 
     std::string id;
     std::string name = "Proyecto sin titulo";
@@ -267,6 +297,13 @@ struct StemToPlace {
 std::vector<ConvertedPlacement> addSeparatedStems(Project& p, const std::string& clipId,
                                                   const std::vector<StemToPlace>& stems, bool muteOriginalClip);
 std::string addClip(Project& p, const std::string& trackId, const MediaItem& media, int64_t start);
+// ---- Instrumentos y MIDI (fase 9) ----
+Track& addInstrumentTrack(Project& p, const std::string& name, InstrumentType type);
+// Clip MIDI vacio en una pista de instrumento ("" si la pista no es de instrumento).
+std::string addMidiClip(Project& p, const std::string& trackId, int64_t start, int64_t length,
+                        const std::string& name = "MIDI");
+// Un clip puede ir en esa pista (MIDI en pistas de instrumento, audio en las de audio).
+bool clipFitsTrack(const Clip& c, const Track& t);
 bool removeClip(Project& p, const std::string& clipId);
 bool moveClip(Project& p, const std::string& clipId, const std::string& toTrackId, int64_t newStart);
 // Divide el clip en 'position' (linea temporal). Devuelve el id de la parte derecha.

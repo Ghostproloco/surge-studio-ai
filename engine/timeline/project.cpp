@@ -297,6 +297,32 @@ std::string addClip(Project& p, const std::string& trackId, const MediaItem& med
     return c.id;
 }
 
+Track& addInstrumentTrack(Project& p, const std::string& name, InstrumentType type) {
+    Track& t = addTrack(p, name, TrackRole::Instrumental);
+    t.kind = TrackKind::Instrument;
+    t.instrument.type = type;
+    t.instrument.params = instrumentDefaults(type);
+    t.color = type == InstrumentType::Sampler ? 0xF2A93B : 0x34D399;
+    return t;
+}
+
+std::string addMidiClip(Project& p, const std::string& trackId, int64_t start, int64_t length,
+                        const std::string& name) {
+    Track* t = p.findTrack(trackId);
+    if (!t || !t->isInstrument() || length <= 0) return {};
+    Clip c;
+    c.id = newId();
+    c.name = name;
+    c.midi = true;
+    c.start = std::max<int64_t>(0, start);
+    c.length = length;
+    t->clips.push_back(c);
+    sortClips(*t);
+    return c.id;
+}
+
+bool clipFitsTrack(const Clip& c, const Track& t) { return c.midi == t.isInstrument(); }
+
 bool removeClip(Project& p, const std::string& clipId) {
     for (auto& t : p.tracks) {
         auto it = std::find_if(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return c.id == clipId; });
@@ -312,7 +338,7 @@ bool moveClip(Project& p, const std::string& clipId, const std::string& toTrackI
     Track* from = nullptr;
     Clip* c = p.findClip(clipId, &from);
     Track* to = p.findTrack(toTrackId);
-    if (!c || !to) return false;
+    if (!c || !to || !clipFitsTrack(*c, *to)) return false;
     Clip moved = *c;
     moved.start = std::max<int64_t>(0, newStart);
     if (from == to) {
@@ -516,6 +542,9 @@ bool moveClips(Project& p, const std::vector<std::string>& clipIds, int64_t delt
     }
     delta = std::max(delta, -minStart);
     trackDelta = std::clamp(trackDelta, -minTrack, int(p.tracks.size()) - 1 - maxTrack);
+    // Un clip MIDI no cae en una pista de audio ni al reves: entonces solo se mueve en el tiempo.
+    for (auto& r : refs)
+        if (trackDelta != 0 && !clipFitsTrack(*p.findClip(r.id), p.tracks[size_t(r.track + trackDelta)])) trackDelta = 0;
     if (delta == 0 && trackDelta == 0) return false;
     // Se sacan todos y se vuelven a poner: asi un clip nunca "pisa" a otro del grupo a medio mover.
     std::vector<std::pair<int, Clip>> moved;
@@ -559,10 +588,20 @@ std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int fir
     if (cb.empty()) return ids;
     firstTrackIndex = std::max(0, firstTrackIndex);
     at = std::max<int64_t>(0, at);
-    int need = firstTrackIndex;
-    for (auto& it : cb.items) need = std::max(need, firstTrackIndex + it.trackOffset);
-    while (int(p.tracks.size()) <= need) addTrack(p, "Pista " + std::to_string(p.tracks.size() + 1), TrackRole::Other);
+    // Las pistas que falten se crean del tipo del primer clip que va en ellas.
     for (auto& it : cb.items) {
+        const int ti = firstTrackIndex + it.trackOffset;
+        while (int(p.tracks.size()) <= ti) {
+            const std::string name = "Pista " + std::to_string(p.tracks.size() + 1);
+            if (int(p.tracks.size()) == ti && it.clip.midi)
+                addInstrumentTrack(p, name, InstrumentType::Synth);
+            else
+                addTrack(p, name, TrackRole::Other);
+        }
+    }
+    for (auto& it : cb.items) {
+        // Un clip MIDI no se pega en una pista de audio ni al reves.
+        if (!clipFitsTrack(it.clip, p.tracks[size_t(firstTrackIndex + it.trackOffset)])) continue;
         Clip c = it.clip;
         c.id = newId();
         c.start = at + it.clip.start;

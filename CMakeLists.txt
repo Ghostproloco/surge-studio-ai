@@ -64,6 +64,9 @@ add_library(surge_core STATIC
     dsp/pitch/pitch.cpp
     dsp/pitch/psola.cpp
     dsp/restore/restore.cpp
+    dsp/instruments/instrument.cpp
+    engine/timeline/midi_edit.cpp
+    services/midi/smf.cpp
     services/projects/project_io.cpp
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
@@ -214,7 +217,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_restore.cpp
         tests/unit/test_clip_restore.cpp
         tests/unit/test_lyrics.cpp
-        tests/unit/test_stems.cpp)
+        tests/unit/test_stems.cpp
+        tests/unit/test_midi.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core)
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(surge_tests PRIVATE -static-libgcc -static-libstdc++ -static)

@@ -1,0 +1,133 @@
+#pragma once
+// Instrumentos integrados (fase 9): SURGE Synth (sustractivo polifonico) y Sampler.
+//
+// Parametros: informacion pura (se guarda en el proyecto) con la misma descripcion que
+// los efectos (FxParamInfo), asi la interfaz reutiliza sus controles.
+//
+// Procesado: InstrumentProcessor conserva las voces entre bloques y entre grafos
+// sucesivos (vive en un registro por pista, como los efectos). render() no reserva
+// memoria ni bloquea. Las notas de la linea temporal llegan como una lista ordenada
+// por inicio; las del teclado en vivo por una cola sin bloqueos (un productor: la
+// interfaz; un consumidor: el hilo de audio).
+
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <string>
+
+#include "dsp/effects/fx_params.h"
+
+namespace surge {
+
+enum class InstrumentType : int { Synth, Sampler, Count };
+
+constexpr int kInstMaxParams = 16;
+constexpr int kInstVoices = 16;
+using InstParams = std::array<float, kInstMaxParams>;
+
+struct InstrumentInfo {
+    InstrumentType type;
+    const char* key;   // "synth", "sampler"
+    const char* name;  // "SURGE Synth"
+    const char* description;
+    int numParams;
+    const FxParamInfo* params;
+};
+
+const InstrumentInfo& instrumentInfo(InstrumentType t);
+bool instrumentTypeFromKey(const std::string& key, InstrumentType& out);
+InstParams instrumentDefaults(InstrumentType t);
+float instrumentClampParam(InstrumentType t, int index, float v);
+std::string instrumentFormatParam(InstrumentType t, int index, float v);
+// Duracion maxima de la cola tras soltar una nota (segundos).
+double instrumentTailSeconds(InstrumentType t, const InstParams& p);
+
+namespace instp {
+enum Synth { SyWave, SyDetune, SyMix2, SyCutoff, SyReso, SyEnvAmt, SyFDecay, SyAtk, SyDec, SySus, SyRel, SyGain, SyVel };
+enum Sampler { SaAtk, SaDec, SaSus, SaRel, SaGain, SaVel, SaTune, SaRoot, SaOneShot };
+}  // namespace instp
+
+// Nota de la linea temporal en posiciones absolutas (muestras).
+struct InstNote {
+    int64_t start = 0, end = 0;
+    uint8_t pitch = 60;
+    float velocity = 0.8f;  // 0..1 (incluye la ganancia del clip)
+};
+
+// Muestra del Sampler (punteros al audio; lo mantiene vivo el grafo).
+struct SampleRef {
+    const float* ch[2] = {nullptr, nullptr};
+    int channels = 0;
+    int64_t frames = 0;
+};
+
+// Nombre de una nota MIDI (60 = "Do4").
+std::string midiNoteName(int pitch);
+
+// Nota a frecuencia (La4 = 69 = 440 Hz).
+inline double midiToHz(double pitch) { return 440.0 * std::exp2((pitch - 69.0) / 12.0); }
+
+class InstrumentProcessor {
+public:
+    InstrumentProcessor(InstrumentType type, int sampleRate);
+    InstrumentType type() const { return type_; }
+    int sampleRate() const { return sr_; }
+
+    // Hilo de interfaz: notas del teclado en vivo. Devuelve false si la cola esta llena.
+    bool pushLive(bool on, int pitch, float velocity);
+    // Hilo de interfaz: suelta todas las notas en vivo (p. ej. al perder el foco).
+    void allLiveOff();
+
+    // Hilo de audio. Suma (no sobrescribe) 'n' muestras en L/R. 'pos' es la posicion de la
+    // linea temporal del primer sample; 'timeline' = false ignora las notas (transporte
+    // parado: solo suenan las notas en vivo y las colas). Un salto de posicion suelta las
+    // notas de la linea temporal y arranca las que ya estaban sonando en la nueva posicion.
+    void render(const InstNote* notes, size_t count, int64_t pos, int n, bool timeline, const InstParams& p,
+                const SampleRef& sample, float* L, float* R);
+    // Corta todas las voces de la linea temporal (las del teclado siguen).
+    void resetTimeline();
+    // Hay voces sonando o notas en vivo pendientes.
+    bool active() const;
+    int activeVoices() const;
+
+    uint32_t epoch = 0;  // lo usa el renderizador (como FxProcessor::epoch)
+
+private:
+    struct Voice {
+        bool on = false;
+        bool live = false;
+        bool released = false;
+        int pitch = 60;
+        float vel = 0.0f;
+        int64_t end = 0;       // posicion absoluta de la nota-off (voces de la linea temporal)
+        int stage = 0;         // 0 ataque, 1 decaimiento/sostenido, 2 liberacion
+        float env = 0.0f;
+        float fenv = 0.0f;
+        double ph1 = 0.0, ph2 = 0.0;
+        float tri1 = 0.0f, tri2 = 0.0f;  // integradores del triangulo
+        float ic1 = 0.0f, ic2 = 0.0f;    // filtro (SVF)
+        double spos = 0.0;               // posicion en la muestra (Sampler)
+        uint32_t age = 0;
+    };
+    void startVoice(int pitch, float vel, bool live, int64_t end, int64_t elapsed, const InstParams& p);
+    void releaseLive(int pitch);
+    void renderVoices(int64_t pos, int from, int to, bool timeline, const InstParams& p, const SampleRef& s, float* L,
+                      float* R);
+    float synthSample(Voice& v, const InstParams& p);
+    void samplerSample(Voice& v, const InstParams& p, const SampleRef& s, float& l, float& r);
+
+    InstrumentType type_;
+    int sr_;
+    Voice voices_[kInstVoices];
+    uint32_t ageCounter_ = 0;
+    int64_t expectPos_ = INT64_MIN;
+    // Cola de eventos en vivo: bit 31 = on, bits 8..14 = nota, bits 0..7 = velocidad (0..127).
+    static constexpr uint32_t kLiveCap = 256;
+    std::atomic<uint32_t> liveBuf_[kLiveCap];
+    std::atomic<uint32_t> liveW_{0}, liveR_{0};
+    std::atomic<bool> allOff_{false};
+    std::atomic<int> activeCount_{0};
+};
+
+}  // namespace surge

@@ -401,7 +401,16 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
             int64_t s = seekRequest_.exchange(-1, std::memory_order_acq_rel);
             if (s >= 0) pos_ = s;
             if (!desired) {
-                std::fill(o, o + size_t(n) * 2, 0.0f);
+                // Parado: solo suenan los instrumentos tocados en vivo (y sus colas).
+                if (graph && graph->instrumentsActive()) {
+                    renderer_.render(*graph, pos_, n, tmpL_, tmpR_, &meters_, false);
+                    for (int i = 0; i < n; ++i) {
+                        o[2 * i] = tmpL_[i];
+                        o[2 * i + 1] = tmpR_[i];
+                    }
+                } else {
+                    std::fill(o, o + size_t(n) * 2, 0.0f);
+                }
                 position_.store(pos_, std::memory_order_release);
                 done += n;
                 continue;

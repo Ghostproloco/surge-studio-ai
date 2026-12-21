@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "dsp/effects/fx_processor.h"
+#include "dsp/instruments/instrument.h"
 #include "engine/timeline/project.h"
 
 namespace surge {
@@ -68,6 +69,11 @@ struct GTrack {
     std::vector<AutoPoint> volumeAuto;  // automatizacion de volumen (vacia = sin automatizacion)
     std::vector<GFx> fx;
     std::vector<GSend> sends;
+    // Pista de instrumento: el procesador (con sus voces) vive fuera del grafo.
+    InstrumentProcessor* inst = nullptr;
+    InstParams instParams{};
+    SampleRef sample;
+    std::vector<InstNote> notes;  // ordenadas por inicio
 };
 
 struct GBus {
@@ -91,6 +97,24 @@ struct RenderGraph {
     std::vector<GFx> masterFx;
     std::vector<AudioBufferPtr> keepAlive;
     std::vector<std::shared_ptr<FxProcessor>> keepAliveFx;
+    std::vector<std::shared_ptr<InstrumentProcessor>> keepAliveInst;
+    // Algun instrumento tiene voces sonando o notas en vivo pendientes (hilo de audio).
+    bool instrumentsActive() const {
+        for (const auto& i : keepAliveInst)
+            if (i->active()) return true;
+        return false;
+    }
+};
+
+// Instrumentos por id de pista (hilo de interfaz), como FxRegistry.
+class InstrumentRegistry {
+public:
+    std::shared_ptr<InstrumentProcessor> get(const std::string& trackId, InstrumentType type, int sampleRate);
+    void retainOnly(const std::vector<std::string>& ids);
+    InstrumentProcessor* find(const std::string& trackId) const;
+
+private:
+    std::map<std::string, std::shared_ptr<InstrumentProcessor>> map_;
 };
 
 // Procesadores de efectos por id de efecto (hilo de interfaz). Conserva el estado
@@ -123,9 +147,9 @@ private:
     std::map<std::string, int> map_;
 };
 
-// Con 'fx' = nullptr se usan procesadores nuevos (exportacion, pruebas).
+// Con 'fx' / 'inst' = nullptr se usan procesadores nuevos (exportacion, pruebas).
 std::unique_ptr<RenderGraph> buildRenderGraph(const Project& project, const MediaPool& pool, TrackSlots& slots,
-                                              FxRegistry* fx = nullptr);
+                                              FxRegistry* fx = nullptr, InstrumentRegistry* inst = nullptr);
 
 // Ley de panorama: constante en potencia (-3 dB en el centro) para fuentes
 // mono; balance (0 dB en el centro) para fuentes estereo.

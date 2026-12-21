@@ -48,11 +48,12 @@ void Renderer::setSampleRate(int sr) {
     smoothK_ = 1.0f - std::exp(-1.0f / (0.005f * float(std::max(8000, sr))));
 }
 
-void Renderer::render(const RenderGraph& g, int64_t pos, int frames, float* outL, float* outR, Meters* meters) {
+void Renderer::render(const RenderGraph& g, int64_t pos, int frames, float* outL, float* outR, Meters* meters,
+                      bool timeline) {
     int done = 0;
     while (done < frames) {
         int n = std::min(kMaxBlock, frames - done);
-        renderChunk(g, pos + done, n, outL + done, outR + done, meters);
+        renderChunk(g, pos + done, n, outL + done, outR + done, meters, timeline);
         done += n;
     }
 }
@@ -272,7 +273,8 @@ void Renderer::primeTrack(const GTrack& t, int64_t from, int64_t len, const FxCo
     }
 }
 
-void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters) {
+void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL, float* outR, Meters* meters,
+                           bool timeline) {
     std::fill(outL, outL + n, 0.0f);
     std::fill(outR, outR + n, 0.0f);
     const float k = smoothK_;
@@ -283,6 +285,8 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
     }
 
     for (const GTrack& t : g.tracks) {
+        // Parado: solo las pistas de instrumento que estan sonando.
+        if (!timeline && (!t.inst || !t.inst->active())) continue;
         SlotState& st = slots_[t.slot];
         float* dstL = (t.outBus >= 0 && t.outBus < numBuses) ? busL(t.outBus) : outL;
         float* dstR = (t.outBus >= 0 && t.outBus < numBuses) ? busR(t.outBus) : outR;
@@ -313,7 +317,17 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
         }
         // Acumular clips en los buses internos de la pista (leidos por delante si hay latencia).
         bool anyMono = false, anyStereo = false;
-        accumulateClips(t, rpos, n, anyMono, anyStereo);
+        if (timeline) accumulateClips(t, rpos, n, anyMono, anyStereo);
+        if (t.inst) {
+            if (t.inst->epoch != epoch_) {
+                t.inst->resetTimeline();
+                t.inst->epoch = epoch_;
+            }
+            std::fill(stL_, stL_ + n, 0.0f);
+            std::fill(stR_, stR_ + n, 0.0f);
+            anyStereo = true;
+            t.inst->render(t.notes.data(), t.notes.size(), rpos, n, timeline, t.instParams, t.sample, stL_, stR_);
+        }
 
         if (!anyMono && !anyStereo && t.fx.empty()) {
             // Nada suena en este bloque (y no hay colas de efectos): las ganancias saltan al objetivo.
