@@ -622,11 +622,27 @@ public:
         std::shared_ptr<std::atomic<bool>> cancel;
         bool focusInput = false;
         bool scrollDown = false;
+        // 1.6: modelo de lenguaje local.
+        bool pendingFromModel = false;  // el plan pendiente lo ha propuesto el modelo (siempre se confirma)
+        bool thinking = false;          // esperando al modelo
+        double thinkingSince = 0;
+        std::shared_ptr<std::atomic<bool>> llmCancel;
+        bool testing = false;           // probando la conexion
+        std::string llmStatus;
+        unsigned llmStatusColor = 0;
+        std::vector<std::string> models;
+        char url[200] = "";
+        char model[120] = "";
+        bool fieldsLoaded = false;
     } producer_;
     bool showProducer_ = false;
     int editGroup_ = 0;  // > 0: beginEdit no abre pasos nuevos (todo va al paso abierto)
     ProducerContext producerContext() const;
     void producerAsk(const std::string& request);
+    void producerAskRules(const std::string& request);
+    void producerAskModel(const std::string& request);
+    void producerShowPlan(const ProducerPlan& plan, const std::string& request, bool fromModel);
+    void producerTestModel();
     void producerExecute();
     void producerTick();  // cada fotograma: avanza la cola
     void producerSay(const std::string& text, unsigned color, std::vector<std::string> lines = {});

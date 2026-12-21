@@ -36,6 +36,8 @@ struct ProducerContext {
     float masterVolumeDb = 0.0f;
     bool masteringActive = false;
     bool web = false;  // version web: sin MP3 ni separacion de pistas
+    std::vector<std::string> buses;  // nombres de los buses (1.6: para el modelo de lenguaje)
+    std::string key;                 // tonalidad declarada
 };
 
 struct ProducerStep {

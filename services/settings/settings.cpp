@@ -111,6 +111,9 @@ bool loadSettings(Settings& s, std::string& error) {
         s.voicePrecision = j.value("voicePrecision", s.voicePrecision);
         if (s.voicePrecision != "fp32" && s.voicePrecision != "fp16" && s.voicePrecision != "bf16") s.voicePrecision = "auto";
         s.voiceVramPercent = std::clamp(j.value("voiceVramPercent", s.voiceVramPercent), 10, 100);
+        s.producerEngine = std::clamp(j.value("producerEngine", 0), 0, 1);
+        s.llmUrl = j.value("llmUrl", s.llmUrl).substr(0, 200);
+        s.llmModel = j.value("llmModel", s.llmModel).substr(0, 120);
         s.telemetry = false;  // desactivada en esta version
     } catch (const std::exception& e) {
         error = std::string("Preferencias danadas, se usan valores por defecto: ") + e.what();
@@ -156,6 +159,9 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["voiceDevice"] = s.voiceDevice;
     j["voicePrecision"] = s.voicePrecision;
     j["voiceVramPercent"] = s.voiceVramPercent;
+    j["producerEngine"] = s.producerEngine;
+    j["llmUrl"] = s.llmUrl;
+    j["llmModel"] = s.llmModel;
     j["telemetry"] = false;
     return writeFileAtomic(dir / "settings.json", j.dump(2), error);
 }

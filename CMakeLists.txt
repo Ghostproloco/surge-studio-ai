@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.5.0
+    VERSION 1.6.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -76,6 +76,8 @@ add_library(surge_core STATIC
     services/export/mp3_writer.cpp
     services/mastering/mastering.cpp
     services/producer/producer.cpp
+    services/producer/tool_api.cpp
+    services/producer/local_llm.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
@@ -118,7 +120,7 @@ target_compile_definitions(surge_core PUBLIC
     SURGE_VERSION_STRING="${SURGE_VERSION_FULL}")
 if(WIN32)
     target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(surge_core PUBLIC psapi)
+    target_link_libraries(surge_core PUBLIC psapi ws2_32)
 endif()
 if(EMSCRIPTEN)
     # Los trabajos (importar, exportar) se ejecutan por partes en el hilo principal.
@@ -246,6 +248,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_record.cpp
         tests/unit/test_fx.cpp
         tests/unit/test_mix.cpp
+        tests/unit/test_tools.cpp
+        tests/unit/test_local_llm.cpp
         tests/unit/test_voice.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp

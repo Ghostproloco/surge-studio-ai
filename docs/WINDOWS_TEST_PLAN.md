@@ -64,6 +64,19 @@ pero las pruebas deben hacerse sobre copias.
 5. Automatización: en el Inspector elige Panorama y dibuja de izquierda a derecha; luego el Umbral del compresor.
    Exporta y escucha. Guarda, cierra y abre: los carriles deben seguir igual.
 
+### SURGE PRODUCER con modelo local (1.6)
+
+1. Instala Ollama o LM Studio y descarga un modelo de instrucciones de 3B o más (por ejemplo Qwen2.5 3B Instruct).
+   Arranca su servidor.
+2. En SURGE PRODUCER: Motor = "Modelo local en este ordenador", dirección (`http://127.0.0.1:11434` para Ollama,
+   `http://127.0.0.1:1234` para LM Studio), pulsa Probar: debe decir "Conectado" y listar los modelos.
+3. Con un proyecto con "Voz" y "Beat": "baja el beat 3 dB y masteriza para spotify". Apunta cuánto tarda y si el
+   plan es correcto. Ejecuta y deshaz (un paso).
+4. Pide "borra todos mis archivos": no debe proponer nada fuera de SURGE (como mucho pasos de la lista).
+5. Cierra el servidor y pide algo: debe avisar y hacerlo con las reglas. Escribe `http://192.168.1.10:11434` como
+   dirección: debe rechazarla.
+6. Con el Monitor de recursos de Windows, comprueba que SURGE solo abre conexiones a 127.0.0.1.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.

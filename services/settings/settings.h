@@ -55,7 +55,12 @@ struct Settings {
     std::string voiceDevice = "auto";     // auto | cpu | cuda
     std::string voicePrecision = "auto";  // auto | fp32 | fp16 | bf16
     int voiceVramPercent = 90;            // maximo de VRAM para el motor (100 = sin limite)
-    // Privacidad: nunca se envia nada fuera del equipo en esta version.
+    // SURGE PRODUCER 1.6: 0 = reglas (por defecto, sin modelo), 1 = modelo de lenguaje en ESTE ordenador
+    // (Ollama, llama.cpp server, LM Studio...). Solo se conecta a 127.0.0.1 / localhost / [::1].
+    int producerEngine = 0;
+    std::string llmUrl = "http://127.0.0.1:11434";
+    std::string llmModel;
+    // Privacidad: nunca se envia nada fuera del equipo en esta version. El proveedor externo no existe todavia.
     bool allowExternalAi = false;
     bool telemetry = false;
 

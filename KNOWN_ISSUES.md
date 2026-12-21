@@ -146,3 +146,13 @@
 110. Con el recorte duro ("Dura") el sobremuestreo reduce el aliasing pero no lo quita del todo (−45 dB en 4x): la curva genera armónicos muy altos.
 111. Los preajustes guardan solo parámetros. Un preajuste de un plugin VST3 solo se aplica al mismo plugin; si el plugin no está instalado, la cadena carga el efecto sin sonido (como al abrir un proyecto).
 112. Los proyectos que usan bus a bus, sidechain o automatización de parámetros se guardan en el formato 5: las versiones anteriores a la 1.5 no los abren.
+
+## Producer AI (1.6.0-alpha.1)
+113. La calidad de los planes del modelo local depende del modelo: con Qwen2.5 1,5B acierta 1 de 8 peticiones de prueba; con 3B, 5 de 8 (y 2 a medias). Se equivoca de pista o añade pasos que no se pidieron. Por eso los planes del modelo siempre se confirman: revísalos antes de ejecutar.
+114. En CPU un modelo de 3B tarda de 6 a 30 s por petición (90 s en la prueba con la interfaz compartiendo CPU). Con GPU debería ser mucho más rápido, pero no se ha probado.
+115. Solo se ha probado con llama.cpp server. Ollama y LM Studio usan la misma API pero no se han probado; si su versión no admite el esquema de respuesta, se cae a JSON simple (menos restringido). El servidor de llama-cpp-python 0.3.38 se cae con el esquema (fallo suyo de la gramática): SURGE avisa de que el servidor ha cerrado la conexión.
+116. El modelo ve el proyecto tal como estaba al preguntar; el plan se valida con el proyecto de cuando contesta. Si mientras piensa borras o renombras una pista, ese paso se rechaza.
+117. El modelo no recuerda la conversación: cada petición va sola (no se envía el historial).
+118. La lista de herramientas no cubre todos los comandos de la paleta (automatización, sidechain, preajustes, edición de clips, MIDI...): lo que no está, el modelo no lo puede hacer; el motor de reglas tampoco lo cubre todo.
+119. El proveedor externo por internet (con clave propia) no existe: sigue desactivado y sin código.
+120. En la versión web no hay modelo local.

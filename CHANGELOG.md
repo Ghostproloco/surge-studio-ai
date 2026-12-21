@@ -1,5 +1,15 @@
 # Cambios
 
+## 1.6.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
+Producer AI: SURGE PRODUCER puede usar un modelo de lenguaje que tengas en tu propio ordenador.
+- **Motor** en la ventana SURGE PRODUCER: "Reglas" (como hasta ahora, por defecto) o "Modelo local en este ordenador": un servidor de modelos tuyo (Ollama, llama.cpp server, LM Studio...) con la API compatible con OpenAI. Escribe la dirección (por ejemplo `http://127.0.0.1:11434`), pulsa **Probar** y elige el modelo.
+- **Solo se conecta a tu ordenador** (127.0.0.1, localhost o [::1]); cualquier otra dirección se rechaza. Se envía tu frase y el estado del proyecto (nombres de pistas, volúmenes, panorama, tempo), **nunca audio** ni rutas de archivos.
+- **Lista cerrada de herramientas**: el modelo solo puede elegir entre 34 acciones con parámetros comprobados (volumen entre −60 y +12 dB, pistas que existen, efectos de la lista...). Lo que no encaja se rechaza y se explica; nada de lo que escriba el modelo se ejecuta como orden del sistema. Con llama.cpp la respuesta se restringe a un esquema con los nombres reales de tus pistas.
+- Los planes del modelo **siempre** piden confirmación y se deshacen de una vez. Si el modelo no contesta (servidor apagado, más de 120 s), se hace con las reglas y se dice por qué. Se puede cancelar mientras piensa.
+- Herramienta nueva "subir/bajar X dB" relativa al volumen actual.
+- Calidad medida con Qwen2.5 en CPU: 3B acierta 5 de 8 peticiones de prueba (y rechaza "borra mis archivos"); 1,5B no es fiable. Detalles en `docs/PRODUCER_AI.md`.
+- El proveedor externo por internet sigue **desactivado** (no implementado).
+
 ## 1.5.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
 Mezcla: bus a bus, sidechain, saturación sin aliasing, preajustes propios y automatización de cualquier parámetro.
 - **Bus a bus**: un bus puede salir a otro bus (por ejemplo Voces y Coros a un bus "Grupo vocal") desde el selector de salida de su tira en el Mezclador o con `bus.output Coros > Voces`. Los buses que harían un ciclo salen en gris y el comando lo rechaza. La latencia de todo el camino se compensa. Al borrar un bus, los que salían a él vuelven al master. Comando nuevo `track.output Voces` (o `master`).

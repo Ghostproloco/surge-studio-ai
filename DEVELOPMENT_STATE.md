@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 1.0.0 publicada; en desarrollo 1.5.0-alpha.1 (rama `development/surge-2.0`, ver `SURGE_2_PROGRESS.md`) · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 1.0.0 publicada; en desarrollo 1.6.0-alpha.1 (rama `development/surge-2.0`, ver `SURGE_2_PROGRESS.md`) · **Fecha:** 21-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |
@@ -379,7 +379,8 @@ pruebas del trabajador de Python no se han vuelto a ejecutar (no ha cambiado).
 
 ## Pendiente inmediato
 Firma digital del instalador (certificado de pago: decisión del propietario). De la 1.0 queda: modelo de lenguaje
-externo opcional en SURGE PRODUCER (desactivado por defecto, clave propia, sin audio), MP3 en la web, mezcla
+externo opcional en SURGE PRODUCER (desactivado por defecto, clave propia, sin audio; el modelo local ya está en la
+1.6.0-alpha.1), MP3 en la web, mezcla
 automática con EQ/compresión por pista según el análisis, probar el instalador en Windows real. Ver `ROADMAP.md`.
 De la 0.9 queda: ventana propia de
 los plugins, instrumentos VST3, aislar los plugins en otro proceso, automatización de parámetros de plugins,

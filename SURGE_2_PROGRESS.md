@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.5.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.6.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -75,6 +75,20 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
+## 1.6 · Producer AI
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| API de herramientas tipada (34 herramientas, lista blanca, validación completa, catálogo y esquema JSON) | Probada automáticamente | Pruebas `herramientas_*` (5): plan válido con texto alrededor y ```json, números como texto, pistas sin tildes, `@ultima`; 13 llamadas maliciosas o mal formadas rechazadas con su motivo (`shell_exec`, `"path"`, volumen 50, salto de línea en un nombre, `vst:../../evil.dll`, `"Voz; rm -rf /"`...); límite de 24 pasos; silenciar lo ya silenciado no hace nada; web sin MP3; subir/bajar relativo acumulado y con límites |
+| Cliente del modelo local solo por loopback (127.0.0.1 / localhost / ::1), sin DNS ni proxy | Probada automáticamente | Prueba `llm_local_solo_acepta_tu_propio_ordenador`: 20 direcciones rechazadas (LAN, dominios, `127.0.0.1.evil.com`, `localhost@evil.com`, https, puertos y rutas malas) y conexión a una IP externa rechazada aunque se construya a mano |
+| Petición compatible con OpenAI, esquema con respaldo (json_schema → json_object+schema → json_object → nada), respuestas troceadas, llamadas nativas a herramientas, errores del servidor | Probada automáticamente | Prueba `llm_local_conversacion_con_servidor_de_prueba` con un servidor HTTP dentro de la prueba: cuerpo y cabeceras enviados (sin Authorization), los 4 formatos en orden, chunked, `tool_calls`, error 500 explicado, lista de modelos |
+| Plazo, cancelación, tamaño máximo, servidor caído o que no habla HTTP | Probada automáticamente | Prueba `llm_local_sin_servidor_plazo_cancelacion_y_tamano`: puerto cerrado al instante, plazo de 400 ms cumplido (400 ms), cancelación < 1 s, respuesta > 1 MB cortada, "SSH-2.0" rechazado |
+| Modelo real (llama.cpp server compilado desde el código fuente, MIT) | Probada manualmente | Prueba opcional `llm_real_opcional` (8 peticiones): Qwen2.5 1,5B 1/8 correcta y 2 parciales; 3B 5/8 correctas (una es el rechazo de "borra todos mis archivos"), 2 parciales, 1 mal. Encontrado y corregido gracias a esto: claves del esquema en orden alfabético (el modelo escribía los argumentos antes que la herramienta) y `@ultima` usado para borrar la última pista |
+| Ventana: motor, dirección, modelo, Probar, "Pensando..." con Cancelar, respaldo con las reglas, confirmación obligatoria | Probada manualmente | En la app (Linux, pantalla virtual) con Qwen2.5 3B: "baja el beat 4 dB, pon los coros a la derecha y masteriza para spotify" → 5 pasos correctos en 90 s, la ventana responde mientras piensa; ejecutado (Beat −4 dB, Coros 100 a la derecha, mastering −14 LUFS) y deshecho en un paso; servidor apagado → aviso y plan con las reglas |
+| Proveedor externo por internet | Pendiente (desactivado) | No implementado; `allowExternalAi` sigue en `false` |
+| Ollama, LM Studio, GPU, modelos de 7B o más | Pendiente | Solo llama.cpp server en CPU |
+| En Windows | Implementada sin probar | Compila con MinGW sin avisos (Winsock); sin Windows real |
+
 ## 1.5 · DSP y mezcla
 
 | Función | Estado | Comprobación real |
@@ -103,7 +117,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Fase | Estado |
 |---|---|
 | 1.5 DSP y mezcla | En desarrollo (1.5.0-alpha.1: ver arriba) |
-| 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | Pendiente |
+| 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | En desarrollo (1.6.0-alpha.1: ver arriba) |
 | 1.7 Composición | Pendiente |
 | 1.8 Edición inteligente | Pendiente |
 | 1.9 Optimización y distribución | Pendiente |
@@ -113,9 +127,9 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 242 pruebas, 0 fallos |
+| C++ `surge_tests` (Linux) | 251 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (58 = 45 anteriores + 13 de `test_gpu.py`) | OK, 7 omitidas (modelos base, GPU real), 474 s. No se han vuelto a ejecutar desde la 1.1 (no cambia Python) |
+| Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 283 s, ejecutadas de nuevo en la 1.6 (no cambia Python) |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

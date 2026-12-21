@@ -63,6 +63,11 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   PRODUCER: solo propone comandos que existen en la paleta (`commands_`), enseña el plan antes de ejecutar y el
   plan entero es un paso de deshacer (`editGroup_`). Si algún día se conecta un modelo de lenguaje externo, debe
   ser opcional, desactivado por defecto, con la clave de la persona (nunca en el código) y sin enviar audio.
+  1.6: `services/producer/tool_api.*` (lista blanca tipada: añadir una herramienta = entrada en `buildCatalog()`
+  que solo genere comandos de la paleta, con todos sus parámetros acotados) y `services/producer/local_llm.*`
+  (cliente HTTP mínimo **solo loopback**; no quitar la doble comprobación de host ni añadir DNS, proxy o
+  redirecciones). Los planes del modelo siempre se confirman. Esquemas con `nlohmann::ordered_json` (el orden de
+  las claves importa). Ver `docs/PRODUCER_AI.md`.
   Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
 - Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),
