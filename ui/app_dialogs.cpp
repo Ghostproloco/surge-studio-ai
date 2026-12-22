@@ -1118,6 +1118,102 @@ void App::registerCommands() {
              r = "Acordes, bajo, bateria y melodia creados";
              return true;
          }},
+        {"view.smartedit", "Mostrar Edicion inteligente (silencios, respiraciones, golpes, alinear dobles)", "",
+         [this](const std::string&, std::string& r) {
+             showSmartEdit_ = true;
+             r = "Edicion inteligente";
+             return true;
+         }},
+        {"edit.strip_silence", "Quitar los silencios de los clips seleccionados o de la pista seleccionada (umbral en dBFS opcional)",
+         "dB",
+         [this](const std::string& a, std::string& r) {
+             const bool oldAuto = smart_.silAuto;
+             const float oldDb = smart_.silDb;
+             if (!a.empty() && a != "auto") {
+                 char* end = nullptr;
+                 const double v = std::strtod(a.c_str(), &end);
+                 if (end == a.c_str() || v > -10 || v < -90) {
+                     r = "Umbral entre -90 y -10 dBFS (o 'auto')";
+                     return false;
+                 }
+                 smart_.silAuto = false;
+                 smart_.silDb = float(v);
+             }
+             smart_.fromCommand = true;
+             std::string e, d;
+             const bool ok = smartStripSilence(e, d);
+             smart_.fromCommand = false;
+             smart_.silAuto = oldAuto;
+             smart_.silDb = oldDb;
+             r = ok ? d : e;
+             return ok;
+         }},
+        {"edit.breaths", "Bajar las respiraciones (dB negativos, por defecto -10) o quitarlas ('quitar')", "dB|quitar",
+         [this](const std::string& a, std::string& r) {
+             bool remove = a == "quitar" || a == "quita" || a == "borrar";
+             float db = -10.0f;
+             if (!remove && !a.empty()) {
+                 char* end = nullptr;
+                 const double v = std::strtod(a.c_str(), &end);
+                 if (end == a.c_str() || std::fabs(v) < 1 || std::fabs(v) > 40) {
+                     r = "Escribe los dB que bajar (de -1 a -40) o 'quitar'";
+                     return false;
+                 }
+                 db = -float(std::fabs(v));
+             }
+             smart_.fromCommand = true;
+             const bool queued = smart_.running;
+             const bool ok = smartBreaths(db, remove, r);
+             smart_.fromCommand = false;
+             if (ok) r = queued ? "Respiraciones: en cola (se hace al terminar lo anterior)" : "Buscando las respiraciones...";
+             return ok;
+         }},
+        {"edit.split_transients", "Dividir en cada golpe (transitorio); 'cuantizar' los pone en la rejilla", "cuantizar",
+         [this](const std::string& a, std::string& r) {
+             if (!a.empty() && a != "cuantizar") {
+                 r = "Argumento desconocido: " + a + " (solo 'cuantizar')";
+                 return false;
+             }
+             smart_.fromCommand = true;
+             std::string e, d;
+             const bool ok = smartSplit(a == "cuantizar", e, d);
+             smart_.fromCommand = false;
+             r = ok ? d : e;
+             return ok;
+         }},
+        {"edit.trim_start", "Recortar el principio de los clips hasta su primer golpe", "",
+         [this](const std::string&, std::string& r) {
+             smart_.fromCommand = true;
+             std::string e, d;
+             const bool ok = smartTrimStart(e, d);
+             smart_.fromCommand = false;
+             r = ok ? d : e;
+             return ok;
+         }},
+        {"edit.align", "Alinear los clips (dobles) con una pista guia, sin cambiar el tono", "pista guia",
+         [this](const std::string& a, std::string& r) {
+             std::string gid;
+             if (a.empty()) {
+                 for (const auto& t : project_.tracks)
+                     if (t.role == TrackRole::LeadVocal && !t.isInstrument() && t.id != selectedTrack_) {
+                         gid = t.id;
+                         break;
+                     }
+             } else {
+                 for (const auto& t : project_.tracks)
+                     if (t.id == a || producerNormalize(t.name) == producerNormalize(a)) gid = t.id;
+             }
+             if (gid.empty()) {
+                 r = a.empty() ? "Di la pista guia (la voz principal)" : "No hay ninguna pista llamada '" + a + "'";
+                 return false;
+             }
+             smart_.fromCommand = true;
+             const bool queued = smart_.running;
+             const bool ok = smartAlign(gid, r);
+             smart_.fromCommand = false;
+             if (ok) r = queued ? "Alinear: en cola (se hace al terminar lo anterior)" : "Alineando...";
+             return ok;
+         }},
         {"view.vocal", "Mostrar Voz inteligente (analisis de la toma y cadena de voz por estilo)", "",
          [this](const std::string&, std::string& r) {
              showVocal_ = true;

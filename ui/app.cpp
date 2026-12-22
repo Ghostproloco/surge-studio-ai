@@ -1484,6 +1484,7 @@ void App::drawDockspace() {
     producerTick();
     if (showProducer_) drawProducer(*this);
     if (showCompose_) drawCompose(*this);
+    if (showSmartEdit_) drawSmartEdit(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();
 }

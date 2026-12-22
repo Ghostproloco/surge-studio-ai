@@ -84,6 +84,7 @@ struct Report {
     std::vector<unsigned char> voicedBlocks;
     std::vector<unsigned char> sibBlocks;  // bloques con eses (mismo tamano de bloque)
     std::vector<TimeRange> breathRanges, plosiveTimes, clipTimes, sibilantRanges;
+    std::vector<TimeRange> breathAll;  // todas las respiraciones (breathRanges: solo las 20 primeras)
 };
 
 // Analiza el audio (se mezcla a mono). cancel/progress opcionales.

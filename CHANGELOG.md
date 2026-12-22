@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.8.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+Edición inteligente: silencios, respiraciones, golpes y dobles alineados.
+- **Edición inteligente** (menú Ventanas o `view.smartedit`): trabaja con los clips de audio seleccionados, o con todos los de la pista seleccionada. "Analizar" dibuja el clip con los silencios en oscuro, las respiraciones en azul y los golpes como líneas.
+- **Quitar silencios**: umbral automático (ruido de fondo + 10 dB) o fijo, silencio mínimo (los más cortos se quedan) y márgenes antes y después para no cortar consonantes ni colas. El clip se parte en trozos con fundidos de 5 ms. Comando `edit.strip_silence [dB]`.
+- **Respiraciones**: las busca el detector de Voz inteligente y cada una pasa a ser un trozo de clip bajado los dB que digas (o quitado), con fundidos de 10 ms. Comando `edit.breaths -12` o `edit.breaths quitar`.
+- **Golpes (transitorios)**: dividir en cada golpe (3 ms antes, para no cortar el ataque), dividir y cuantizar a la rejilla elegida con fuerza ajustable (sin que un golpe tape a otro si la rejilla es más gruesa) y recortar el principio hasta el primer golpe. Comandos `edit.split_transients [cuantizar]` y `edit.trim_start`.
+- **Alinear dobles**: compara el doble con la pista guía cada 10 ms y lo mueve en el tiempo para que sus sílabas caigan con las de la guía, sin cambiar el tono. Crea un audio nuevo en `Audio/Alineados`; el original sigue en el disco y Ctrl+Z vuelve a él. Comando `edit.align Voz`.
+- SURGE PRODUCER: "quita los silencios de la voz", "baja las respiraciones 8 dB", "divide el beat por golpes y cuantízalo", "alinea los coros con la voz principal". Herramientas nuevas para el modelo local: `edit_strip_silence`, `edit_breaths`, `edit_split_transients` y `edit_align`. Si un plan pide dos cosas que van en segundo plano (alinear y respiraciones), la segunda espera a la primera.
+
 ## 1.7.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Composición: acordes, bajo, batería y melodía por reglas, y una batería sintetizada.
 - **SURGE Drums**, instrumento nuevo (menú Archivo > Nueva pista de instrumento, piano roll o `track.create_drums`): batería sintetizada con el mapa General MIDI: bombo (36), caja (38), palmas (39), aro (37), charles cerrado, pedal y abierto (42, 44, 46), seis toms (41 a 50), crash, splash, china, ride y su campana, y cencerro. 13 controles: afinación, duración y pegada del bombo, tono y bordonera de la caja, duraciones de charles, toms y platos, saturación, volumen y sensibilidad a la velocidad. El charles cerrado corta al abierto. Cada golpe suena entero aunque la nota sea corta. No usa muestras.

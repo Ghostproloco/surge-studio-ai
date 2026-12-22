@@ -340,3 +340,20 @@ TEST(producer_composicion_por_frases) {
     expectPlan("crea una pista de caja de ritmos", "track.create_drums()", c);
     expectPlan("abre la composicion", "view.compose()", c);
 }
+
+TEST(producer_edicion_por_frases) {
+    auto c = ctx3();
+    expectPlan("quita los silencios de la voz", "track.select(t1) edit.strip_silence()", c);
+    expectPlan("baja las respiraciones de la voz 8 dB", "track.select(t1) edit.breaths(-8)", c);
+    expectPlan("baja las respiraciones de la voz", "track.select(t1) edit.breaths(-10)", c);
+    expectPlan("quita las respiraciones de los adlibs", "track.select(t4) edit.breaths(quitar)", c);
+    expectPlan("divide el beat por golpes y cuantizalo", "edit.split_transients(cuantizar)", c);
+    expectPlan("trocea el beat", "edit.split_transients()", c);
+    // Alinear: guia = la voz principal; sin nombrar, los dobles, armonias y adlibs.
+    expectPlan("alinea los coros con la voz principal",
+               "track.select(t3) edit.align(Voz principal) track.select(t4) edit.align(Voz principal)", c);
+    expectPlan("alinea los adlibs con la voz principal", "track.select(t4) edit.align(Voz principal)", c);
+    // "silencia" es otra cosa.
+    expectPlan("silencia el beat", "track.mute()", c);
+    expectPlan("abre la edicion inteligente", "view.smartedit()", c);
+}

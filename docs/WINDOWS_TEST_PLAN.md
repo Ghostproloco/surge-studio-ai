@@ -91,6 +91,18 @@ pero las pruebas deben hacerse sobre copias.
    (canal 10). Impórtalo de nuevo en SURGE: la batería vuelve en una pista de SURGE Drums.
 7. SURGE PRODUCER: "haz una batería de trap y ponle una melodía tranquila" → Ejecutar.
 
+### Edición inteligente (1.8)
+
+1. Graba (o importa) una voz y un doble de la misma frase. Ventanas > Edición inteligente, selecciona el clip
+   del doble y pulsa Analizar: los golpes caen en las sílabas, lo oscuro es silencio.
+2. Pista guía = la voz, "Alinear con la guía". Apunta el desfase antes y después y escucha las dos a la vez:
+   las sílabas deben empezar juntas y sin chasquidos ni cambios de tono. Ctrl+Z vuelve al doble original.
+3. En la voz: "Bajar respiraciones" con −12 dB y escucha que bajan sin cortes. "Quitar silencios" y escucha los
+   bordes de cada trozo (ni consonantes cortadas ni clics).
+4. Con un loop de batería grabado: "Dividir y cuantizar" con la rejilla en semicorchea. Debe sonar a tiempo y sin
+   clics; Ctrl+Z vuelve al clip entero.
+5. SURGE PRODUCER: "alinea los dobles con la voz y baja las respiraciones de la voz 10 dB" → Ejecutar.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.

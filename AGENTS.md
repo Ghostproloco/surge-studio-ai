@@ -72,6 +72,9 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   melodía; generador propio `Rng`, **nunca** distribuciones de `<random>`, que cambian entre compiladores) y
   `ui/compose/compose_panel.cpp`. SURGE Drums es `InstrumentType::Drums` en `dsp/instruments/instrument.*`
   (añadir un tipo = antes de `Count`; el formato guarda la clave, no el número). Ver `docs/COMPOSITION.md`.
+  1.8: `services/smartedit/smart_edit.*` (silencios, respiraciones, transitorios, DTW + WSOLA, y operaciones
+  sobre clips que solo dividen, quitan, mueven o cambian ganancia) y `ui/smartedit/smart_edit_panel.cpp`. Las
+  acciones en segundo plano van por `smart_.queue` (un plan puede pedir varias seguidas). Ver `docs/SMART_EDIT.md`.
   Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
 - Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),

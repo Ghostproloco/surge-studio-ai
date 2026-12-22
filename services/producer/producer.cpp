@@ -486,7 +486,7 @@ private:
 
     // ---- Una orden ----
     void clause(const Clause& c) {
-        if (tryHelp(c) || tryHistory(c) || tryAutoProduce(c) || tryCompose(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
+        if (tryHelp(c) || tryHistory(c) || tryEdit(c) || tryAutoProduce(c) || tryCompose(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
             tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryVocalParts(c) || tryVocal(c) || tryFx(c) ||
             tryTempo(c) || tryKey(c) || tryVolume(c, false) || tryPan(c, false) || tryMuteSolo(c) || tryTransport(c) ||
             trySave(c) || tryAnalyze(c) || tryImport(c) || tryInherited(c))
@@ -516,6 +516,95 @@ private:
             return true;
         }
         return false;
+    }
+
+    // Edicion inteligente (1.8): silencios, respiraciones, transitorios y alinear dobles.
+    bool tryEdit(const Clause& c) {
+        const bool silence = c.anyPrefix({"silencios"}) &&  // "quita el silencio" = quitar el mute
+                             c.anyPrefix({"quit", "borr", "elimin", "limpi", "cort", "recort", "fuera", "sobra"});
+        const bool breath = c.anyPrefix({"respira"});
+        const bool slice = (c.anyPrefix({"transitori", "golpe", "ataque"}) &&
+                            c.anyPrefix({"divid", "cort", "trocea", "separ", "parte", "cuantiz"})) ||
+                           c.anyPrefix({"trocea"});
+        const bool align = c.anyPrefix({"alinea", "alinie", "cuadra", "empareja"}) && !c.anyPrefix({"letra"});
+        // "... por golpes y cuantizalo": la segunda orden solo pide cuantizar lo que se acaba de dividir.
+        if (!silence && !breath && !slice && !align && c.anyPrefix({"cuantiz"}) && c.w.size() <= 4 && !plan_.steps.empty() &&
+            plan_.steps.back().command == "edit.split_transients") {
+            plan_.steps.back().arg = "cuantizar";
+            plan_.steps.back().text += " y ponerlos a tiempo";
+            return true;
+        }
+        if (!silence && !breath && !slice && !align) return false;
+        if (!needProject()) return true;
+        if (align) {
+            // Guia: la voz principal (o la pista nombrada tras "con"/"a"). Lo que se alinea: los dobles nombrados,
+            // o todas las pistas de dobles/coros si no se nombra ninguna.
+            const ProducerTrack* guide = nullptr;
+            const auto pos = std::max(c.text.find(" con "), c.text.find(" a la "));
+            if (pos != std::string::npos) {
+                size_t bestLen = 0;
+                for (const auto& t : tracks_) {
+                    const std::string n = producerNormalize(t.name);
+                    if (!n.empty() && c.text.find(" " + n + " ", pos) != std::string::npos && n.size() > bestLen) {
+                        guide = &t;
+                        bestLen = n.size();
+                    }
+                }
+            }
+            if (!guide)
+                for (const auto& t : tracks_)
+                    if (t.role == TrackRole::LeadVocal && !t.instrument) {
+                        guide = &t;
+                        break;
+                    }
+            if (!guide) {
+                problem("No se con que voz alinear: di el nombre de la pista guia (\"alinea los coros con Voz\").");
+                return true;
+            }
+            std::vector<Target> ts;
+            for (const auto& t : tracks_) {
+                if (t.id == guide->id || t.instrument) continue;
+                const std::string n = producerNormalize(t.name);
+                const auto at = n.empty() ? std::string::npos : c.text.find(" " + n + " ");
+                if (at != std::string::npos && (pos == std::string::npos || at < pos)) ts.push_back({t.id, t.name, false});
+            }
+            if (ts.empty())
+                for (const auto& t : tracks_)
+                    if (t.id != guide->id && !t.instrument &&
+                        (t.role == TrackRole::Doubles || t.role == TrackRole::Harmonies || t.role == TrackRole::Adlibs))
+                        ts.push_back({t.id, t.name, false});
+            if (ts.empty()) {
+                problem("No hay dobles que alinear: crea o graba un doble, o di que pista alinear.");
+                return true;
+            }
+            for (const auto& t : ts) {
+                select(t);
+                step("edit.align", guide->name, "Alinear '" + t.name + "' con '" + guide->name + "' (tiempo, sin cambiar el tono)");
+            }
+            lastIntent_ = Intent::Fx;
+            return true;
+        }
+        for (const auto& t : resolve(c, false)) {
+            if (t.id == "@master") continue;
+            select(t);
+            if (silence) step("edit.strip_silence", "", "Quitar los silencios de '" + t.name + "'");
+            if (breath) {
+                const bool remove = c.anyPrefix({"quit", "borr", "elimin", "fuera"});
+                double v = 0;
+                const double db = findNumber(c, v) ? -std::fabs(v) : -10.0;
+                if (remove)
+                    step("edit.breaths", "quitar", "Quitar las respiraciones de '" + t.name + "'");
+                else
+                    step("edit.breaths", fmtNum(db), "Bajar " + fmtNum(-db) + " dB las respiraciones de '" + t.name + "'");
+            }
+            if (slice) {
+                const bool q = c.anyPrefix({"cuantiz", "rejilla", "tiempo", "cuadr"});
+                step("edit.split_transients", q ? "cuantizar" : "",
+                     std::string("Dividir '") + t.name + "' en cada golpe" + (q ? " y ponerlos a tiempo" : ""));
+            }
+        }
+        lastIntent_ = Intent::Fx;
+        return true;
     }
 
     bool tryAutoProduce(const Clause& c) {
@@ -658,6 +747,7 @@ private:
             {{"letra", "letras", "lyrics"}, "view.lyrics", "Abrir las letras", true, false},
             {{"piano roll", "piano", "pianoroll"}, "view.pianoroll", "Abrir el piano roll", true, false},
             {{"composicion", "componer", "compositor"}, "view.compose", "Abrir Composicion", true, false},
+            {{"edicion inteligente", "editor inteligente"}, "view.smartedit", "Abrir Edicion inteligente", true, false},
             {{"surge tune", "afinacion", "afinador", "tune"}, "view.tune", "Abrir SURGE TUNE", true, false},
             {{"stems", "acapella", "separar pistas", "separacion"}, "view.stems", "Abrir Separar pistas", false, true},
             {{"restaurar", "restauracion"}, "view.restore", "Abrir Restaurar audio", false, false},

@@ -27,6 +27,7 @@
 #include "engine/timeline/project.h"
 #include "services/export/exporter.h"
 #include "services/compose/compose.h"
+#include "services/smartedit/smart_edit.h"
 #include "services/producer/producer.h"
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
@@ -655,6 +656,45 @@ public:
     bool composePart(compose::PartKind kind, std::string& error);
     // Las partes marcadas, todas en el mismo compas y en un solo paso de deshacer.
     bool composeAll(std::string& error);
+    // ---- Edicion inteligente (1.8) ----
+    struct SmartEditUi {
+        bool silAuto = true;
+        float silDb = -45.0f, silMinMs = 300.0f, silPreMs = 30.0f, silPostMs = 80.0f;
+        float breathDb = -10.0f;
+        float sens = 0.5f, minGapMs = 70.0f;
+        float quantStrength = 1.0f;
+        std::string guideTrack;
+        float alignStrength = 1.0f, alignMaxMs = 120.0f;
+        bool running = false, fromCommand = false;
+        std::string runningWhat;
+        std::shared_ptr<std::atomic<double>> progress;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        std::string status;
+        unsigned statusColor = 0;
+        // Vista previa del clip principal
+        std::string previewClip;
+        int64_t previewLen = 0;
+        std::vector<float> colMin, colMax;
+        std::vector<smartedit::Range> sound, breaths;
+        std::vector<int64_t> hits;
+        float usedThr = 0.0f;
+        bool breathsReady = false;
+        // Acciones en segundo plano pedidas mientras otra seguia (un plan de PRODUCER): se hacen despues, en orden.
+        std::vector<std::function<void()>> queue;
+    } smart_;
+    bool showSmartEdit_ = false;
+    // Clips de audio a editar: los seleccionados (en ordenes de PRODUCER, solo los de la pista seleccionada) o
+    // todos los de la pista seleccionada.
+    std::vector<std::string> smartTargets(std::string& error) const;
+    bool smartStripSilence(std::string& error, std::string& done);
+    bool smartBreaths(float db, bool remove, std::string& error,
+                      const std::vector<std::string>* ids = nullptr);  // en segundo plano
+    bool smartSplit(bool quantize, std::string& error, std::string& done);
+    bool smartTrimStart(std::string& error, std::string& done);
+    bool smartAlign(const std::string& guideTrackId, std::string& error,
+                    const std::vector<std::string>* ids = nullptr);  // en segundo plano
+    void smartNext();  // siguiente accion de la cola
+    void smartPreview(const std::string& clipId);
     int editGroup_ = 0;  // > 0: beginEdit no abre pasos nuevos (todo va al paso abierto)
     ProducerContext producerContext() const;
     void producerAsk(const std::string& request);
@@ -736,6 +776,7 @@ void drawMastering(App& app);
 void drawVocal(App& app);
 void drawProducer(App& app);
 void drawCompose(App& app);
+void drawSmartEdit(App& app);
 // Plugins VST3 (ui/mixer/plugin_ui.cpp).
 void drawPluginMenu(App& app, std::vector<Effect>& chain);
 void drawPluginParams(App& app, Effect& e);

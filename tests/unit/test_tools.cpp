@@ -203,3 +203,21 @@ TEST(herramientas_de_composicion) {
     p = planFromModelText(R"({"steps":[{"tool":"track_create_instrument","args":{"kind":"drums"}}]})", c);
     CHECK(cmds(p) == "track.create_drums;");
 }
+
+TEST(herramientas_de_edicion_inteligente) {
+    auto c = ctx2();
+    ProducerPlan p = planFromModelText(
+        R"({"steps":[{"tool":"edit_strip_silence","args":{"track":"Voz"}},{"tool":"edit_breaths","args":{"track":"Voz","mode":"bajar","db":-8}},)"
+        R"({"tool":"edit_align","args":{"track":"Coros","guide":"Voz"}},{"tool":"edit_split_transients","args":{"track":"Coros","quantize":true}}]})",
+        c);
+    CHECK(p.problems.empty());
+    CHECK(cmds(p) == "track.select t-voz;edit.strip_silence;track.select t-voz;edit.breaths -8;track.select t-coros;"
+                     "edit.align Voz;track.select t-coros;edit.split_transients cuantizar;");
+    // Guia = la misma pista, dB fuera de rango y modo inventado: rechazados.
+    p = planFromModelText(R"({"steps":[{"tool":"edit_align","args":{"track":"Voz","guide":"Voz"}}]})", c);
+    CHECK(p.steps.empty() && !p.problems.empty());
+    p = planFromModelText(R"({"steps":[{"tool":"edit_breaths","args":{"track":"Voz","mode":"bajar","db":-90}}]})", c);
+    CHECK(p.steps.empty() && !p.problems.empty());
+    p = planFromModelText(R"({"steps":[{"tool":"edit_breaths","args":{"track":"Voz","mode":"borrar todo"}}]})", c);
+    CHECK(p.steps.empty() && !p.problems.empty());
+}

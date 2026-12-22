@@ -167,3 +167,11 @@
 127. Con el modelo local, el de 3B acierta el tipo de parte pero se equivoca a menudo en el ritmo o añade pasos: revisa el plan antes de ejecutarlo.
 128. Los nombres de los acordes en español usan siempre la misma grafía (Do#, Mib, Fa#, Lab, Sib) aunque la tonalidad pida otra (Re bemol en lugar de Do#).
 129. Los proyectos que importaron percusión MIDI antes de la 1.7 la siguen teniendo en un SURGE Synth: cambia el instrumento a SURGE Drums en el Inspector.
+
+## Edición inteligente (1.8.0-alpha.1)
+130. Quitar silencios y respiraciones parte el clip en trozos (no hay ganancia dentro de un clip): muchos trozos en una toma larga. Se pueden unir otra vez con Ctrl+Z o consolidando la pista.
+131. Las respiraciones se buscan con reglas (sin tono, 120-900 ms, entre el ruido y la voz). Una "s" larga o un susurro pueden contar como respiración y una respiración muy fuerte puede no contar: mira la vista previa antes.
+132. Alinear crea un audio nuevo para todo el clip, aunque solo cambien unas sílabas. Corrige hasta el "desfase máximo" (120 ms por defecto); el error que queda está acotado a ~5 ms (tolerancia de WSOLA). Si el doble canta otra letra o notas muy distintas, el resultado puede ser peor: escúchalo y deshaz.
+133. Los clips afinados (SURGE TUNE) o restaurados no se alinean: quita antes la afinación o la restauración. Los clips con varias tomas no se dividen (romperían el comping).
+134. Las acciones en segundo plano (respiraciones, alinear) de un plan de SURGE PRODUCER se deshacen cada una por su lado, no con el resto del plan.
+135. La cuantización de golpes mueve trozos de clip, no estira el audio: con un golpe muy lejos de la rejilla quedan huecos (se rellenan alargando el trozo anterior si su audio lo permite).

@@ -374,6 +374,7 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
         if (len < 0.12 || len > 0.9) continue;
         // Que no toque tono a menos de 20 ms por los lados con nivel alto: una respiracion va entre frases.
         ++r.breaths;
+        r.breathAll.push_back({double(s.first * block) / sr, double((s.second + 1) * block) / sr});
         if (r.breathRanges.size() < 20)
             r.breathRanges.push_back({double(s.first * block) / sr, double((s.second + 1) * block) / sr});
     }

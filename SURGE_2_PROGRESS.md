@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.7.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.8.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -75,6 +75,18 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
+## 1.8 · Edición inteligente
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Silencios (umbral automático o fijo, silencio mínimo, márgenes) y quitarlos del clip | Probada automáticamente y manualmente | Pruebas `edicion_silencios_detectados_con_margenes` (tres frases, un hueco de 100 ms que se conserva y un clic de 10 ms que se quita: 2 trozos a ±10 ms de lo esperado, umbral automático −59 dBFS con ruido a −70) y `edicion_quitar_silencios_en_el_proyecto`. En la app: 2,7 s de silencio quitados de la voz |
+| Respiraciones: detectar, bajar o quitar | Probada automáticamente y manualmente | Prueba `edicion_respiraciones_entre_frases`: las 2 respiraciones sintéticas encontradas en su sitio; bajadas 12 dB solo en esos trozos, con fundidos. En la app: 3 de 3 respiraciones bajadas 12 dB |
+| Golpes: detectar, dividir, cuantizar sin que se tapen, recortar el principio | Probada automáticamente y manualmente | Prueba `edicion_transitorios_en_su_sitio_y_sin_falsos`: 7 golpes de 0,02 a 0,9 de amplitud a 0,0 ms de error, una nota con vibrato da un solo ataque, dos golpes a 30 ms cuentan como uno, con sensibilidad 0 el golpe de −33 dB deja de contar. `edicion_dividir_por_golpes_y_cuantizar`: cada golpe en la rejilla, sin huecos ni solapes, offset del audio intacto, fuerza 50 % a medio camino, rejilla de negras con golpes de corchea sin trozos tapados. En la app: 16 golpes, 9 movidos (rejilla de negra), deshecho con Ctrl+Z |
+| Alinear dobles (DTW + WSOLA) | Probada automáticamente y manualmente | Prueba `edicion_alinear_doble_con_la_voz` (12 sílabas desplazadas ±25-60 ms, otro timbre, 8 cents alto): ataques a 42,2 ms de media antes y a 7,5 ms después; el tono no cambia (nivel igual ±1 dB); fuerza 0 = igual que estaba. Igual con igual: residuo −141 dB. 60 s alineados en 0,7 s (Linux). En la app: "desfase medio 40 ms → 4 ms" |
+| Ventana, comandos, cola de acciones en segundo plano | Probada manualmente | En la app (Linux, pantalla virtual): vista previa con silencios, respiraciones y golpes; los cinco comandos `edit.*`; un plan de PRODUCER "alinea los dobles con la voz y baja las respiraciones de la voz 12 dB" ejecutado entero (la segunda acción esperó a la primera; antes se rechazaba: corregido) |
+| SURGE PRODUCER (reglas y herramientas del modelo) | Probada automáticamente | Pruebas `producer_edicion_por_frases` (10 frases; "quita el silencio de los adlibs" sigue siendo quitar el mute) y `herramientas_de_edicion_inteligente` (guía = la misma pista, dB fuera de rango y modo inventado rechazados). Con el modelo local no se ha probado |
+| En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
+
 ## 1.7 · Composición
 
 | Función | Estado | Comprobación real |
@@ -135,7 +147,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.5 DSP y mezcla | En desarrollo (1.5.0-alpha.1: ver arriba) |
 | 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | En desarrollo (1.6.0-alpha.1: ver arriba) |
 | 1.7 Composición (acordes, bajo, batería, melodía por reglas; SURGE Drums) | En desarrollo (1.7.0-alpha.1: ver arriba) |
-| 1.8 Edición inteligente | Pendiente |
+| 1.8 Edición inteligente (silencios, respiraciones, golpes, alinear dobles) | En desarrollo (1.8.0-alpha.1: ver arriba) |
 | 1.9 Optimización y distribución | Pendiente |
 | 2.0 Beta / RC / Estable | Pendiente |
 
@@ -143,7 +155,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 267 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
+| C++ `surge_tests` (Linux) | 277 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
 | Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 283 s, ejecutadas en la 1.6; no se repiten en la 1.7 porque no cambia nada de Python |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |

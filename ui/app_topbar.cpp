@@ -431,6 +431,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Voz inteligente", nullptr, &showVocal_);
                 ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
                 ImGui::MenuItem("Composicion (acordes, bateria, melodia)", nullptr, &showCompose_);
+                ImGui::MenuItem("Edicion inteligente (silencios, respiraciones, golpes, dobles)", nullptr, &showSmartEdit_);
                 ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);
                 ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);

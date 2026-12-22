@@ -248,6 +248,50 @@ std::vector<Entry> buildCatalog() {
             return true;
         });
 
+    // ---- Edicion inteligente (1.8) ----
+    add("edit_strip_silence", "Quita los silencios de los clips de audio de una pista", {trackP()},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            select(a, o);
+            step(o, "edit.strip_silence", "", "Quitar los silencios de '" + tname(a) + "'");
+            return true;
+        });
+    add("edit_breaths", "Baja (o quita) las respiraciones de una pista de voz",
+        {trackP(), C("mode", "bajar o quitar", {"bajar", "quitar"}),
+         optional(P("db", T::Number, "dB a bajar (si mode=bajar)", -40, -1))},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            select(a, o);
+            if (a.s.at("mode") == "quitar") {
+                step(o, "edit.breaths", "quitar", "Quitar las respiraciones de '" + tname(a) + "'");
+            } else {
+                const double db = a.n.count("db") ? a.n.at("db") : -10.0;
+                char v[16];
+                std::snprintf(v, sizeof v, "%.0f", db);
+                step(o, "edit.breaths", v, "Bajar " + std::string(v + 1) + " dB las respiraciones de '" + tname(a) + "'");
+            }
+            return true;
+        });
+    add("edit_split_transients", "Divide los clips de una pista en cada golpe (y opcionalmente los pone a tiempo)",
+        {trackP(), optional(P("quantize", T::Boolean, "true = mover cada golpe a la rejilla"))},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            select(a, o);
+            const bool q = a.b.count("quantize") && a.b.at("quantize");
+            step(o, "edit.split_transients", q ? "cuantizar" : "",
+                 "Dividir '" + tname(a) + "' en cada golpe" + (q ? " y ponerlos a tiempo" : ""));
+            return true;
+        });
+    add("edit_align", "Alinea en el tiempo un doble (o coros) con la pista guia (la voz principal)",
+        {trackP(), P("guide", T::Track, "Pista guia (nombre exacto)")},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string& err) {
+            const ProducerTrack* g = a.t.at("guide");
+            if (g->id == a.t.at("track")->id || g->id == "@ultima") {
+                err = "La guia tiene que ser otra pista que ya exista";
+                return false;
+            }
+            select(a, o);
+            step(o, "edit.align", g->name, "Alinear '" + tname(a) + "' con '" + g->name + "'");
+            return true;
+        });
+
     // ---- Efectos y voz ----
     add("fx_add", "Anade un efecto SURGE al final de la cadena de una pista",
         {trackP(), C("effect", "Efecto", {"eq", "compressor", "deesser", "gate", "reverb", "delay", "saturation", "limiter", "tune"})},
@@ -831,6 +875,8 @@ std::string producerSystemPrompt(const ProducerContext& ctx) {
          "(Spotify/YouTube = streaming). Exportar = export_song. Mezclar todo = auto_mix.\n"
          "- Crear musica nueva (acordes, bajo, bateria, melodia) = compose_chords, compose_bass, compose_drums, "
          "compose_melody; cada una crea su propia pista.\n"
+         "- Quitar silencios, bajar o quitar respiraciones, dividir por golpes y alinear dobles con la voz = "
+         "edit_strip_silence, edit_breaths, edit_split_transients, edit_align.\n"
          "- Un paso por accion pedida; nada que no se haya pedido. Borrar solo si lo piden nombrando la pista.\n"
          "- \"@ultima\" SOLO para una pista creada antes en este mismo plan.\n"
          "- \"reply\" dice en futuro lo que se va a hacer (\"Bajo el beat 3 dB\"); la persona lo confirma despues.\n"
