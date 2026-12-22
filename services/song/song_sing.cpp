@@ -203,6 +203,11 @@ std::vector<std::string> pendingLines(const Song& s, const std::string& voice) {
 }
 
 void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice) {
+    // En las canciones de antes la voz solo consta en 'sungBy': se apunta en cada línea antes de que la cambie otra.
+    if (!voice.empty() && !s.sungBy.empty() && voice != s.sungBy)
+        for (VoicePart& p : s.parts)
+            for (SungLine& l : p.lines)
+                if (l.sung.size() > kPrint && tagIn(l.sung).empty()) l.sung.insert(kPrint, tagOf(s.sungBy));
     if (!voice.empty()) s.sungBy = voice;
     for (const std::string& id : lines) {
         // Detrás de la huella, las pistas que la cantaron: si luego sobra una, se sabe cuál hay que callar.
@@ -423,13 +428,21 @@ std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& fil
         const double have = plan.simulated && plan.lufsAfter > -70 ? plan.lufsAfter : r.lufs;
         if (lead)
             if (const auto done = applyChain(*f.media->buffer, plan.chain, s.bpm, nullptr, cancel)) m.peakDb = usualPeak(*done);
-        m.volumeDb = std::clamp(float(target - have) + (lead ? 0.0f : part->volumeDb), -40.0f, 6.0f);
+        m.volumeDb = float(target - have) + (lead ? 0.0f : part->volumeDb);
         m.chain = std::move(plan.chain);
         m.notes = std::move(plan.notes);
-        char t[120];
-        std::snprintf(t, sizeof t, "Volumen %+.1f dB para quedar a %.1f LUFS, con la música a %.1f.", double(m.volumeDb), have + double(m.volumeDb), musicLufs);
-        m.notes.push_back(t);
         out.push_back(std::move(m));
+    }
+    // Con una música muy fuerte no hay volumen que llegue: en vez de dejar la voz enterrada, y los coros tan altos como ella, baja la música.
+    const auto lead = std::find_if(out.begin(), out.end(), [](const VoiceMix& m) { return m.part == "principal"; });
+    const float over = lead == out.end() ? 0.0f : std::max(0.0f, lead->volumeDb - 6.0f);
+    if (over > 0) lead->musicDb = -over;
+    for (VoiceMix& m : out) {
+        if (m.chain.empty()) continue;
+        m.volumeDb = std::clamp(m.volumeDb - over, -40.0f, 6.0f);
+        char t[120];
+        std::snprintf(t, sizeof t, "Volumen %+.1f dB, con la música a %.1f LUFS.", double(m.volumeDb), musicLufs - double(over));
+        m.notes.push_back(t);
     }
     return out;
 }

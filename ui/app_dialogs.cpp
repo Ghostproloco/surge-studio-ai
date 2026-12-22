@@ -1294,14 +1294,14 @@ void App::registerCommands() {
          }},
         {"view.lights", "Luces RGB: apagadas | suaves | espectro | música | color", "modo",
          [this](const std::string& a, std::string& r) {
-             static const char* names[5] = {"apagadas", "suaves", "espectro", "musica", "color"};
+             static const char* const names[5] = {"apagadas", "suaves", "espectro", "musica", "color"};
+             static const std::pair<const char*, unsigned> colors[] = {{"rojo", 0xFF3B4E}, {"azul", 0x3E94FF}, {"verde", 0x34D995}, {"violeta", 0x8A63FF}, {"rosa", 0xFF5CC8}, {"ambar", 0xFFA62B}, {"cian", 0x32D8E9}, {"blanco", 0xF2F4FF}};
+             const std::string want = producerNormalize(a);
              for (int i = 0; i < 5; ++i)
-                 if (producerNormalize(a) == names[i]) {
-                     settings_.rgbMode = i;
-                     r = std::string("Luces: ") + names[i];
-                     return true;
-                 }
-             r = "Modos: apagadas, suaves, espectro, música o color";
+                 if (want == names[i]) return settings_.rgbMode = i, r = std::string("Luces: ") + names[i], true;
+             for (const auto& [name, color] : colors)
+                 if (want == name) return settings_.rgbMode = 4, settings_.rgbColor = color, r = std::string("Luces de color ") + name, true;
+             r = "Modos: apagadas, suaves, espectro, música o un color (rojo, azul, verde, violeta, rosa, ámbar, cian o blanco)";
              return false;
          }},
         {"view.fx_editor", "Mostrar el editor de efectos", "", [this](const std::string&, std::string& r) {

@@ -27,7 +27,7 @@ Para que entienda una palabra nueva casi siempre basta con ponerla en su fila de
 
 Órdenes de la paleta. Las de mezcla y partes están en `ui/producer/producer_commands.cpp` y sus cuentas, en `services/producer/mix_moves.*` (funciones puras sobre `Project`):
 `fx.remove|bypass|nudge|set|copy`, `tone.shape|master`, `track.sidechain|instrument|nudge_volume|fill|select_clips`, `section.go|loop|gain|gain_all|solo|drop|repeat|copy|halve|delete|ramp`,
-`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `producer.level|listen`.
+`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `producer.level|listen`, `view.theme|accent|size`.
 
 La ventana es `ui/producer/producer_panel.cpp` y sale también en la pantalla de inicio. Lo que solo mira o abre algo se hace al momento; lo demás se enseña antes. Varias cosas van en un
 paso de deshacer. Si se para a medias, lo que se calló para exportar vuelve a sonar.

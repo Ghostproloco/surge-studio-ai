@@ -47,7 +47,7 @@ const std::vector<Accent>& accents() {
     static const std::vector<Accent> a = {
         {"", "Del tema", 0},          {"violet", "Violeta SURGE", 0x8A63FF}, {"cyan", "Cian", 0x32D8E9},
         {"blue", "Azul", 0x3E94FF},   {"green", "Verde", 0x34D995},          {"pink", "Rosa vocal", 0xEA69B0},
-        {"amber", "Ambar", 0xF5B950},
+        {"amber", "Ámbar", 0xF5B950},
     };
     return a;
 }

@@ -29,6 +29,10 @@
 #include "services/voice/voice_library.h"
 #include "services/voice/voice_sing.h"
 
+namespace surge {
+struct RenderGraph;
+}
+
 namespace surge::song {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -409,18 +413,29 @@ struct VoiceMix {
     std::string part;
     std::vector<Effect> chain;                 // cadena de services/vocal para este estilo (sin identificadores)
     float volumeDb = 0, pan = 0, reverbDb = -60, delayDb = -60;
+    float musicDb = 0;                         // lo que hay que bajar la música para que la voz quepa por encima (solo la principal)
     double peakDb = -200;                      // pico habitual mientras canta, con su cadena y antes del fader (solo la principal)
     std::vector<std::string> notes;            // por qué cada ajuste
 };
-// Lo que mide la música sola, sin las voces cantadas ni el máster (LUFS): la instrumental de SURGE o la que haya puesto la
-// persona, con sus volúmenes de ahora. Hace la mezcla entera: en un hilo de trabajo.
-double musicLoudness(Project p, const MediaPool& pool, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
+// Una mezcla lista para oírla y medirla. Se monta en el hilo de la interfaz, porque puede llevar complementos VST3; medirla tarda, y va en otro.
+struct Mixdown {
+    std::shared_ptr<RenderGraph> graph;
+    int64_t from = 0, to = 0;
+    double bpm = 120;
+    MasterSettings master;
+    std::string error;
+};
+// La música sola, sin las voces cantadas ni el máster: la instrumental de SURGE o la que haya puesto la persona, con sus volúmenes de ahora.
+Mixdown musicMix(Project p, const MediaPool& pool);
+double musicLoudness(const Mixdown& m, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);   // LUFS
+inline double musicLoudness(const Project& p, const MediaPool& pool) { return musicLoudness(musicMix(p, pool)); }
 // Analiza las voces y decide su cadena, su nivel y sus envíos. Tarda unos segundos: en un hilo de trabajo. La voz se pone
 // respecto a 'musicLufs' (musicLoudness).
 std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
 struct PlaceResult {
     std::vector<std::string> trackIds;
-    std::vector<std::string> notes;
+    std::vector<std::string> notes;            // por qué cada ajuste
+    std::vector<std::string> tell;             // lo que hay que decirle a la persona
 };
 // Crea las pistas de voz, con sus buses, silencia la melodía MIDI y hace que la música baje un poco mientras se canta. Si
 // 'job' es solo de algunas líneas y las pistas ya están, cambia nada más esos trozos (lo de antes queda como toma anterior,
@@ -430,9 +445,11 @@ struct PlaceResult {
 bool placeVoices(Project& p, Song& s, const SingJob& job, const std::vector<SungFile>& files, const std::vector<VoiceMix>& mix,
                  PlaceResult& out, std::string& error);
 // El máster de la instrumental se midió sin nadie cantando: con la voz encima, la canción saldría más fuerte de la cuenta y
-// el limitador trabajaría de más. Esto mide la mezcla con las voces ya puestas y prepara el suyo. Tarda unos segundos: en un
-// hilo de trabajo, con una copia del proyecto que ya tenga las voces ('pool' debe tener sus audios).
-MasterPlan planSongMaster(Project withVoices, const MediaPool& pool, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
+// el limitador trabajaría de más. Esto mide la mezcla con las voces ya puestas (con una copia del proyecto que ya las tenga; 'pool' debe tener sus
+// audios) y prepara el suyo. Tarda unos segundos: en un hilo de trabajo.
+Mixdown songMix(Project withVoices, const MediaPool& pool);
+MasterPlan planSongMaster(const Mixdown& m, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
+inline MasterPlan planSongMaster(const Project& withVoices, const MediaPool& pool) { return planSongMaster(songMix(withVoices, pool)); }
 // Lo pone, dentro del mismo paso de deshacer que las voces. Un máster hecho a mano no se toca: entonces devuelve false.
 bool setSongMaster(Project& p, const MasterPlan& plan);
 

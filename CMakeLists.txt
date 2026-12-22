@@ -405,6 +405,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_midi.cpp
         tests/unit/test_song_lyrics.cpp
         tests/unit/test_song.cpp
+        tests/unit/test_song_voices.cpp
         tests/unit/test_vst3.cpp
         tests/unit/test_master.cpp
         tests/unit/test_mp3.cpp

@@ -501,7 +501,8 @@ int repeatMark(const std::vector<std::string>& t, size_t i, size_t& used) {
     return 0;
 }
 
-// Quita un «(x2)» del final de una línea.
+}  // namespace
+
 int takeRepeat(std::string& line) {
     const std::string s = trimmed(line);
     const size_t open = s.find_last_of("([");
@@ -531,6 +532,8 @@ int takeRepeat(std::string& line) {
     }
     return 1;
 }
+
+namespace {
 
 // Entiende el nombre de una parte: «Verso 2», «Pre-coro x2», «Coro: Ana», «Solo de guitarra».
 bool parseLabel(const std::string& name, Label& out) {
@@ -651,14 +654,22 @@ bool labelOf(const std::string& raw, Label& out, bool& bracket) {
     return true;
 }
 
-// Una línea de acordes («Am  F  C  G») copiada con la letra.
+// Una línea de acordes copiada con la letra: «Am  F  C  G» o «LAm  FA  DO  SOL7».
 bool chordLine(const std::string& s) {
     int n = 0;
+    bool plain = true;                  // todo nombres de nota, sin nada que diga que son acordes: «la la la» se canta
+    std::set<std::string> notes;
     std::string w;
     const auto check = [&] {
         if (w.empty()) return true;
         size_t i = 1;
-        if (w[0] < 'A' || w[0] > 'G') return false;
+        const std::string low = plainText(w);
+        bool spanish = false;
+        for (const char* note : {"sol", "do", "re", "mi", "fa", "la", "si"})
+            if (!spanish && low.rfind(note, 0) == 0) spanish = true, i = std::string(note).size(), notes.insert(note);
+        if (spanish && (w.size() > i || (std::isupper((unsigned char)w[0]) && std::isupper((unsigned char)w[1])))) plain = false;
+        if (!spanish && (w[0] < 'A' || w[0] > 'G')) return false;
+        if (!spanish) plain = false;
         if (i < w.size() && (w[i] == '#' || w[i] == 'b')) ++i;
         static const std::set<std::string> tails = {"", "m", "7", "m7", "maj7", "maj", "dim", "aug", "sus", "sus2", "sus4", "add9", "9", "m9", "6", "m6", "5", "7M", "m7b5", "-", "+", "min"};
         std::string t = w.substr(i);
@@ -674,7 +685,7 @@ bool chordLine(const std::string& s) {
             w.clear();
         } else w += c;
     }
-    return check() && n >= 2;
+    return check() && n >= 2 && !(plain && (notes.size() < 2 || s.find("  ") == std::string::npos));
 }
 
 struct Stanza {
@@ -1104,9 +1115,13 @@ Lyrics readLyrics(const std::string& text, Accent accent) {
 
 std::string withMarks(const std::string& lyrics, const Lyrics& read) {
     std::map<int, std::string> before;   // delante de qué línea va cada nombre
-    for (const LyricSection& s : read.sections)
-        if (!s.lines.empty()) before.emplace(s.lines.front().source, s.title);
     const std::vector<std::string> rows = rowsOf(lyrics);
+    for (const LyricSection& s : read.sections) {
+        if (s.lines.empty()) continue;
+        int row = s.lines.front().source;
+        while (row > 1 && row <= int(rows.size()) && chordLine(rows[size_t(row) - 2])) --row;   // con sus acordes, que van encima
+        before.emplace(row, s.title);
+    }
     std::string out;
     for (size_t i = 0; i < rows.size(); ++i) {
         if (i) out += "\n";

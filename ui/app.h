@@ -368,6 +368,7 @@ public:
     void recordTick();               // cada fotograma: vacia la captura, medidores, fin de toma
     void captureTick();              // solo lo primero: tambien mientras un cuadro del sistema tiene parado el programa
     void finishRecording();
+    void retryTake();                // «Volver a intentarlo»: solo en su cancion
     void describeTake();             // apunta en rec_.take el proyecto y las pistas de ahora
     // Pone en la cancion lo grabado: una pista de 'items' por cada una de 't.lanes' (nullptr = no hay).
     struct Placed {

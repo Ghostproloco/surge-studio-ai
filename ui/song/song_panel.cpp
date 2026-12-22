@@ -605,6 +605,8 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
                                               &sg.editingText);
         const bool left = !sg.editingFocus && ImGui::IsItemDeactivated();
         sg.editingFocus = false;
+        if (sg.editingText != (wait ? wait->now : song::lyricLine(d.request.lyrics, l.line.source)))
+            app.typing([&app, source = l.line.source, now = sg.editingText] { app.sg_->editingId.clear(), songui::rewrite(app, source, now); });
         if (enter || left) {   // salir haciendo clic en otro sitio también vale; con Escape vuelve a decir lo de antes
             sg.editingId.clear();
             act = [&app, source = l.line.source, now = sg.editingText] { songui::rewrite(app, source, now); };
@@ -683,9 +685,12 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
         const ImVec2 av = ImGui::GetContentRegionAvail();
         inputMultiline("##entera", &sg.wholeText, ImVec2(-1, std::max(120 * s, av.y - 68 * s)));
         small("Los versos que no cambies se quedan con su melodía y su voz.", kText2);
-        ImGui::BeginDisabled(blank(sg.wholeText) || sg.wholeText == d.request.lyrics || songui::busy(sg));
-        if (primaryButton("Aplicar", ImVec2(120 * s, 30 * s))) act = [&app, text = sg.wholeText] { app.sg_->whole = false, songui::changeLyrics(app, text); };
+        const bool same = blank(sg.wholeText) || sg.wholeText == d.request.lyrics;
+        const auto apply = [&app, text = sg.wholeText] { app.sg_->whole = false, songui::changeLyrics(app, text); };
+        ImGui::BeginDisabled(same || songui::busy(sg));
+        if (primaryButton("Aplicar", ImVec2(120 * s, 30 * s))) act = apply;
         ImGui::EndDisabled();
+        if (!same) app.typing(apply);
         ImGui::SameLine(0, 8 * s);
         if (ImGui::Button("Dejarla como estaba", ImVec2(0, 30 * s))) sg.whole = false;
         return;
@@ -979,7 +984,10 @@ void songui::window(App& app) {
         current(app, w);
     } else {
         stageBar(app, w);
-        if (!sg.error.empty()) voiceui::note(kRed, sg.error);
+        if (!sg.error.empty()) {
+            voiceui::note(kRed, sg.error);
+            if (ImGui::SmallButton("Entendido")) sg.error.clear();
+        }
         creating(app);
     }
     if (const double t = ImGui::GetTime(); t > sg.saveAt) sg.saveAt = t + 2, saveDraft(app);

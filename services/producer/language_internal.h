@@ -190,6 +190,7 @@ private:
 
     // ---- language_project.cpp: proyecto, transporte, clips, ventanas, preguntas y lo que no se puede ----
     bool history(Clause& c);
+    bool look(Clause& c);
     bool project(Clause& c);
     bool transport(Clause& c);
     bool tracks(Clause& c);

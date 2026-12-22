@@ -100,6 +100,45 @@ std::string keyText(const std::string& key) {
     return pitch::parseKey(key, k, s) ? pitch::keyName(k, s) : key;
 }
 
+// El aspecto del programa: el tema, las luces, el color y el tamaño. No hace falta una canción.
+bool Reader::look(Clause& c) {
+    using Names = std::vector<std::pair<std::vector<const char*>, const char*>>;
+    static const Names kThemes = {{{"claro", "clarito", "blanco", "de dia"}, "claro"}, {{"oscuro", "negro", "de noche"}, "oscuro"}, {{"carbon", "gris"}, "carbon"}, {{"violeta", "morado"}, "violeta"}, {{"oceano", "azul"}, "oceano"}},
+                       kColors = {{{"rojo", "roja", "rojas", "rojos"}, "rojo"}, {{"azul", "azules"}, "azul"}, {{"verde", "verdes"}, "verde"}, {{"morado", "morada", "moradas", "violeta", "violetas", "lila", "lilas"}, "violeta"}, {{"rosa", "rosas", "fucsia"}, "rosa"},
+                                  {{"naranja", "naranjas", "ambar", "amarillo", "amarilla", "amarillas", "dorado", "doradas"}, "ambar"}, {{"cian", "celeste", "celestes", "turquesa", "turquesas"}, "cian"}, {{"blanco", "blanca", "blancas"}, "blanco"}};
+    const auto pick = [&](const Names& v) -> std::string {
+        for (const auto& [words, key] : v)
+            for (const char* w : words)
+                if (c.any({w})) return key;
+        return {};
+    };
+    const auto set = [&](const char* command, const std::string& arg, const std::string& text) {
+        c.done();
+        step(command, arg, text);
+        act(Act::Kind::Other);
+        return true;
+    };
+    if (c.any({"luces", "leds", "rgb", "lucecitas", "luces rgb"})) {
+        if (c.verb({Do::Remove, Do::Off, Do::Mute}) || c.any({"sin", "apagadas"})) return set("view.lights", "apagadas", "Apagar las luces");
+        if (c.any({"musica", "ritmo", "compas", "cancion", "beat"})) return set("view.lights", "musica", "Que las luces sigan la música");
+        if (c.any({"suaves", "flojas", "tranquilas", "discretas"})) return set("view.lights", "suaves", "Luces suaves");
+        if (const std::string color = pick(kColors); !color.empty()) return set("view.lights", color, "Luces de color " + color);
+        if (c.any({"arcoiris", "espectro", "de colores", "todos los colores", "gamer", "gaming"}) || c.verb({Do::On, Do::Add, Do::Want})) return set("view.lights", "espectro", "Luces de colores");
+        return false;
+    }
+    if (c.any({"alto contraste", "contraste alto", "mas contraste"})) return set("view.theme", "contraste", "Poner el tema de alto contraste");
+    if (c.any({"tema", "modo"}))
+        if (const std::string theme = pick(kThemes); !theme.empty()) return set("view.theme", theme, "Poner el tema " + theme);
+    const bool program = c.any({"programa", "app", "aplicacion", "interfaz", "botones", "acento"});
+    if (program && c.any({"color"}))
+        if (const std::string color = pick(kColors); !color.empty() && color != "rojo" && color != "blanco") return set("view.accent", color, "Botones de color " + color);
+    if (program || c.any({"la letra", "las letras", "letra", "letras", "texto", "textos", "pantalla", "la pantalla"})) {
+        if (c.any({"mas grande", "mas grandes", "grande", "grandes", "agranda", "agrandar", "agrandame"})) return set("view.size", "+", "Hacer más grandes las letras y los botones");
+        if (c.any({"mas pequena", "mas pequeno", "mas pequenas", "mas pequenos", "mas chica", "mas chicas", "mas chico", "mas chicos", "achica"})) return set("view.size", "-", "Hacer más pequeñas las letras y los botones");
+    }
+    return false;
+}
+
 bool Reader::history(Clause& c) {
     const bool back = c.any({"vuelve atras", "volver atras", "atras", "paso atras"}) && !c.first(Kind::Track) && (c.verb({Do::Back}) || c.size() <= 3);
     if (c.any({"equivocado", "equivoque", "equivoco", "confundido", "la he liado", "la cague", "la he cagado"})) return c.done(), next() || (undoLast("Deshacer lo último"), true);   // "me he equivocado, vuelve atrás"

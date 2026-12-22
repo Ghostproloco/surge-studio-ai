@@ -47,6 +47,9 @@ herramientas se descargan la primera vez (148 MB) y se comprueban con su huella.
 - **Todo**: «más lenta», «con piano», «sin coros», estrofas rapeadas, más o menos autotune, otra altura. Más lenta, otra voz u otra altura conservan la melodía.
 - **Nota a nota**, en el piano roll. Lo cambiado a mano manda.
 - Lo que ya no coincide con la melodía queda marcado como pendiente y se canta solo eso.
+- **Tu propia música**: borra la instrumental e importa la tuya; no vuelve sola. La voz se pone midiendo lo que suena. Si tu base está muy fuerte, SURGE la baja para que la voz quepa por encima, y el
+  máster da el volumen final.
+- **Tu propia voz**: lo que grabes en la pista de la voz se respeta al volver a cantar la canción. Suena entre versos; encima de uno, se queda callado en su pista.
 
 ## Límites
 Ver `KNOWN_ISSUES.md`, puntos 155 a 160.
@@ -54,6 +57,8 @@ Ver `KNOWN_ISSUES.md`, puntos 155 a 160.
 ## Para quien programe
 - `services/beat/beat.h` y `services/song/song.h` son lo único que usan las ventanas (`ui/beat/`, `ui/song/`) y el asistente. Son funciones puras: ni interfaz ni hilos.
 - `beat::BeatRequest` y `song::Song` guardan todo lo decidido; el proyecto lleva la receta (`Project::beat`, `Project::song`, formato 6) y de ella sale cualquier cambio.
+- `SongInfo::media` apunta qué audios ha cantado el programa. Lo demás que haya en esas pistas es de la persona y no se borra ni se calla sin decirlo (`PlaceResult::tell`).
+- Las mezclas para medir (`song::musicMix`, `song::songMix`) se montan en el hilo de la interfaz, porque pueden llevar complementos VST3; medirlas va en un hilo de trabajo.
 - `song::landSung` coloca lo cantado aunque la canción haya cambiado mientras cantaba: lo que ya no case se queda pendiente.
 - Herramientas de consola: `surge_beat` y `surge_song letra.txt "estilo" carpeta`.
 - Cambiar una tabla de género cambia todas las canciones de ese género: `surge_tests beat_` y `surge_tests cancion_`.

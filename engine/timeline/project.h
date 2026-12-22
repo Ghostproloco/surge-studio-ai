@@ -301,6 +301,7 @@ struct SongInfo {
     std::string melodyId;  // pista MIDI con la melodia y su letra
     std::vector<std::pair<std::string, std::string>> tracks;  // voz ("principal", "coro-alto"...) -> id de su pista de audio
     std::vector<std::string> busIds;
+    std::vector<std::string> media;   // los audios que ha cantado el programa: lo demás que haya en esas pistas es de la persona
     bool empty() const { return recipe.empty(); }
     bool operator==(const SongInfo&) const = default;
 };

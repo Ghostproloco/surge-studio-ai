@@ -141,7 +141,7 @@ General	A	duplica la voz y mandala a la izquierda	^Voz principal: track\.duplica
 General	A	compara antes y despues	?
 General	D	añade un 808	^-: compose\.bass\s*$
 General	D	mete un audio	^-: clip\.import\s*$
-General	D	ponme el modo claro	^-: view\.appearance\s*$
+General	D	ponme el modo claro	^-: view\.theme claro\s*$
 General	D	convierte la voz	^-: view\.voice_lab\s*$
 General	D	corta la cancion en 2:30	^-: transport\.seek 150\s*$ && ^-: clip\.split\s*$
 General	D	mueve el beat dos compases	^Beat: clip\.move 2 compases\s*$

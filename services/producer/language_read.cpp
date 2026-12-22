@@ -710,7 +710,7 @@ void Reader::one(Clause& c) {
     const bool how = c.t[0].w == "como" && k < c.size() && c.t[k].verb != Do::None && !tells(c.t[k].verb) && !c.any({"como ves", "como lo ves", "como la ves", "como va", "como se llama"});
     const size_t had = r_.plan.steps.size();
     static constexpr Rule rules[] = {
-        &Reader::follow, &Reader::history, &Reader::smallTalk, &Reader::cannot, &Reader::modelVoice, &Reader::silent, &Reader::facts, &Reader::listen, &Reader::instrumentTrack, &Reader::tracks, &Reader::newMusic, &Reader::song, &Reader::windows, &Reader::sections, &Reader::cut, &Reader::edges, &Reader::files, &Reader::project,
+        &Reader::follow, &Reader::history, &Reader::look, &Reader::smallTalk, &Reader::cannot, &Reader::modelVoice, &Reader::silent, &Reader::facts, &Reader::listen, &Reader::instrumentTrack, &Reader::tracks, &Reader::newMusic, &Reader::song, &Reader::windows, &Reader::sections, &Reader::cut, &Reader::edges, &Reader::files, &Reader::project,
         &Reader::clips, &Reader::compose, &Reader::instrument, &Reader::mood, &Reader::voice, &Reader::clash, &Reader::effects, &Reader::goals, &Reader::tone, &Reader::pan, &Reader::muteSolo, &Reader::balance, &Reader::levels, &Reader::otherMusic, &Reader::transport, &Reader::inherit};
     const bool done = std::any_of(std::begin(rules), std::end(rules), [&](Rule rule) {
         const std::vector<char> before = c.seen();

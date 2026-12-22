@@ -11,8 +11,23 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
   si el autotune va en otro tono, si en un móvil se pierde algo, si le falta masterizar.
 - **Cada cosa se arregla con su botón, y «Arreglar todo» las arregla de una vez**: después la vuelve a escuchar y cuenta qué ha cambiado («la voz se entiende mejor: de 25 a 53 sobre 100»). Todo se deshace.
 - La ventana es nueva: cada propuesta es una tarjeta con lo que va a hacer, cómo va y su «Deshacer». Se abre también desde el inicio, y en estrecho cabe entera.
+- También cambia el aspecto: «pon el tema oscuro», «las luces al ritmo de la música», «haz la letra más grande».
+- Los acordes se pueden dictar con comas: «haz una progresión de Am, F, C y G».
 - Órdenes nuevas, también en el buscador (Ctrl+K): limpiar lo grabado (ruido, clics, golpes rotos), poner el autotune en el tono de la canción, quitar o ajustar un efecto, dar brillo o cuerpo, apartar una
   pista de otra, subir o callar una parte, y cómo empieza y acaba la canción.
+
+### Canciones cantadas
+- **Sobre una base tuya muy fuerte, la voz ya no queda enterrada**: si no hay volumen que llegue, baja la música (y lo dice), y los dobles y coros siguen a su distancia de la voz.
+- **«Sin coros» los calla del todo**, también si después cambias la letra o la cantas con la pista de la voz borrada. Al irse un eco ya no se lleva el «(dímelo)» del verso de al lado.
+- **Lo que grabas tú en la pista de la voz no se borra** al volver a cantar la canción entera: suena si cae entre versos y queda callado, sin perderse, si lo tapa uno.
+- Si borras la instrumental para cantar sobre otra música, no vuelve al cambiar la letra. Los dobles que borraste tampoco vuelven por repetir un verso.
+- Meter o quitar compases ya no hace que versos cantados salgan como pendientes. En canciones de antes, probar otra voz en un verso no da la canción entera por cantada con ella.
+- La letra pegada con acordes en español («LAm  FA») se los salta. «Arreglar» un verso largo con «(x2)» repite las dos mitades.
+- Lo que estás escribiendo en un verso o en «La letra entera» entra al guardar, y al cerrar pregunta.
+
+### Grabar
+- La lista de tomas ya no enseña trozos de un instante como si fueran tomas.
+- «Volver a intentarlo» de una toma que no cupo dice lo que dura, y no la mete en otra canción.
 
 ## 1.11.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Instrumentales a petición, canciones cantadas desde tu letra con una voz entrenada, y una versión web que ya no pierde trabajo.

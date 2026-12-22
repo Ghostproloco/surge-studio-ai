@@ -816,7 +816,11 @@ std::vector<Part> changedParts(const BeatRequest& before, const BeatRequest& aft
     return same ? out : std::vector<Part>{};
 }
 
-bool currentRequest(const Project& p, BeatRequest& out) { return !p.beat.empty() && requestFromText(p.beat.recipe, out); }
+// Si se han borrado todas sus pistas (para poner otra música), la instrumental ya no está, aunque quede apuntado cómo se hizo.
+bool currentRequest(const Project& p, BeatRequest& out) {
+    const bool there = p.beat.tracks.empty() || std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return p.findTrack(x.second) != nullptr; });
+    return there && !p.beat.empty() && requestFromText(p.beat.recipe, out);
+}
 
 // ---- La receta en texto ----
 namespace {

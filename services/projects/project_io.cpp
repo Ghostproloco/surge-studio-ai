@@ -396,7 +396,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     if (!p.song.empty()) {
         json jt = json::array();
         for (const auto& [part, id] : p.song.tracks) jt.push_back(json::array({part, id}));
-        j["song"] = {{"recipe", p.song.recipe}, {"start", p.song.start}, {"melody", p.song.melodyId}, {"tracks", jt}, {"buses", p.song.busIds}};
+        j["song"] = {{"recipe", p.song.recipe}, {"start", p.song.start}, {"melody", p.song.melodyId}, {"tracks", jt}, {"buses", p.song.busIds}, {"sung", p.song.media}};
     }
     return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
@@ -741,6 +741,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 if (x.is_array() && x.size() == 2 && x[0].is_string() && x[1].is_string()) s.tracks.emplace_back(x[0].get<std::string>(), x[1].get<std::string>());
             for (auto& x : js.value("buses", json::array()))
                 if (x.is_string()) s.busIds.push_back(x.get<std::string>());
+            for (auto& x : js.value("sung", json::array()))
+                if (x.is_string()) s.media.push_back(x.get<std::string>());
             if (!s.recipe.empty()) p.song = std::move(s);
         }
         out = std::move(p);

@@ -396,6 +396,11 @@ App::Placed App::placeTakes(const recovery::Take& t, const std::vector<std::shar
     return r;
 }
 
+void App::retryTake() {
+    if (hasProject_ && takeLeft_.project == projectFile_ && takeLeft_.song == project_.name) return rescueTake(takeLeft_);
+    offer("Esa toma es de «" + takeLeft_.song + "»: abre esa canción y vuelve a intentarlo.", {{"Volver a intentarlo", [this] { retryTake(); }}}, kYellow, 3600);
+}
+
 void App::rescueTake(recovery::Take t) {
     // Si la cancion es nueva puede ir a otra frecuencia: las posiciones van en muestras.
     if (t.sampleRate != project_.sampleRate) {
@@ -428,14 +433,15 @@ void App::rescueTake(recovery::Take t) {
             const Placed r = placeTakes(t, items, "Recuperar la toma");
             if (r.tracks) {
                 double longest = 0;
-                for (const auto& l : t.lanes) longest = std::max(longest, l.seconds);
+                for (const auto& i : items)
+                    if (i) longest = std::max(longest, double(i->info.frames) / t.sampleRate);
                 char length[24];
                 std::snprintf(length, sizeof length, "%d:%02d", int(longest) / 60, int(longest) % 60);
                 offer(std::string("Toma recuperada: ") + length + ". Guarda la canción para que quede a salvo.", {{"Guardar", [this] { saveProject(); }}}, kGreen, 15);
                 fitPending_ = true;
             } else if (!already) {
                 takeLeft_ = t;
-                offer("La toma está grabada, pero no se ha podido poner en la canción. " + why, {{"Volver a intentarlo", [this] { rescueTake(takeLeft_); }}}, kRed, 3600);
+                offer("La toma está grabada, pero no se ha podido poner en la canción. " + why, {{"Volver a intentarlo", [this] { retryTake(); }}}, kRed, 3600);
                 return;  // y su nota se queda
             }
             takeLeft_ = {};
@@ -538,7 +544,7 @@ void App::finishRecording() {
         std::string err;
         recovery::writeTake(notes, takeLeft_, err);
         offer("La toma de «" + takeLeft_.lanes[0].name + "» está grabada, pero ahora no cabe en la memoria. Cierra algo (otras pestañas o programas) y prueba otra vez.",
-              {{"Volver a intentarlo", [this] { rescueTake(takeLeft_); }}}, kRed, 3600);
+              {{"Volver a intentarlo", [this] { retryTake(); }}}, kRed, 3600);
     }
     if (!any) {
         if (takeLeft_.lanes.empty()) {

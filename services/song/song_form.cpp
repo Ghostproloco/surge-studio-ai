@@ -93,7 +93,8 @@ std::string cutText(const std::string& lyrics, const Line& l, int at) {
     // Una cifra son varias palabras al cantarla: solo se corta el texto si casan una a una.
     if (mine.size() != l.words.size()) return {};
     const size_t word = size_t(l.syllables[size_t(at)].word);
-    const std::string row = lyricLine(lyrics, l.source);
+    std::string row = lyricLine(lyrics, l.source);
+    const int times = takeRepeat(row);   // «(x2)»: las dos mitades, las veces que diga
     size_t k = 0;
     int depth = 0;
     for (size_t i = 0, j = 0; i < row.size(); i = j) {
@@ -111,7 +112,10 @@ std::string cutText(const std::string& lyrics, const Line& l, int at) {
         size_t end = i;
         while (end > 0 && space(row[end - 1])) --end;
         // Una que cantan los coros entera sigue siendo suya en las dos mitades.
-        return row.substr(0, end) + (l.background ? ")\n(" : "\n") + row.substr(i);
+        const std::string both = row.substr(0, end) + (l.background ? ")\n(" : "\n") + row.substr(i);
+        std::string out = both;
+        for (int t = 1; t < times; ++t) out += "\n" + both;
+        return out;
     }
     return {};
 }

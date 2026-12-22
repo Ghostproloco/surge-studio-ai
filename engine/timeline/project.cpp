@@ -937,10 +937,11 @@ std::vector<std::string> addPunchTakes(Project& p, const std::string& trackId, c
                                        int64_t out) {
     Track* t = p.findTrack(trackId);
     if (!t || segs.empty() || out <= in) return {};
+    const int64_t seam = p.sampleRate / 100;   // lo que sobresale para el fundido no es otra toma: se queda con la suya
     for (int64_t cut : {in, out}) {
         std::vector<std::string> cross;
         for (const Clip& c : t->clips)
-            if (!c.midi && c.start < cut && c.end() > cut) cross.push_back(c.id);
+            if (!c.midi && cut - c.start > seam && c.end() - cut > seam) cross.push_back(c.id);
         for (auto& id : cross) splitClip(p, id, cut);
     }
     return addRecordedTakes(p, trackId, media, segs, baseName);

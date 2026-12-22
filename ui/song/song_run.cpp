@@ -264,51 +264,66 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
 
 void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan);
 
-// La primera vez que se canta entera hay que asentar la voz en la mezcla: se ensaya en una copia y se mide.
+// Un trozo de asentar la voz, en su hilo: 'work' cuenta lo que lleva, de 'from' a 'to' del total. Si falla o se cancela, lo cantado no se
+// pierde: entra tal cual, sin el máster nuevo.
+void settling(App& app, const std::shared_ptr<Turn>& t, double from, double to, std::function<void(const std::atomic<bool>&, std::atomic<double>&)> work, std::function<void()> then) {
+    const auto cancel = app.sg_->cancel;
+    const auto progress = app.sg_->progress;
+    const auto whatever = [&app, t] {
+        app.sg_->stage = Stage::Idle;
+        finish(app, t, nullptr);
+    };
+    app.jobs_.submit("Mezclando la voz", [=](Job& job) -> std::function<void()> {
+        {
+            std::atomic<double> part{0};
+            const ProgressMirror mirror([&] {
+                progress->store(from + (to - from) * part.load());
+                job.progress.store(progress->load());
+                if (job.cancel.load()) cancel->store(true);
+            });
+            work(*cancel, part);
+        }
+        return [=] { cancel->load() ? whatever() : then(); };
+    }, [whatever](const std::string&) { whatever(); });
+}
+
+// Al cantar hay que asentar la voz en la mezcla: se mide lo que suena de verdad (la instrumental de SURGE con sus volúmenes de ahora, o la que
+// haya traído la persona) y la voz se pone a su lado. La primera vez, o al cantarla entera, se ensaya también el máster en una copia.
+// Las mezclas se montan aquí, en el hilo de la interfaz, porque pueden llevar complementos VST3.
 void rehearse(App& app, const std::shared_ptr<Turn>& t) {
     auto& sg = *app.sg_;
     const auto sung = sg.watch;  // los versos siguen marcados como cantados
     begin(sg, Stage::Mixing);
     sg.watch = sung;
-    const auto cancel = sg.cancel;
-    const auto progress = sg.progress;
-    const auto copy = std::make_shared<Project>(app.project_);
-    const auto pool = std::make_shared<MediaPool>(app.pool_);
-    app.jobs_.submit("Mezclando la voz", [=, &app](Job& job) -> std::function<void()> {
-        const auto plan = std::make_shared<MasterPlan>();
-        {
-            std::atomic<double> music{0}, voices{0}, last{0};
-            const ProgressMirror mirror([&] {
-                const double first = 0.3 * music.load() + 0.7 * voices.load();
-                progress->store(t->whole ? 0.6 * first + 0.4 * last.load() : first);
-                job.progress.store(progress->load());
-                if (job.cancel.load()) cancel->store(true);
-            });
-            std::vector<song::SungFile> need;
-            for (const song::SungFile& f : t->files)
-                if (t->whole || !t->have.count(f.part)) need.push_back(f);
-            // La voz se pone respecto a lo que suena de verdad: la instrumental de SURGE con sus volúmenes de ahora, o la que haya traído la persona.
-            const double lufs = song::musicLoudness(*copy, *pool, cancel.get(), &music);
-            music.store(1);
-            t->mix = song::planVoices(t->sent, need, lufs, cancel.get(), &voices);
-            voices.store(1);
-            if (t->whole && !cancel->load()) {
-                Song s = t->sent;
-                for (const song::SungFile& f : t->files) pool->add(f.media);
-                song::PlaceResult r;
-                std::string error;
-                if (song::placeVoices(*copy, s, t->job, t->files, t->mix, r, error)) *plan = song::planSongMaster(std::move(*copy), *pool, cancel.get(), &last);
-            }
-        }
-        job.progress.store(1.0);
-        return [=, &app] {
+    syncPluginStates(app);
+    const auto music = std::make_shared<song::Mixdown>(song::musicMix(app.project_, app.pool_));
+    settling(app, t, 0, t->whole ? 0.6 : 1, [=](const std::atomic<bool>& cancel, std::atomic<double>& done) {
+        std::vector<song::SungFile> need;
+        for (const song::SungFile& f : t->files)
+            if (t->whole || !t->have.count(f.part)) need.push_back(f);
+        std::atomic<double> heard{0}, voices{0};
+        const ProgressMirror mirror([&] { done.store(0.3 * heard.load() + 0.7 * voices.load()); });
+        const double lufs = song::musicLoudness(*music, &cancel, &heard);
+        heard.store(1);
+        t->mix = song::planVoices(t->sent, need, lufs, &cancel, &voices);
+    }, [=, &app] {
+        Project copy = app.project_;
+        MediaPool pool = app.pool_;
+        for (const song::SungFile& f : t->files) pool.add(f.media);
+        Song s = t->sent;
+        song::PlaceResult r;
+        std::string error;
+        const auto mix = std::make_shared<song::Mixdown>();
+        if (t->whole && copy.id == t->projectId && song::placeVoices(copy, s, t->job, t->files, t->mix, r, error)) *mix = song::songMix(std::move(copy), pool);
+        if (!mix->graph) {
             app.sg_->stage = Stage::Idle;
-            // Cancelar aquí no tira lo cantado: entra tal cual, sin el máster nuevo.
+            return finish(app, t, nullptr);
+        }
+        const auto plan = std::make_shared<MasterPlan>();
+        settling(app, t, 0.6, 1, [=](const std::atomic<bool>& cancel, std::atomic<double>& done) { *plan = song::planSongMaster(*mix, &cancel, &done); }, [=, &app] {
+            app.sg_->stage = Stage::Idle;
             finish(app, t, plan->ok ? plan.get() : nullptr);
-        };
-    }, [&app, t](const std::string&) {
-        app.sg_->stage = Stage::Idle;
-        finish(app, t, nullptr);  // lo cantado no se pierde: entra sin asentar la mezcla
+        });
     });
 }
 
@@ -356,8 +371,7 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
         app.selectedTrack_ = r.trackIds.front();
         if (!app.engine_.isPlaying()) app.fitPending_ = true;
     }
-    for (const std::string& n : r.notes)
-        if (n.find("a mano") != std::string::npos || n.find("buses") != std::string::npos) app.toast(n, kText2, 9);
+    for (const std::string& n : r.tell) app.toast(n, kText2, 9);
     sg.warnings = t->result.warnings;
     if (t->whole) {
         sg.range = t->result.range;
@@ -694,6 +708,7 @@ void look(App& app, bool now) {
     n.stamp = stamp;
     if (auto& sg = *app.sg_; sg.seen != app.project_.id) {   // lo que se contaba era de la canción de antes
         sg.seen = app.project_.id;
+        sg.error.clear();
         sg.range = {};
         sg.warnings.clear();
         sg.changed.clear();

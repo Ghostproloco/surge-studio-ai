@@ -548,6 +548,34 @@ void App::producerCommands() {
         return producerListen(voice ? "voz" : a.empty() ? "todo" : a, r);
     }});
 
+    // ---- El aspecto ----
+    const auto named = [](const char* name, const char* label, const char* hint, std::vector<std::pair<const char*, const char*>> keys, std::function<void(const std::string&)> put) {
+        return Command{name, label, hint, [keys = std::move(keys), put = std::move(put), hint](const std::string& a, std::string& r) {
+            const std::string want = producerNormalize(a);
+            for (const auto& [word, key] : keys)
+                if (want == word) return put(key), r = std::string("Puesto: ") + word, true;
+            return r = std::string("Elige uno: ") + hint, false;
+        }};
+    };
+    commands_.push_back(named("view.theme", "Cambiar el tema: oscuro, claro o de alto contraste", "oscuro|claro|carbon|violeta|oceano|contraste",
+                              {{"oscuro", "midnight"}, {"claro", "light"}, {"carbon", "carbon"}, {"violeta", "violet"}, {"oceano", "ocean"}, {"contraste", "contrast"}}, [this](const std::string& k) { settings_.theme = k, styleRebuild_ = true; }));
+    commands_.push_back(named("view.accent", "Cambiar el color de los botones", "violeta|cian|azul|verde|rosa|ambar|tema",
+                              {{"violeta", "violet"}, {"cian", "cyan"}, {"azul", "blue"}, {"verde", "green"}, {"rosa", "pink"}, {"ambar", "amber"}, {"tema", ""}}, [this](const std::string& k) { settings_.accent = k, styleRebuild_ = true; }));
+    commands_.push_back({"view.size", "Hacer más grandes o más pequeñas las letras y los botones", "+|-", [this](const std::string& a, std::string& r) {
+        static constexpr float sizes[] = {0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f};
+        float to = settings_.uiScale;
+        if (a == "-") {
+            for (const float x : sizes)
+                if (x < settings_.uiScale - 0.01f) to = x;
+        } else {
+            for (size_t i = std::size(sizes); i-- > 0;)
+                if (sizes[i] > settings_.uiScale + 0.01f) to = sizes[i];
+        }
+        if (to == settings_.uiScale) return r = a == "-" ? "Más pequeño ya no se leería" : "Más grande ya no cabría", false;
+        settings_.uiScale = to, fontRebuild_ = true;
+        return r = "Tamaño: " + std::to_string(int(to * 100 + 0.5f)) + " %", true;
+    }});
+
     // ---- Ventanas que no tenían orden ----
     const auto window = [this](const char* name, const char* label, bool App::*shown, const char* id) {
         commands_.push_back({name, label, "", [this, shown, id, label](const std::string&, std::string& r) {

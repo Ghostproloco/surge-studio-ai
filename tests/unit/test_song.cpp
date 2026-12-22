@@ -1387,7 +1387,7 @@ TEST(cancion_otra_voz_vuelve_a_mezclar) {
         CHECK_NEAR(t->volumeDb, mine ? -8.0 : -6.0, 1e-6);
         CHECK(t->inserts.size() == (mine ? 1u : 2u) && t->sends.size() == (mine ? 2u : 1u));   // sin reverb ya no hay envío
     }
-    CHECK(std::count_if(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("has cambiado su mezcla a mano") != std::string::npos; }) == 1);
+    CHECK(std::count_if(r.tell.begin(), r.tell.end(), [](const std::string& n) { return n.find("has cambiado su mezcla a mano") != std::string::npos; }) == 1);
     // Sin mezcla nueva, o cantando solo una línea, la que hay no se toca.
     CHECK(anotherTake(s, "v1-1"));
     SingOptions one = singTo("/salida3");

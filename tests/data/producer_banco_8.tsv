@@ -35,3 +35,13 @@ Escuchar	D	satura la voz	^Voz: fx\.add saturation
 Escuchar	D	satura un poco el beat	^Beat: fx\.add saturation
 Acordes	D	pon los acordes I, V, vi, IV	^-: compose\.chords I V vi IV
 Acordes	D	haz una progresion de Am, F, C y G	^-: compose\.chords Am F C G
+Aspecto	D	pon el tema oscuro	^-: view\.theme oscuro\s*$
+Aspecto	D	cambia al modo claro	^-: view\.theme claro\s*$
+Aspecto	D	quita las luces	^-: view\.lights apagadas\s*$
+Aspecto	D	pon las luces al ritmo de la musica	^-: view\.lights musica\s*$
+Aspecto	D	luces rojas	^-: view\.lights rojo\s*$
+Aspecto	D	pon las luces rgb de colores	^-: view\.lights espectro\s*$
+Aspecto	D	haz la letra mas grande	^-: view\.size \+\s*$
+Aspecto	D	agranda las letras	^-: view\.size \+\s*$
+Aspecto	D	cambia el color del programa a azul	^-: view\.accent azul\s*$
+Aspecto	D	abre apariencia	^-: view\.appearance\s*$
