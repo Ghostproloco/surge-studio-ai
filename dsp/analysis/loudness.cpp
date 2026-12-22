@@ -5,21 +5,8 @@
 
 namespace surge {
 
-namespace {
-
-struct Biquad {
-    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    double z1 = 0, z2 = 0;
-    double process(double x) {
-        double y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
-    }
-};
-
 // Coeficientes de ponderacion K para cualquier frecuencia de muestreo.
-void kWeighting(double fs, Biquad& shelf, Biquad& hp) {
+void kWeighting(double fs, KBiquad& shelf, KBiquad& hp) {
     const double pi = 3.14159265358979323846;
     {
         double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
@@ -45,7 +32,6 @@ void kWeighting(double fs, Biquad& shelf, Biquad& hp) {
     }
 }
 
-}  // namespace
 
 double integratedLoudness(const AudioBuffer& buf) {
     const int nch = buf.numChannels();
@@ -54,7 +40,7 @@ double integratedLoudness(const AudioBuffer& buf) {
     // Energia ponderada por muestra (suma de canales, G = 1 para L/R).
     std::vector<double> weighted(size_t(buf.frames), 0.0);
     for (int c = 0; c < nch; ++c) {
-        Biquad s, h;
+        KBiquad s, h;
         kWeighting(fs, s, h);
         const float* x = buf.channel(c);
         for (int64_t i = 0; i < buf.frames; ++i) {

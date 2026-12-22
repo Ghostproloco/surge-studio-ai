@@ -75,6 +75,9 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   1.8: `services/smartedit/smart_edit.*` (silencios, respiraciones, transitorios, DTW + WSOLA, y operaciones
   sobre clips que solo dividen, quitan, mueven o cambian ganancia) y `ui/smartedit/smart_edit_panel.cpp`. Las
   acciones en segundo plano van por `smart_.queue` (un plan puede pedir varias seguidas). Ver `docs/SMART_EDIT.md`.
+  1.4 (resto, 1.8.0-alpha.2): `dsp/analysis/live_loudness.*` (sonoridad y true peak en el hilo de audio; lo usa
+  `Renderer` solo con `Meters`, la exportación mide aparte), `services/projects/templates.*` (plantillas y "hace
+  cuánto"). El filtro K está en `loudness.h` (`KBiquad`, `kWeighting`): úsalo, no lo copies.
   Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
 - Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),

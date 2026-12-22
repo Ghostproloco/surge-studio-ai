@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.8.0-alpha.2 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+Pantalla de inicio, playlist y mezclador 2.0 (resto de la fase 1.4).
+- **Pantalla de inicio**: tarjeta "Continuar con ..." para el último proyecto, cuatro **plantillas** (Voz sobre un beat, Beat desde cero, Mezclar stems, Podcast o locución) con pistas, cadena vocal, buses de reverb/delay y envíos ya preparados, y recientes con "hace cuánto" y "Quitar de la lista" (clic derecho; no borra nada).
+- Las plantillas también con el comando `project.template voz|beat|stems|podcast` y en SURGE PRODUCER ("empieza un proyecto de podcast"). "Beat desde cero" abre Composición, que pone cada parte en la pista de la plantilla.
+- **Playlist**: la barra de desplazamiento horizontal es ahora una vista general de toda la canción (clips de cada pista, marcadores, bucle y cabezal). Se arrastra igual; clic fuera del recuadro = saltar ahí.
+- **Mezclador 2.0**: sonoridad en directo del master según BS.1770 (momentánea, corto plazo e integrada desde "Reiniciar"), true peak con sobremuestreo 4x (el mismo filtro que la exportación y el limitador), pico de muestra máximo, barra con objetivo de plataforma (Spotify/YouTube −14, Apple −16, club −9, TV −23) y aviso si se pasa. Cada canal muestra su tipo y su pico máximo (clic = reiniciar).
+
 ## 1.8.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Edición inteligente: silencios, respiraciones, golpes y dobles alineados.
 - **Edición inteligente** (menú Ventanas o `view.smartedit`): trabaja con los clips de audio seleccionados, o con todos los de la pista seleccionada. "Analizar" dibuja el clip con los silencios en oscuro, las respiraciones en azul y los golpes como líneas.

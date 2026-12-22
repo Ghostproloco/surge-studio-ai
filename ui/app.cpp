@@ -1170,6 +1170,7 @@ void App::updateMeters() {
     auto upd = [&](MeterState& m, int ch, float lin) {
         float db = lin > 1e-6f ? 20.0f * std::log10(lin) : -120.0f;
         m.db[ch] = std::max(db, m.db[ch] - 26.0f * dt);  // caida ~26 dB/s
+        m.peakMax = std::max(m.peakMax, db);
         if (db >= m.hold[ch] || now - m.holdTime[ch] > 1.5) {
             m.hold[ch] = db;
             m.holdTime[ch] = now;
@@ -1220,6 +1221,11 @@ void App::updateMeters() {
         masterRmsDb_ = std::max(-120.0, masterRmsDb_ - 30.0 * dt);
     }
     if (mt.masterClipCount.exchange(0) > 0) masterClip_ = true;
+    loud_.m = mt.lufsMomentary.load(std::memory_order_relaxed);
+    loud_.s = mt.lufsShortTerm.load(std::memory_order_relaxed);
+    loud_.i = mt.lufsIntegrated.load(std::memory_order_relaxed);
+    loud_.tp = mt.truePeakMaxDb.load(std::memory_order_relaxed);
+    loud_.sp = mt.samplePeakMaxDb.load(std::memory_order_relaxed);
 }
 
 // ---------------------------------------------------------------------------

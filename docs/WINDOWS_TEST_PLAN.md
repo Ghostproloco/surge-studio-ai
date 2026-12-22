@@ -91,6 +91,15 @@ pero las pruebas deben hacerse sobre copias.
    (canal 10). Impórtalo de nuevo en SURGE: la batería vuelve en una pista de SURGE Drums.
 7. SURGE PRODUCER: "haz una batería de trap y ponle una melodía tranquila" → Ejecutar.
 
+### Inicio, playlist y mezclador 2.0 (1.8.0-alpha.2)
+
+1. Pantalla de inicio: "Continuar con ..." abre el último proyecto; cada plantilla crea sus pistas (Beat desde cero
+   abre Composición y "Crear las partes marcadas" usa esas pistas, sin crear otras).
+2. Reproduce una canción terminada (exportada antes en WAV) en una pista sin efectos con el master a 0 dB. Pulsa
+   "Reiniciar" en el mezclador al empezar y deja sonar la canción entera: la integrada debe coincidir (±0,1 LU) con
+   la medida de la exportación de esa misma pista, y el true peak con el de la exportación.
+3. La vista general de la playlist sigue al cabezal y arrastrarla desplaza la vista.
+
 ### Edición inteligente (1.8)
 
 1. Graba (o importa) una voz y un doble de la misma frase. Ventanas > Edición inteligente, selecciona el clip

@@ -19,6 +19,11 @@ void Meters::resetAll() {
     }
     masterSamples.store(0);
     masterClipCount.store(0);
+    lufsMomentary.store(-200.0f);
+    lufsShortTerm.store(-200.0f);
+    lufsIntegrated.store(-200.0f);
+    truePeakMaxDb.store(-200.0f);
+    samplePeakMaxDb.store(-200.0f);
 }
 
 static inline void atomicMax(std::atomic<float>& a, float v) {
@@ -47,6 +52,7 @@ void Renderer::setSampleRate(int sr) {
     sampleRate_ = std::max(8000, sr);
     // Constante de tiempo de ~5 ms para el suavizado de ganancias.
     smoothK_ = 1.0f - std::exp(-1.0f / (0.005f * float(std::max(8000, sr))));
+    live_.setSampleRate(sampleRate_);
 }
 
 void Renderer::render(const RenderGraph& g, int64_t pos, int frames, float* outL, float* outR, Meters* meters,
@@ -508,6 +514,14 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
                                      std::memory_order_relaxed);
         meters->masterSamples.fetch_add(n, std::memory_order_relaxed);
         if (clips) meters->masterClipCount.fetch_add(clips, std::memory_order_relaxed);
+        if (meters->loudnessReset.exchange(false, std::memory_order_relaxed)) live_.resetIntegrated();
+        live_.process(outL, outR, n);
+        constexpr auto rl = std::memory_order_relaxed;
+        meters->lufsMomentary.store(float(live_.momentary()), rl);
+        meters->lufsShortTerm.store(float(live_.shortTerm()), rl);
+        meters->lufsIntegrated.store(float(live_.integrated()), rl);
+        meters->truePeakMaxDb.store(float(live_.truePeakDb()), rl);
+        meters->samplePeakMaxDb.store(float(live_.samplePeakDb()), rl);
     }
 }
 

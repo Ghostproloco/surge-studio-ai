@@ -58,6 +58,7 @@ add_library(surge_core STATIC
     engine/rendering/renderer.cpp
     dsp/analysis/peak_cache.cpp
     dsp/analysis/loudness.cpp
+    dsp/analysis/live_loudness.cpp
     dsp/analysis/latency.cpp
     dsp/effects/fx_params.cpp
     dsp/effects/fx_processor.cpp
@@ -80,6 +81,7 @@ add_library(surge_core STATIC
     services/producer/local_llm.cpp
     services/compose/compose.cpp
     services/smartedit/smart_edit.cpp
+    services/projects/templates.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
@@ -112,7 +114,7 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
 # Etiqueta de desarrollo (alpha/beta/rc). Vacia solo en las versiones estables publicadas.
-set(SURGE_VERSION_LABEL "alpha.1")
+set(SURGE_VERSION_LABEL "alpha.2")
 if(SURGE_VERSION_LABEL)
     set(SURGE_VERSION_FULL "${PROJECT_VERSION}-${SURGE_VERSION_LABEL}")
 else()
@@ -256,6 +258,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_local_llm.cpp
         tests/unit/test_compose.cpp
         tests/unit/test_smartedit.cpp
+    tests/unit/test_studio.cpp
         tests/unit/test_voice.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp

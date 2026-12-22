@@ -357,3 +357,14 @@ TEST(producer_edicion_por_frases) {
     expectPlan("silencia el beat", "track.mute()", c);
     expectPlan("abre la edicion inteligente", "view.smartedit()", c);
 }
+
+TEST(producer_plantillas_por_frases) {
+    auto c = ctx3();
+    expectPlan("empieza un proyecto de podcast", "project.template(podcast)", c);
+    expectPlan("usa la plantilla de voz sobre beat", "project.template(voz)", c);
+    expectPlan("plantilla para mezclar stems", "project.template(stems)", c);
+    expectPlan("nuevo proyecto para hacer un beat desde cero", "project.template(beat)", c);
+    // Crear una pista o preparar el proyecto no son plantillas.
+    expectPlan("crea una pista de voz llamada Coro", "track.create_vocal(Coro)", c);
+    expectPlan("crea una pista nueva en el proyecto", "track.create()", c);
+}

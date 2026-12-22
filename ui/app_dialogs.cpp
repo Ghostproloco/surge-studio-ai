@@ -9,6 +9,7 @@
 #include "dsp/analysis/loudness.h"
 #include "services/projects/project_io.h"
 #include "services/util/sysinfo.h"
+#include "services/projects/templates.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
@@ -1116,6 +1117,17 @@ void App::registerCommands() {
              for (bool& b : compose_.part) b = true;
              if (!composeAll(r)) return false;
              r = "Acordes, bajo, bateria y melodia creados";
+             return true;
+         }},
+        {"project.template", "Empezar con una plantilla: voz | beat | stems | podcast (en un proyecto vacio)", "plantilla",
+         [this](const std::string& a, std::string& r) {
+             templates::Kind k;
+             if (!templates::fromKey(a, k)) {
+                 r = "Plantillas: voz, beat, stems o podcast";
+                 return false;
+             }
+             if (!startFromTemplate(int(k), r)) return false;
+             r = std::string("Plantilla: ") + templates::info(k).name;
              return true;
          }},
         {"view.smartedit", "Mostrar Edicion inteligente (silencios, respiraciones, golpes, alinear dobles)", "",

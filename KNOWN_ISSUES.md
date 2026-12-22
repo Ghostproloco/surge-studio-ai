@@ -175,3 +175,9 @@
 133. Los clips afinados (SURGE TUNE) o restaurados no se alinean: quita antes la afinación o la restauración. Los clips con varias tomas no se dividen (romperían el comping).
 134. Las acciones en segundo plano (respiraciones, alinear) de un plan de SURGE PRODUCER se deshacen cada una por su lado, no con el resto del plan.
 135. La cuantización de golpes mueve trozos de clip, no estira el audio: con un golpe muy lejos de la rejilla quedan huecos (se rellenan alargando el trozo anterior si su audio lo permite).
+
+## Inicio, playlist y mezclador 2.0 (1.8.0-alpha.2)
+136. La sonoridad en directo mide lo que sale del master antes del metrónomo y de la escucha de la entrada. La integrada empieza en "Reiniciar"; reproducir partes sueltas o repetir el bucle cuenta todo lo que suena. Para la medida final de la canción, la de la exportación.
+137. La integrada en directo decide la compuerta relativa con una resolución de 0,05 LU (histograma sin memoria dinámica en el hilo de audio): puede diferir de la exportación en centésimas.
+138. Las plantillas no traen audio ni muestras, solo la estructura. En un proyecto con pistas no se aplican (hay que crear uno nuevo).
+139. En la pantalla de inicio, "hace cuánto" es la fecha de modificación del archivo .surge (guardar sin cambios también la actualiza).

@@ -486,7 +486,7 @@ private:
 
     // ---- Una orden ----
     void clause(const Clause& c) {
-        if (tryHelp(c) || tryHistory(c) || tryEdit(c) || tryAutoProduce(c) || tryCompose(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
+        if (tryHelp(c) || tryHistory(c) || tryTemplate(c) || tryEdit(c) || tryAutoProduce(c) || tryCompose(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
             tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryVocalParts(c) || tryVocal(c) || tryFx(c) ||
             tryTempo(c) || tryKey(c) || tryVolume(c, false) || tryPan(c, false) || tryMuteSolo(c) || tryTransport(c) ||
             trySave(c) || tryAnalyze(c) || tryImport(c) || tryInherited(c))
@@ -519,6 +519,37 @@ private:
     }
 
     // Edicion inteligente (1.8): silencios, respiraciones, transitorios y alinear dobles.
+    // "empieza un proyecto de podcast", "usa la plantilla de voz sobre beat": proyecto desde plantilla (1.4).
+    bool tryTemplate(const Clause& c) {
+        // Sin "plantilla" hace falta "proyecto" con un verbo de empezar o "nuevo", y nada de pistas (crear una
+        // pista de voz en el proyecto no es una plantilla).
+        const bool tpl = c.anyPrefix({"plantilla"}) ||
+                         (c.anyPrefix({"proyecto", "sesion"}) && !c.anyPrefix({"pista"}) &&
+                          c.anyPrefix({"empiez", "empez", "comienz", "arranc", "nuevo", "nueva"}));
+        if (!tpl) return false;
+        struct K {
+            std::initializer_list<const char*> words;
+            const char* key;
+            const char* text;
+        };
+        const K kinds[] = {
+            {{"podcast", "locucion", "entrevista"}, "podcast", "Proyecto desde la plantilla Podcast o locucion"},
+            {{"stems", "stem", "pistas separadas"}, "stems", "Proyecto desde la plantilla Mezclar stems"},
+            {{"desde cero", "componer", "producir un beat", "hacer un beat", "instrumental"}, "beat",
+             "Proyecto desde la plantilla Beat desde cero"},
+            {{"voz", "voces", "cantar", "grabar", "beat", "rap", "cancion"}, "voz", "Proyecto desde la plantilla Voz sobre un beat"},
+        };
+        for (const K& k : kinds)
+            for (const char* w : k.words)
+                if (std::strchr(w, ' ') ? c.phrase(w) : c.anyPrefix({w})) {
+                    step("project.template", k.key, k.text);
+                    return true;
+                }
+        if (!c.anyPrefix({"plantilla"})) return false;
+        problem("Plantillas: voz sobre un beat, beat desde cero, mezclar stems o podcast. Dime cual.");
+        return true;
+    }
+
     bool tryEdit(const Clause& c) {
         const bool silence = c.anyPrefix({"silencios"}) &&  // "quita el silencio" = quitar el mute
                              c.anyPrefix({"quit", "borr", "elimin", "limpi", "cort", "recort", "fuera", "sobra"});

@@ -58,6 +58,7 @@ struct MeterState {
     float db[2] = {-120, -120};
     float hold[2] = {-120, -120};
     double holdTime[2] = {0, 0};
+    float peakMax = -120;  // pico maximo desde el ultimo clic en su lectura (mezclador 2.0)
 };
 
 struct Toast {
@@ -160,6 +161,11 @@ public:
     std::map<int, MeterState> trackMeters_;
     MeterState masterMeter_;
     double masterRmsDb_ = -120;
+    // Sonoridad en directo del master (BS.1770) que publica el hilo de audio.
+    struct LiveLoud {
+        float m = -200, s = -200, i = -200, tp = -200, sp = -200;
+    } loud_;
+    int loudTarget_ = 0;  // indice en la lista de objetivos del mezclador
     bool masterClip_ = false;
 
     std::deque<Toast> toasts_;
@@ -544,6 +550,9 @@ public:
     // Toca o suelta una nota en vivo en el instrumento de la pista.
     void liveNote(const std::string& trackId, bool on, int pitch, float velocity);
     std::string addInstrumentTrack(InstrumentType type);
+    // Pantalla de inicio (1.4): proyecto nuevo sin titulo con una plantilla (services/projects/templates.h).
+    // 'k' es templates::Kind. En un proyecto que ya tiene pistas no hace nada y devuelve false.
+    bool startFromTemplate(int k, std::string& error);
     std::string newMidiClip(const std::string& trackId, int64_t pos);
     void importMidiDialog();
     void importMidiFile(const std::string& path);

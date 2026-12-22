@@ -1,8 +1,10 @@
 // Pantalla de inicio, asistente de primera ejecucion y dialogo de proyecto nuevo.
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #include "services/projects/project_io.h"
+#include "services/projects/templates.h"
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
@@ -41,6 +43,45 @@ static bool actionCard(const char* id, Icon icon, const char* title, const char*
     }
     ImGui::PopID();
     return pressed && !pending;
+}
+
+bool App::startFromTemplate(int k, std::string& error) {
+    if (k < 0 || k >= int(templates::Kind::Count)) {
+        error = "Esa plantilla no existe";
+        return false;
+    }
+    if (hasProject_ && !project_.tracks.empty()) {
+        error = "La plantilla se usa en un proyecto vacio: crea uno nuevo (Archivo > Nuevo) y vuelve a pedirla";
+        return false;
+    }
+    if (!hasProject_) newUntitledProject();
+    const auto info = templates::info(templates::Kind(k));
+    beginEdit(std::string("Plantilla: ") + info.name);
+    const std::string sel = templates::apply(project_, templates::Kind(k));
+    endEdit();
+    if (!sel.empty()) selectedTrack_ = sel;
+    selectedClip_.clear();
+    switch (templates::Kind(k)) {
+        case templates::Kind::BeatFromScratch:
+            // Composicion pone cada parte en la pista de la plantilla con su nombre (no crea otras).
+            for (int part = 0; part < int(compose::PartKind::Count); ++part)
+                for (const Track& t : project_.tracks)
+                    if (t.isInstrument() && t.name == compose::partKindName(compose::PartKind(part)))
+                        compose_.trackId[part] = t.id;
+            showCompose_ = true;
+            toast("Plantilla lista. Composicion: elige estilo y tonalidad y pulsa \"Crear las partes marcadas\"", kViolet, 8);
+            break;
+        case templates::Kind::VocalOverBeat:
+            toast("Plantilla lista. Arrastra el beat a su pista y graba la voz (pista Voz seleccionada)", kViolet, 8);
+            break;
+        case templates::Kind::StemsMix:
+            toast("Plantilla lista. Arrastra cada stem a su pista (voz, bateria, bajo y otros)", kViolet, 8);
+            break;
+        default:
+            toast("Plantilla lista. Arma la pista Voz 1 y graba (Ctrl+R)", kViolet, 8);
+            break;
+    }
+    return true;
 }
 
 void App::drawHome() {
@@ -83,6 +124,29 @@ void App::drawHome() {
     const int cols = narrow ? 1 : 2;
     const float colW = narrow ? contentW : (contentW - gap) / 2;
     const ImVec2 card(colW, 62 * s);
+
+    // Continuar con el ultimo proyecto (si sigue en el disco).
+    auto ageOf = [](const fs::path& p) -> std::string {
+        std::error_code ec;
+        const auto t = fs::last_write_time(p, ec);
+        if (ec) return {};
+        const auto d = fs::file_time_type::clock::now() - t;
+        return templates::relativeAge(int64_t(std::chrono::duration_cast<std::chrono::seconds>(d).count()));
+    };
+    if (!settings_.recentProjects.empty()) {
+        const std::string& last = settings_.recentProjects.front();
+        std::error_code ec;
+        const fs::path lp = pathFromUtf8(last);
+        if (fs::exists(lp, ec)) {
+            ImGui::SetCursorPosX(x0);
+            const std::string title = "Continuar con \"" + pathToUtf8(lp.stem()) + "\"";
+            const std::string sub = "Ultimo proyecto, guardado " + ageOf(lp) + "  -  " + pathToUtf8(lp.parent_path().filename());
+            if (actionCard("continue", Icon::Play, title.c_str(), sub.c_str(), ImVec2(contentW, 56 * s), kGreen))
+                openProject(last);
+            ImGui::SetItemTooltip("%s", last.c_str());
+            ImGui::Dummy(ImVec2(0, 2 * s));
+        }
+    }
     const float y0 = ImGui::GetCursorPosY();
 
     struct Card {
@@ -165,7 +229,40 @@ void App::drawHome() {
             }
         }
     }
-    ImGui::SetCursorPos(ImVec2(x0, y0 + (8 / cols) * (card.y + gap) + 10 * s));
+    ImGui::SetCursorPos(ImVec2(x0, y0 + (8 / cols) * (card.y + gap) + 4 * s));
+
+    // Plantillas.
+    {
+        ImGui::SetCursorPosX(x0);
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Empezar con una plantilla");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::TextDisabled("pistas, cadenas de voz, buses y envios ya preparados (sin audio)");
+        const int tc = narrow ? 2 : 4;
+        const float tw = (contentW - gap * float(tc - 1)) / float(tc);
+        const float ty = ImGui::GetCursorPosY() + 4 * s;
+        struct T {
+            Icon icon;
+            const char* sub;
+            unsigned c;
+        };
+        const T looks[] = {{Icon::Mic, "Beat, voz, dobles, adlibs", kViolet},
+                           {Icon::Keys, "Bateria, bajo, acordes", kYellow},
+                           {Icon::Mixer, "Voz, bateria, bajo, otros", kCyan},
+                           {Icon::Wave, "Dos voces y musica", kGreen}};
+        for (int i = 0; i < int(templates::Kind::Count); ++i) {
+            const auto inf = templates::info(templates::Kind(i));
+            ImGui::SetCursorPos(ImVec2(x0 + float(i % tc) * (tw + gap), ty + float(i / tc) * (54 * s + gap)));
+            if (actionCard(inf.key, looks[i].icon, inf.name, looks[i].sub, ImVec2(tw, 54 * s), looks[i].c)) {
+                if (hasProject_ && !project_.tracks.empty()) newUntitledProject();
+                std::string err;
+                if (!startFromTemplate(i, err)) toast(err, kRed, 8);
+            }
+            ImGui::SetItemTooltip("%s", inf.description);
+        }
+        ImGui::SetCursorPos(ImVec2(x0, ty + float((int(templates::Kind::Count) + tc - 1) / tc) * (54 * s + gap) + 4 * s));
+    }
 
     // Recientes + estado del sistema.
     const float y1 = ImGui::GetCursorPosY();
@@ -176,6 +273,7 @@ void App::drawHome() {
     ImGui::PopFont();
     ImGui::Separator();
     int shown = 0;
+    std::string removeRecent;
     for (auto& r : settings_.recentProjects) {
         std::error_code ec;
         fs::path p = pathFromUtf8(r);
@@ -183,13 +281,30 @@ void App::drawHome() {
         ImGui::PushID(r.c_str());
         if (ImGui::Selectable(pathToUtf8(p.stem()).c_str(), false, exists ? 0 : ImGuiSelectableFlags_Disabled))
             openProject(r);
-        ImGui::SetItemTooltip("%s", r.c_str());
+        ImGui::SetItemTooltip("%s\nClic derecho: quitar de la lista (no borra nada)", r.c_str());
+        if (ImGui::BeginPopupContextItem("recentctx")) {
+            if (ImGui::MenuItem("Quitar de la lista")) removeRecent = r;
+            ImGui::EndPopup();
+        }
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", exists ? pathToUtf8(p.parent_path().parent_path().filename()).c_str() : "(no encontrado)");
+        ImGui::TextDisabled("%s", exists ? pathToUtf8(p.parent_path().filename()).c_str() : "(no encontrado)");
+        if (exists) {
+            const std::string age = ageOf(p);
+            const float aw = ImGui::CalcTextSize(age.c_str()).x;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 8 * s, ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - aw));
+            ImGui::TextDisabled("%s", age.c_str());
+        }
         ImGui::PopID();
         ++shown;
     }
     if (!shown) ImGui::TextDisabled("Todavia no hay proyectos recientes.");
+    if (!removeRecent.empty()) {
+        auto& rp = settings_.recentProjects;
+        rp.erase(std::remove(rp.begin(), rp.end(), removeRecent), rp.end());
+        std::string err;
+        saveSettings(settings_, err);
+    }
     ImGui::EndChild();
 
     if (narrow)

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "dsp/analysis/live_loudness.h"
 #include "engine/rendering/render_graph.h"
 
 namespace surge {
@@ -22,6 +23,11 @@ struct Meters {
     std::atomic<float> masterSumSq[2];
     std::atomic<int> masterSamples{0};
     std::atomic<int> masterClipCount{0};  // muestras > 0 dBFS
+    // Sonoridad en directo del master (1.4): la escribe el hilo de audio tras cada bloque.
+    std::atomic<float> lufsMomentary{-200.0f}, lufsShortTerm{-200.0f}, lufsIntegrated{-200.0f};
+    std::atomic<float> truePeakMaxDb{-200.0f};    // dBTP (4x) desde el ultimo reinicio
+    std::atomic<float> samplePeakMaxDb{-200.0f};  // dBFS desde el ultimo reinicio
+    std::atomic<bool> loudnessReset{false};       // la interfaz lo pone a true para reiniciar
     Meters();
     void resetAll();
 };
@@ -58,6 +64,7 @@ private:
     float* busL(int b) { return busBuf_.data() + size_t(b) * 2 * kMaxBlock; }
     float* busR(int b) { return busBuf_.data() + (size_t(b) * 2 + 1) * kMaxBlock; }
 
+    LiveLoudness live_;  // solo con medidores (reproduccion); la exportacion mide aparte
     float mono_[kMaxBlock];
     float stL_[kMaxBlock];
     float stR_[kMaxBlock];

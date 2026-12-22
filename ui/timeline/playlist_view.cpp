@@ -160,7 +160,7 @@ void drawPlaylist(App& app) {
         ImGui::End();
         return;
     }
-    const float headerW = std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), rulerH = 30 * s, hbarH = 12 * s;
+    const float headerW = std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), rulerH = 30 * s, hbarH = 30 * s;  // abajo: vista general (minimapa)
     const float laneX0 = origin.x + headerW, laneX1 = origin.x + avail.x;
     const float laneW = laneX1 - laneX0;
     const float tracksY0 = origin.y + rulerH, tracksY1 = origin.y + avail.y - hbarH;
@@ -618,13 +618,46 @@ void drawPlaylist(App& app) {
 
     // ---- Barra de desplazamiento horizontal ----
     const double total = std::max<double>(double(P.contentEnd()) * 1.15, app.viewStart_ + laneW * app.spp_) + sr * 5;
+    // Vista general (1.4): toda la cancion con los clips de cada pista, marcadores, bucle y cabezal; el
+    // rectangulo es lo que se ve arriba. Arrastrar = desplazar; clic fuera del rectangulo = saltar ahi.
     const float sbY = tracksY1 + 2 * s;
-    dl->AddRectFilled(ImVec2(laneX0, sbY), ImVec2(laneX1, sbY + hbarH - 4 * s), col(kBg2), 3.0f);
+    const float sbY1 = sbY + hbarH - 4 * s;
+    dl->AddRectFilled(ImVec2(laneX0, sbY), ImVec2(laneX1, sbY1), col(kBg2), 3.0f);
+    auto ovX = [&](double smp) { return laneX0 + float(std::clamp(smp / total, 0.0, 1.0)) * laneW; };
+    {
+        dl->PushClipRect(ImVec2(laneX0, sbY), ImVec2(laneX1, sbY1), true);
+        if (P.loopEnabled && P.loopEnd > P.loopStart)
+            dl->AddRectFilled(ImVec2(ovX(double(P.loopStart)), sbY), ImVec2(ovX(double(P.loopEnd)), sbY1), col(kGreen, 0.12f));
+        const int nt = std::max<int>(1, int(P.tracks.size()));
+        const float rowH = std::max(1.0f, (sbY1 - sbY - 4 * s) / float(nt));
+        for (int ti = 0; ti < int(P.tracks.size()); ++ti) {
+            const Track& t = P.tracks[size_t(ti)];
+            const float ry = sbY + 2 * s + rowH * float(ti);
+            for (const Clip& c : t.clips) {
+                const float x0 = ovX(double(c.start)), x1 = std::max(x0 + 1.0f, ovX(double(c.start + c.length)));
+                dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x1, ry + std::max(1.0f, rowH - 1.0f)),
+                                  col(t.color, c.muted || t.mute ? 0.25f : 0.75f));
+            }
+        }
+        for (const auto& mk : P.markers) {
+            const float x = ovX(double(mk.position));
+            dl->AddLine(ImVec2(x, sbY), ImVec2(x, sbY1), col(kYellow, 0.8f));
+        }
+        const float px = ovX(double(app.engine_.position()));
+        dl->AddLine(ImVec2(px, sbY), ImVec2(px, sbY1), col(app.engine_.isPlaying() ? kGreen : kText), 1.0f);
+        dl->PopClipRect();
+    }
     const float thumb0 = laneX0 + float(app.viewStart_ / total) * laneW;
     const float thumb1 = laneX0 + float(std::min(1.0, (app.viewStart_ + laneW * app.spp_) / total)) * laneW;
     const bool sbHover = canvasHovered && mouse.y >= sbY && mouse.x >= laneX0;
-    dl->AddRectFilled(ImVec2(thumb0, sbY), ImVec2(std::max(thumb1, thumb0 + 20 * s), sbY + hbarH - 4 * s),
-                      col(sbHover || g_drag.kind == DragKind::HScroll ? kViolet : kBorder), 3.0f);
+    {
+        const bool hot = sbHover || g_drag.kind == DragKind::HScroll;
+        const ImVec2 a0(thumb0, sbY), a1(std::max(thumb1, thumb0 + 12 * s), sbY1);
+        dl->AddRectFilled(a0, a1, col(kViolet, hot ? 0.22f : 0.12f), 3.0f);
+        dl->AddRect(a0, a1, col(hot ? kViolet : kText2, hot ? 1.0f : 0.6f), 3.0f, 0, 1.5f);
+    }
+    dl->AddText(ImVec2(origin.x + 8 * s, sbY + (hbarH - 4 * s - ImGui::GetTextLineHeight()) / 2), col(kText2),
+                "Vista general");
 
     // ---- Interaccion ----
     // Automatizacion visible bajo el raton: tiene prioridad sobre los clips.

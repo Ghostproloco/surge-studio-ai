@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.8.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.8.0-alpha.2** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -138,7 +138,12 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Temas: SURGE Midnight, Carbon, Violet, Ocean, Studio Light, Alto contraste | Probada manualmente | Capturas reales de cada tema; Studio Light corregido (reloj, faders, perillas) |
 | Color de acento elegible (7) y control de contraste | Probada automáticamente | Pruebas `tema_*`: claves, acento, contraste WCAG (texto ≥ 7:1, secundario ≥ 4,5:1 en todas las paletas) |
 | Menú principal > Apariencia (tema, acento, contraste), guardado en ajustes | Probada manualmente | En la app |
-| Nueva pantalla de inicio, playlist y mezclador 2.0 | Pendiente | |
+| Pantalla de inicio: "Continuar" con el último proyecto, plantillas, recientes con antigüedad y "Quitar de la lista" (1.8.0-alpha.2) | Probada manualmente | En la app (Linux): las 4 plantillas desde la pantalla de inicio y `project.template`; "Beat desde cero" + Composición pone las 4 partes en las pistas de la plantilla (4 pistas, ninguna repetida). Pruebas `plantillas_de_proyecto` (las 4 se guardan, se abren y suenan sin NaN; envíos y salidas a buses que existen) y `recientes_hace_cuanto` |
+| Plantillas desde SURGE PRODUCER ("empieza un proyecto de podcast") | Probada automáticamente | Prueba `producer_plantillas_por_frases`; "crea una pista de voz" sigue creando una pista |
+| Playlist: vista general (minimapa) en la barra de desplazamiento | Probada manualmente | En la app: clips de cada pista con su color, marcadores, bucle, cabezal y zona visible; se arrastra como la barra anterior |
+| Mezclador 2.0: sonoridad en directo del master (momentánea 400 ms, corto plazo 3 s, integrada con compuertas) y true peak 4x, objetivo por plataforma | Probada automáticamente y manualmente | Pruebas `sonoridad_en_directo_*` y `true_peak_en_directo_entre_muestras`: la integrada coincide con la medida de exportación ±0,05 LU (tono de 1 kHz a −20 dBFS = −20,0 LUFS; programa con una parte 25 dB más baja); true peak de un seno a fs/4 desfasado: −3,01 dBFS de muestra y ~0 dBTP, igual que la exportación ±0,05 dB; NaN sin efecto; 60 s en 165 ms (0,28 % de una CPU). En la app: −18,0 / −17,5 / −16,1 LUFS y −1,3 dBTP reproduciendo los audios sintéticos |
+| Mezclador 2.0: tipo de cada canal y pico máximo por canal (clic = reiniciar) | Probada manualmente | En la app |
+| Mezclador y playlist en Windows | Implementada sin probar | Compila con MinGW; sin Windows real |
 
 ## Siguientes fases
 
@@ -148,6 +153,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | En desarrollo (1.6.0-alpha.1: ver arriba) |
 | 1.7 Composición (acordes, bajo, batería, melodía por reglas; SURGE Drums) | En desarrollo (1.7.0-alpha.1: ver arriba) |
 | 1.8 Edición inteligente (silencios, respiraciones, golpes, alinear dobles) | En desarrollo (1.8.0-alpha.1: ver arriba) |
+| 1.4 resto: inicio, playlist y mezclador 2.0 | En desarrollo (1.8.0-alpha.2: ver 1.4) |
 | 1.9 Optimización y distribución | Pendiente |
 | 2.0 Beta / RC / Estable | Pendiente |
 
@@ -155,7 +161,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 277 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
+| C++ `surge_tests` (Linux) | 285 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
 | Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 283 s, ejecutadas en la 1.6; no se repiten en la 1.7 porque no cambia nada de Python |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |

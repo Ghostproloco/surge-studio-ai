@@ -32,6 +32,20 @@ double truePeak4x(const AudioBuffer& buf);
 constexpr int kTpHalf = 12;
 void truePeakCoeffs(double c[3][2 * kTpHalf]);
 
+// Filtros de la ponderacion K (BS.1770): estante de agudos y paso alto, para cualquier frecuencia de
+// muestreo. Los usan la medida integrada y el medidor en directo (dsp/analysis/live_loudness.h).
+struct KBiquad {
+    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    double z1 = 0, z2 = 0;
+    double process(double x) {
+        double y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
+void kWeighting(double fs, KBiquad& shelf, KBiquad& hp);
+
 inline double linToDb(double v) { return v > 1e-10 ? 20.0 * std::log10(v) : -200.0; }
 
 }  // namespace surge

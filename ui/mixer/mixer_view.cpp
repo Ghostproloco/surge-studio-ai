@@ -60,6 +60,15 @@ void drawMixer(App& app) {
         dl->AddText(ImVec2(p0.x + 6 * s, p0.y + 8 * s), col(kText), name.c_str());
         dl->PopClipRect();
         ImGui::PopFont();
+        {
+            // Tipo del canal (mezclador 2.0): rol de la pista, bus o salida.
+            const char* sub = track ? (track->isInstrument() ? "Instrumento" : trackRoleName(track->role))
+                                    : (bus ? "Bus" : "Salida");
+            dl->PushClipRect(p0, ImVec2(p0.x + stripW - 4 * s, p0.y + stripH), true);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.85f,
+                        ImVec2(p0.x + 6 * s, p0.y + 8 * s + ImGui::GetTextLineHeight() + 2 * s), col(kText2), sub);
+            dl->PopClipRect();
+        }
         if (track && ImGui::IsItemClicked()) {
             app.selectedTrack_ = trackId;
             app.selectedClip_.clear();
@@ -82,7 +91,7 @@ void drawMixer(App& app) {
         }
 
         // Panorama.
-        float y = p0.y + 8 * s + ImGui::GetTextLineHeight() + 6 * s;
+        float y = p0.y + 8 * s + ImGui::GetTextLineHeight() + 6 * s + 13 * s;
         if (pan) {
             const float kd = 34 * s;
             ImGui::SetCursorScreenPos(ImVec2(p0.x + (stripW - kd) / 2, y));
@@ -158,6 +167,27 @@ void drawMixer(App& app) {
             ImGui::EndChild();
             ImGui::PopStyleVar(3);
             y += areaH + 6 * s;
+        }
+
+        // Pico maximo (clic: reiniciar).
+        {
+            ImGui::PushFont(fonts().mono);
+            const float pm = meter.peakMax;
+            const std::string txt = pm <= -119.0f ? "-inf" : formatDb(pm);
+            const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+            ImGui::SetCursorScreenPos(ImVec2(p0.x + stripW - 6 * s - ts.x, y));
+            ImGui::TextColored(vec(pm > 0.0f ? kRed : (pm > -3.0f ? kYellow : kText2)), "%s", txt.c_str());
+            ImGui::PopFont();
+            if (ImGui::IsItemClicked()) {
+                if (isMaster) {
+                    app.masterMeter_.peakMax = -120;
+                } else {
+                    const int sl = app.slots_.find(track ? track->id : (bus ? bus->id : ""));
+                    if (sl >= 0) app.trackMeters_[sl].peakMax = -120;
+                }
+            }
+            ImGui::SetItemTooltip("Pico maximo de muestra (dBFS) desde el ultimo clic. Clic: reiniciar");
+            y += ImGui::GetTextLineHeight() + 2 * s;
         }
 
         // Fader + medidor.
@@ -246,15 +276,84 @@ void drawMixer(App& app) {
     strip("master", "MASTER", kViolet, &P.masterVolumeDb, nullptr, nullptr, nullptr, nullptr, app.masterMeter_, false,
           true, "", &P.masterInserts, nullptr, nullptr);
     ImGui::SameLine(0, 0);
-    // Lectura de nivel del master.
+    // Sonoridad del master en directo (BS.1770 / EBU R128) y picos.
     ImGui::BeginGroup();
-    ImGui::PushFont(fonts().mono);
-    float pk = std::max(app.masterMeter_.hold[0], app.masterMeter_.hold[1]);
-    ImGui::TextColored(vec(pk > 0 ? kRed : kText2), "Pico %s", pk <= -119 ? "-inf" : formatDb(pk).c_str());
-    ImGui::TextColored(vec(kText2), "RMS  %s", app.masterRmsDb_ <= -119 ? "-inf" : formatDb(float(app.masterRmsDb_)).c_str());
-    ImGui::PopFont();
-    ImGui::TextDisabled("dBFS de muestra.");
-    ImGui::TextDisabled("LUFS/True Peak: en la exportacion.");
+    {
+        struct Target {
+            const char* name;
+            float lufs, tp;
+        };
+        static const Target kTargets[] = {{"Spotify / YouTube (-14 LUFS)", -14, -1}, {"Apple Music (-16 LUFS)", -16, -1},
+                                          {"Club / mas fuerte (-9 LUFS)", -9, -1}, {"Television EBU R128 (-23 LUFS)", -23, -1}};
+        const Target& T = kTargets[std::clamp(app.loudTarget_, 0, 3)];
+        auto L = app.loud_;
+        auto fmt = [](float v, const char* unit) {
+            if (v <= -199.0f) return std::string("--   ") + unit;
+            char b[32];
+            std::snprintf(b, sizeof b, "%6.1f %s", v, unit);
+            return std::string(b);
+        };
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Sonoridad");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::TextDisabled("(?)");
+        ImGui::SetItemTooltip("Medida en directo del master segun ITU-R BS.1770 (ponderacion K):\n"
+                              "Momentanea = ultimos 400 ms. Corto plazo = ultimos 3 s.\n"
+                              "Integrada = desde Reiniciar, con las compuertas de -70 LUFS y -10 LU.\n"
+                              "True peak = sobremuestreo 4x, el mismo filtro que el limitador y la exportacion.");
+        ImGui::PushFont(fonts().mono);
+        auto row = [&](const char* k, float v, const char* unit, unsigned c) {
+            ImGui::TextColored(vec(kText2), "%-12s", k);
+            ImGui::SameLine(0, 4 * s);
+            ImGui::TextColored(vec(c), "%s", fmt(v, unit).c_str());
+        };
+        auto lufsCol = [&](float v) {
+            if (v <= -199.0f) return kText2;
+            const float d = v - T.lufs;
+            return d > 1.0f ? kYellow : (d < -3.0f ? kText : kGreen);
+        };
+        row("Momentanea", L.m, "LUFS", lufsCol(L.m));
+        row("Corto plazo", L.s, "LUFS", lufsCol(L.s));
+        row("Integrada", L.i, "LUFS", lufsCol(L.i));
+        // Barra del corto plazo de -40 a 0 LUFS con la marca del objetivo.
+        {
+            const ImVec2 bp = ImGui::GetCursorScreenPos();
+            const float bw = 200 * s, bh = 8 * s;
+            auto xOf = [&](float v) { return bp.x + bw * std::clamp((v + 40.0f) / 40.0f, 0.0f, 1.0f); };
+            dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), col(kBg), 2.0f);
+            if (L.s > -199.0f) dl->AddRectFilled(bp, ImVec2(xOf(L.s), bp.y + bh), col(lufsCol(L.s), 0.85f), 2.0f);
+            if (L.m > -199.0f) dl->AddLine(ImVec2(xOf(L.m), bp.y - 1), ImVec2(xOf(L.m), bp.y + bh + 1), col(kText), 1.5f);
+            dl->AddLine(ImVec2(xOf(T.lufs), bp.y - 3 * s), ImVec2(xOf(T.lufs), bp.y + bh + 3 * s), col(kViolet), 2.0f);
+            ImGui::Dummy(ImVec2(bw, bh + 4 * s));
+            ImGui::SetItemTooltip("Barra: corto plazo. Linea blanca: momentanea. Linea violeta: objetivo.");
+        }
+        row("True peak", L.tp, "dBTP", L.tp > 0.0f ? kRed : (L.tp > T.tp ? kYellow : kText));
+        row("Pico muestra", L.sp, "dBFS", L.sp > 0.0f ? kRed : kText);
+        ImGui::TextColored(vec(kText2), "%-12s", "RMS");
+        ImGui::SameLine(0, 4 * s);
+        ImGui::TextColored(vec(kText2), "%s",
+                           fmt(app.masterRmsDb_ <= -119 ? -200.0f : float(app.masterRmsDb_), "dBFS").c_str());
+        ImGui::PopFont();
+        if (ImGui::SmallButton("Reiniciar")) {
+            app.engine_.meters().loudnessReset.store(true);
+            app.masterClip_ = false;
+            app.masterMeter_.peakMax = -120;
+        }
+        ImGui::SetItemTooltip("Empieza de cero la integrada y los picos maximos (p. ej. antes de reproducir la cancion entera)");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150 * s);
+        if (ImGui::BeginCombo("##target", T.name, ImGuiComboFlags_HeightSmall)) {
+            for (int k = 0; k < 4; ++k)
+                if (ImGui::Selectable(kTargets[k].name, k == app.loudTarget_)) app.loudTarget_ = k;
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Objetivo de referencia: verde = cerca, amarillo = por encima. Solo colorea, no cambia el sonido.");
+        if (L.i > -199.0f && L.i > T.lufs + 1.0f)
+            ImGui::TextColored(vec(kYellow), "%.1f LU por encima: la plataforma lo bajara", L.i - T.lufs);
+        else if (L.tp > T.tp && L.tp > -199.0f)
+            ImGui::TextColored(vec(kYellow), "True peak por encima de %.0f dBTP", T.tp);
+    }
     ImGui::EndGroup();
     ImGui::End();
 }
