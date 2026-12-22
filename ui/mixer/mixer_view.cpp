@@ -108,7 +108,7 @@ void drawMixer(App& app) {
                 ImGui::CloseCurrentPopup();
             }
             if (ImGui::MenuItem("Quitar bus")) removeBusId = bus->id;
-            ImGui::SetItemTooltip("Las pistas que salian por el bus vuelven al master y sus envios se quitan");
+            ImGui::SetItemTooltip("Las pistas que salian por el bus vuelven al master y sus envíos se quitan");
             ImGui::EndPopup();
         }
 
@@ -209,7 +209,7 @@ void drawMixer(App& app) {
                     if (sl >= 0) app.trackMeters_[sl].peakMax = -120;
                 }
             }
-            ImGui::SetItemTooltip("Pico maximo de muestra (dBFS) desde el ultimo clic. Clic: reiniciar");
+            ImGui::SetItemTooltip("Pico máximo de muestra (dBFS) desde el último clic. Clic: reiniciar");
             y += ImGui::GetTextLineHeight() + 2 * s;
         }
 
@@ -229,7 +229,7 @@ void drawMixer(App& app) {
         levelMeter(ImVec2(stripW * 0.30f, fh - 4 * s), meter.db[0], meter.db[1], meter.hold[0], meter.hold[1],
                    isMaster ? app.masterClip_ : (meter.hold[0] > 0 || meter.hold[1] > 0));
         if (isMaster && ImGui::IsItemClicked()) app.masterClip_ = false;
-        if (isMaster) ImGui::SetItemTooltip("Clic: borrar indicador de saturacion");
+        if (isMaster) ImGui::SetItemTooltip("Clic: borrar indicador de saturación");
         ImGui::SetCursorScreenPos(ImVec2(p0.x + 6 * s, p0.y + stripH - readH));
         dbReadout(*volDb, stripW - 12 * s);
         ImGui::EndGroup();
@@ -269,9 +269,9 @@ void drawMixer(App& app) {
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         if (ImGui::Button("+ Bus", ImVec2(52 * s, 26 * s))) ImGui::OpenPopup("addbus");
         ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("Crear un bus: suma de pistas (por su salida) o retorno de efectos (por envios)");
+        ImGui::SetItemTooltip("Crear un bus: suma de pistas (por su salida) o retorno de efectos (por envíos)");
         if (ImGui::BeginPopup("addbus")) {
-            const char* kinds[] = {"Bus vacio", "Bus con reverb", "Bus con delay"};
+            const char* kinds[] = {"Bus vacío", "Bus con reverb", "Bus con delay"};
             for (int k = 0; k < 3; ++k)
                 if (ImGui::MenuItem(kinds[k], nullptr, false, int(P.buses.size()) < kMaxBuses)) {
                     app.beginEdit("Crear bus");
@@ -313,7 +313,7 @@ void drawMixer(App& app) {
             float lufs, tp;
         };
         static const Target kTargets[] = {{"Spotify / YouTube (-14 LUFS)", -14, -1}, {"Apple Music (-16 LUFS)", -16, -1},
-                                          {"Club / mas fuerte (-9 LUFS)", -9, -1}, {"Television EBU R128 (-23 LUFS)", -23, -1}};
+                                          {"Club / más fuerte (-9 LUFS)", -9, -1}, {"Televisión EBU R128 (-23 LUFS)", -23, -1}};
         const Target& T = kTargets[std::clamp(app.loudTarget_, 0, 3)];
         auto L = app.loud_;
         auto fmt = [](float v, const char* unit) {
@@ -327,10 +327,10 @@ void drawMixer(App& app) {
         ImGui::PopFont();
         ImGui::SameLine();
         ImGui::TextDisabled("(?)");
-        ImGui::SetItemTooltip("Medida en directo del master segun ITU-R BS.1770 (ponderacion K):\n"
-                              "Momentanea = ultimos 400 ms. Corto plazo = ultimos 3 s.\n"
+        ImGui::SetItemTooltip("Medida en directo del master según ITU-R BS.1770 (ponderación K):\n"
+                              "Momentánea = últimos 400 ms. Corto plazo = últimos 3 s.\n"
                               "Integrada = desde Reiniciar, con las compuertas de -70 LUFS y -10 LU.\n"
-                              "True peak = sobremuestreo 4x, el mismo filtro que el limitador y la exportacion.");
+                              "True peak = sobremuestreo 4x, el mismo filtro que el limitador y la exportación.");
         ImGui::PushFont(fonts().mono);
         auto row = [&](const char* k, float v, const char* unit, unsigned c) {
             ImGui::TextColored(vec(kText2), "%-12s", k);
@@ -342,7 +342,7 @@ void drawMixer(App& app) {
             const float d = v - T.lufs;
             return d > 1.0f ? kYellow : (d < -3.0f ? kText : kGreen);
         };
-        row("Momentanea", L.m, "LUFS", lufsCol(L.m));
+        row("Momentánea", L.m, "LUFS", lufsCol(L.m));
         row("Corto plazo", L.s, "LUFS", lufsCol(L.s));
         row("Integrada", L.i, "LUFS", lufsCol(L.i));
         // Barra del corto plazo de -40 a 0 LUFS con la marca del objetivo.
@@ -355,7 +355,7 @@ void drawMixer(App& app) {
             if (L.m > -199.0f) dl->AddLine(ImVec2(xOf(L.m), bp.y - 1), ImVec2(xOf(L.m), bp.y + bh + 1), col(kText), 1.5f);
             dl->AddLine(ImVec2(xOf(T.lufs), bp.y - 3 * s), ImVec2(xOf(T.lufs), bp.y + bh + 3 * s), col(kViolet), 2.0f);
             ImGui::Dummy(ImVec2(bw, bh + 4 * s));
-            ImGui::SetItemTooltip("Barra: corto plazo. Linea blanca: momentanea. Linea violeta: objetivo.");
+            ImGui::SetItemTooltip("Barra: corto plazo. Línea blanca: momentánea. Línea violeta: objetivo.");
         }
         row("True peak", L.tp, "dBTP", L.tp > 0.0f ? kRed : (L.tp > T.tp ? kYellow : kText));
         row("Pico muestra", L.sp, "dBFS", L.sp > 0.0f ? kRed : kText);
@@ -369,7 +369,7 @@ void drawMixer(App& app) {
             app.masterClip_ = false;
             app.masterMeter_.peakMax = -120;
         }
-        ImGui::SetItemTooltip("Empieza de cero la integrada y los picos maximos (p. ej. antes de reproducir la cancion entera)");
+        ImGui::SetItemTooltip("Empieza de cero la integrada y los picos máximos (p. ej. antes de reproducir la canción entera)");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150 * s);
         if (ui::beginCombo("##target", T.name, ImGuiComboFlags_HeightSmall)) {
@@ -379,7 +379,7 @@ void drawMixer(App& app) {
         }
         ImGui::SetItemTooltip("Objetivo de referencia: verde = cerca, amarillo = por encima. Solo colorea, no cambia el sonido.");
         if (L.i > -199.0f && L.i > T.lufs + 1.0f)
-            ImGui::TextColored(vec(kYellow), "%.1f LU por encima:\nla plataforma lo bajara", L.i - T.lufs);
+            ImGui::TextColored(vec(kYellow), "%.1f LU por encima:\nla plataforma lo bajará", L.i - T.lufs);
         else if (L.tp > T.tp && L.tp > -199.0f)
             ImGui::TextColored(vec(kYellow), "True peak por encima de %.0f dBTP", T.tp);
     }

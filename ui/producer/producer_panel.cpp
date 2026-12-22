@@ -82,7 +82,7 @@ void App::producerAsk(const std::string& request) {
         return;
     }
     if (producer_.thinking) {
-        producerSay("Espera a que conteste el modelo (o cancelalo).", kYellow);
+        producerSay("Espera a que conteste el modelo (o cancélalo).", kYellow);
         return;
     }
     if (producerAskBeat(request)) return;
@@ -127,7 +127,7 @@ void App::producerAskModel(const std::string& request) {
         return [this, ok, reply, error, request, cancel] {
             producer_.thinking = false;
             if (cancel->load()) {
-                producerSay("Peticion al modelo cancelada.", kText2);
+                producerSay("Petición al modelo cancelada.", kText2);
                 return;
             }
             const double secs = ImGui::GetTime() - producer_.thinkingSince;
@@ -183,11 +183,11 @@ void App::producerTestModel() {
 void App::producerShowPlan(const ProducerPlan& plan, const std::string& request, bool fromModel) {
     if (!plan.reply.empty()) producerSay(plan.reply, kText2);
     if (!plan.problems.empty())
-        producerSay(plan.steps.empty() ? "No puedo hacerlo:" : (fromModel ? "Pasos rechazados (no se haran):" : "Ojo:"), kYellow,
+        producerSay(plan.steps.empty() ? "No puedo hacerlo:" : (fromModel ? "Pasos rechazados (no se harán):" : "Ojo:"), kYellow,
                     plan.problems);
     if (plan.steps.empty()) {
         producer_.hasPending = false;
-        if (fromModel && plan.reply.empty() && plan.problems.empty()) producerSay("El modelo no ha propuesto ninguna accion.", kText2);
+        if (fromModel && plan.reply.empty() && plan.problems.empty()) producerSay("El modelo no ha propuesto ninguna acción.", kText2);
         return;
     }
     std::vector<std::string> lines;
@@ -243,7 +243,7 @@ void App::producerTick() {
         const bool ok = runCommand(line, result);
         producer_.stepping = false;
         if (!ok) {
-            producerSay("Paro en \"" + st.text + "\": " + result, kRed);
+            producerSay("Me he parado en \"" + st.text + "\": " + result, kRed);
             if (!producer_.queue.empty())
                 producerSay(std::to_string(producer_.queue.size()) + " paso(s) sin hacer.", kYellow);
             producer_.queue.clear();
@@ -256,17 +256,17 @@ void App::producerTick() {
         producer_.grouped = false;
         editGroup_ = std::max(0, editGroup_ - 1);
         endEdit();
-        producerSay("Listo. \"Deshacer\" quita todo el plan de una vez (Ctrl+Alt+Z, tambien mientras escribes aqui).", kText2);
+        producerSay("Listo. \"Deshacer\" quita todo el plan de una vez (Ctrl+Alt+Z, también mientras escribes aquí).", kText2);
     }
 }
 
 bool App::producerAutoStart(const std::string& preset, std::string& error) {
     if (!hasProject_) {
-        error = "No hay ningun proyecto abierto";
+        error = "No hay ningún proyecto abierto";
         return false;
     }
     if (producer_.autoRunning) {
-        error = "Ya se esta mezclando";
+        error = "Ya se está mezclando";
         return false;
     }
     if (preset != "none" && !findMasterPreset(preset)) {
@@ -319,19 +319,19 @@ bool App::producerAutoStart(const std::string& preset, std::string& error) {
         return [this, prep, lufs, cancel, preset, projectId]() {
             producer_.autoRunning = false;
             if (!hasProject_ || project_.id != projectId || cancel->load()) {
-                producerSay("Mezcla automatica cancelada.", kYellow);
+                producerSay("Mezcla automática cancelada.", kYellow);
                 producer_.queue.clear();
                 return;
             }
             finishAutoMix(*prep, *lufs);
-            beginEdit("Mezcla automatica");
+            beginEdit("Mezcla automática");
             applyAutoMix(project_, prep->planned);
             endEdit();
-            producerSay("Mezcla automatica hecha:", kGreen, prep->notes);
+            producerSay("Mezcla automática hecha:", kGreen, prep->notes);
             if (preset != "none") {
                 std::string err;
                 if (masteringStart(preset, err)) {
-                    producerSay("Masterizando... el resultado aparece tambien en la ventana Mastering.", kText2);
+                    producerSay("Masterizando... el resultado aparece también en la ventana Mastering.", kText2);
                     showMaster_ = true;
                 } else {
                     producerSay("Mastering: " + err, kRed);
@@ -370,10 +370,10 @@ void drawProducer(App& app) {
         orb(dl, ImVec2(p.x + 21 * s, p.y + 21 * s), 17 * s, P.thinking || P.autoRunning);
         ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 3 * s));
         ImGui::PushFont(fonts().semibold);
-        ImGui::TextUnformatted("Que hacemos con la cancion?");
+        ImGui::TextUnformatted("¿Qué hacemos con la canción?");
         ImGui::PopFont();
         ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 22 * s));
-        ImGui::TextDisabled("Te ensena el plan antes de tocar nada. En tu ordenador, sin internet.");
+        ImGui::TextDisabled("Te enseña el plan antes de tocar nada. En tu ordenador, sin internet.");
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 48 * s));
         ImGui::Dummy(ImVec2(0, 0));
     }
@@ -401,13 +401,13 @@ void drawProducer(App& app) {
         ImGui::SameLine();
         ImGui::TextDisabled("(?)");
         ImGui::SetItemTooltip(
-            "Reglas: interprete propio, al instante y sin nada que instalar.\n"
+            "Reglas: intérprete propio, al instante y sin nada que instalar.\n"
             "Modelo local: un servidor de modelos que tengas en ESTE ordenador (Ollama, llama.cpp server, LM Studio...)\n"
             "con la API compatible con OpenAI. Solo se conecta a 127.0.0.1 / localhost: nada sale a internet.\n"
-            "Se le envia tu frase y el estado del proyecto (nombres de pistas, volumenes, tempo). Nunca audio ni rutas.\n"
-            "El modelo solo puede elegir herramientas de una lista cerrada; todo se valida y siempre te pide confirmacion.\n"
+            "Se le envía tu frase y el estado del proyecto (nombres de pistas, volumenes, tempo). Nunca audio ni rutas.\n"
+            "El modelo solo puede elegir herramientas de una lista cerrada; todo se valida y siempre te pide confirmación.\n"
             "Si el modelo no contesta, se usan las reglas.\n"
-            "Proveedor externo por internet: desactivado (no esta implementado).");
+            "Proveedor externo por internet: desactivado (no está implementado).");
         if (eng == 1) {
             ImGui::SetNextItemWidth(230 * s);
             if (ImGui::InputTextWithHint("##llmurl", "http://127.0.0.1:11434", P.url, sizeof P.url)) {
@@ -415,7 +415,7 @@ void drawProducer(App& app) {
                 P.llmStatus.clear();
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) save();
-            ImGui::SetItemTooltip("Direccion del servidor en este ordenador.\nOllama: http://127.0.0.1:11434\n"
+            ImGui::SetItemTooltip("Dirección del servidor en este ordenador.\nOllama: http://127.0.0.1:11434\n"
                                   "llama.cpp server: http://127.0.0.1:8080\nLM Studio: http://127.0.0.1:1234");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(170 * s);
@@ -456,8 +456,8 @@ void drawProducer(App& app) {
     if (P.log.empty()) {
         ImGui::TextDisabled("Prueba con una de estas:");
         ImGui::Dummy(ImVec2(0, 2 * s));
-        static const char* ex[] = {"produce la cancion", "masteriza para Spotify", "sube la voz 2 dB y ponle reverb",
-                                   "crea una pista de voz llamada Coro", platform::kIsWeb ? "exporta en wav" : "exporta en mp3", "haz una bateria de reggaeton", "que puedes hacer"};
+        static const char* ex[] = {"produce la canción", "masteriza para Spotify", "sube la voz 2 dB y ponle reverb",
+                                   "crea una pista de voz llamada Coro", platform::kIsWeb ? "exporta en wav" : "exporta en mp3", "haz una batería de reggaetón", "qué puedes hacer"};
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
@@ -519,7 +519,7 @@ void drawProducer(App& app) {
         }
         if (P.pendingFromModel) {
             ImGui::SameLine();
-            ImGui::TextDisabled("Propuesto por el modelo local: revisalo antes.");
+            ImGui::TextDisabled("Propuesto por el modelo local: revísalo antes.");
         }
     }
     if (P.thinking) {
@@ -545,7 +545,7 @@ void drawProducer(App& app) {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * s, 8 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * s);
     ImGui::SetNextItemWidth(-104 * s);
-    const bool enter = ImGui::InputTextWithHint("##pin", "Escribe que quieres hacer...", P.input, sizeof P.input,
+    const bool enter = ImGui::InputTextWithHint("##pin", "Escribe qué quieres hacer...", P.input, sizeof P.input,
                                                 ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::PopStyleVar(2);
     const float inH = ImGui::GetItemRectSize().y;
@@ -556,12 +556,12 @@ void drawProducer(App& app) {
         app.producerAsk(req);
         P.focusInput = true;
     }
-    ImGui::Checkbox("Pedir confirmacion antes de ejecutar", &P.confirm);
+    ImGui::Checkbox("Pedir confirmación antes de ejecutar", &P.confirm);
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     ImGui::SetItemTooltip(
         "Los planes que propone el modelo local se confirman siempre, aunque desmarques esta casilla.\n"
-        "Nada sale a internet. Un proveedor externo (con tu propia clave y sin audio) esta desactivado: no implementado.");
+        "Nada sale a internet. Un proveedor externo (con tu propia clave y sin audio) está desactivado: no implementado.");
     ImGui::End();
 }
 

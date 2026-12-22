@@ -75,7 +75,7 @@ void App::lyricsImportFile(const std::string& pathUtf8) {
     int timed = 0;
     for (auto& l : project_.lyrics) timed += l.time >= 0;
     toast("Letra importada: " + std::to_string(project_.lyrics.size()) + " lineas" +
-              (timed ? ", " + std::to_string(timed) + " con tiempo" : " (sin tiempos: sincronizala)"),
+              (timed ? ", " + std::to_string(timed) + " con tiempo" : " (sin tiempos: sincronízala)"),
           kCyan, 6);
 }
 
@@ -139,7 +139,7 @@ void drawLyrics(App& app) {
         return;
     }
     if (!app.hasProject_) {
-        ImGui::TextWrapped("Abre o crea un proyecto para escribir la letra de la cancion.");
+        ImGui::TextWrapped("Abre o crea un proyecto para escribir la letra de la canción.");
         ImGui::End();
         return;
     }
@@ -158,7 +158,7 @@ void drawLyrics(App& app) {
     const float prompterW = ImGui::CalcTextSize("Apuntador").x + 16 * s;
     sameLineIfFits(prompterW);
     if (chipButton("Apuntador", app.showPrompter_, kCyan, ImVec2(prompterW, ImGui::GetFrameHeight()),
-                   "Letra grande que sigue la cancion (para grabar)"))
+                   "Letra grande que sigue la canción (para grabar)"))
         app.showPrompter_ = !app.showPrompter_;
 
     if (ImGui::BeginTabBar("##lytabs")) {
@@ -192,12 +192,12 @@ void drawLyrics(App& app) {
         // ---- Sincronizar ----
         if (ImGui::BeginTabItem("Sincronizar")) {
             if (P.lyrics.empty()) {
-                ImGui::TextWrapped("Primero escribe la letra en la pestana Escribir (o importa un archivo).");
+                ImGui::TextWrapped("Primero escribe la letra en la pestaña Escribir (o importa un archivo).");
             } else {
                 L.markIdx = std::clamp(L.markIdx, 0, int(P.lyrics.size()));
                 ImGui::TextWrapped(
-                    "Reproduce la cancion y pulsa \"Marcar\" (o Intro) justo cuando empieza cada verso. "
-                    "Clic en un tiempo: el cursor va ahi.");
+                    "Reproduce la canción y pulsa \"Marcar\" (o Intro) justo cuando empieza cada verso. "
+                    "Clic en un tiempo: el cursor va ahí.");
                 const int next = lyrics::nextWithText(P.lyrics, L.markIdx);
                 ImGui::BeginDisabled(next < 0);
                 char lbl[64];
@@ -241,7 +241,7 @@ void drawLyrics(App& app) {
                         app.endEdit();
                         L.markIdx = i + 1;
                     }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pone este verso en la posicion del cursor");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pone este verso en la posición del cursor");
                     ImGui::SameLine();
                     const ImU32 c = isCur ? col(kGreen) : isNext ? col(kCyan) : l.time >= 0 ? col(kText) : col(kText2);
                     ImGui::PushStyleColor(ImGuiCol_Text, c);
@@ -272,7 +272,7 @@ void drawPrompter(App& app) {
     }
     Project& P = app.project_;
     ImGui::SetNextItemWidth(140 * s);
-    ImGui::SliderFloat("Tamano", &L.promptScale, 1.0f, 3.0f, "%.1fx");
+    ui::sliderFloat("Tamaño", &L.promptScale, 1.0f, 3.0f, "%.1fx");
     if (!app.hasProject_ || P.lyrics.empty()) {
         ImGui::TextWrapped("No hay letra. Escribela en Ventanas > Letras.");
         ImGui::End();
@@ -283,7 +283,7 @@ void drawPrompter(App& app) {
     bool anyTime = false;
     for (auto& l : P.lyrics) anyTime = anyTime || l.time >= 0;
     if (!anyTime) {
-        ImGui::TextDisabled("La letra no tiene tiempos: se muestra entera (sincronizala en Letras > Sincronizar).");
+        ImGui::TextDisabled("La letra no tiene tiempos: se muestra entera (sincronízala en Letras > Sincronizar).");
         ImGui::BeginChild("##plain");
         ImGui::PushFont(fonts().title);
         ImGui::SetWindowFontScale(L.promptScale * 0.6f);

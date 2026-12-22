@@ -376,7 +376,7 @@ AlignResult align(const float* guide, int64_t n, const AudioBuffer& dub, const A
     AlignResult r;
     const int sr = dub.sampleRate;
     if (n < sr / 5 || dub.frames <= 0 || dub.numChannels() == 0) {
-        r.error = "El audio es demasiado corto para alinearlo (minimo 0,2 s)";
+        r.error = "El audio es demasiado corto para alinearlo (mínimo 0,2 s)";
         return r;
     }
     auto prog = [&](double v) {

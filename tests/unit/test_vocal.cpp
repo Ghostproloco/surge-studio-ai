@@ -397,7 +397,7 @@ TEST(vocal_armonias_errores_claros) {
     o.keyKnown = true;
     o.scale = pitch::Scale::Chromatic;
     r = vocal::makeParts(makeTake(sp), {vocal::PartKind::FifthUp}, o);
-    CHECK(!r.ok && r.error.find("cromatica") != std::string::npos);
+    CHECK(!r.ok && r.error.find("cromática") != std::string::npos);
 }
 
 TEST(vocal_dobles_retardo_variable) {

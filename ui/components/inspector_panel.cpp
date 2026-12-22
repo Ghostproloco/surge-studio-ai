@@ -54,10 +54,10 @@ static void midiClipInspector(App& app, Clip& c) {
     ImGui::TextDisabled("%s", c.name.c_str());
     ImGui::Separator();
     float startSec = float(double(c.start) / sr);
-    if (editFloat(app, "Posicion (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
+    if (editFloat(app, "Posición (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
         c.start = std::max<int64_t>(0, int64_t(std::llround(startSec * sr)));
     infoRow(app, "Musical", app.formatBarsBeats(c.start));
-    infoRow(app, "Duracion", formatTime(double(c.length) / sr));
+    infoRow(app, "Duración", formatTime(double(c.length) / sr));
     infoRow(app, "Notas", std::to_string(midi::audibleNotes(c).size()) + " suenan de " + std::to_string(c.notes.size()));
     editFloat(app, "Ganancia (dB)", &c.gainDb, 0.05f, -60.0f, 0.0f, "%+.2f dB", "Ganancia de clip");
     ImGui::SetItemTooltip("Escala la velocidad de todas las notas del clip");
@@ -84,10 +84,10 @@ static void clipInspector(App& app, Clip& c) {
     ImGui::Separator();
 
     float startSec = float(double(c.start) / sr);
-    if (editFloat(app, "Posicion (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
+    if (editFloat(app, "Posición (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
         c.start = std::max<int64_t>(0, int64_t(std::llround(startSec * sr)));
     infoRow(app, "Musical", app.formatBarsBeats(c.start));
-    infoRow(app, "Duracion", formatTime(double(c.length) / sr), std::to_string(c.length) + " muestras");
+    infoRow(app, "Duración", formatTime(double(c.length) / sr), std::to_string(c.length) + " muestras");
     infoRow(app, "Desplaz. origen", formatTime(double(c.offset) / sr));
     editFloat(app, "Ganancia (dB)", &c.gainDb, 0.05f, -60.0f, 24.0f, "%+.2f dB", "Ganancia de clip");
     float fi = float(double(c.fadeIn) / sr * 1000.0), fo = float(double(c.fadeOut) / sr * 1000.0);
@@ -172,10 +172,10 @@ static void clipInspector(App& app, Clip& c) {
     if (!c.tune.empty())
         ImGui::TextColored(vec(kVioletHi), "Afinado con SURGE TUNE (%zu notas, suena %s)", c.tune.notes.size(),
                            c.tune.active ? "afinado" : "el original");
-    if (ImGui::Button(c.tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion")) app.tuneOpen(c.id);
+    if (ImGui::Button(c.tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinación")) app.tuneOpen(c.id);
     if (!c.restore.empty())
         ImGui::TextColored(vec(kCyan), "Restaurado (suena %s)", c.restore.active ? "lo restaurado" : "el original");
-    if (ImGui::Button(c.restore.empty() ? "Restaurar audio" : "Editar restauracion")) app.restoreOpen(c.id);
+    if (ImGui::Button(c.restore.empty() ? "Restaurar audio" : "Editar restauración")) app.restoreOpen(c.id);
 }
 
 static void trackInspector(App& app, Track& t) {
@@ -250,7 +250,7 @@ static void trackInspector(App& app, Track& t) {
     }
     infoRow(app, "Clips", std::to_string(t.clips.size()));
     {
-        ImGui::TextDisabled("Automatizacion");
+        ImGui::TextDisabled("Automatización");
         ImGui::SameLine(130 * s);
         const bool shown = app.autoLanes_.count(t.id) > 0;
         AutoTargetInfo cur;
@@ -267,7 +267,7 @@ static void trackInspector(App& app, Track& t) {
         if (cp && !cp->empty()) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Borrar##auto")) {
-                app.beginEdit("Borrar automatizacion");
+                app.beginEdit("Borrar automatización");
                 edit::clearLane(t, cur.target);
                 app.endEdit();
             }
@@ -284,12 +284,12 @@ static void trackInspector(App& app, Track& t) {
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("Que dibuja el carril de automatizacion: volumen, panorama o un parametro de un efecto "
+        ImGui::SetItemTooltip("Qué dibuja el carril de automatización: volumen, panorama o un parámetro de un efecto "
                               "de la pista (* = ya tiene puntos)");
         if (ImGui::IsItemHovered() || shown)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s: clic para anadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.",
+            ImGui::TextWrapped("%s: clic para añadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.",
                                cur.label.c_str());
             ImGui::PopStyleColor();
         }
@@ -299,7 +299,7 @@ static void trackInspector(App& app, Track& t) {
         drawInstrumentEditor(app, t);
         if (!app.project_.findTrack(t.id)) return;
     } else {
-        ImGui::TextDisabled("Grabacion");
+        ImGui::TextDisabled("Grabación");
         ImGui::SameLine(130 * app.uiScale());
         bool armed = t.armed;
         if (ImGui::Checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
@@ -310,7 +310,7 @@ static void trackInspector(App& app, Track& t) {
         const int avail = std::max(1, app.engine_.inputChannels());
         int f0 = 0, n0 = 1;
         trackInputRoute(t, app.settings_.inputMode, avail, f0, n0);
-        const std::string cur = t.inputChannel < 0 ? "Segun Ajustes (" + inputRouteName(f0, n0) + ")" : inputRouteName(f0, n0);
+        const std::string cur = t.inputChannel < 0 ? "Según Ajustes (" + inputRouteName(f0, n0) + ")" : inputRouteName(f0, n0);
         ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 230 * app.uiScale()));
         ImGui::BeginDisabled(app.rec_.active);
         if (ui::beginCombo("##input", cur.c_str())) {
@@ -320,7 +320,7 @@ static void trackInspector(App& app, Track& t) {
                 t.inputStereo = st;
                 app.endEdit();
             };
-            if (ImGui::Selectable("Segun Ajustes", t.inputChannel < 0)) pick(-1, false);
+            if (ImGui::Selectable("Según Ajustes", t.inputChannel < 0)) pick(-1, false);
             for (int c = 0; c < avail; ++c)
                 if (ImGui::Selectable(inputRouteName(c, 1).c_str(), t.inputChannel == c && !t.inputStereo))
                     pick(c, false);
@@ -343,7 +343,7 @@ static void trackInspector(App& app, Track& t) {
     drawFxChain(app, t.inserts, "insp", false, true);
     if (!app.project_.findTrack(t.id)) return;
     ImGui::Spacing();
-    ImGui::TextDisabled("Salida y envios");
+    ImGui::TextDisabled("Salida y envíos");
     drawTrackRouting(app, t, false);
 }
 
@@ -378,7 +378,7 @@ void drawInspector(App& app) {
         std::snprintf(b, sizeof b, "%.2f BPM, %d/%d", app.project_.bpm, app.project_.timeSigNum, app.project_.timeSigDen);
         infoRow(app, "Tempo", b);
         infoRow(app, "Tonalidad", app.project_.key.empty() ? "-" : app.project_.key);
-        infoRow(app, "Duracion", formatTime(double(app.project_.contentEnd()) / sr));
+        infoRow(app, "Duración", formatTime(double(app.project_.contentEnd()) / sr));
         infoRow(app, "Archivo", app.projectFile_.empty() ? "(sin guardar)" : app.projectFile_);
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);

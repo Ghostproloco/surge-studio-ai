@@ -12,10 +12,10 @@ namespace {
 
 const Info kInfo[] = {
     {"voz", "Voz sobre un beat",
-     "Beat, voz principal, dobles y adlibs con su cadena vocal, y buses de reverb y delay con envios"},
-    {"beat", "Beat desde cero", "SURGE Drums, bajo, acordes y melodia (instrumentos SURGE) y un bus de reverb"},
-    {"stems", "Mezclar stems", "Voz, bateria, bajo y otros; la musica sale por un bus y la voz tiene reverb"},
-    {"podcast", "Podcast o locucion", "Dos voces con cadena vocal y una pista de musica de fondo baja"},
+     "Beat, voz principal, dobles y adlibs con su cadena vocal, y buses de reverb y delay con envíos"},
+    {"beat", "Beat desde cero", "SURGE Drums, bajo, acordes y melodía (instrumentos SURGE) y un bus de reverb"},
+    {"stems", "Mezclar stems", "Voz, batería, bajo y otros; la música sale por un bus y la voz tiene reverb"},
+    {"podcast", "Podcast o locución", "Dos voces con cadena vocal y una pista de música de fondo baja"},
 };
 
 std::string fold(const std::string& s) {
@@ -91,7 +91,7 @@ std::string apply(Project& p, Kind k) {
             break;
         }
         case Kind::BeatFromScratch: {
-            const std::string drums = edit::addInstrumentTrack(p, "Bateria", InstrumentType::Drums).id;
+            const std::string drums = edit::addInstrumentTrack(p, "Batería", InstrumentType::Drums).id;
             // Mismos nombres, sonidos y colores que las partes de Composicion, que las reutiliza.
             Track& bass = edit::addInstrumentTrack(p, "Bajo", InstrumentType::Synth);
             bass.role = TrackRole::Bass;
@@ -99,7 +99,7 @@ std::string apply(Project& p, Kind k) {
             bass.instrument.params = synthPreset("bass");
             const std::string bassId = bass.id;
             const std::string keys = edit::addInstrumentTrack(p, "Acordes", InstrumentType::Synth).id;
-            const std::string lead = edit::addInstrumentTrack(p, "Melodia", InstrumentType::Synth).id;
+            const std::string lead = edit::addInstrumentTrack(p, "Melodía", InstrumentType::Synth).id;
             if (Track* t = p.findTrack(keys)) {
                 t->volumeDb = -6.0f;
                 t->instrument.params = synthPreset("pad");
@@ -118,10 +118,10 @@ std::string apply(Project& p, Kind k) {
         }
         case Kind::StemsMix: {
             const std::string voz = vocal(p, "Voz", TrackRole::LeadVocal, 0.0f, 0.0f).id;
-            const std::string dr = edit::addTrack(p, "Bateria", TrackRole::Drums).id;
+            const std::string dr = edit::addTrack(p, "Batería", TrackRole::Drums).id;
             const std::string ba = edit::addTrack(p, "Bajo", TrackRole::Bass).id;
             const std::string ot = edit::addTrack(p, "Otros", TrackRole::Instrumental).id;
-            const std::string mus = edit::addBus(p, "Musica");
+            const std::string mus = edit::addBus(p, "Música");
             for (const std::string& id : {dr, ba, ot}) edit::setTrackOutput(p, id, mus);
             const std::string rev = fxBus(p, "Reverb voz", FxType::Reverb, 0x2EC4B6);
             edit::setSend(p, voz, rev, -16.0f, false);
@@ -131,7 +131,7 @@ std::string apply(Project& p, Kind k) {
         case Kind::Podcast: {
             select = vocal(p, "Voz 1", TrackRole::LeadVocal, 0.0f, 0.0f).id;
             vocal(p, "Voz 2", TrackRole::SecondVocal, 0.0f, 0.0f);
-            edit::addTrack(p, "Musica de fondo", TrackRole::Instrumental).volumeDb = -18.0f;
+            edit::addTrack(p, "Música de fondo", TrackRole::Instrumental).volumeDb = -18.0f;
             break;
         }
         case Kind::Count: break;
@@ -148,7 +148,7 @@ std::string relativeAge(int64_t s) {
     if (d < 14) return "hace " + std::to_string(d) + " dias";
     if (d < 60) return "hace " + std::to_string(d / 7) + " semanas";
     if (d < 365) return "hace " + std::to_string(d / 30) + " meses";
-    return "hace mas de un ano";
+    return "hace más de un año";
 }
 
 }  // namespace surge::templates

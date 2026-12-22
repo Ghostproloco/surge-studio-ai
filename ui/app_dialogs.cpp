@@ -146,7 +146,7 @@ void App::drawAudioSettings() {
                 if (ImGui::Selectable(o.c_str(), o == settings_.outputDevice)) settings_.outputDevice = o;
             ImGui::EndCombo();
         }
-        ImGui::TextUnformatted("Bufer");
+        ImGui::TextUnformatted("Búfer");
         labelGap(170);
         ImGui::SetNextItemWidth(160 * s);
         if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
@@ -161,7 +161,7 @@ void App::drawAudioSettings() {
             ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
             ImGui::SameLine();
             helpMarker("El dispositivo se abre a la frecuencia del proyecto. Si el hardware usa otra, el sistema "
-                       "convierte automaticamente.");
+                       "convierte automáticamente.");
         } else {
             int r = settings_.sampleRate == 44100 ? 0 : 1;
             if (ImGui::RadioButton("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
@@ -170,7 +170,7 @@ void App::drawAudioSettings() {
         }
         if (primaryButton("Aplicar", ImVec2(130 * s, 0))) applyAudioSettings();
         ImGui::SameLine();
-        ImGui::TextDisabled("El cambio reinicia el dispositivo sin perder la posicion.");
+        ImGui::TextDisabled("El cambio reinicia el dispositivo sin perder la posición.");
 
         ImGui::Separator();
         auto st = engine_.stats();
@@ -190,7 +190,7 @@ void App::drawAudioSettings() {
             row("Dispositivo", st.running ? st.deviceName : "-");
             row("Frecuencia", st.running ? std::to_string(st.sampleRate) + " Hz" : "-");
             std::snprintf(b, sizeof b, "%d muestras x %d periodos", st.bufferFrames, std::max(1, st.periods));
-            row("Bufer concedido", st.running ? b : "-");
+            row("Búfer concedido", st.running ? b : "-");
             std::snprintf(b, sizeof b, "%.2f ms (calculada por el búfer, no medida)", st.reportedOutputLatencyMs);
             row("Latencia de salida", st.running ? b : "-");
             row("Entrada", st.inputRunning ? st.inputDeviceName : (settings_.inputEnabled ? "no disponible" : "desactivada"));
@@ -208,7 +208,7 @@ void App::drawAudioSettings() {
         if (platform::kIsWeb) dimText("El micrófono lo elige el navegador: se cambia en los permisos de la página.");
         else pendingBadge("ASIO: pendiente (se usa WASAPI en Windows).");
         if (st.nullBackend)
-            ImGui::TextColored(vec(kYellow), "No se encontro ningun dispositivo de salida. El reloj del motor avanza, "
+            ImGui::TextColored(vec(kYellow), "No se encontró ningún dispositivo de salida. El reloj del motor avanza, "
                                              "pero no suena nada.");
     }
     ImGui::End();
@@ -336,7 +336,7 @@ void App::drawExportDialog() {
         ImGui::SameLine();
         ImGui::BeginDisabled(!export_.normalize);
         ImGui::SetNextItemWidth(120 * s);
-        ImGui::SliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
+        ui::sliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
         ImGui::EndDisabled();
         label("Pistas por separado");
         ImGui::Checkbox("Exportar cada pista como archivo (stems)", &export_.stems);
@@ -463,7 +463,7 @@ void App::drawMonitor() {
             row("Medios cargados", std::to_string(pool_.items().size()));
             ImGui::EndTable();
         }
-        if (ImGui::Button("Exportar diagnostico")) {
+        if (ImGui::Button("Exportar diagnóstico")) {
             nlohmann::json j;
             j["app"] = SURGE_VERSION_STRING;
             j["os"] = si.os;
@@ -500,7 +500,7 @@ static bool parseFloat(const std::string& s, float& out) {
 
 void App::registerCommands() {
     auto needProject = [this](std::string& r) {
-        if (!hasProject_) r = "No hay ningun proyecto abierto";
+        if (!hasProject_) r = "No hay ningún proyecto abierto";
         return hasProject_;
     };
     auto needTrack = [this, needProject](std::string& r) -> Track* {
@@ -550,12 +550,12 @@ void App::registerCommands() {
              r = "Audio y dispositivos";
              return true;
          }},
-        {"project.create_snapshot", "Guardar revision (REVnn)", "descripcion",
+        {"project.create_snapshot", "Guardar revisión (REVnn)", "descripcion",
          [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              std::string err;
              std::string tag = createRevision(a, err);
-             r = tag.empty() ? err : "Revision " + tag + " guardada";
+             r = tag.empty() ? err : "Revisión " + tag + " guardada";
              return !tag.empty();
          }},
         {"project.set_tempo", "Cambiar tempo", "bpm", [this, needProject](const std::string& a, std::string& r) {
@@ -607,7 +607,7 @@ void App::registerCommands() {
              r = std::string("Pista creada: ") + (sound ? sound->name : instrumentInfo(type).name);
              return true;
          }},
-        {"track.create_drums", "Crear pista de bateria SURGE Drums (mapa General MIDI)", "",
+        {"track.create_drums", "Crear pista de batería SURGE Drums (mapa General MIDI)", "",
          [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              addInstrumentTrack(InstrumentType::Drums);
@@ -887,7 +887,7 @@ void App::registerCommands() {
              if (!c) return false;
              auto m = pool_.get(c->mediaId);
              if (!m || !m->buffer) {
-                 r = "El audio del clip no esta cargado";
+                 r = "El audio del clip no está cargado";
                  return false;
              }
              // Analiza solo la region usada por el clip.
@@ -900,7 +900,7 @@ void App::registerCommands() {
              char b[256];
              std::snprintf(b, sizeof b, "Pico %.2f dBFS | True Peak %.2f dBTP | %.1f LUFS | RMS %.1f dBFS%s",
                            lr.samplePeakDb, lr.truePeakDb, lr.integratedLufs, lr.rmsDb,
-                           lr.samplePeakDb >= -0.01 ? " | posible saturacion" : "");
+                           lr.samplePeakDb >= -0.01 ? " | posible saturación" : "");
              r = b;
              return true;
          }},
@@ -930,10 +930,10 @@ void App::registerCommands() {
              r = "Cursor en " + formatTime(t);
              return true;
          }},
-        {"record.toggle", "Grabar / detener grabacion", "", [this](const std::string&, std::string& r) {
+        {"record.toggle", "Grabar / detener grabación", "", [this](const std::string&, std::string& r) {
              const bool was = rec_.active;
              toggleRecord();
-             r = was ? "Grabacion detenida" : (rec_.active ? "Grabando" : "No se pudo empezar a grabar");
+             r = was ? "Grabación detenida" : (rec_.active ? "Grabando" : "No se pudo empezar a grabar");
              return was || rec_.active;
          }},
         {"record.arm", "Armar la pista seleccionada para grabar", "", [this, needProject](const std::string&, std::string& r) {
@@ -946,10 +946,10 @@ void App::registerCommands() {
              r = "Pista armada";
              return true;
          }},
-        {"punch.toggle", "Activar/desactivar el pinchazo automatico", "", [this, needProject](const std::string&, std::string& r) {
+        {"punch.toggle", "Activar/desactivar el pinchazo automático", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              if (project_.punchOut <= project_.punchIn) {
-                 r = "Marca antes la region (Alt + arrastrar en la regla o punch.set 5-9)";
+                 r = "Marca antes la región (Alt + arrastrar en la regla o punch.set 5-9)";
                  return false;
              }
              beginEdit("Pinchazo");
@@ -958,22 +958,22 @@ void App::registerCommands() {
              r = project_.punchEnabled ? "Pinchazo activado" : "Pinchazo desactivado";
              return true;
          }},
-        {"punch.from_loop", "Region de pinchazo = region de loop", "", [this, needProject](const std::string&, std::string& r) {
+        {"punch.from_loop", "Región de pinchazo = región de loop", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              if (project_.loopEnd <= project_.loopStart) {
-                 r = "No hay region de loop";
+                 r = "No hay región de loop";
                  return false;
              }
              setPunchRange(project_.loopStart, project_.loopEnd, true);
              r = "Pinchazo en " + formatBarsBeats(project_.punchIn) + " - " + formatBarsBeats(project_.punchOut);
              return project_.punchEnabled;
          }},
-        {"punch.set", "Region de pinchazo en compases (inicio-fin, el fin no se incluye)", "5-9",
+        {"punch.set", "Región de pinchazo en compases (inicio-fin, el fin no se incluye)", "5-9",
          [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              double b0 = 0, b1 = 0;
              if (std::sscanf(a.c_str(), "%lf-%lf", &b0, &b1) != 2 || b0 < 1 || b1 <= b0) {
-                 r = "Formato: 5-9 (del compas 5 al 9)";
+                 r = "Formato: 5-9 (del compás 5 al 9)";
                  return false;
              }
              const double bar = project_.samplesPerBar();
@@ -981,9 +981,9 @@ void App::registerCommands() {
              r = "Pinchazo en " + formatBarsBeats(project_.punchIn) + " - " + formatBarsBeats(project_.punchOut);
              return project_.punchEnabled;
          }},
-        {"record.metronome", "Activar/desactivar metronomo", "", [this](const std::string&, std::string& r) {
+        {"record.metronome", "Activar/desactivar metrónomo", "", [this](const std::string&, std::string& r) {
              settings_.metronome = !settings_.metronome;
-             r = settings_.metronome ? "Metronomo activado" : "Metronomo desactivado";
+             r = settings_.metronome ? "Metrónomo activado" : "Metrónomo desactivado";
              return true;
          }},
         {"record.measure_latency", "Medir latencia de ida y vuelta", "", [this](const std::string&, std::string& r) {
@@ -991,7 +991,7 @@ void App::registerCommands() {
              r = lat_.running ? "Midiendo (unos 3 s)..." : "No se pudo medir: revisa la entrada";
              return lat_.running;
          }},
-        {"fx.add", "Anadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune",
+        {"fx.add", "Añadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune",
          [this, needProject](const std::string& arg, std::string& r) {
              if (!needProject(r)) return false;
              Track* t = project_.findTrack(selectedTrack_);
@@ -1004,19 +1004,19 @@ void App::registerCommands() {
                  r = "Efecto desconocido. Usa: eq, compressor, deesser, gate, reverb, delay, saturation, limiter o tune";
                  return false;
              }
-             beginEdit(std::string("Anadir ") + fxInfo(type).name);
+             beginEdit(std::string("Añadir ") + fxInfo(type).name);
              const std::string id = edit::addEffect(t->inserts, type);
              endEdit();
              if (id.empty()) {
-                 r = "La cadena de la pista esta llena";
+                 r = "La cadena de la pista está llena";
                  return false;
              }
              selectedFx_ = id;
              showFxEditor_ = focusFxEditor_ = true;
-             r = std::string(fxInfo(type).name) + " anadido a " + t->name;
+             r = std::string(fxInfo(type).name) + " añadido a " + t->name;
              return true;
          }},
-        {"fx.vocal_chain", "Anadir la cadena de voz basica a la pista seleccionada", "",
+        {"fx.vocal_chain", "Añadir la cadena de voz básica a la pista seleccionada", "",
          [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              Track* t = project_.findTrack(selectedTrack_);
@@ -1024,24 +1024,24 @@ void App::registerCommands() {
                  r = "Selecciona una pista";
                  return false;
              }
-             beginEdit("Cadena de voz basica");
+             beginEdit("Cadena de voz básica");
              const bool ok = edit::addVocalChain(t->inserts);
              endEdit();
-             r = ok ? "Cadena de voz anadida a " + t->name : "No caben 4 efectos mas en la cadena";
+             r = ok ? "Cadena de voz añadida a " + t->name : "No caben 4 efectos más en la cadena";
              return ok;
          }},
-        {"fx.master_limiter", "Anadir un limitador al master", "", [this, needProject](const std::string&, std::string& r) {
+        {"fx.master_limiter", "Añadir un limitador al master", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              beginEdit("Limitador en el master");
              const std::string id = edit::addEffect(project_.masterInserts, FxType::Limiter);
              endEdit();
              if (id.empty()) {
-                 r = "La cadena del master esta llena";
+                 r = "La cadena del master está llena";
                  return false;
              }
              selectedFx_ = id;
              showFxEditor_ = focusFxEditor_ = true;
-             r = "Limitador anadido al master";
+             r = "Limitador añadido al master";
              return true;
          }},
         {"bus.create", "Crear un bus", "vacio|reverb|delay", [this, needProject](const std::string& arg, std::string& r) {
@@ -1050,7 +1050,7 @@ void App::registerCommands() {
              beginEdit("Crear bus");
              const std::string id = createFxBus(*this, kind);
              endEdit();
-             r = id.empty() ? "No caben mas buses" : "Bus creado: " + project_.findBus(id)->name;
+             r = id.empty() ? "No caben más buses" : "Bus creado: " + project_.findBus(id)->name;
              return !id.empty();
          }},
         {"bus.output", "Salida de un bus: al master o a otro bus", "Coros > Voces",
@@ -1075,14 +1075,14 @@ void App::registerCommands() {
              const std::string dn = trim(arg.substr(gt + 1));
              Bus* dst = (dn == "master" || dn == "Master") ? nullptr : find(dn);
              if (!src || (!dst && dn != "master" && dn != "Master")) {
-                 r = "No hay ningun bus con ese nombre";
+                 r = "No hay ningún bus con ese nombre";
                  return false;
              }
              const std::string sid = src->id, did = dst ? dst->id : std::string(), sname = src->name;
              const std::string dname = dst ? dst->name : std::string("Master");
              Project probe = project_;
              if (!edit::setBusOutput(probe, sid, did)) {
-                 r = "No se puede: " + dname + " ya sale a " + sname + " (seria un ciclo)";
+                 r = "No se puede: " + dname + " ya sale a " + sname + " (sería un ciclo)";
                  return false;
              }
              beginEdit("Salida de bus");
@@ -1100,7 +1100,7 @@ void App::registerCommands() {
                  for (auto& b : project_.buses)
                      if (b.name == arg || b.id == arg) bid = b.id;
                  if (bid.empty()) {
-                     r = "No hay ningun bus '" + arg + "'";
+                     r = "No hay ningún bus '" + arg + "'";
                      return false;
                  }
              }
@@ -1129,7 +1129,7 @@ void App::registerCommands() {
              }
              Project probe = project_;
              if (!edit::setSidechain(probe, selectedFx_, src)) {
-                 r = "No se puede: es la misma pista o haria un ciclo";
+                 r = "No se puede: es la misma pista o haría un ciclo";
                  return false;
              }
              beginEdit("Sidechain");
@@ -1169,7 +1169,7 @@ void App::registerCommands() {
                  r = ok ? "Preajuste aplicado: " + info.name : "Ese preajuste es de otro plugin";
                  return ok;
              }
-             r = "No hay ningun preajuste '" + arg + "' de este efecto";
+             r = "No hay ningún preajuste '" + arg + "' de este efecto";
              return false;
          }},
         {"preset.save_chain", "Guardar la cadena de la pista seleccionada como preajuste", "Nombre",
@@ -1180,7 +1180,7 @@ void App::registerCommands() {
              r = "Cadena guardada: " + arg + " (" + std::to_string(t->inserts.size()) + " efectos)";
              return true;
          }},
-        {"preset.load_chain", "Anadir una cadena guardada a la pista seleccionada", "Nombre",
+        {"preset.load_chain", "Añadir una cadena guardada a la pista seleccionada", "Nombre",
          [this, needTrack](const std::string& arg, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
@@ -1196,13 +1196,13 @@ void App::registerCommands() {
                  beginEdit("Cargar cadena " + info.name);
                  t->inserts.insert(t->inserts.end(), fx.begin(), fx.end());
                  endEdit();
-                 r = "Cadena anadida a " + t->name + ": " + info.name;
+                 r = "Cadena añadida a " + t->name + ": " + info.name;
                  return true;
              }
              r = "No hay ninguna cadena guardada '" + arg + "'";
              return false;
          }},
-        {"auto.target", "Parametro del carril de automatizacion de la pista seleccionada", "volumen|panorama|Compresor · Umbral",
+        {"auto.target", "Parámetro del carril de automatización de la pista seleccionada", "volumen|panorama|Compresor · Umbral",
          [this, needTrack](const std::string& arg, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
@@ -1216,11 +1216,11 @@ void App::registerCommands() {
                      (want == "volumen" && ti.target.empty())) {
                      autoTarget_[t->id] = ti.target;
                      autoLanes_.insert(t->id);
-                     r = "Automatizacion de " + t->name + ": " + ti.label;
+                     r = "Automatización de " + t->name + ": " + ti.label;
                      return true;
                  }
              }
-             r = "Parametros de " + t->name + ":";
+             r = "Parámetros de " + t->name + ":";
              for (const AutoTargetInfo& ti : automationTargets(*t)) r += " " + ti.label + ";";
              return false;
          }},
@@ -1230,7 +1230,7 @@ void App::registerCommands() {
              r = "Apariencia y luces";
              return true;
          }},
-        {"view.lights", "Luces RGB: apagadas | suaves | espectro | musica | color", "modo",
+        {"view.lights", "Luces RGB: apagadas | suaves | espectro | música | color", "modo",
          [this](const std::string& a, std::string& r) {
              static const char* names[5] = {"apagadas", "suaves", "espectro", "musica", "color"};
              for (int i = 0; i < 5; ++i)
@@ -1239,7 +1239,7 @@ void App::registerCommands() {
                      r = std::string("Luces: ") + names[i];
                      return true;
                  }
-             r = "Modos: apagadas, suaves, espectro, musica o color";
+             r = "Modos: apagadas, suaves, espectro, música o color";
              return false;
          }},
         {"view.fx_editor", "Mostrar el editor de efectos", "", [this](const std::string&, std::string& r) {
@@ -1247,33 +1247,33 @@ void App::registerCommands() {
              r = "Editor de efectos";
              return true;
          }},
-        {"view.tune", "Mostrar SURGE TUNE (afinacion nota a nota) con el clip seleccionado", "",
+        {"view.tune", "Mostrar SURGE TUNE (afinación nota a nota) con el clip seleccionado", "",
          [this](const std::string&, std::string& r) {
              showTune_ = true;
              if (!selectedClip_.empty()) tuneOpen(selectedClip_);
              r = "SURGE TUNE";
              return true;
          }},
-        {"view.restore", "Mostrar Restaurar audio (ruido, clics, zumbido, saturacion) con el clip seleccionado", "",
+        {"view.restore", "Mostrar Restaurar audio (ruido, clics, zumbido, saturación) con el clip seleccionado", "",
          [this](const std::string&, std::string& r) {
              showRestore_ = true;
              if (!selectedClip_.empty()) restoreOpen(selectedClip_);
              r = "Restaurar audio";
              return true;
          }},
-        {"view.stems", "Mostrar Separar pistas (voz, bateria, bajo y otros con IA local) con el clip seleccionado", "",
+        {"view.stems", "Mostrar Separar pistas (voz, batería, bajo y otros con IA local) con el clip seleccionado", "",
          [this](const std::string&, std::string& r) {
              stemsOpen(selectedClip_);
              r = "Separar pistas";
              return true;
          }},
-        {"view.master", "Mostrar la ventana Mastering (mastering automatico)", "",
+        {"view.master", "Mostrar la ventana Mastering (mastering automático)", "",
          [this](const std::string&, std::string& r) {
              showMaster_ = true;
              r = "Mastering";
              return true;
          }},
-        {"master.auto", "Masterizar la cancion: streaming, apple, loud o podcast (por defecto streaming)", "streaming",
+        {"master.auto", "Masterizar la canción: streaming, apple, loud o podcast (por defecto streaming)", "streaming",
          [this](const std::string& a, std::string& r) {
              std::string key = a.empty() ? "streaming" : a;
              showMaster_ = true;
@@ -1281,13 +1281,13 @@ void App::registerCommands() {
              r = "Masterizando (" + key + ")...";
              return true;
          }},
-        {"view.compose", "Mostrar Composicion (acordes, bajo, bateria y melodia por reglas)", "",
+        {"view.compose", "Mostrar Composición (acordes, bajo, batería y melodía por reglas)", "",
          [this](const std::string&, std::string& r) {
              showCompose_ = true;
-             r = "Composicion";
+             r = "Composición";
              return true;
          }},
-        {"compose.chords", "Crear acordes en el cursor: progresion (I V vi IV, Am F C G...) y, si quieres, @ritmo "
+        {"compose.chords", "Crear acordes en el cursor: progresión (I V vi IV, Am F C G...) y, si quieres, @ritmo "
                            "(sostenidos, blancas, negras, corcheas, arpegio, tresillo)",
          "progresion",
          [this](const std::string& a, std::string& r) {
@@ -1313,7 +1313,7 @@ void App::registerCommands() {
              r = std::string("Acordes creados: ") + compose_.prog;
              return true;
          }},
-        {"compose.bass", "Crear el bajo de la progresion en el cursor (fundamental, corcheas, octavas, tresillo)", "estilo",
+        {"compose.bass", "Crear el bajo de la progresión en el cursor (fundamental, corcheas, octavas, tresillo)", "estilo",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::bassStyleFromKey(a, compose_.s.bassStyle)) {
                  r = "Estilo de bajo desconocido: " + a;
@@ -1323,17 +1323,17 @@ void App::registerCommands() {
              r = "Bajo creado";
              return true;
          }},
-        {"compose.drums", "Crear un patron de bateria en el cursor: reggaeton, trap, boombap, pop, house o rock", "estilo",
+        {"compose.drums", "Crear un patron de batería en el cursor: reggaetón, trap, boombap, pop, house o rock", "estilo",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
-                 r = "Estilo de bateria desconocido: " + a;
+                 r = "Estilo de batería desconocido: " + a;
                  return false;
              }
              if (!composePart(compose::PartKind::Drums, r)) return false;
-             r = std::string("Bateria creada: ") + compose::drumStyleName(compose_.s.drumStyle);
+             r = std::string("Batería creada: ") + compose::drumStyleName(compose_.s.drumStyle);
              return true;
          }},
-        {"compose.melody", "Crear una melodia sobre la progresion en el cursor (pocas, normal o muchas notas; otra = otra variacion)",
+        {"compose.melody", "Crear una melodía sobre la progresión en el cursor (pocas, normal o muchas notas; otra = otra variación)",
          "notas",
          [this](const std::string& a, std::string& r) {
              if (a == "pocas") compose_.s.melody.density = 0.15f;
@@ -1345,18 +1345,18 @@ void App::registerCommands() {
                  return false;
              }
              if (!composePart(compose::PartKind::Melody, r)) return false;
-             r = "Melodia creada";
+             r = "Melodía creada";
              return true;
          }},
-        {"compose.all", "Crear acordes, bajo, bateria y melodia en el cursor (estilo de bateria opcional)", "estilo",
+        {"compose.all", "Crear acordes, bajo, batería y melodía en el cursor (estilo de batería opcional)", "estilo",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
-                 r = "Estilo de bateria desconocido: " + a;
+                 r = "Estilo de batería desconocido: " + a;
                  return false;
              }
              for (bool& b : compose_.part) b = true;
              if (!composeAll(r)) return false;
-             r = "Acordes, bajo, bateria y melodia creados";
+             r = "Acordes, bajo, batería y melodía creados";
              return true;
          }},
         {"song.open", "Canción desde la letra: tu letra, el estilo y la voz entrenada que la canta", "",
@@ -1398,7 +1398,7 @@ void App::registerCommands() {
              r = "Instrumental en marcha";
              return true;
          }},
-        {"project.template", "Empezar con una plantilla: voz | beat | stems | podcast (en un proyecto vacio)", "plantilla",
+        {"project.template", "Empezar con una plantilla: voz | beat | stems | podcast (en un proyecto vacío)", "plantilla",
          [this](const std::string& a, std::string& r) {
              templates::Kind k;
              if (!templates::fromKey(a, k)) {
@@ -1409,10 +1409,10 @@ void App::registerCommands() {
              r = std::string("Plantilla: ") + templates::info(k).name;
              return true;
          }},
-        {"view.smartedit", "Mostrar Edicion inteligente (silencios, respiraciones, golpes, alinear dobles)", "",
+        {"view.smartedit", "Mostrar Edición inteligente (silencios, respiraciones, golpes, alinear dobles)", "",
          [this](const std::string&, std::string& r) {
              showSmartEdit_ = true;
-             r = "Edicion inteligente";
+             r = "Edición inteligente";
              return true;
          }},
         {"edit.strip_silence", "Quitar los silencios de los clips seleccionados o de la pista seleccionada (umbral en dBFS opcional)",
@@ -1481,7 +1481,7 @@ void App::registerCommands() {
              r = ok ? d : e;
              return ok;
          }},
-        {"edit.align", "Alinear los clips (dobles) con una pista guia, sin cambiar el tono", "pista guia",
+        {"edit.align", "Alinear los clips (dobles) con una pista guía, sin cambiar el tono", "pista guía",
          [this](const std::string& a, std::string& r) {
              std::string gid;
              if (a.empty()) {
@@ -1495,7 +1495,7 @@ void App::registerCommands() {
                      if (t.id == a || producerNormalize(t.name) == producerNormalize(a)) gid = t.id;
              }
              if (gid.empty()) {
-                 r = a.empty() ? "Di la pista guia (la voz principal)" : "No hay ninguna pista llamada '" + a + "'";
+                 r = a.empty() ? "Di la pista guía (la voz principal)" : "No hay ninguna pista llamada '" + a + "'";
                  return false;
              }
              smart_.fromCommand = true;
@@ -1505,7 +1505,7 @@ void App::registerCommands() {
              if (ok) r = queued ? "Alinear: en cola (se hace al terminar lo anterior)" : "Alineando...";
              return ok;
          }},
-        {"view.vocal", "Mostrar Voz inteligente (analisis de la toma y cadena de voz por estilo)", "",
+        {"view.vocal", "Mostrar Voz inteligente (análisis de la toma y cadena de voz por estilo)", "",
          [this](const std::string&, std::string& r) {
              showVocal_ = true;
              r = "Voz inteligente";
@@ -1542,7 +1542,7 @@ void App::registerCommands() {
                  "...";
              return true;
          }},
-        {"vocal.parts", "Dobles y armonias de la voz seleccionada: dobles, tercera, tercera-abajo, quinta, octava-abajo",
+        {"vocal.parts", "Dobles y armonías de la voz seleccionada: dobles, tercera, tercera-abajo, quinta, octava-abajo",
          "dobles tercera", [this](const std::string& a, std::string& r) {
              std::vector<vocal::PartKind> kinds;
              if (!vocal::parsePartList(a.empty() ? std::string("dobles tercera") : a, kinds, r)) return false;
@@ -1557,7 +1557,7 @@ void App::registerCommands() {
                  "'...";
              return true;
          }},
-        {"master.remove", "Quitar el mastering automatico del master", "", [this](const std::string&, std::string& r) {
+        {"master.remove", "Quitar el mastering automático del master", "", [this](const std::string&, std::string& r) {
              if (!project_.mastering.active) {
                  r = "No hay mastering aplicado";
                  return false;
@@ -1572,13 +1572,13 @@ void App::registerCommands() {
              r = "Letras";
              return true;
          }},
-        {"view.prompter", "Mostrar el apuntador (letra grande que sigue la cancion)", "",
+        {"view.prompter", "Mostrar el apuntador (letra grande que sigue la canción)", "",
          [this](const std::string&, std::string& r) {
              showPrompter_ = true;
              r = "Apuntador";
              return true;
          }},
-        {"view.voice_lab", "Mostrar Voice Lab (conversion de voz)", "", [this](const std::string&, std::string& r) {
+        {"view.voice_lab", "Mostrar Voice Lab (conversión de voz)", "", [this](const std::string&, std::string& r) {
              openVoiceLab("");
              r = "Voice Lab";
              return true;
@@ -1681,10 +1681,10 @@ void App::registerCommands() {
                  export_.format = f;
              }
              showExport_ = true;
-             r = "Dialogo de exportacion abierto";
+             r = "Diálogo de exportación abierto";
              return true;
          }},
-        {"track.select", "Seleccionar una pista (nombre o id; @ultima = la ultima)", "nombre",
+        {"track.select", "Seleccionar una pista (nombre o id; @última = la última)", "nombre",
          [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              const Track* found = nullptr;
@@ -1699,7 +1699,7 @@ void App::registerCommands() {
              r = "Pista seleccionada: " + found->name;
              return true;
          }},
-        {"track.input", "Entrada que graba la pista seleccionada: 3, 3-4 (estereo) o auto", "1",
+        {"track.input", "Entrada que graba la pista seleccionada: 3, 3-4 (estéreo) o auto", "1",
          [this, needTrack](const std::string& a, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
@@ -1717,7 +1717,7 @@ void App::registerCommands() {
              } else if (std::sscanf(a.c_str(), "%d", &c0) == 1 && c0 >= 1 && c0 <= 64 && a.find('-') == std::string::npos) {
                  ch = c0 - 1;
              } else {
-                 r = "Formato: 3 (entrada 3), 3-4 (estereo) o auto";
+                 r = "Formato: 3 (entrada 3), 3-4 (estéreo) o auto";
                  return false;
              }
              beginEdit("Entrada de la pista");
@@ -1726,7 +1726,7 @@ void App::registerCommands() {
              endEdit();
              int f = 0, n = 1;
              trackInputRoute(*t, settings_.inputMode, std::max(1, engine_.inputChannels()), f, n);
-             r = t->name + ": " + (ch < 0 ? "segun Ajustes, " : "") + inputRouteName(f, n);
+             r = t->name + ": " + (ch < 0 ? "según Ajustes, " : "") + inputRouteName(f, n);
              return true;
          }},
         {"takes.lanes", "Mostrar u ocultar los carriles de tomas (comping) de la pista seleccionada", "",
@@ -1770,11 +1770,11 @@ void App::registerCommands() {
              if (!t) return false;
              float lv = -14.0f;
              if (!a.empty() && (!parseFloat(a, lv) || lv < -60 || lv > 6)) {
-                 r = "Nivel del envio entre -60 y +6 dB";
+                 r = "Nivel del envío entre -60 y +6 dB";
                  return false;
              }
              const std::string tid = t->id, tname = t->name;
-             beginEdit("Envio a reverb");
+             beginEdit("Envío a reverb");
              std::string busId;
              for (const Bus& b : project_.buses)
                  for (const Effect& e : b.inserts)
@@ -1783,45 +1783,45 @@ void App::registerCommands() {
              const bool ok = !busId.empty() && edit::setSend(project_, tid, busId, lv, false);
              endEdit();
              r = ok ? tname + " -> " + project_.findBus(busId)->name + " (" + formatDb(lv) + " dB)"
-                    : "No se pudo crear el envio (sin buses o envios libres)";
+                    : "No se pudo crear el envío (sin buses o envíos libres)";
              return ok;
          }},
-        {"render.run", "Exportar ya con los ajustes del dialogo de exportacion", "", [this, needProject](const std::string&, std::string& r) {
+        {"render.run", "Exportar ya con los ajustes del diálogo de exportación", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              showExport_ = true;
              startExport();
              if (!export_.running) {
-                 r = "No se pudo empezar la exportacion (mira el aviso)";
+                 r = "No se pudo empezar la exportación (mira el aviso)";
                  return false;
              }
              r = "Exportando y verificando el archivo...";
              return true;
          }},
-        {"producer.auto", "Mezcla automatica y mastering: streaming, apple, loud, podcast o none", "streaming",
+        {"producer.auto", "Mezcla automática y mastering: streaming, apple, loud, podcast o none", "streaming",
          [this](const std::string& a, std::string& r) {
              std::string err;
              if (!producerAutoStart(a.empty() ? "streaming" : a, err)) {
                  r = err;
                  return false;
              }
-             r = "Midiendo cada pista para la mezcla automatica...";
+             r = "Midiendo cada pista para la mezcla automática...";
              return true;
          }},
-        {"diag.export", "Diagnostico del sistema (crea SURGE_WINDOWS_DIAGNOSTICS.txt sin datos privados)", "",
+        {"diag.export", "Diagnóstico del sistema (crea SURGE_WINDOWS_DIAGNOSTICS.txt sin datos privados)", "",
          [this](const std::string&, std::string& r) {
              if (platform::kIsWeb) {
-                 r = "El diagnostico es de la app de PC";
+                 r = "El diagnóstico es de la app de PC";
                  return false;
              }
              if (diagRunning_) {
-                 r = "Ya se esta creando el diagnostico";
+                 r = "Ya se está creando el diagnóstico";
                  return false;
              }
              exportDiagnostics();
-             r = "Creando el informe de diagnostico...";
+             r = "Creando el informe de diagnóstico...";
              return true;
          }},
-        {"view.producer", "Mostrar SURGE PRODUCER (asistente: pidelo con palabras)", "", [this](const std::string&, std::string& r) {
+        {"view.producer", "Mostrar SURGE PRODUCER (asistente: pídelo con palabras)", "", [this](const std::string&, std::string& r) {
              showProducer_ = true;
              producer_.focusInput = true;
              r = "SURGE PRODUCER";
@@ -2077,21 +2077,21 @@ void App::drawHistoryPanel() {
         ImGui::PopFont();
         static char label[96] = "";
         ImGui::SetNextItemWidth(-130 * uiScale());
-        ImGui::InputTextWithHint("##revlbl", "descripcion (opcional)", label, sizeof label);
+        ImGui::InputTextWithHint("##revlbl", "descripción (opcional)", label, sizeof label);
         ImGui::SameLine();
-        if (ImGui::Button("Guardar revision", ImVec2(-1, 0))) {
+        if (ImGui::Button("Guardar revisión", ImVec2(-1, 0))) {
             std::string err;
             std::string tag = createRevision(label, err);
             if (tag.empty())
                 toast(err, kYellow);
             else {
-                toast("Revision " + tag + " guardada en Revisions/", kGreen);
+                toast("Revisión " + tag + " guardada en Revisions/", kGreen);
                 label[0] = 0;
             }
         }
         auto revs = listRevisions();
         if (revs.empty()) ImGui::TextDisabled(projectFile_.empty() ? "Guarda el proyecto para crear revisiones."
-                                                                    : "Aun no hay revisiones.");
+                                                                    : "Aún no hay revisiones.");
         for (auto it = revs.rbegin(); it != revs.rend(); ++it) {
             ImGui::PushID(it->c_str());
             ImGui::TextUnformatted(pathToUtf8(pathFromUtf8(*it).stem()).c_str());
@@ -2100,7 +2100,7 @@ void App::drawHistoryPanel() {
             if (ImGui::SmallButton("Restaurar")) {
                 std::string err;
                 if (restoreRevision(*it, err))
-                    toast("Revision restaurada (Ctrl+Z vuelve al estado anterior)", kGreen);
+                    toast("Revisión restaurada (Ctrl+Z vuelve al estado anterior)", kGreen);
                 else
                     toast(err, kRed, 8);
             }
@@ -2111,7 +2111,7 @@ void App::drawHistoryPanel() {
         ImGui::TextUnformatted("Acciones");
         ImGui::PopFont();
         auto labels = history_.labels();
-        if (labels.empty()) ImGui::TextDisabled("Sin cambios en esta sesion.");
+        if (labels.empty()) ImGui::TextDisabled("Sin cambios en esta sesión.");
         int i = 0;
         for (auto it = labels.rbegin(); it != labels.rend() && i < 200; ++it, ++i)
             ImGui::TextColored(vec(i == 0 ? kText : kText2), "%s", it->c_str());
@@ -2128,12 +2128,12 @@ void App::drawAbout() {
         ImGui::PushFont(fonts().title);
         ImGui::TextUnformatted("SURGE STUDIO AI");
         ImGui::PopFont();
-        ImGui::Text("Version %s  -  SURGERAPS", SURGE_VERSION_STRING);
+        ImGui::Text("Versión %s  -  SURGERAPS", SURGE_VERSION_STRING);
         ImGui::Separator();
         ImGui::TextUnformatted("Componentes de terceros (ver carpeta licenses/):");
         ImGui::BulletText("Dear ImGui - MIT");
         ImGui::BulletText("SDL2 - zlib");
-        ImGui::BulletText("miniaudio - dominio publico / MIT-0");
+        ImGui::BulletText("miniaudio - dominio público / MIT-0");
         ImGui::BulletText("nlohmann/json - MIT");
         ImGui::BulletText("Inter y JetBrains Mono - SIL Open Font License 1.1");
         if (ImGui::Button("Cerrar")) ImGui::CloseCurrentPopup();
@@ -2211,7 +2211,7 @@ void App::drawSaveWorkspace() {
         showSaveWorkspace_ = false;
     }
     if (ImGui::BeginPopupModal("Guardar espacio de trabajo", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Guarda la disposicion actual de paneles con un nombre.");
+        ImGui::TextUnformatted("Guarda la disposición actual de paneles con un nombre.");
         ImGui::InputText("##ws", workspaceName_, sizeof workspaceName_);
         if (ImGui::Button("Guardar")) {
             size_t n = 0;

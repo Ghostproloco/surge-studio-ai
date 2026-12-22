@@ -65,7 +65,7 @@ bool addPluginToChain(App& app, const std::string& owner, const std::string& pat
     std::vector<Effect>* chain = chainByOwner(app, owner);
     if (!chain) return false;
     if (int(chain->size()) >= kMaxInserts) {
-        app.toast("La cadena de efectos esta llena", kYellow, 5);
+        app.toast("La cadena de efectos está llena", kYellow, 5);
         return false;
     }
     std::string err;
@@ -80,7 +80,7 @@ bool addPluginToChain(App& app, const std::string& owner, const std::string& pat
     ref.name = plugin->info().name.empty() ? "Plugin VST3" : plugin->info().name;
     ref.vendor = plugin->info().vendor;
     plugin->getState(ref.state);
-    app.beginEdit("Anadir " + ref.name);
+    app.beginEdit("Añadir " + ref.name);
     chain = chainByOwner(app, owner);  // beginEdit no mueve el proyecto, pero por si acaso
     const std::string eid = chain ? edit::addPluginEffect(*chain, ref) : std::string();
     if (eid.empty()) {
@@ -92,7 +92,7 @@ bool addPluginToChain(App& app, const std::string& owner, const std::string& pat
     app.showFxEditor_ = true;
     app.focusFxEditor_ = true;
     app.endEdit();
-    app.toast("Plugin anadido: " + ref.name, kText2, 3);
+    app.toast("Plugin añadido: " + ref.name, kText2, 3);
     return true;
 }
 
@@ -104,14 +104,14 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
     if (!ImGui::BeginMenu("Plugin VST3")) return;
     if (!app.vst3Scanned_) rescan(app);
     const std::string owner = chainOwner(app, &chain);
-    ImGui::TextDisabled("Cargar un plugin ejecuta su codigo dentro de SURGE.");
+    ImGui::TextDisabled("Cargar un plugin ejecuta su código dentro de SURGE.");
     ImGui::TextDisabled("Usa solo plugins de fuentes de confianza.");
     ImGui::Separator();
     if (app.vst3Bundles_.empty()) ImGui::TextDisabled("No hay plugins VST3 en las carpetas conocidas.");
     int shown = 0;
     for (const auto& b : app.vst3Bundles_) {
         if (++shown > 400) {
-            ImGui::TextDisabled("(hay mas: usa \"Cargar desde una ruta\")");
+            ImGui::TextDisabled("(hay más: usa \"Cargar desde una ruta\")");
             break;
         }
         ImGui::PushID(b.path.c_str());
@@ -136,7 +136,7 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
         if (fx.size() == 1 && !fx[0]->vendor.empty())
             ImGui::SetItemTooltip("%s\n%s", fx[0]->vendor.c_str(), b.path.c_str());
         else
-            ImGui::SetItemTooltip("%s", onlyInstruments ? "Los instrumentos VST3 aun no se pueden alojar (PENDIENTE)."
+            ImGui::SetItemTooltip("%s", onlyInstruments ? "Los instrumentos VST3 aún no se pueden alojar (PENDIENTE)."
                                                         : b.path.c_str());
         ImGui::PopID();
     }
@@ -146,7 +146,7 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
         app.pathPromptCallback_ = [&app, owner](const std::string& p) { addPluginToChain(app, owner, p, ""); };
         app.showPathPrompt_ = true;
     }
-    if (ImGui::MenuItem("Anadir carpeta de plugins...")) {
+    if (ImGui::MenuItem("Añadir carpeta de plugins...")) {
         auto r = platform::pickFolder("Carpeta de plugins VST3", "");
         auto add = [&app](const std::string& p) {
             if (p.empty()) return;
@@ -180,7 +180,7 @@ void drawPluginParams(App& app, Effect& e) {
     ImGui::TextDisabled("%s%s%s", e.plugin.vendor.c_str(), e.plugin.vendor.empty() ? "" : " - ", e.plugin.path.c_str());
     if (!pf || !pf->plugin()) {
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kYellow));
-        ImGui::TextWrapped("El plugin no esta cargado: el audio pasa sin cambios. %s",
+        ImGui::TextWrapped("El plugin no está cargado: el audio pasa sin cambios. %s",
                            pf ? pf->error().c_str() : "");
         ImGui::PopStyleColor();
         ImGui::TextWrapped("Su estado guardado se conserva en el proyecto. Instala el plugin en la misma ruta y "
@@ -196,7 +196,7 @@ void drawPluginParams(App& app, Effect& e) {
     ImGui::TextDisabled("Latencia %d muestras (compensada). %d->%d canales.", pl.latency(), pl.inputChannels(),
                         pl.outputChannels());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("PENDIENTE: la ventana propia del plugin. Aqui se editan sus parametros de forma generica.");
+    ImGui::TextWrapped("PENDIENTE: la ventana propia del plugin. Aquí se editan sus parámetros de forma generica.");
     ImGui::PopStyleColor();
     if (pl.takeRestartRequest())
         app.republish();  // el plugin cambio algo (latencia...): el grafo lo vuelve a leer
@@ -204,7 +204,7 @@ void drawPluginParams(App& app, Effect& e) {
 
     static char filter[64] = "";
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##filtro", "Buscar parametro...", filter, sizeof filter);
+    ImGui::InputTextWithHint("##filtro", "Buscar parámetro...", filter, sizeof filter);
     std::string f = filter;
     for (char& c : f) c = char(std::tolower(static_cast<unsigned char>(c)));
 
@@ -224,7 +224,7 @@ void drawPluginParams(App& app, Effect& e) {
             if (t.find(f) == std::string::npos) continue;
         }
         if (++shown > 300) {
-            ImGui::TextDisabled("(mas parametros: usa la busqueda)");
+            ImGui::TextDisabled("(más parámetros: usa la búsqueda)");
             break;
         }
         ImGui::PushID(int(p.id));
@@ -257,7 +257,7 @@ void drawPluginParams(App& app, Effect& e) {
         } else {
             float fv = float(v);
             const std::string disp = escapePct(pl.paramText(p.id, v));
-            const bool changed = ImGui::SliderFloat("##v", &fv, 0.0f, 1.0f, disp.c_str(), ImGuiSliderFlags_NoInput);
+            const bool changed = ui::sliderFloat("##v", &fv, 0.0f, 1.0f, disp.c_str(), ImGuiSliderFlags_NoInput);
             if (ImGui::IsItemActivated()) app.beginEdit(label);
             if (changed) pl.setParam(p.id, fv);
             if (ImGui::IsItemDeactivated()) commit();
@@ -272,7 +272,7 @@ void drawPluginParams(App& app, Effect& e) {
         ImGui::EndDisabled();
         ImGui::PopID();
     }
-    if (shown == 0) ImGui::TextDisabled(pl.params().empty() ? "El plugin no publica parametros." : "Ningun parametro coincide.");
+    if (shown == 0) ImGui::TextDisabled(pl.params().empty() ? "El plugin no publica parámetros." : "Ningún parámetro coincide.");
 }
 
 void resetPluginParams(App& app, Effect& e) {

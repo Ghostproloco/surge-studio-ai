@@ -129,12 +129,12 @@ class Amp:
                 precision = "fp32"
         if precision == "fp16":
             if self.device_type != "cuda":
-                raise ValueError("La precision fp16 solo se admite en GPU.")
+                raise ValueError("La precisión fp16 solo se admite en GPU.")
             self.dtype = torch.float16
         elif precision == "bf16":
             self.dtype = torch.bfloat16
         elif precision != "fp32":
-            raise ValueError("Precision no admitida: %s" % precision)
+            raise ValueError("Precisión no admitida: %s" % precision)
         self.name = precision
         use_scaler = self.dtype == torch.float16
         self.scalerD = torch.amp.GradScaler("cuda") if use_scaler else None
@@ -271,7 +271,7 @@ def train_step(G, D, optG, optD, cfg, batch, accum=1, amp=None, state=None):
         vals = sums + [state["loss_disc"]]
     out = dict(zip(LOSS_KEYS, vals))
     if not all(math.isfinite(v) for v in out.values()):
-        raise ValueError("El entrenamiento dio valores no validos (NaN). Prueba con otro tamano de lote o revisa el audio.")
+        raise ValueError("El entrenamiento dio valores no válidos (NaN). Prueba con otro tamaño de lote o revisa el audio.")
     return out
 
 
@@ -401,7 +401,7 @@ def run(req, on_step, on_epoch, pretrained=None):
     cfg = _cfg(req, fl["sample_rate"])
     train_ids, val_ids = list(fl["train"]), list(fl["val"])
     if not train_ids:
-        raise ValueError("El dataset no tiene audio util para entrenar.")
+        raise ValueError("El dataset no tiene audio útil para entrenar.")
     device = req.get("device", "cpu")
     seed = int(req.get("seed", 1234))
     epochs = int(req["epochs"])
@@ -431,7 +431,7 @@ def run(req, on_step, on_epoch, pretrained=None):
     if req.get("resume") and os.path.isfile(ck_path):
         ck = torch.load(ck_path, map_location="cpu", weights_only=True)
         if ck.get("batch_size") != batch or ck.get("sample_rate") != fl["sample_rate"] or ck.get("n_train") != len(train_ids):
-            raise ValueError("El punto de control no corresponde a este dataset o tamano de lote. Empieza de nuevo.")
+            raise ValueError("El punto de control no corresponde a este dataset o tamaño de lote. Empieza de nuevo.")
         G.load_state_dict(ck["G"])
         D.load_state_dict(ck["D"])
         optG.load_state_dict(ck["optG"])
@@ -516,12 +516,12 @@ def run(req, on_step, on_epoch, pretrained=None):
                     free_memory()
                     if retries >= max_retries or accum >= len(ids):
                         raise MemoryError(
-                            "Sin memoria en la %s incluso dividiendo el lote en %d trozos. El ultimo punto de control "
+                            "Sin memoria en la %s incluso dividiendo el lote en %d trozos. El último punto de control "
                             "guardado no se ha tocado. Prueba con un lote menor (empezando de cero) o con la CPU."
                             % ("GPU" if amp.device_type == "cuda" else "memoria", accum)) from None
                     retries += 1
                     accum = min(len(ids), accum * 2)
-                    notice("Memoria insuficiente: el lote se procesa ahora en %d trozos (mismo tamano de lote). "
+                    notice("Memoria insuficiente: el lote se procesa ahora en %d trozos (mismo tamaño de lote). "
                            "Reintento %d de %d." % (accum, retries, max_retries))
             if ema:
                 ema.update(G)

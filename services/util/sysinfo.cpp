@@ -35,7 +35,7 @@ SystemInfo querySystemInfo() {
             if (fn && fn(&v) == 0) {
                 const bool win11 = v.dwMajorVersion == 10 && v.dwBuildNumber >= 22000;
                 s.os = std::string(win11 ? "Windows 11" : (v.dwMajorVersion == 10 ? "Windows 10" : "Windows")) + " (" +
-                       std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + ", compilacion " +
+                       std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + ", compilación " +
                        std::to_string(v.dwBuildNumber) + ")";
             }
         }

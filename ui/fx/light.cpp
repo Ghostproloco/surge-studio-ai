@@ -57,7 +57,7 @@ float hueOf(unsigned rgb) {
 
 void LightEngine::update(const LightInput& in) {
     const float dt = std::clamp(in.dt, 0.0f, 0.1f);
-    sinceInput_ = in.input ? 0.0f : sinceInput_ + dt;
+    sinceInput_ = in.input ? 0.0f : sinceInput_ + std::max(0.0f, in.dt);  // tiempo real aunque haya pocos fotogramas
     // Nivel real: -42..-6 dBFS RMS. Sube en 40 ms y baja en 600 ms.
     const float target = in.playing ? std::clamp((in.rmsDb + 42.0f) / 36.0f, 0.0f, 1.0f) : 0.0f;
     level_ = approach(level_, target, dt, target > level_ ? 0.04f : 0.60f);

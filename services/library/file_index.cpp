@@ -61,7 +61,7 @@ std::vector<DirEntry> suggestedRoots() {
         if (!p.empty() && fs::is_directory(p, ec)) r.push_back({label, pathToUtf8(p), true, 0});
     };
     add("Carpeta personal", home);
-    add("Musica", home / "Music");
+    add("Música", home / "Music");
     add("Escritorio", home / "Desktop");
     add("Descargas", home / "Downloads");
     add("Documentos", home / "Documents");
@@ -73,7 +73,7 @@ std::vector<DirEntry> suggestedRoots() {
             add("Unidad " + d, fs::path(d));
         }
 #else
-    add("Raiz /", fs::path("/"));
+    add("Raíz /", fs::path("/"));
 #endif
     return r;
 }

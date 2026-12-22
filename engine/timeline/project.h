@@ -311,7 +311,7 @@ struct Project {
     static constexpr int kFormatVersion = 6;
 
     std::string id;
-    std::string name = "Proyecto sin titulo";
+    std::string name = "Proyecto sin título";
     std::string createdAt;
     int sampleRate = 48000;
     double bpm = 120.0;

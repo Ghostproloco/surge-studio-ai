@@ -78,7 +78,7 @@ void App::exportDiagnostics() {
     currentUserInfo(in.homeDir, in.userName);
     const fs::path outDir = defaultDocumentsDirectory();
     const fs::path work = voiceEngineDirectory().parent_path() / "diag-tmp";
-    jobs_.submit("Diagnostico del sistema", [this, in, outDir, work](Job& job) mutable -> std::function<void()> {
+    jobs_.submit("Diagnóstico del sistema", [this, in, outDir, work](Job& job) mutable -> std::function<void()> {
         in.mp3 = mp3Available(&in.mp3Why);
         if (in.mp3) in.mp3Version = mp3EncoderVersion();
         job.progress.store(0.2);
@@ -97,11 +97,11 @@ void App::exportDiagnostics() {
         return [this, ok, err, out, fails]() {
             diagRunning_ = false;
             if (!ok) {
-                toast("No se pudo escribir el diagnostico: " + err, kRed, 8);
+                toast("No se pudo escribir el diagnóstico: " + err, kRed, 8);
                 return;
             }
-            toast(fails ? "Diagnostico creado: " + std::to_string(fails) + " autoprueba(s) con fallo. Revisa el archivo."
-                        : "Diagnostico creado (autopruebas correctas). No contiene datos privados.",
+            toast(fails ? "Diagnóstico creado: " + std::to_string(fails) + " autoprueba(s) con fallo. Revisa el archivo."
+                        : "Diagnóstico creado (autopruebas correctas). No contiene datos privados.",
                   fails ? kYellow : kGreen, 8);
             platform::revealInFileManager(pathToUtf8(out));
         };

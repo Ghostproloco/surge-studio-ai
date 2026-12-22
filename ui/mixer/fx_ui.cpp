@@ -86,12 +86,12 @@ static void chainPresetMenu(App& app, std::vector<Effect>& chain) {
                     app.beginEdit("Cargar cadena " + info.name);
                     chain.insert(chain.end(), fx.begin(), fx.end());
                     app.endEdit();
-                    app.toast("Cadena \"" + info.name + "\" anadida");
+                    app.toast("Cadena \"" + info.name + "\" añadida");
                 }
             }
             ImGui::PopID();
         }
-        if (!any) ImGui::TextDisabled("Todavia no hay cadenas guardadas");
+        if (!any) ImGui::TextDisabled("Todavía no hay cadenas guardadas");
         ImGui::EndMenu();
     }
     if (!chain.empty() && ImGui::BeginMenu("Guardar esta cadena")) {
@@ -209,10 +209,10 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
             }
         }
         if (isPlugin)
-            ImGui::SetItemTooltip("Plugin VST3: %s\n%s\nClic: editar. Clic derecho o pulsacion larga: mas opciones.",
+            ImGui::SetItemTooltip("Plugin VST3: %s\n%s\nClic: editar. Clic derecho o pulsación larga: más opciones.",
                                   e.plugin.name.c_str(), e.plugin.vendor.c_str());
         else
-            ImGui::SetItemTooltip("%s: %s\nClic: editar. Clic derecho o pulsacion larga: mas opciones.", fi.name,
+            ImGui::SetItemTooltip("%s: %s\nClic: editar. Clic derecho o pulsación larga: más opciones.", fi.name,
                                   fi.description);
         const MenuStyle roomy;
         if (ImGui::BeginPopupContextItem("ctx")) {
@@ -271,19 +271,19 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
     if (int(chain.size()) < kMaxInserts) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));  // en 17 px el relleno normal corta el texto
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-        if (ImGui::Button(compact ? "+ FX" : "+ Anadir efecto", ImVec2(width, rowH))) {
+        if (ImGui::Button(compact ? "+ FX" : "+ Añadir efecto", ImVec2(width, rowH))) {
             refreshPresets();
             ImGui::OpenPopup("add");
         }
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
-        ImGui::SetItemTooltip("Anadir un efecto SURGE al final de la cadena");
+        ImGui::SetItemTooltip("Añadir un efecto SURGE al final de la cadena");
         const MenuStyle roomy;
         if (ImGui::BeginPopup("add")) {
             for (int t = 0; t < int(FxType::Count); ++t) {
                 const FxInfo& fi = fxInfo(FxType(t));
                 if (ImGui::MenuItem(fi.name)) {
-                    app.beginEdit(std::string("Anadir ") + fi.name);
+                    app.beginEdit(std::string("Añadir ") + fi.name);
                     const std::string nid = edit::addEffect(chain, FxType(t));
                     app.selectedFx_ = nid;
                     app.showFxEditor_ = true;
@@ -298,8 +298,8 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
             chainPresetMenu(app, chain);
             if (allowVocal) {
                 ImGui::Separator();
-                if (ImGui::MenuItem("Cadena de voz basica", nullptr, false, int(chain.size()) + 4 <= kMaxInserts)) {
-                    app.beginEdit("Cadena de voz basica");
+                if (ImGui::MenuItem("Cadena de voz básica", nullptr, false, int(chain.size()) + 4 <= kMaxInserts)) {
+                    app.beginEdit("Cadena de voz básica");
                     edit::addVocalChain(chain);
                     app.endEdit();
                 }
@@ -341,7 +341,7 @@ void drawBusRouting(App& app, Bus& b, bool compact) {
                 app.endEdit();
             }
             ImGui::EndDisabled();
-            if (!ok) ImGui::SetItemTooltip("Haria un ciclo: ese bus ya sale a este");
+            if (!ok) ImGui::SetItemTooltip("Haría un ciclo: ese bus ya sale a este");
             ImGui::PopID();
         }
         ImGui::EndCombo();
@@ -395,36 +395,36 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         ImGui::SetNextItemWidth(width);
         ImGui::PushStyleColor(ImGuiCol_SliderGrab, vec(b->color));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
-        const bool changed = ImGui::SliderFloat("##send", &v, kAutoMinDb, kAutoMaxDb, fmt.c_str(), ImGuiSliderFlags_NoInput);
+        const bool changed = ui::sliderFloat("##send", &v, kAutoMinDb, kAutoMaxDb, fmt.c_str(), ImGuiSliderFlags_NoInput);
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
-        if (ImGui::IsItemActivated()) app.beginEdit("Nivel de envio");
+        if (ImGui::IsItemActivated()) app.beginEdit("Nivel de envío");
         if (changed) {
             sd.levelDb = std::clamp(v, kAutoMinDb, kAutoMaxDb);
             app.endEdit();
         }
-        ImGui::SetItemTooltip("Envio al bus \"%s\" (%s del fader). Clic derecho o pulsacion larga: opciones.", b->name.c_str(),
+        ImGui::SetItemTooltip("Envío al bus \"%s\" (%s del fader). Clic derecho o pulsación larga: opciones.", b->name.c_str(),
                               sd.preFader ? "antes" : "despues");
         const MenuStyle roomy;
         if (ImGui::BeginPopupContextItem("sendctx")) {
             if (ImGui::MenuItem("Antes del fader", nullptr, sd.preFader)) {
-                app.beginEdit("Envio antes/despues del fader");
+                app.beginEdit("Envío antes/despues del fader");
                 sd.preFader = !sd.preFader;
                 app.endEdit();
             }
             if (ImGui::MenuItem("0 dB")) {
-                app.beginEdit("Nivel de envio");
+                app.beginEdit("Nivel de envío");
                 sd.levelDb = 0;
                 app.endEdit();
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Quitar envio")) removeBus = sd.busId;
+            if (ImGui::MenuItem("Quitar envío")) removeBus = sd.busId;
             ImGui::EndPopup();
         }
         ImGui::PopID();
     }
     if (!removeBus.empty()) {
-        app.beginEdit("Quitar envio");
+        app.beginEdit("Quitar envío");
         edit::removeSend(P, t.id, removeBus);
         app.endEdit();
         ImGui::PopID();
@@ -433,7 +433,7 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
     if (int(t.sends.size()) < kMaxSends) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));  // en 17 px el relleno normal corta el texto
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-        if (ImGui::Button(compact ? "+ Envio" : "+ Anadir envio", ImVec2(width, rowH))) ImGui::OpenPopup("addsend");
+        if (ImGui::Button(compact ? "+ Envío" : "+ Añadir envío", ImVec2(width, rowH))) ImGui::OpenPopup("addsend");
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::SetItemTooltip("Enviar una parte de la pista a un bus (reverb, delay...)");
@@ -447,17 +447,17 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
                 any = true;
                 ImGui::PushID(b.id.c_str());
                 if (ImGui::MenuItem(b.name.c_str())) {
-                    app.beginEdit("Anadir envio");
+                    app.beginEdit("Añadir envío");
                     edit::setSend(P, t.id, b.id, -12.0f, false);
                     app.endEdit();
                 }
                 ImGui::PopID();
             }
             if (any) ImGui::Separator();
-            const char* kinds[] = {"Nuevo bus vacio", "Nuevo bus con reverb", "Nuevo bus con delay"};
+            const char* kinds[] = {"Nuevo bus vacío", "Nuevo bus con reverb", "Nuevo bus con delay"};
             for (int k = 0; k < 3; ++k) {
                 if (ImGui::MenuItem(kinds[k], nullptr, false, int(P.buses.size()) < kMaxBuses)) {
-                    app.beginEdit("Anadir envio a bus nuevo");
+                    app.beginEdit("Añadir envío a bus nuevo");
                     const std::string bid = createFxBus(app, k);
                     if (!bid.empty()) edit::setSend(P, t.id, bid, -12.0f, false);
                     app.endEdit();
@@ -534,9 +534,9 @@ void drawFxEditor(App& app) {
     std::vector<Effect>* chain = nullptr;
     Effect* e = app.project_.findEffect(app.selectedFx_, &chain);
     if (!e) {
-        ImGui::TextDisabled("Ningun efecto seleccionado.");
-        ImGui::TextWrapped("Anade efectos con \"+ FX\" en las tiras del Mezclador o en el Inspector de una pista, "
-                           "y pulsa sobre su nombre para editarlo aqui.");
+        ImGui::TextDisabled("Ningún efecto seleccionado.");
+        ImGui::TextWrapped("Añade efectos con \"+ FX\" en las tiras del Mezclador o en el Inspector de una pista, "
+                           "y pulsa sobre su nombre para editarlo aquí.");
         ImGui::End();
         return;
     }
@@ -608,7 +608,7 @@ void drawFxEditor(App& app) {
         return;
     }
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Despues en la cadena");
+    ImGui::SetItemTooltip("Después en la cadena");
     ImGui::SameLine();
     if (ImGui::Button("Quitar")) {
         app.beginEdit("Quitar efecto");
@@ -618,7 +618,7 @@ void drawFxEditor(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextDisabled("Posicion %d de %zu en la cadena", idx + 1, chain->size());
+    ImGui::TextDisabled("Posición %d de %zu en la cadena", idx + 1, chain->size());
 
     if (fi.dynamics) {
         auto it = app.grHold_.find(eid);
@@ -635,9 +635,9 @@ void drawFxEditor(App& app) {
         }
         ImGui::Dummy(ImVec2(w, h));
         ImGui::PushFont(fonts().mono);
-        ImGui::Text("Reduccion de ganancia: %s dB", gr > -0.05f ? "0,0" : formatDb(gr).c_str());
+        ImGui::Text("Reducción de ganancia: %s dB", gr > -0.05f ? "0,0" : formatDb(gr).c_str());
         ImGui::PopFont();
-        if (!app.engine_.isPlaying()) ImGui::TextDisabled("(se mide durante la reproduccion)");
+        if (!app.engine_.isPlaying()) ImGui::TextDisabled("(se mide durante la reproducción)");
     }
     if (edit::fxSupportsSidechain(e->type)) {
         // Sidechain: otra pista controla el detector (bombo que baja el bajo, voz que baja la base...).
@@ -647,8 +647,8 @@ void drawFxEditor(App& app) {
         ImGui::TextUnformatted("Sidechain");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
-        if (ui::beginCombo("##sc", src ? src->name.c_str() : "Su propia senal")) {
-            if (ImGui::Selectable("Su propia senal", !src)) {
+        if (ui::beginCombo("##sc", src ? src->name.c_str() : "Su propia señal")) {
+            if (ImGui::Selectable("Su propia señal", !src)) {
                 app.beginEdit("Sidechain");
                 edit::setSidechain(app.project_, eid, "");
                 app.endEdit();
@@ -665,12 +665,12 @@ void drawFxEditor(App& app) {
                     app.endEdit();
                 }
                 ImGui::EndDisabled();
-                if (!ok) ImGui::SetItemTooltip("Haria un ciclo: esa pista ya escucha a esta");
+                if (!ok) ImGui::SetItemTooltip("Haría un ciclo: esa pista ya escucha a esta");
                 ImGui::PopID();
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("La senal de esa pista, tras sus efectos y antes de su fader, decide cuanto se reduce. "
+        ImGui::SetItemTooltip("La señal de esa pista, tras sus efectos y antes de su fader, decide cuánto se reduce. "
                               "Aunque la silencies sigue mandando.");
         // El efecto puede haber cambiado de sitio al deshacer: se vuelve a buscar.
         e = app.project_.findEffect(eid, &chain);
@@ -722,7 +722,7 @@ void drawFxEditor(App& app) {
             const std::string disp = escapePct(fxFormatParam(e->type, k, v));
             ImGuiSliderFlags fl = ImGuiSliderFlags_NoInput;
             if (pi.scale == FxScale::Log) fl |= ImGuiSliderFlags_Logarithmic;
-            const bool changed = ImGui::SliderFloat("##v", &v, pi.min, pi.max, disp.c_str(), fl);
+            const bool changed = ui::sliderFloat("##v", &v, pi.min, pi.max, disp.c_str(), fl);
             if (ImGui::IsItemActivated()) app.beginEdit(label);
             if (changed) {
                 e->params[size_t(k)] = fxClampParam(e->type, k, v);
@@ -733,17 +733,17 @@ void drawFxEditor(App& app) {
                 e->params[size_t(k)] = pi.def;
                 app.endEdit();
             }
-            ImGui::SetItemTooltip("Arrastra para cambiar. Clic derecho o pulsacion larga: valor por defecto (%s).",
+            ImGui::SetItemTooltip("Arrastra para cambiar. Clic derecho o pulsación larga: valor por defecto (%s).",
                                   fxFormatParam(e->type, k, pi.def).c_str());
         }
         ImGui::EndDisabled();
-        if (inactive) ImGui::SetItemTooltip("Sin efecto: el delay esta sincronizado al tempo");
+        if (inactive) ImGui::SetItemTooltip("Sin efecto: el delay está sincronizado al tempo");
         ImGui::PopID();
     }
     if (e->type == FxType::Limiter)
         ImGui::TextDisabled("Techo de pico de muestra; no es una medida de true peak.");
     if (e->type == FxType::Saturation)
-        ImGui::TextDisabled("Sin sobremuestreo: con mucha saturacion puede haber aliasing.");
+        ImGui::TextDisabled("Sin sobremuestreo: con mucha saturación puede haber aliasing.");
     if (e->type == FxType::Tune) {
         ImGui::Separator();
         float det = 0.0f, tgt = 0.0f;
@@ -755,18 +755,18 @@ void drawFxEditor(App& app) {
             ImGui::PopFont();
         } else {
             ImGui::TextDisabled(app.engine_.isPlaying() ? "Sin tono ahora (silencio, consonantes o ruido)"
-                                                        : "La nota detectada se ve durante la reproduccion.");
+                                                        : "La nota detectada se ve durante la reproducción.");
         }
         const double ms = 1000.0 * fxLatency(FxType::Tune, app.project_.sampleRate) / app.project_.sampleRate;
         char lat[200];
         std::snprintf(lat, sizeof lat,
-                      "Latencia %.0f ms, compensada al reproducir y exportar. La monitorizacion de la entrada al "
+                      "Latencia %.0f ms, compensada al reproducir y exportar. La monitorización de la entrada al "
                       "grabar no pasa por los efectos.",
                       ms);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s", lat);
-        ImGui::TextWrapped("Velocidad 0 ms = salto inmediato (efecto robotico); 50-200 ms suena mas natural.");
-        ImGui::TextWrapped("Para corregir nota a nota usa SURGE TUNE (clic derecho en el clip o menu Ventanas).");
+        ImGui::TextWrapped("Velocidad 0 ms = salto inmediato (efecto robótico); 50-200 ms suena más natural.");
+        ImGui::TextWrapped("Para corregir nota a nota usa SURGE TUNE (clic derecho en el clip o menú Ventanas).");
         ImGui::PopStyleColor();
     }
     ImGui::End();

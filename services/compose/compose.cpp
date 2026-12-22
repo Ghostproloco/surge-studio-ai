@@ -246,7 +246,7 @@ bool parseProgression(const std::string& text, int key, pitch::Scale scale, std:
         }
     }
     if (toks.empty()) {
-        error = "Escribe la progresion (por ejemplo I V vi IV o Am F C G)";
+        error = "Escribe la progresión (por ejemplo I V vi IV o Am F C G)";
         return false;
     }
     if (toks.size() > 32) {
@@ -321,7 +321,7 @@ std::string fixLowercaseProgression(const std::string& lower, bool minorKey) {
 const std::vector<ProgressionPreset>& progressionPresets() {
     static const std::vector<ProgressionPreset> p = {
         {"pop", "Pop (la de siempre)", "I V vi IV", "i VI III VII"},
-        {"urbano", "Urbano / reggaeton", "vi IV I V", "i VII VI VII"},
+        {"urbano", "Urbano / reggaetón", "vi IV I V", "i VII VI VII"},
         {"balada", "Balada", "I vi IV V", "i VI iv V"},
         {"andaluza", "Cadencia andaluza", "vi V IV III", "i VII VI V"},
         {"emotivo", "Emotivo", "IV I V vi", "VI III VII i"},
@@ -424,7 +424,7 @@ const char* chordRhythmKey(ChordRhythm r) {
     return k[std::clamp(int(r), 0, int(ChordRhythm::Count) - 1)];
 }
 const char* chordRhythmName(ChordRhythm r) {
-    static const char* const k[] = {"Sostenidos (un acorde largo)", "Blancas (2 por compas)", "Negras (4 por compas)",
+    static const char* const k[] = {"Sostenidos (un acorde largo)", "Blancas (2 por compás)", "Negras (4 por compás)",
                                     "Corcheas", "Arpegio (nota a nota)", "Tresillo 3+3+2 (urbano)"};
     return k[std::clamp(int(r), 0, int(ChordRhythm::Count) - 1)];
 }
@@ -566,7 +566,7 @@ const char* drumStyleKey(DrumStyle s) {
     return k[std::clamp(int(s), 0, int(DrumStyle::Count) - 1)];
 }
 const char* drumStyleName(DrumStyle s) {
-    static const char* const k[] = {"Reggaeton (dembow)", "Trap", "Boom bap", "Pop", "House", "Rock"};
+    static const char* const k[] = {"Reggaetón (dembow)", "Trap", "Boom bap", "Pop", "House", "Rock"};
     return k[std::clamp(int(s), 0, int(DrumStyle::Count) - 1)];
 }
 int drumStyleBpm(DrumStyle s) {
@@ -909,7 +909,7 @@ const char* partKindKey(PartKind k) {
     return v[std::clamp(int(k), 0, int(PartKind::Count) - 1)];
 }
 const char* partKindName(PartKind k) {
-    static const char* const v[] = {"Acordes", "Bajo", "Bateria", "Melodia"};
+    static const char* const v[] = {"Acordes", "Bajo", "Batería", "Melodía"};
     return v[std::clamp(int(k), 0, int(PartKind::Count) - 1)];
 }
 
@@ -981,9 +981,8 @@ bool addPartToProject(Project& p, PartKind kind, const Settings& s, int64_t at, 
                 }
     Track* t = p.findTrack(trackId);
     if (!t || !t->isInstrument()) {
-        static const char* const names[] = {"Acordes", "Bajo", "Bateria", "Melodia"};
         const InstrumentType type = kind == PartKind::Drums ? InstrumentType::Drums : InstrumentType::Synth;
-        Track& nt = edit::addInstrumentTrack(p, names[int(kind)], type);
+        Track& nt = edit::addInstrumentTrack(p, partKindName(kind), type);
         if (kind == PartKind::Chords) nt.instrument.params = synthPreset("pad");
         if (kind == PartKind::Bass) {
             nt.instrument.params = synthPreset("bass");

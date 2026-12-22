@@ -9,13 +9,13 @@ namespace surge {
 namespace {
 
 const char* const kSyncChoices[] = {"Libre", "1/32", "1/16", "1/8 tresillo", "1/8", "1/8 con puntillo",
-                                    "1/4", "1/4 con puntillo", "1/2", "1 compas"};
-const char* const kDeEssModes[] = {"Solo agudos", "Senal completa"};
-const char* const kSatTypes[] = {"Suave", "Cinta", "Valvula", "Dura"};
+                                    "1/4", "1/4 con puntillo", "1/2", "1 compás"};
+const char* const kDeEssModes[] = {"Solo agudos", "Señal completa"};
+const char* const kSatTypes[] = {"Suave", "Cinta", "Válvula", "Dura"};
 const char* const kSatOs[] = {"No", "2x", "4x"};
 const char* const kKeys[] = {"Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"};
-const char* const kScales[] = {"Cromatica", "Mayor", "Menor", "Menor armonica", "Pentatonica mayor",
-                               "Pentatonica menor"};
+const char* const kScales[] = {"Cromática", "Mayor", "Menor", "Menor armónica", "Pentatónica mayor",
+                               "Pentatónica menor"};
 
 FxParamInfo P(const char* key, const char* name, const char* unit, float mn, float mx, float def, FxScale sc) {
     FxParamInfo p{};
@@ -65,7 +65,7 @@ const FxParamInfo kComp[] = {
     P("threshold", "Umbral", "dB", -60, 0, -18, S::Linear),
     P("ratio", "Ratio", ":1", 1, 20, 4, S::Log),
     P("attack", "Ataque", "ms", 0.1f, 100, 10, S::Log),
-    P("release", "Liberacion", "ms", 10, 1000, 120, S::Log),
+    P("release", "Liberación", "ms", 10, 1000, 120, S::Log),
     P("knee", "Rodilla", "dB", 0, 18, 6, S::Linear),
     P("makeup", "Ganancia de salida", "dB", 0, 24, 0, S::Linear),
     P("mix", "Mezcla", "%", 0, 100, 100, S::Linear),
@@ -74,23 +74,23 @@ const FxParamInfo kComp[] = {
 const FxParamInfo kDeEss[] = {
     P("freq", "Frecuencia", "Hz", 2000, 12000, 6000, S::Log),
     P("threshold", "Umbral", "dB", -60, 0, -30, S::Linear),
-    P("range", "Reduccion maxima", "dB", 0, 24, 8, S::Linear),
+    P("range", "Reducción máxima", "dB", 0, 24, 8, S::Linear),
     C("mode", "Modo", 2, 0, kDeEssModes),
     P("listen", "Escuchar sibilancia", "", 0, 1, 0, S::Toggle),
 };
 
 const FxParamInfo kGate[] = {
     P("threshold", "Umbral", "dB", -80, 0, -45, S::Linear),
-    P("range", "Atenuacion", "dB", 0, 80, 40, S::Linear),
+    P("range", "Atenuación", "dB", 0, 80, 40, S::Linear),
     P("attack", "Ataque", "ms", 0.05f, 50, 1, S::Log),
     P("hold", "Mantener", "ms", 0, 500, 50, S::Linear),
-    P("release", "Liberacion", "ms", 5, 2000, 150, S::Log),
-    P("hysteresis", "Histeresis", "dB", 0, 12, 4, S::Linear),
+    P("release", "Liberación", "ms", 5, 2000, 150, S::Log),
+    P("hysteresis", "Histéresis", "dB", 0, 12, 4, S::Linear),
 };
 
 const FxParamInfo kRev[] = {
-    P("size", "Tamano", "%", 0, 100, 55, S::Linear),
-    P("damping", "Amortiguacion", "%", 0, 100, 45, S::Linear),
+    P("size", "Tamaño", "%", 0, 100, 55, S::Linear),
+    P("damping", "Amortiguación", "%", 0, 100, 45, S::Linear),
     P("predelay", "Pre-retardo", "ms", 0, 200, 15, S::Linear),
     P("width", "Anchura", "%", 0, 100, 100, S::Linear),
     Off(P("lowcut", "Corte de graves", "Hz", 20, 1000, 150, S::Log), 20),
@@ -101,7 +101,7 @@ const FxParamInfo kRev[] = {
 const FxParamInfo kDly[] = {
     P("time", "Tiempo", "ms", 1, 2000, 375, S::Log),
     C("sync", "Sincronia", 10, 6, kSyncChoices),
-    P("feedback", "Realimentacion", "%", 0, 95, 35, S::Linear),
+    P("feedback", "Realimentación", "%", 0, 95, 35, S::Linear),
     P("pingpong", "Ping-pong", "", 0, 1, 0, S::Toggle),
     Off(P("lowcut", "Corte de graves", "Hz", 20, 2000, 200, S::Log), 20),
     Off(P("highcut", "Corte de agudos", "Hz", 1000, 20000, 6000, S::Log), 20000),
@@ -109,7 +109,7 @@ const FxParamInfo kDly[] = {
 };
 
 const FxParamInfo kSat[] = {
-    P("drive", "Saturacion", "dB", 0, 36, 6, S::Linear),
+    P("drive", "Saturación", "dB", 0, 36, 6, S::Linear),
     C("type", "Tipo", 4, 0, kSatTypes),
     P("output", "Salida", "dB", -24, 12, 0, S::Linear),
     P("mix", "Mezcla", "%", 0, 100, 100, S::Linear),
@@ -119,13 +119,13 @@ const FxParamInfo kSat[] = {
 const FxParamInfo kLim[] = {
     P("gain", "Ganancia de entrada", "dB", 0, 24, 0, S::Linear),
     P("ceiling", "Techo (pico de muestra)", "dBFS", -12, 0, -1, S::Linear),
-    P("release", "Liberacion", "ms", 1, 1000, 80, S::Log),
+    P("release", "Liberación", "ms", 1, 1000, 80, S::Log),
 };
 
 const FxParamInfo kTpLim[] = {
     P("gain", "Ganancia de entrada", "dB", -24, 24, 0, S::Linear),
     P("ceiling", "Techo true peak", "dBTP", -6, 0, -1, S::Linear),
-    P("release", "Liberacion", "ms", 10, 1000, 150, S::Log),
+    P("release", "Liberación", "ms", 10, 1000, 150, S::Log),
 };
 
 const FxParamInfo kTune[] = {
@@ -138,21 +138,21 @@ const FxParamInfo kTune[] = {
 
 #define N(a) int(sizeof(a) / sizeof((a)[0]))
 const FxInfo kInfos[] = {
-    {FxType::Eq, "eq", "EQ parametrico", "EQ", "Filtros de graves y agudos, dos estanterias y tres bandas", N(kEq), kEq,
+    {FxType::Eq, "eq", "EQ paramétrico", "EQ", "Filtros de graves y agudos, dos estanterías y tres bandas", N(kEq), kEq,
      false},
-    {FxType::Compressor, "compressor", "Compresor", "Comp", "Controla el rango dinamico", N(kComp), kComp, true},
+    {FxType::Compressor, "compressor", "Compresor", "Comp", "Controla el rango dinámico", N(kComp), kComp, true},
     {FxType::DeEsser, "deesser", "De-esser", "De-ess", "Suaviza las eses y sibilancias", N(kDeEss), kDeEss, true},
-    {FxType::Gate, "gate", "Puerta de ruido", "Puerta", "Atenua el ruido entre frases", N(kGate), kGate, true},
+    {FxType::Gate, "gate", "Puerta de ruido", "Puerta", "Atenúa el ruido entre frases", N(kGate), kGate, true},
     {FxType::Reverb, "reverb", "Reverb", "Reverb", "Sala artificial (red de filtros peine y pasatodo)", N(kRev),
      kRev, false},
-    {FxType::Delay, "delay", "Delay", "Delay", "Ecos estereo, libres o sincronizados al tempo", N(kDly), kDly, false},
-    {FxType::Saturation, "saturation", "Saturacion", "Satur", "Distorsion armonica suave a dura", N(kSat), kSat,
+    {FxType::Delay, "delay", "Delay", "Delay", "Ecos estéreo, libres o sincronizados al tempo", N(kDly), kDly, false},
+    {FxType::Saturation, "saturation", "Saturación", "Satur", "Distorsión armónica suave a dura", N(kSat), kSat,
      false},
     {FxType::Limiter, "limiter", "Limitador", "Limit", "Techo de pico de muestra sin latencia", N(kLim), kLim, true},
-    {FxType::Tune, "tune", "Afinacion automatica", "Tune", "Lleva la voz a la nota mas cercana de la escala", N(kTune),
+    {FxType::Tune, "tune", "Afinación automática", "Tune", "Lleva la voz a la nota más cercana de la escala", N(kTune),
      kTune, false},
     {FxType::TpLimiter, "tp_limiter", "Limitador true peak", "TP Lim",
-     "Techo true peak (sobremuestreo 4x) con 2 ms de anticipacion, para mastering", N(kTpLim), kTpLim, true},
+     "Techo true peak (sobremuestreo 4x) con 2 ms de anticipación, para mastering", N(kTpLim), kTpLim, true},
 };
 #undef N
 

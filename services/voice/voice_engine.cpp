@@ -70,8 +70,8 @@ PythonFound findSystemPython(const ProcessRunner& run) {
         }
         if (seen.empty()) seen = std::to_string(ma) + "." + std::to_string(mi);
     }
-    r.error = seen.empty() ? "No se encontro Python en este equipo."
-                           : "Se encontro Python " + seen + ", pero hace falta 3.12, 3.13 o 3.14.";
+    r.error = seen.empty() ? "No se encontró Python en este equipo."
+                           : "Se encontró Python " + seen + ", pero hace falta 3.12, 3.13 o 3.14.";
     return r;
 }
 
@@ -97,7 +97,7 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
     fs::path req = p.tmp / ("peticion_" + newId() + ".json");
     std::string err;
     if (!writeFileAtomic(req, request.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), err)) {
-        r.error = "No se pudo escribir la peticion: " + err;
+        r.error = "No se pudo escribir la petición: " + err;
         return r;
     }
     std::deque<std::string> tail;
@@ -125,7 +125,7 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
     fs::remove(req, ec);
     for (auto& l : tail) r.log += l + "\n";
     if (!launched) {
-        r.error = "No se pudo iniciar el motor de voz (falta el entorno de Python: reinstalalo).";
+        r.error = "No se pudo iniciar el motor de voz (falta el entorno de Python: reinstálalo).";
         return r;
     }
     if (cancel && cancel->load()) {
@@ -139,7 +139,7 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
     }
     if (r.error.empty())
         r.error = code == -1 ? "El motor de voz se detuvo (tiempo agotado o cerrado a la fuerza)."
-                             : "El motor de voz termino con el codigo " + std::to_string(code) + ".";
+                             : "El motor de voz terminó con el código " + std::to_string(code) + ".";
     return r;
 }
 
@@ -236,7 +236,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
         if (!runEnvPython(p, run, {"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
                                    "--only-binary=:all:", "-r", pathToUtf8(reqFile)},
                           keepLast(2, t, 0.05), cancel, error)) {
-            if (error != "Cancelado") error = "La instalacion de paquetes fallo. " + error;
+            if (error != "Cancelado") error = "La instalación de paquetes fallo. " + error;
             return false;
         }
     }
@@ -260,7 +260,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
         return false;
     }
     if (!chk.result.contains("base") || !chk.result["base"].value("ready", false)) {
-        error = "Los modelos base no estan listos.";
+        error = "Los modelos base no están listos.";
         return false;
     }
     json marker = {{"version", "0.5.0"},

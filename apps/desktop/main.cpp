@@ -510,12 +510,12 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    const char* glslVersion = "#version 300 es";
+    const char* glslVersion = "#versión 300 es";
 #else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    const char* glslVersion = "#version 330 core";
+    const char* glslVersion = "#versión 330 core";
 #endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
@@ -555,7 +555,7 @@ int main(int argc, char** argv) {
     if (!loop.gl) {
         std::fprintf(stderr, "SDL_GL_CreateContext: %s\n", SDL_GetError());
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SURGE STUDIO AI",
-                                 "Tu tarjeta grafica o su controlador no ofrece OpenGL 3.3.", window);
+                                 "Tu tarjeta gráfica o su controlador no ofrece OpenGL 3.3.", window);
         return 1;
     }
     SDL_GL_MakeCurrent(window, loop.gl);
@@ -619,7 +619,11 @@ int main(int argc, char** argv) {
             SDL_Delay(30);
             continue;
         }
+        const Uint64 start = SDL_GetPerformanceCounter();
         loop.guard([] { loop.render(); });
+        // Sin sincronia vertical (el controlador la quita, un escritorio remoto) dibujaria sin limite: como mucho, 160 por segundo.
+        const double ms = 1000.0 * double(SDL_GetPerformanceCounter() - start) / double(SDL_GetPerformanceFrequency());
+        if (ms < 6) SDL_Delay(Uint32(6 - ms));
     }
 
     app.shutdown();

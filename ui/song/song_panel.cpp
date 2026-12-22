@@ -105,7 +105,7 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     ImGui::TextUnformatted("Altura");
     ImGui::SetItemTooltip("La canción entera más aguda o más grave, sin cambiar la instrumental de tono: la melodía busca otras notas");
     ImGui::SameLine(ImGui::GetCursorStartPos().x + (roomy ? 84 * s : 60 * s));
-    if (iconButton("##baja", Icon::Back, 27 * s, false, r.transpose <= -12, "Un semitono más grave")) --r.transpose;
+    if (iconButton("##baja", Icon::Back, 27 * s, false, r.transpose <= -SongRequest::kMaxTranspose, "Un semitono más grave")) --r.transpose;
     ImGui::SameLine(0, 6 * s);
     const std::string h = heightText(r.transpose);
     ImGui::AlignTextToFramePadding();
@@ -113,7 +113,7 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     ImGui::SetCursorPosX(x + std::max(0.0f, (w - ImGui::CalcTextSize(h.c_str()).x) * 0.5f));
     ImGui::TextUnformatted(h.c_str());
     ImGui::SameLine(x + w + 6 * s);
-    if (iconButton("##sube", Icon::Forward, 27 * s, false, r.transpose >= 12, "Un semitono más aguda")) ++r.transpose;
+    if (iconButton("##sube", Icon::Forward, 27 * s, false, r.transpose >= SongRequest::kMaxTranspose, "Un semitono más aguda")) ++r.transpose;
     if (now.ok) {
         const std::string t = "De " + noteText(now.low) + " a " + noteText(now.high);
         ImGui::SameLine(0, 10 * s);
@@ -640,8 +640,7 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
     const ImVec2 dot(a.x + 13 * s, a.y + h * 0.5f);
     if (k.singing) {   // se va llenando según la canta
         fx::gradientV(dl, a, ImVec2(a.x + w * float(std::clamp(k.value, 0.02, 1.0)), b.y), col(kViolet) ? mix(kPanelHi, kViolet, 0.55f) : kViolet, mix(kPanel, kPink, 0.35f), 7 * s);
-        progressRing(dl, dot, 7 * s, 2.2f * s, -1.0);
-        app.animating_ = true;
+        progressRing(dl, dot, 7 * s, 2.2f * s, -1.0);  // al paso de cualquier trabajo largo: el ordenador, para cantar
     } else if (k.failed) {
         drawIcon(dl, Icon::Warning, dot, 15 * s, col(kYellow));
     } else if (k.queued || wait) {
@@ -769,7 +768,7 @@ void changesColumn(App& app, Act& act) {
         if (ImGui::Button(t.c_str()))
             act = [&app, st = r.suggest] {
                 SongRequest q = app.sg_->now.song.request;
-                q.transpose = std::clamp(q.transpose + st, -12, 12);
+                q.transpose = std::clamp(q.transpose + st, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
                 songui::change(app, q, "Cambiar la altura", true);
             };
         ImGui::Dummy(ImVec2(0, 4 * s));

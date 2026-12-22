@@ -75,7 +75,7 @@ MediaInfo probeMedia(const fs::path& file) {
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder dec;
     if (initDecoder(&dec, file, &cfg) != MA_SUCCESS) {
-        info.error = "Formato no reconocido o archivo danado";
+        info.error = "Formato no reconocido o archivo dañado";
         return info;
     }
     ma_format fmt;
@@ -88,7 +88,7 @@ MediaInfo probeMedia(const fs::path& file) {
     info.channels = static_cast<int>(ch);
     info.frames = static_cast<int64_t>(len);
     info.ok = rate > 0 && ch > 0;
-    if (!info.ok) info.error = "Cabecera de audio no valida";
+    if (!info.ok) info.error = "Cabecera de audio no válida";
     return info;
 }
 

@@ -60,11 +60,11 @@ void App::masteringRemove() {
 
 bool App::masteringStart(const std::string& presetKey, std::string& error) {
     if (!hasProject_) {
-        error = "No hay ningun proyecto abierto";
+        error = "No hay ningún proyecto abierto";
         return false;
     }
     if (master_.running) {
-        error = "Ya se esta masterizando";
+        error = "Ya se está masterizando";
         return false;
     }
     if (project_.contentEnd() <= 0) {
@@ -169,9 +169,9 @@ void drawMastering(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(ImColor(col(kVioletHi)), "Mastering automatico");
+    ImGui::TextColored(ImColor(col(kVioletHi)), "Mastering automático");
     ImGui::TextWrapped(
-        "Prepara la cancion para publicarla: limpia los subgraves, corrige el equilibrio tonal si se aleja mucho de "
+        "Prepara la canción para publicarla: limpia los subgraves, corrige el equilibrio tonal si se aleja mucho de "
         "lo normal, une la mezcla con un compresor suave y la sube hasta la sonoridad del objetivo con un limitador "
         "true peak (picos entre muestras medidos con sobremuestreo 4x). Todo queda al final del master, con deshacer.");
     if (!app.hasProject_) {
@@ -193,8 +193,8 @@ void drawMastering(App& app) {
     }
     ImGui::TextDisabled("%s", presets[size_t(M.preset)].note);
     ImGui::SetNextItemWidth(200 * s);
-    ImGui::SliderFloat("Techo true peak", &M.ceilingDb, -3.0f, -0.1f, "%.1f dBTP");
-    ImGui::SetItemTooltip("-1 dBTP deja margen para que la conversion a MP3/AAC de las plataformas no sature.");
+    ui::sliderFloat("Techo true peak", &M.ceilingDb, -3.0f, -0.1f, "%.1f dBTP");
+    ImGui::SetItemTooltip("-1 dBTP deja margen para que la conversión a MP3/AAC de las plataformas no sature.");
     ImGui::Checkbox("Correccion tonal suave (como mucho 2 dB)", &M.tonal);
     ImGui::Checkbox("Compresor de pegamento (1,5:1)", &M.glue);
 
@@ -206,7 +206,7 @@ void drawMastering(App& app) {
             std::string err;
             if (!app.masteringStart(presets[size_t(M.preset)].key, err)) app.toast(err, kYellow, 5);
         }
-        ImGui::SetItemTooltip("Se analiza la mezcla entera; tarda unos segundos por minuto de cancion.");
+        ImGui::SetItemTooltip("Se analiza la mezcla entera; tarda unos segundos por minuto de canción.");
     }
     if (!M.error.empty() && !M.running) ImGui::TextColored(ImColor(col(kYellow)), "%s", M.error.c_str());
 
@@ -221,7 +221,7 @@ void drawMastering(App& app) {
             ImGui::TableNextColumn();
             ImGui::TextDisabled("Antes");
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("Despues");
+            ImGui::TextDisabled("Después");
             auto row = [](const char* name, double a, double b, const char* unit) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -245,13 +245,13 @@ void drawMastering(App& app) {
         for (const std::string& n : I.notes) ImGui::BulletText("%s", n.c_str());
         bool bypass = app.masteringBypassed();
         if (ImGui::Checkbox("Escuchar sin mastering (A/B)", &bypass)) app.masteringSetBypass(bypass);
-        ImGui::SetItemTooltip("Sin mastering suena %.1f dB mas bajo: compara el caracter, no el volumen.",
+        ImGui::SetItemTooltip("Sin mastering suena %.1f dB más bajo: compara el carácter, no el volumen.",
                               I.lufsAfter - I.lufsBefore);
         ImGui::SameLine();
         if (ImGui::Button("Quitar mastering")) app.masteringRemove();
         if (std::fabs(app.project_.masterVolumeDb) > 0.05f)
             ImGui::TextColored(ImColor(col(kYellow)),
-                               "El fader del master (%.1f dB) va despues del mastering: el resultado ya no es el medido.",
+                               "El fader del master (%.1f dB) va después del mastering: el resultado ya no es el medido.",
                                app.project_.masterVolumeDb);
         ImGui::TextDisabled("Si cambias la mezcla, vuelve a masterizar para que la sonoridad siga en el objetivo.");
     }

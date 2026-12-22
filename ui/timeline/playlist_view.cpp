@@ -188,14 +188,14 @@ static void clipMenu(App& app) {
         P.findClip(id)->gainDb = 0;
         app.endEdit();
     }
-    if (ImGui::MenuItem("Usar como region de loop")) {
-        app.beginEdit("Region de loop");
+    if (ImGui::MenuItem("Usar como región de loop")) {
+        app.beginEdit("Región de loop");
         P.loopStart = c->start;
         P.loopEnd = c->end();
         P.loopEnabled = true;
         app.endEdit();
     }
-    if (ImGui::MenuItem("Usar como region de pinchazo")) app.setPunchRange(c->start, c->end(), true);
+    if (ImGui::MenuItem("Usar como región de pinchazo")) app.setPunchRange(c->start, c->end(), true);
     if (!c->takeGroup.empty()) {
         Track* ow = nullptr;
         P.findClip(id, &ow);
@@ -212,9 +212,9 @@ static void clipMenu(App& app) {
         if (ImGui::MenuItem("Abrir piano roll")) app.pianoOpen(id);
         if (ImGui::MenuItem("Exportar como archivo .mid...")) app.exportMidi(id);
     } else {
-        if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion (SURGE TUNE)")) app.tuneOpen(id);
-        if (ImGui::MenuItem(c->restore.empty() ? "Restaurar audio (ruido, clics...)" : "Editar restauracion")) app.restoreOpen(id);
-        if (ImGui::MenuItem("Separar pistas (voz, bateria, bajo...)")) app.stemsOpen(id);
+        if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinación (SURGE TUNE)")) app.tuneOpen(id);
+        if (ImGui::MenuItem(c->restore.empty() ? "Restaurar audio (ruido, clics...)" : "Editar restauración")) app.restoreOpen(id);
+        if (ImGui::MenuItem("Separar pistas (voz, batería, bajo...)")) app.stemsOpen(id);
         if (ImGui::MenuItem("Analizar nivel y sonoridad")) {
             std::string r;
             app.runCommand("audio.analyze", r);
@@ -266,7 +266,7 @@ void drawPlaylist(App& app) {
         app.duplicateSelection();
     ImGui::SameLine();
     if (iconButton("del", Icon::Trash, tb, false, app.selectedClip_.empty() && app.selectedTrack_.empty(),
-                   "Eliminar seleccion (Supr) - reversible"))
+                   "Eliminar selección (Supr) - reversible"))
         app.deleteSelection();
     ImGui::SameLine();
     if (iconButton("stretch", Icon::Stretch, tb, app.stretchEdges_, false,
@@ -499,7 +499,7 @@ void drawPlaylist(App& app) {
             ImGui::PushID(t.id.c_str());
             const bool autoOn = app.autoLanes_.count(t.id) > 0;
             if (chipButton("A", autoOn || !t.volumeAuto.empty() || !t.paramAuto.empty(), autoOn ? kCyan : kTextOff, bsz,
-                           "Automatizacion de volumen: mostrar/ocultar y editar")) {
+                           "Automatización de volumen: mostrar/ocultar y editar")) {
                 if (autoOn)
                     app.autoLanes_.erase(t.id);
                 else
@@ -608,7 +608,7 @@ void drawPlaylist(App& app) {
                 const auto notes = midi::audibleNotes(c);
                 if (notes.empty()) {
                     dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kText2),
-                                "Clip MIDI vacio: doble clic para abrir el piano roll");
+                                "Clip MIDI vacío: doble clic para abrir el piano roll");
                 } else {
                     int lo = 127, hi = 0;
                     for (auto& n : notes) {
@@ -750,7 +750,7 @@ void drawPlaylist(App& app) {
             if (!lanePts || lanePts->empty()) {
                 dl->AddLine(ImVec2(laneX0, y0db), ImVec2(laneX1, y0db), col(ac, 0.6f), 1.5f);
                 dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
-                            (ti.label + ": toca o haz clic para anadir puntos (parametro: Inspector)").c_str());
+                            (ti.label + ": toca o haz clic para añadir puntos (parámetro: Inspector)").c_str());
             } else {
                 const auto& pts = *lanePts;
                 float px = laneX0, py = yOf(pts.front().db);
@@ -1040,7 +1040,7 @@ void drawPlaylist(App& app) {
             if (at) {
                 app.selectedTrack_ = at->id;
                 if (autoHoverPt >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    app.beginEdit("Borrar punto de automatizacion");
+                    app.beginEdit("Borrar punto de automatización");
                     edit::removeLanePoint(*at, autoLane->ti.target, autoHoverPt);
                     app.endEdit();
                 } else {
@@ -1136,7 +1136,7 @@ afterClick:
                 if (!at) break;
                 if (!movedEnough && !g_drag.moved) break;
                 if (!g_drag.moved) {
-                    app.history_.push(g_drag.before, g_drag.autoIndex == -2 ? "Punto de automatizacion" : "Mover punto de automatizacion");
+                    app.history_.push(g_drag.before, g_drag.autoIndex == -2 ? "Punto de automatización" : "Mover punto de automatización");
                     g_drag.moved = true;
                 }
                 const AutoLane* al = nullptr;
@@ -1183,7 +1183,7 @@ afterClick:
                 int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
                 if (b != g_drag.loopAnchor) {
                     if (!g_drag.moved) {
-                        app.history_.push(g_drag.before, "Region de loop");
+                        app.history_.push(g_drag.before, "Región de loop");
                         g_drag.moved = true;
                     }
                     P.loopStart = std::min(b, g_drag.loopAnchor);
@@ -1208,7 +1208,7 @@ afterClick:
                 int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
                 if (b != g_drag.loopAnchor) {
                     if (!g_drag.moved) {
-                        app.history_.push(g_drag.before, "Region de pinchazo");
+                        app.history_.push(g_drag.before, "Región de pinchazo");
                         g_drag.moved = true;
                     }
                     P.punchIn = std::min(b, g_drag.loopAnchor);
@@ -1370,7 +1370,7 @@ afterClick:
             for (const AutoLane& l : autoLanes)
                 if (at && l.trackId == at->id) al = &l;
             if (at && al) {
-                app.beginEdit("Punto de automatizacion");
+                app.beginEdit("Punto de automatización");
                 edit::setLanePoint(*at, al->ti.target, app.snapPosition(int64_t(std::max(0.0, smpAt(g_drag.mouseX0)))),
                                    laneValue(*al, g_drag.mouseY0));
                 app.endEdit();
@@ -1425,7 +1425,7 @@ afterClick:
     if (canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && autoLane) {
         Track* at = P.findTrack(autoLane->trackId);
         if (at && autoHoverPt >= 0) {
-            app.beginEdit("Borrar punto de automatizacion");
+            app.beginEdit("Borrar punto de automatización");
             edit::removeLanePoint(*at, autoLane->ti.target, autoHoverPt);
             app.endEdit();
         } else if (at) {
@@ -1451,8 +1451,8 @@ afterClick:
             if (!automationTargetInfo(*at, app.autoTargetOf(at->id), cur)) automationTargetInfo(*at, "", cur);
             ImGui::TextDisabled("%s de %s", cur.label.c_str(), at->name.c_str());
             ImGui::Separator();
-            ImGui::TextDisabled("Clic: anadir o arrastrar puntos. Doble clic o clic derecho: borrar.");
-            if (ImGui::BeginMenu("Parametro")) {
+            ImGui::TextDisabled("Clic: añadir o arrastrar puntos. Doble clic o clic derecho: borrar.");
+            if (ImGui::BeginMenu("Parámetro")) {
                 // Con punto: ya tiene automatizacion.
                 for (const AutoTargetInfo& ti : automationTargets(*at)) {
                     const auto* pts = automationPoints(*at, ti.target);
@@ -1463,12 +1463,12 @@ afterClick:
                 ImGui::EndMenu();
             }
             const auto* cp = automationPoints(*at, cur.target);
-            if (ImGui::MenuItem(("Borrar la automatizacion de " + cur.label).c_str(), nullptr, false, cp && !cp->empty())) {
-                app.beginEdit("Borrar automatizacion");
+            if (ImGui::MenuItem(("Borrar la automatización de " + cur.label).c_str(), nullptr, false, cp && !cp->empty())) {
+                app.beginEdit("Borrar automatización");
                 edit::clearLane(*at, cur.target);
                 app.endEdit();
             }
-            if (ImGui::MenuItem("Ocultar automatizacion")) app.autoLanes_.erase(at->id);
+            if (ImGui::MenuItem("Ocultar automatización")) app.autoLanes_.erase(at->id);
         }
         ImGui::EndPopup();
     }
@@ -1489,7 +1489,7 @@ afterClick:
                 ImGui::OpenPopup("##rename");
                 goto afterTrackCtx;
             }
-            if (ImGui::MenuItem("Pegar aqui en el cursor", "Ctrl+V", false, app.hasClipboard())) app.pasteClipboard();
+            if (ImGui::MenuItem("Pegar aquí en el cursor", "Ctrl+V", false, app.hasClipboard())) app.pasteClipboard();
             if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) app.selectAllClips();
             if (ImGui::MenuItem("Duplicar pista")) {
                 app.selectedClip_.clear();

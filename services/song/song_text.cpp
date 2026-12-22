@@ -87,7 +87,7 @@ bool requestIn(const json& j, SongRequest& r) {
     const json v = j.value("voice", json::array()), s = j.value("seeds", json::array());
     if (v.size() == 3) r.voice.low = v[0].get<double>(), r.voice.mid = v[1].get<double>(), r.voice.high = v[2].get<double>();
     if (s.size() == 3) r.seeds = {s[0].get<uint32_t>(), s[1].get<uint32_t>(), s[2].get<uint32_t>()};
-    r.transpose = std::clamp(j.value("transpose", 0), -24, 24);
+    r.transpose = std::clamp(j.value("transpose", 0), -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
     r.pace = std::clamp(j.value("pace", 0), -1, 1);
     const auto level = [&](const char* k) { return std::clamp(j.value(k, -1), -1, 2); };
     r.doubles = level("doubles"), r.harmonies = level("harmonies"), r.adlibs = level("adlibs");

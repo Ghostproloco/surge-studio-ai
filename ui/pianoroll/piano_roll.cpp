@@ -325,7 +325,7 @@ void drawInstrumentEditor(App& app, Track& t) {
         else
             ImGui::TextColored(vec(kYellow), "Sin muestra: no suena hasta que cargues un audio.");
         if (ImGui::Button("Cargar muestra...")) app.loadSamplerSample(tid);
-        ImGui::SetItemTooltip("Tambien puedes arrastrar un audio sobre la pista del Sampler");
+        ImGui::SetItemTooltip("También puedes arrastrar un audio sobre la pista del Sampler");
         if (!in.sampleMediaId.empty()) {
             ImGui::SameLine();
             if (ImGui::Button("Quitar muestra")) {
@@ -394,7 +394,7 @@ void drawInstrumentEditor(App& app, Track& t) {
             const std::string disp = escapePct(instrumentFormatParam(in.type, k, v));
             ImGuiSliderFlags fl = ImGuiSliderFlags_NoInput;
             if (pi.scale == FxScale::Log) fl |= ImGuiSliderFlags_Logarithmic;
-            const bool changed = ImGui::SliderFloat("##v", &v, pi.min, pi.max, disp.c_str(), fl);
+            const bool changed = ui::sliderFloat("##v", &v, pi.min, pi.max, disp.c_str(), fl);
             if (ImGui::IsItemActivated()) app.beginEdit(label);
             if (changed) {
                 in.params[size_t(k)] = instrumentClampParam(in.type, k, v);
@@ -527,7 +527,7 @@ void drawPianoRoll(App& app) {
     }
     sameLineIfFits(110 * s + textW("Velocidad"));
     ImGui::SetNextItemWidth(110 * s);
-    ImGui::SliderInt("Velocidad", &U.lastVel, 1, 127);
+    ui::sliderInt("Velocidad", &U.lastVel, 1, 127);
     ImGui::SetItemTooltip("Velocidad de las notas nuevas y de las que tocas con el teclado");
     sameLineIfFits(textW("Cuantizar") + textW("Cuantizar con final"));
     auto doQuantize = [&](bool ends) {
@@ -556,9 +556,9 @@ void drawPianoRoll(App& app) {
     if (ImGui::SmallButton("+")) U.octave = std::min(8, U.octave + 1);
     sameLineIfFits(textW("Grabar notas"));
     ImGui::Checkbox("Grabar notas", &U.recordNotes);
-    ImGui::SetItemTooltip("Con la reproduccion en marcha, lo que tocas con el teclado se anade al clip.\n"
-                          "El momento de cada nota se toma al dibujar la pantalla (precision de unos 16 ms, mas la "
-                          "latencia de salida): cuantiza despues si hace falta.");
+    ImGui::SetItemTooltip("Con la reproducción en marcha, lo que tocas con el teclado se añade al clip.\n"
+                          "El momento de cada nota se toma al dibujar la pantalla (precisión de unos 16 ms, más la "
+                          "latencia de salida): cuantiza después si hace falta.");
 
     // ---- Lienzo ----
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -810,7 +810,7 @@ void drawPianoRoll(App& app) {
             n.length = U.noteLen > 0 ? U.noteLen : cellLen;
             n.pitch = mPitch;
             n.velocity = U.lastVel;
-            pushHistory("Anadir nota");
+            pushHistory("Añadir nota");
             const int idx = midi::addNote(*clip, n);
             // Una nota que pasa del final del clip lo alarga.
             if (origin + n.start + n.length > clip->end()) midi::fitClipToNotes(*clip, clip->length);
@@ -859,7 +859,7 @@ void drawPianoRoll(App& app) {
             } else {
                 const int64_t endAbs = origin + a.start + a.length + dSmp;
                 const int64_t snapped = io.KeyAlt ? endAbs : roundGrid(endAbs, grid);
-                pushHistory("Cambiar duracion");
+                pushHistory("Cambiar duración");
                 midi::resizeNotes(*c, U.sel, std::max<int64_t>(midi::kMinNoteLength, snapped - (origin + a.start)) - a.length);
                 U.noteLen = c->notes[size_t(g.anchor)].length;
             }

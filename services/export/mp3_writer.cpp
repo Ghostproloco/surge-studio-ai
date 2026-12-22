@@ -78,7 +78,7 @@ bool load() {
     if (g_tried) return g_ok;
     g_tried = true;
     if (!kHasLoader) {
-        g_why = "En la version web no hay MP3 (PENDIENTE): exporta WAV o FLAC.";
+        g_why = "En la versión web no hay MP3 (PENDIENTE): exporta WAV o FLAC.";
         return false;
     }
 #if !defined(__EMSCRIPTEN__)

@@ -516,7 +516,7 @@ static void keySection(App& app, voice::VoiceCard* card) {
     else {
         int st = int(std::lround(p.transpose));
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::SliderInt("##semitonos", &st, -24, 24, st == 0 ? "Sin cambiar" : "%+d semitonos")) p.transpose = st;
+        if (ui::sliderInt("##semitonos", &st, -24, 24, st == 0 ? "Sin cambiar" : "%+d semitonos")) p.transpose = st;
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) p.transpose = 0;
         ImGui::SetItemTooltip("+12 es una octava arriba y -12 una octava abajo. Clic derecho: sin cambiar.");
     }
@@ -556,7 +556,7 @@ static void fineSection(App& app, voice::VoiceCard* card) {
         ImGui::SetNextItemWidth(-1);
         ImGui::PushID(name);
         float f = float(*v);
-        if (ImGui::SliderFloat("##v", &f, lo, hi, fmt)) *v = f;
+        if (ui::sliderFloat("##v", &f, lo, hi, fmt)) *v = f;
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) *v = def;
         ImGui::SetItemTooltip("%s\nClic derecho: valor normal.", tip);
         ImGui::PopID();
@@ -582,7 +582,7 @@ static void fineSection(App& app, voice::VoiceCard* card) {
         ImGui::TextUnformatted("Voz dentro del modelo");
         if (lw > 0) ImGui::SameLine(lw);
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderInt("##voz", &p.speaker, 0, speakers - 1);
+        ui::sliderInt("##voz", &p.speaker, 0, speakers - 1);
         ImGui::SetItemTooltip("Casi todos los modelos usan solo la 0. Clic derecho: volver a la 0.");
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) p.speaker = 0;
     }

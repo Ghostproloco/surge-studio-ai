@@ -79,7 +79,7 @@ std::string reason(HRESULT hr) {
         case 0xC00D36B4UL:                                                                          // MF_E_INVALIDMEDIATYPE
         case 0xC00D5212UL: return "Windows no trae lo necesario para abrir este tipo de archivo";   // MF_E_TOPO_CODEC_NOT_FOUND
         case 0x80070005UL: return "Windows no deja leer el archivo";
-        case 0x80070020UL: return "Otro programa esta usando el archivo";
+        case 0x80070020UL: return "Otro programa está usando el archivo";
         case 0x80070002UL: return "No se encuentra el archivo";
         default: break;
     }
@@ -116,7 +116,7 @@ bool systemConverter() { return foundation().ok(); }
 
 bool convertToWav(const fs::path& in, const fs::path& out, std::string& error, std::atomic<double>* progress, const std::atomic<bool>* cancel) {
     if (!systemConverter()) {
-        error = "Esta edicion de Windows no trae los componentes multimedia";
+        error = "Esta edición de Windows no trae los componentes multimedia";
         return false;
     }
     Session session;
@@ -156,7 +156,7 @@ bool convertToWav(const fs::path& in, const fs::path& out, std::string& error, s
         Com<IMFSample> sample;
         hr = reader->ReadSample(kAudio, 0, nullptr, &flags, &at, &sample.p);
         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) {
-            error = FAILED(hr) ? reason(hr) : "El archivo esta danado";
+            error = FAILED(hr) ? reason(hr) : "El archivo está dañado";
             good = false;
             break;
         }
@@ -170,7 +170,7 @@ bool convertToWav(const fs::path& in, const fs::path& out, std::string& error, s
             BYTE* data = nullptr;
             DWORD bytes = 0;
             if (FAILED(sample->ConvertToContiguousBuffer(&buf.p)) || FAILED(buf->Lock(&data, nullptr, &bytes))) {
-                error = "El archivo esta danado";
+                error = "El archivo está dañado";
                 good = false;
                 break;
             }
@@ -192,7 +192,7 @@ bool convertToWav(const fs::path& in, const fs::path& out, std::string& error, s
             }
             buf->Unlock();
             if (!w.append(block.data(), frames)) {
-                error = "No se ha podido escribir el WAV: puede que el disco este lleno";
+                error = "No se ha podido escribir el WAV: puede que el disco esté lleno";
                 good = false;
             }
         }

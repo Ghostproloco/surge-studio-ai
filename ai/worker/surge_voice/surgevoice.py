@@ -50,16 +50,16 @@ def safetensors_bytes(tensors, metadata=None):
 
 def read_safetensors(data):
     if len(data) < 8:
-        raise ValueError("Pesos danados (archivo demasiado corto).")
+        raise ValueError("Pesos dañados (archivo demasiado corto).")
     n = struct.unpack("<Q", data[:8])[0]
     if n > min(100 << 20, len(data) - 8):
-        raise ValueError("Pesos danados (cabecera de tamano no valido).")
+        raise ValueError("Pesos dañados (cabecera de tamaño no válido).")
     try:
         header = json.loads(data[8 : 8 + n].decode("utf-8"))
     except Exception:
-        raise ValueError("Pesos danados (cabecera ilegible).")
+        raise ValueError("Pesos dañados (cabecera ilegible).")
     if not isinstance(header, dict):
-        raise ValueError("Pesos danados (cabecera no valida).")
+        raise ValueError("Pesos dañados (cabecera no válida).")
     buf = data[8 + n :]
     out, spans = {}, []
     for name, info in header.items():
@@ -71,9 +71,9 @@ def read_safetensors(data):
         shape = info.get("shape")
         offs = info.get("data_offsets")
         if not (isinstance(shape, list) and all(isinstance(s, int) and s >= 0 for s in shape)):
-            raise ValueError("Forma no valida en %s." % name)
+            raise ValueError("Forma no válida en %s." % name)
         if not (isinstance(offs, list) and len(offs) == 2 and all(isinstance(o, int) for o in offs)):
-            raise ValueError("Desplazamientos no validos en %s." % name)
+            raise ValueError("Desplazamientos no válidos en %s." % name)
         a, b = offs
         if not (0 <= a <= b <= len(buf)) or b - a != math.prod(shape) * _SIZE[dt]:
             raise ValueError("Datos fuera de rango en %s." % name)
@@ -87,10 +87,10 @@ def read_safetensors(data):
     pos = 0
     for a, b in spans:
         if a != pos:
-            raise ValueError("Pesos danados (datos solapados o con huecos).")
+            raise ValueError("Pesos dañados (datos solapados o con huecos).")
         pos = b
     if pos != len(buf):
-        raise ValueError("Pesos danados (datos sobrantes).")
+        raise ValueError("Pesos dañados (datos sobrantes).")
     return out
 
 
@@ -126,9 +126,9 @@ def read_manifest(path):
                 raise ValueError("El manifiesto del .surgevoice es demasiado grande.")
             man = json.loads(z.read("manifest.json").decode("utf-8"))
     except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError):
-        raise ValueError("El archivo .surgevoice esta danado.")
+        raise ValueError("El archivo .surgevoice está dañado.")
     if not isinstance(man, dict) or man.get("format") != FORMAT:
-        raise ValueError("El archivo .surgevoice esta danado.")
+        raise ValueError("El archivo .surgevoice está dañado.")
     return man
 
 
@@ -137,7 +137,7 @@ def read_surgevoice(path):
     try:
         z = zipfile.ZipFile(path, "r")
     except zipfile.BadZipFile:
-        raise ValueError("El archivo .surgevoice esta danado (no es un ZIP valido).")
+        raise ValueError("El archivo .surgevoice está dañado (no es un ZIP válido).")
     with z:
         infos = z.infolist()
         seen = set()
@@ -160,11 +160,11 @@ def read_surgevoice(path):
     if man.get("format") != FORMAT or not isinstance(man.get("files"), dict):
         raise ValueError("No es un modelo .surgevoice.")
     if int(man.get("format_version", 0)) > FORMAT_VERSION:
-        raise ValueError("Este .surgevoice es de una version mas nueva de SURGE STUDIO AI.")
+        raise ValueError("Este .surgevoice es de una versión más nueva de SURGE STUDIO AI.")
     for name in seen - {"manifest.json"}:
         want = man["files"].get(name, {}).get("sha256")
         if want != _sha(data[name]):
-            raise ValueError("La huella de %s no coincide: el modelo esta danado o modificado." % name)
+            raise ValueError("La huella de %s no coincide: el modelo está dañado o modificado." % name)
     for name in man["files"]:
         if name not in seen:
             raise ValueError("Falta %s en el .surgevoice." % name)
@@ -177,7 +177,7 @@ def read_surgevoice(path):
         "info": man.get("name", ""),
     }
     if not isinstance(ckpt["config"], list):
-        raise ValueError("El manifiesto no trae la configuracion del modelo.")
+        raise ValueError("El manifiesto no trae la configuración del modelo.")
     return ckpt, man, data.get("model.index")
 
 

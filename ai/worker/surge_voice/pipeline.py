@@ -180,7 +180,7 @@ class Converter:
             audio = audio.mean(axis=1)
         x = resample(audio, sr_in, SR16)
         if len(x) < SR16 // 10:
-            raise ValueError("El clip es demasiado corto (minimo 0,1 s).")
+            raise ValueError("El clip es demasiado corto (mínimo 0,1 s).")
         take = {"audio": audio, "sr": sr_in, "x16": x, "act": None, "pitch": None, "natural": natural is not None,
                 "margin": int(round(pad * 100))}  # tramas de 10 ms
         x = signal.filtfilt(_BH, _AH, x).astype(np.float32)

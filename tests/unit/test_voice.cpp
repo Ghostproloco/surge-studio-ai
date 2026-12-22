@@ -607,7 +607,7 @@ TEST(voz_carpeta_de_entrenamiento) {
     CHECK(fs::is_directory(a.dir / "fuentes") && fs::is_directory(a.dir / "checkpoints") && fs::is_directory(a.dir / "export"));
     CHECK(voice::createTraining(root, "Mi voz: ñ/1", "", "48k", consent, b, err));
     CHECK(a.dir != b.dir);  // nombre unico
-    CHECK(voice::trainingStatusText(a) == "Sin audio todavia");
+    CHECK(voice::trainingStatusText(a) == "Sin audio todavía");
     CHECK(!voice::hasCheckpoint(a));
 
     // Fuentes: solo WAV de fuentes/, en orden, con nombres numerados.
@@ -620,7 +620,7 @@ TEST(voz_carpeta_de_entrenamiento) {
     touch(t2);
     auto src = voice::listSources(a);
     CHECK(src.size() == 2 && src[0] == t1 && src[1] == t2);
-    CHECK(voice::trainingStatusText(a) == "Audio anadido; falta preparar el dataset");
+    CHECK(voice::trainingStatusText(a) == "Audio añadido; falta preparar el dataset");
 
     json d = voice::makeDatasetRequest(p, a);
     CHECK(d["inputs"].size() == 2 && d["inputs"][0].get<std::string>() == pathToUtf8(t1));
@@ -649,7 +649,7 @@ TEST(voz_carpeta_de_entrenamiento) {
     CHECK(voice::saveTraining(a, err));
     voice::Training back;
     CHECK(voice::loadTraining(a.dir, back, err));
-    CHECK(voice::trainingStatusText(back) == "En pausa en la epoca 2 de 50");
+    CHECK(voice::trainingStatusText(back) == "En pausa en la época 2 de 50");
     touch(a.dir / "checkpoints" / "latest.pt");
     CHECK(voice::hasCheckpoint(back));
     CHECK(voice::listTrainings(root).size() == 2);

@@ -122,6 +122,15 @@ pero las pruebas deben hacerse sobre copias.
 5. Cambia el tempo con «Estirar los audios» puesto: la voz no cambia de tono.
 6. Exporta a **44,1 kHz** y ábrelo en otro reproductor.
 
+### Instrumentales y canciones desde la letra (1.11)
+1. Inicio > «Crear una instrumental». Escribe «reggaetón romántico a 92» y crea. Deben salir tres ideas y oírse sin tocar la canción. Usa una: una pista por instrumento y las partes en la regla.
+2. Pide «más oscura y sin piano». Solo cambia eso. Ctrl+Z la deja como estaba.
+3. **Escúchalas**: una de cada género que uses. Apunta qué suena mal y en qué segundo.
+4. Inicio > «Canción desde la letra». Pega una letra tuya, elige estilo y una voz entrenada en ese ordenador. La primera vez descarga la voz guía (148 MB): prueba a cancelar y a seguir.
+5. Mientras canta, cambia un verso y mueve otra cosa de la canción. Al acabar, lo tuyo sigue y ese verso queda pendiente.
+6. **Escúchala**: si se entiende la letra, si suena a esa persona y si hay algo metálico. Prueba «otra toma» en el peor verso.
+7. Desenchufa el micrófono o cierra el programa desde el Administrador de tareas mientras grabas. Al abrirlo debe ofrecer la toma y ponerla en su sitio.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.

@@ -92,7 +92,7 @@ def load_pinned_fairseq_state(path, expected_sha256):
     cuya huella coincide exactamente con la esperada."""
     digest = sha256_file(path)
     if digest != expected_sha256:
-        raise ValueError("La huella SHA-256 de %s no coincide (archivo danado o distinto del oficial)." % path)
+        raise ValueError("La huella SHA-256 de %s no coincide (archivo dañado o distinto del oficial)." % path)
     ckpt = torch.load(path, map_location="cpu", weights_only=False, pickle_module=_RestrictedPickleModule)
     model = ckpt.get("model") if isinstance(ckpt, dict) else None
     if not isinstance(model, dict):
@@ -130,7 +130,7 @@ def load_pinned_demucs(path, expected_sha256, allowed_classes):
     Devuelve ((modulo, nombre), args, kwargs, state)."""
     digest = sha256_file(path)
     if digest != expected_sha256:
-        raise ValueError("La huella SHA-256 de %s no coincide (archivo danado o distinto del oficial)." % path)
+        raise ValueError("La huella SHA-256 de %s no coincide (archivo dañado o distinto del oficial)." % path)
     pkg = torch.load(path, map_location="cpu", weights_only=False, pickle_module=_RestrictedPickleModule)
     if not isinstance(pkg, dict) or "klass" not in pkg or "state" not in pkg:
         raise ValueError("El archivo no tiene el formato de un modelo de Demucs.")
@@ -140,7 +140,7 @@ def load_pinned_demucs(path, expected_sha256, allowed_classes):
         raise ValueError("Tipo de modelo no admitido: %s.%s" % key)
     args, kwargs = pkg.get("args", ()), pkg.get("kwargs", {})
     if not _plain(list(args)) or not _plain(kwargs):
-        raise ValueError("Los parametros del modelo no son datos simples.")
+        raise ValueError("Los parámetros del modelo no son datos simples.")
     state = pkg["state"]
     if not isinstance(state, dict) or not all(isinstance(k, str) and torch.is_tensor(v) for k, v in state.items()):
         raise ValueError("Los pesos del modelo no tienen el formato esperado.")

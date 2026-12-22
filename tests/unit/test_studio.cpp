@@ -241,5 +241,5 @@ TEST(recientes_hace_cuanto) {
     CHECK(relativeAge(4 * 86400) == "hace 4 dias");
     CHECK(relativeAge(21 * 86400) == "hace 3 semanas");
     CHECK(relativeAge(70 * 86400) == "hace 2 meses");
-    CHECK(relativeAge(400 * 86400) == "hace mas de un ano");
+    CHECK(relativeAge(400 * 86400) == "hace más de un año");
 }

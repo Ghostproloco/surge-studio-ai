@@ -15,10 +15,10 @@ const char* trackRoleName(TrackRole r) {
         case TrackRole::LeadVocal: return "Voz principal";
         case TrackRole::SecondVocal: return "Segunda voz";
         case TrackRole::Doubles: return "Dobles";
-        case TrackRole::Harmonies: return "Armonias";
+        case TrackRole::Harmonies: return "Armonías";
         case TrackRole::Adlibs: return "Adlibs";
         case TrackRole::Instrumental: return "Instrumental";
-        case TrackRole::Drums: return "Bateria";
+        case TrackRole::Drums: return "Batería";
         case TrackRole::Bass: return "Bajo";
         case TrackRole::Ambience: return "Ambientes";
         default: return "Otra";

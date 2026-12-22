@@ -868,6 +868,80 @@ bool barSlider(const char* label, float* value, float lo, float hi, float rest, 
     return changed;
 }
 
+// ImGui hace todo el trabajo (arrastre, Ctrl+clic para escribir, redondeo, teclado) y escribe el valor en la capa 1;
+// aqui se dibuja debajo, en la capa 0, el fondo, el tramo recorrido y la marca.
+static bool slider(const char* label, ImGuiDataType type, void* v, const void* lo, const void* hi, const char* fmt, ImGuiSliderFlags flags) {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    if (win->SkipItems) return false;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImGuiID id = win->GetID(label);
+    const ImVec2 a = win->DC.CursorPos, b(a.x + ImGui::CalcItemWidth(), a.y + ImGui::GetFrameHeight());
+    ImDrawList* dl = win->DrawList;
+    static ImDrawListSplitter layers;
+    layers.Split(dl, 2);
+    layers.SetCurrentChannel(dl, 1);
+    const ImGuiCol hidden[] = {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive};
+    for (ImGuiCol c : hidden) ImGui::PushStyleColor(c, ImVec4(0, 0, 0, 0));
+    fx::nextIsField();
+    const bool changed = ImGui::SliderScalar(label, type, v, lo, hi, fmt, flags);
+    ImGui::PopStyleColor(IM_ARRAYSIZE(hidden));
+    layers.SetCurrentChannel(dl, 0);
+
+    const bool active = ImGui::IsItemActive();
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(active ? ImGuiCol_FrameBgActive : ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), st.FrameRounding);
+    if (!ImGui::TempInputIsActive(id)) {
+        const bool whole = type == ImGuiDataType_S32;
+        auto num = [&](const void* p) { return whole ? double(*static_cast<const int*>(p)) : double(*static_cast<const float*>(p)); };
+        const double l = num(lo), h = num(hi), x = std::clamp(num(v), std::min(l, h), std::max(l, h));
+        // El mismo recorrido que usa ImGui para arrastrar: margen de 2 px y medio tirador a cada lado.
+        const float usable = b.x - a.x - 4.0f, grab = std::min(whole ? std::max(usable / float(std::abs(h - l) + 1), st.GrabMinSize) : st.GrabMinSize, usable);
+        const float x0 = a.x + 2 + grab * 0.5f, x1 = b.x - 2 - grab * 0.5f;
+        auto at = [&](double q) {
+            if (h == l) return x0;
+            const double t = (flags & ImGuiSliderFlags_Logarithmic) && l > 0 ? std::log(q / l) / std::log(h / l) : (q - l) / (h - l);
+            return x0 + (x1 - x0) * float(t);
+        };
+        const float s = ImGui::GetFontSize() / 15.0f, px = at(x);
+        const bool centred = l < 0 && h > 0 && std::min(-l, h) > 0.5 * std::max(-l, h);  // +-24 dB: desde el cero
+        const float from = centred ? at(0) : a.x + 2, y0 = a.y + 2, y1 = b.y - 2;
+        const bool lt = theme::currentPalette().light, off = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+        const float k = off ? 0.4f : 1.0f;
+        const float f0 = std::min(from, px), f1 = std::max(from, px), r = std::max(0.0f, st.FrameRounding - 2);
+        if (f1 - f0 > (centred ? 1.0f : r)) {
+            const int i0 = dl->VtxBuffer.Size;
+            dl->AddRectFilled(ImVec2(f0, y0), ImVec2(f1, y1), IM_COL32_WHITE, centred ? 0.0f : r, ImDrawFlags_RoundCornersLeft);
+            for (int i = i0; i < dl->VtxBuffer.Size; ++i) {  // mas luz cuanto mas cerca de la marca
+                ImDrawVert& q = dl->VtxBuffer[i];
+                const float near = std::clamp(1.0f - std::abs(px - q.pos.x) / (f1 - f0), 0.0f, 1.0f);
+                const float edge = float((q.col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;  // conserva el borde suave
+                q.col = col(kViolet, edge * k * (lt ? 0.14f + 0.20f * near : 0.22f + 0.36f * near));
+            }
+        }
+        if (centred) dl->AddLine(ImVec2(from, y0 + 1), ImVec2(from, y1 - 1), col(kText2, 0.45f * k), 1.0f);
+        char text[64];
+        ImGui::DataTypeFormatString(text, IM_ARRAYSIZE(text), type, v, fmt);
+        const float half = ImGui::CalcTextSize(text).x * 0.5f + 4 * s, mid = (a.x + b.x) * 0.5f, m = 1.25f * s;
+        const ImU32 mark = col(lt ? kViolet : kVioletHi, k);
+        if (active && !lt) fx::glowDot(dl, ImVec2(px, (y0 + y1) * 0.5f), 12 * s, col(kVioletHi, 0.55f));
+        if (std::abs(px - mid) < half) {  // sobre el valor: dos muescas, para no taparlo
+            dl->AddRectFilled(ImVec2(px - m, y0), ImVec2(px + m, y0 + 3.5f * s), mark, 1.0f);
+            dl->AddRectFilled(ImVec2(px - m, y1 - 3.5f * s), ImVec2(px + m, y1), mark, 1.0f);
+        } else {
+            dl->AddRectFilled(ImVec2(px - m, y0), ImVec2(px + m, y1), mark, 1.0f);
+        }
+    }
+    layers.Merge(dl);
+    return changed;
+}
+
+bool sliderFloat(const char* label, float* v, float lo, float hi, const char* fmt, ImGuiSliderFlags flags) {
+    return slider(label, ImGuiDataType_Float, v, &lo, &hi, fmt, flags);
+}
+
+bool sliderInt(const char* label, int* v, int lo, int hi, const char* fmt, ImGuiSliderFlags flags) {
+    return slider(label, ImGuiDataType_S32, v, &lo, &hi, fmt, flags);
+}
+
 void helpMarker(const char* text) {
     ImGui::TextDisabled("(?)");
     ImGui::SetItemTooltip("%s", text);

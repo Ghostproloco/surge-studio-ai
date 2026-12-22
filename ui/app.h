@@ -1000,7 +1000,7 @@ private:
     std::chrono::steady_clock::time_point lastAutosave_;
     std::chrono::steady_clock::time_point startTime_;
     std::string lastWorkspace_ = "Produccion";
-    char newProjName_[128] = "Nueva cancion";
+    char newProjName_[128] = "Nueva canción";
     char newProjDir_[1024] = "";
     int newProjRate_ = 1;      // 0=44100, 1=48000
     float newProjBpm_ = 120.0f;

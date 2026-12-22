@@ -222,7 +222,7 @@ def extract_features(out_dir, ids, hubert, rmvpe, device, progress=lambda stage,
             feats = hubert.extract(torch.from_numpy(x).float().view(1, -1).to(device), "v2")
         feats = feats[0].float().cpu().numpy()
         if not np.isfinite(feats).all():
-            raise ValueError("HuBERT devolvio valores no validos en %s" % pid)
+            raise ValueError("HuBERT devolvió valores no válidos en %s" % pid)
         np.save(os.path.join(dirs["3_feature768"], pid + ".npy"), feats, allow_pickle=False)
         progress("Analizando el contenido de la voz", 0.5 + (i + 1) / len(ids) * 0.5)
 

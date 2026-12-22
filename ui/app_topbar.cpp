@@ -110,7 +110,7 @@ void App::drawTempoControls(bool vertical) {
         ImGui::EndPopup();
     }
     if (!vertical) ImGui::SameLine();
-    if (vertical) ImGui::TextDisabled("Compas");
+    if (vertical) ImGui::TextDisabled("Compás");
     ImGui::SetNextItemWidth((vertical ? 170.0f : 54.0f) * s);
     static const char* sigs[] = {"4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"};
     static const int sigN[] = {4, 3, 6, 2, 5, 7, 12}, sigD[] = {4, 4, 8, 4, 4, 8, 8};
@@ -118,12 +118,12 @@ void App::drawTempoControls(bool vertical) {
     for (int i = 0; i < 7; ++i)
         if (project_.timeSigNum == sigN[i] && project_.timeSigDen == sigD[i]) cur = i;
     if (ui::combo("##ts", &cur, sigs, 7)) {
-        beginEdit("Compas");
+        beginEdit("Compás");
         project_.timeSigNum = sigN[cur];
         project_.timeSigDen = sigD[cur];
         endEdit();
     }
-    ImGui::SetItemTooltip("Compas");
+    ImGui::SetItemTooltip("Compás");
     if (!vertical) ImGui::SameLine();
     if (vertical) ImGui::TextDisabled("Tonalidad");
     ImGui::SetNextItemWidth((vertical ? 170.0f : 64.0f) * s);
@@ -138,7 +138,7 @@ void App::drawTempoControls(bool vertical) {
         project_.key = kc == 0 ? "" : keys[kc];
         endEdit();
     }
-    ImGui::SetItemTooltip("Tonalidad declarada (la deteccion automatica llegara con el analisis de audio)");
+    ImGui::SetItemTooltip("Tonalidad declarada (la detección automática llegará con el análisis de audio)");
     if (vertical) {
         drawSnapControl();
         ImGui::PopItemWidth();
@@ -156,7 +156,7 @@ void App::drawSnapControl() {
             if (ImGui::Selectable(snapModeName(SnapMode(i)), int(snap_) == i)) snap_ = SnapMode(i);
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Ajuste a cuadricula (manten Alt para moverte libremente)");
+    ImGui::SetItemTooltip("Ajuste a cuadrícula (manten Alt para moverte libremente)");
 }
 
 // Fondo de la barra y tira de luz de su borde inferior. En "con la musica" la tira ES el espectro real de la
@@ -263,7 +263,7 @@ void App::drawTopBar() {
         if (iconButton("start", Icon::ToStart, btn, false, !hp, "Ir al inicio (Inicio)")) seek(0);
         if (!tiny) {
         ImGui::SameLine();
-        if (iconButton("back", Icon::Back, btn, false, !hp, "Retroceder un compas")) {
+        if (iconButton("back", Icon::Back, btn, false, !hp, "Retroceder un compás")) {
             double bar = project_.samplesPerBar();
             int64_t cur = engine_.position();
             seek(int64_t(std::max(0.0, std::ceil(double(cur) / bar - 1.0001) * bar)));
@@ -278,13 +278,13 @@ void App::drawTopBar() {
                 play();
         }
         ImGui::SameLine();
-        if (iconButton("stop", Icon::Stop, btn, false, !hp, "Detener (vuelve a donde empezo; otra vez: al inicio)"))
+        if (iconButton("stop", Icon::Stop, btn, false, !hp, "Detener (vuelve a donde empezó; otra vez: al inicio)"))
             stopTransport();
         {
             ImGui::SameLine();
             const bool recOn = rec_.active;
             const bool blink = recOn && std::fmod(ImGui::GetTime(), 1.0) < 0.5;
-            std::string tip = recOn ? "Detener la grabacion (Ctrl+R)"
+            std::string tip = recOn ? "Detener la grabación (Ctrl+R)"
                                     : "Grabar en la pista armada (Ctrl+R). Sin pista armada: en la seleccionada.";
             if (engine_.inCountIn()) tip = "Cuenta previa...";
             if (iconButton("rec", Icon::Record, btn, recOn && !blink, lat_.running, tip.c_str(), kRed)) toggleRecord();
@@ -296,23 +296,23 @@ void App::drawTopBar() {
         if (!compact) {
             ImGui::SameLine();
             if (iconButton("metro", Icon::Metronome, btn, settings_.metronome, false,
-                           "Metronomo (clic derecho o pulsacion larga: volumen y cuenta previa)", kCyan)) {
+                           "Metrónomo (clic derecho o pulsación larga: volumen y cuenta previa)", kCyan)) {
                 settings_.metronome = !settings_.metronome;
                 std::string err;
                 saveSettings(settings_, err);
             }
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##metropop");
             if (ImGui::BeginPopup("##metropop")) {
-                ImGui::Checkbox("Metronomo al reproducir y grabar", &settings_.metronome);
+                ImGui::Checkbox("Metrónomo al reproducir y grabar", &settings_.metronome);
                 ImGui::SetNextItemWidth(180 * s);
-                ImGui::SliderFloat("Volumen", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
+                ui::sliderFloat("Volumen", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
                 ImGui::TextUnformatted("Cuenta previa al grabar");
                 ImGui::RadioButton("Ninguna", &settings_.countInBars, 0);
                 ImGui::SameLine();
-                ImGui::RadioButton("1 compas", &settings_.countInBars, 1);
+                ImGui::RadioButton("1 compás", &settings_.countInBars, 1);
                 ImGui::SameLine();
                 ImGui::RadioButton("2", &settings_.countInBars, 2);
-                if (ImGui::Button("Audio y grabacion...")) {
+                if (ImGui::Button("Audio y grabación...")) {
                     showAudioSettings_ = true;
                     ImGui::CloseCurrentPopup();
                 }
@@ -359,7 +359,7 @@ void App::drawTopBar() {
             dl->AddText(ImVec2(p0.x + ts.x + 24 * s, p0.y + (bh - bs.y) * 0.5f), col(kVioletHi), bb.c_str());
             ImGui::PopFont();
             ImGui::InvisibleButton("##pos", ImVec2(bw, bh));
-            ImGui::SetItemTooltip("Posicion: tiempo (min:seg.ms) y musical (compas.tiempo.milesimas)");
+            ImGui::SetItemTooltip("Posición: tiempo (min:seg.ms) y musical (compas.tiempo.milesimas)");
             vsep();
 
             drawSnapControl();
@@ -397,8 +397,8 @@ void App::drawTopBar() {
             ImGui::TextColored(vec(st.nullBackend ? kYellow : kText2), "%.1f ms", st.reportedOutputLatencyMs);
         else
             ImGui::TextColored(vec(kRed), "-- ms");
-        ImGui::SetItemTooltip("Latencia de salida ESTIMADA a partir del bufer del controlador.\nNo es una medicion "
-                              "fisica de ida y vuelta.");
+        ImGui::SetItemTooltip("Latencia de salida ESTIMADA a partir del búfer del controlador.\nNo es una medición "
+                              "física de ida y vuelta.");
         ImGui::PopFont();
         ImGui::SameLine();
         }
@@ -429,7 +429,7 @@ void App::drawTopBar() {
         ImGui::SameLine();
         if (!compact) {
             if (iconButton("ai", Icon::Spark, btn, showProducer_, false,
-                           "SURGE PRODUCER: pidelo con palabras (\"produce la cancion\", \"sube la voz 2 dB\"...). "
+                           "SURGE PRODUCER: pídelo con palabras (\"produce la cancion\", \"sube la voz 2 dB\"...). "
                            "Ctrl+K: lista de comandos.",
                            kVioletHi)) {
                 showProducer_ = !showProducer_;
@@ -437,12 +437,12 @@ void App::drawTopBar() {
             }
             ImGui::SameLine();
         }
-        if (iconButton("menu", Icon::Gear, btn, false, false, "Menu")) ImGui::OpenPopup("##mainmenu");
+        if (iconButton("menu", Icon::Gear, btn, false, false, "Menú")) ImGui::OpenPopup("##mainmenu");
         if (ImGui::BeginPopup("##mainmenu")) {
             if (compact && hp) {
                 if (ImGui::MenuItem("Deshacer", nullptr, false, history_.canUndo())) undo();
                 if (ImGui::MenuItem("Rehacer", nullptr, false, history_.canRedo())) redo();
-                if (beginSubmenu("Tempo, compas y ajuste")) {
+                if (beginSubmenu("Tempo, compás y ajuste")) {
                     drawTempoControls(true);
                     endSubmenu();
                 }
@@ -450,7 +450,7 @@ void App::drawTopBar() {
                 if (ImGui::MenuItem("Comandos de SURGE")) showCommandPalette_ = true;
                 ImGui::Separator();
             }
-            if (hp && beginSubmenu("Edicion de clips")) {
+            if (hp && beginSubmenu("Edición de clips")) {
                 const bool sel = !selectedClipIds().empty();
                 if (ImGui::MenuItem("Copiar", "Ctrl+C", false, sel)) copySelection(false);
                 if (ImGui::MenuItem("Cortar", "Ctrl+X", false, sel)) copySelection(true);
@@ -463,12 +463,12 @@ void App::drawTopBar() {
                 if (ImGui::MenuItem("Empujar a la derecha", "Derecha", false, sel)) nudgeSelection(1, false);
                 ImGui::Separator();
                 if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) selectAllClips();
-                if (ImGui::MenuItem("Crossfades automaticos al solapar", nullptr, project_.autoCrossfades)) {
+                if (ImGui::MenuItem("Crossfades automáticos al solapar", nullptr, project_.autoCrossfades)) {
                     beginEdit(project_.autoCrossfades ? "Desactivar crossfades" : "Activar crossfades");
                     project_.autoCrossfades = !project_.autoCrossfades;
                     endEdit();
                 }
-                if (ImGui::MenuItem("Quitar seleccion", "Esc", false, sel)) clearClipSelection();
+                if (ImGui::MenuItem("Quitar selección", "Esc", false, sel)) clearClipSelection();
                 endSubmenu();
             }
             if (ImGui::MenuItem("Nuevo proyecto...", platform::kIsWeb ? nullptr : "Ctrl+N")) showNewProject_ = true;  // en el navegador abre otra ventana
@@ -521,14 +521,14 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Audio desde enlaces", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showLinks_);
                 ImGui::MenuItem("Canción desde la letra", nullptr, &showSong_);
                 ImGui::MenuItem("Crear una instrumental", nullptr, &showBeat_);
-                ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
+                ImGui::MenuItem("SURGE TUNE (afinación)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showStems_);
                 ImGui::MenuItem("Mastering", nullptr, &showMaster_);
                 ImGui::MenuItem("Voz inteligente", nullptr, &showVocal_);
                 ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
-                ImGui::MenuItem("Composicion (acordes, bateria, melodia)", nullptr, &showCompose_);
-                ImGui::MenuItem("Edicion inteligente (silencios, respiraciones, golpes, dobles)", nullptr, &showSmartEdit_);
+                ImGui::MenuItem("Composición (acordes, batería, melodía)", nullptr, &showCompose_);
+                ImGui::MenuItem("Edición inteligente (silencios, respiraciones, golpes, dobles)", nullptr, &showSmartEdit_);
                 ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);
                 ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);
@@ -536,8 +536,10 @@ void App::drawTopBar() {
                 endSubmenu();
             }
             if (beginSubmenu("Espacio de trabajo")) {
-                for (const char* ws : {"Produccion", "Edicion", "Mezcla", "Voice Lab", "Movil"})
-                    if (ImGui::MenuItem(ws, nullptr, lastWorkspace_ == ws)) pendingWorkspace_ = ws;
+                // Lo que se guarda en los ajustes es el primero, sin tilde desde la 0.1.
+                constexpr std::pair<const char*, const char*> kSpaces[] = {{"Produccion", "Producción"}, {"Edicion", "Edición"}, {"Mezcla", "Mezcla"}, {"Voice Lab", "Voice Lab"}, {"Movil", "Móvil"}};
+                for (const auto& [ws, label] : kSpaces)
+                    if (ImGui::MenuItem(label, nullptr, lastWorkspace_ == ws)) pendingWorkspace_ = ws;
                 auto mine = listWorkspaces();
                 if (!mine.empty()) ImGui::Separator();
                 for (auto& w : mine)
@@ -553,38 +555,38 @@ void App::drawTopBar() {
                 endSubmenu();
             }
             ImGui::Separator();
-            if (beginSubmenu("Grabacion")) {
-                if (ImGui::MenuItem(rec_.active ? "Detener grabacion" : "Grabar", "Ctrl+R", false, !lat_.running))
+            if (beginSubmenu("Grabación")) {
+                if (ImGui::MenuItem(rec_.active ? "Detener grabación" : "Grabar", "Ctrl+R", false, !lat_.running))
                     toggleRecord();
                 const Track* sel = project_.findTrack(selectedTrack_);
                 if (ImGui::MenuItem("Armar pista seleccionada", nullptr, sel && sel->armed, sel && !rec_.active))
                     armTrack(selectedTrack_, !sel->armed);
                 ImGui::Separator();
                 const bool hasPunch = project_.punchOut > project_.punchIn;
-                if (ImGui::MenuItem("Pinchazo automatico", nullptr, project_.punchEnabled && hasPunch,
+                if (ImGui::MenuItem("Pinchazo automático", nullptr, project_.punchEnabled && hasPunch,
                                     hasPunch && !rec_.active)) {
                     beginEdit("Pinchazo");
                     project_.punchEnabled = !project_.punchEnabled;
                     endEdit();
                 }
-                if (ImGui::MenuItem("Region de pinchazo = region de loop", nullptr, false,
+                if (ImGui::MenuItem("Región de pinchazo = región de loop", nullptr, false,
                                     project_.loopEnd > project_.loopStart && !rec_.active))
                     setPunchRange(project_.loopStart, project_.loopEnd, true);
-                ImGui::TextDisabled("Alt + arrastrar en la regla marca la region");
+                ImGui::TextDisabled("Alt + arrastrar en la regla marca la región");
                 if (ImGui::MenuItem("Preroll: ninguno", nullptr, settings_.preRollBars == 0)) settings_.preRollBars = 0;
-                if (ImGui::MenuItem("Preroll: 1 compas", nullptr, settings_.preRollBars == 1)) settings_.preRollBars = 1;
+                if (ImGui::MenuItem("Preroll: 1 compás", nullptr, settings_.preRollBars == 1)) settings_.preRollBars = 1;
                 if (ImGui::MenuItem("Preroll: 2 compases", nullptr, settings_.preRollBars == 2)) settings_.preRollBars = 2;
                 ImGui::Separator();
-                ImGui::MenuItem("Metronomo", nullptr, &settings_.metronome);
+                ImGui::MenuItem("Metrónomo", nullptr, &settings_.metronome);
                 if (ImGui::MenuItem("Cuenta previa: ninguna", nullptr, settings_.countInBars == 0)) settings_.countInBars = 0;
-                if (ImGui::MenuItem("Cuenta previa: 1 compas", nullptr, settings_.countInBars == 1)) settings_.countInBars = 1;
+                if (ImGui::MenuItem("Cuenta previa: 1 compás", nullptr, settings_.countInBars == 1)) settings_.countInBars = 1;
                 if (ImGui::MenuItem("Cuenta previa: 2 compases", nullptr, settings_.countInBars == 2)) settings_.countInBars = 2;
                 ImGui::MenuItem("Monitorizar la entrada", nullptr, &settings_.monitorInput);
                 if (ImGui::MenuItem("Entrada y latencia...")) showAudioSettings_ = true;
                 endSubmenu();
             }
             if (ImGui::MenuItem("Audio y dispositivos...")) showAudioSettings_ = true;
-            if (beginSubmenu("Tamano de la interfaz")) {
+            if (beginSubmenu("Tamaño de la interfaz")) {
                 for (float sc : {0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f}) {
                     char lbl[16];
                     std::snprintf(lbl, sizeof lbl, "%d %%", int(sc * 100 + 0.5f));
@@ -599,12 +601,12 @@ void App::drawTopBar() {
             ImGui::MenuItem("Seguir el cursor al reproducir", nullptr, &followPlayhead_);
             ImGui::MenuItem("Copiar audio importado al proyecto al guardar", nullptr, &settings_.copyMediaIntoProject);
             ImGui::Separator();
-            if (!platform::kIsWeb && ImGui::MenuItem("Diagnostico del sistema...", nullptr, false, !diagRunning_))
+            if (!platform::kIsWeb && ImGui::MenuItem("Diagnóstico del sistema...", nullptr, false, !diagRunning_))
                 exportDiagnostics();
             drawUpdateMenu();
             if (ImGui::MenuItem("Acerca de SURGE STUDIO AI")) showAbout_ = true;
             if (platform::kIsWeb) {
-                if (ImGui::MenuItem("Descargar version completa para Windows")) platform::openUrl(kWindowsDownloadUrl);
+                if (ImGui::MenuItem("Descargar versión completa para Windows")) platform::openUrl(kWindowsDownloadUrl);
             } else if (ImGui::MenuItem("Salir")) {
                 if (requestQuit()) quitConfirmed_ = true;
             }
@@ -639,7 +641,7 @@ void App::drawStatusBar() {
             if (st.nullBackend)
                 ImGui::TextColored(vec(kYellow), "Sin salida de audio (modo silencioso)");
             else
-                ImGui::TextColored(vec(kText2), "%s  |  %s  |  %.1f kHz  |  bufer %d x %d", st.backend.c_str(),
+                ImGui::TextColored(vec(kText2), "%s  |  %s  |  %.1f kHz  |  búfer %d x %d", st.backend.c_str(),
                                    st.deviceName.c_str(), st.sampleRate / 1000.0, st.bufferFrames, std::max(1, st.periods));
         } else {
             ImGui::TextColored(vec(kRed), "Motor de audio detenido");

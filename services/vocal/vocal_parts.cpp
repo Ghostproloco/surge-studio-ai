@@ -22,9 +22,9 @@ struct PartDef {
 const PartDef kParts[int(PartKind::Count)] = {
     {"doble-izq", "Doble izquierda", 0, -7.0f, -0.6f, TrackRole::Doubles},
     {"doble-der", "Doble derecha", 0, -7.0f, 0.6f, TrackRole::Doubles},
-    {"tercera", "Armonia tercera arriba", 2, -8.0f, -0.3f, TrackRole::Harmonies},
-    {"tercera-abajo", "Armonia tercera abajo", -2, -9.0f, 0.3f, TrackRole::Harmonies},
-    {"quinta", "Armonia quinta arriba", 4, -10.0f, 0.45f, TrackRole::Harmonies},
+    {"tercera", "Armonía tercera arriba", 2, -8.0f, -0.3f, TrackRole::Harmonies},
+    {"tercera-abajo", "Armonía tercera abajo", -2, -9.0f, 0.3f, TrackRole::Harmonies},
+    {"quinta", "Armonía quinta arriba", 4, -10.0f, 0.45f, TrackRole::Harmonies},
     {"octava-abajo", "Octava abajo", 0, -10.0f, 0.0f, TrackRole::Harmonies},
 };
 
@@ -170,11 +170,11 @@ PartsResult makeParts(const AudioBuffer& mono, const std::vector<PartKind>& kind
         return res;
     }
     if (kinds.empty()) {
-        res.error = "Elige al menos un doble o una armonia";
+        res.error = "Elige al menos un doble o una armonía";
         return res;
     }
     if (mono.frames > int64_t(mono.sampleRate) * 60 * 20) {
-        res.error = "La toma dura mas de 20 minutos: divide la pista";
+        res.error = "La toma dura más de 20 minutos: divide la pista";
         return res;
     }
     const bool anyHarmony = std::any_of(kinds.begin(), kinds.end(), isHarmony);
@@ -188,7 +188,7 @@ PartsResult makeParts(const AudioBuffer& mono, const std::vector<PartKind>& kind
         if (stop()) return res;
         notes = pitch::segmentNotes(track);
         if (notes.size() < 2) {
-            res.error = "No se detectan notas cantadas: las armonias necesitan una voz con tono claro";
+            res.error = "No se detectan notas cantadas: las armonías necesitan una voz con tono claro";
             return res;
         }
         res.key = o.key;
@@ -196,14 +196,14 @@ PartsResult makeParts(const AudioBuffer& mono, const std::vector<PartKind>& kind
         if (!o.keyKnown) {
             const pitch::KeyGuess g = pitch::detectKey(track, notes);
             if (!g.ok) {
-                res.error = "No se reconoce la tonalidad de la toma: eligela a mano";
+                res.error = "No se reconoce la tonalidad de la toma: elígela a mano";
                 return res;
             }
             res.key = g.key;
             res.scale = g.scale;
         }
         if (res.scale == pitch::Scale::Chromatic) {
-            res.error = "Con la escala cromatica no hay grados: elige una tonalidad mayor o menor";
+            res.error = "Con la escala cromática no hay grados: elige una tonalidad mayor o menor";
             return res;
         }
         res.keyText = pitch::keyName(res.key, res.scale);
@@ -241,7 +241,7 @@ PartsResult makeParts(const AudioBuffer& mono, const std::vector<PartKind>& kind
             if (!done) return res;
             p.audio = out;
             p.note = k == PartKind::OctaveDown
-                         ? std::string("Octava abajo: toda la toma 12 semitonos mas grave.")
+                         ? std::string("Octava abajo: toda la toma 12 semitonos más grave.")
                          : std::string(partName(k)) + " en " + res.keyText + ": cada nota sube o baja " +
                                std::to_string(std::abs(partSteps(k))) + " grados de la escala.";
         }
@@ -287,7 +287,7 @@ bool parsePartList(const std::string& text, std::vector<PartKind>& out, std::str
         }
     }
     if (out.empty()) {
-        error = "Di que voces crear: dobles, tercera, tercera-abajo, quinta, octava-abajo";
+        error = "Di qué voces crear: dobles, tercera, tercera-abajo, quinta, octava-abajo";
         return false;
     }
     return true;

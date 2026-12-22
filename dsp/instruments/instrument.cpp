@@ -10,7 +10,7 @@ namespace surge {
 
 namespace {
 
-const char* const kWaves[] = {"Sierra", "Cuadrada", "Triangulo", "Seno"};
+const char* const kWaves[] = {"Sierra", "Cuadrada", "Triángulo", "Seno"};
 
 FxParamInfo P(const char* key, const char* name, const char* unit, float mn, float mx, float def, FxScale sc) {
     FxParamInfo p{};
@@ -33,7 +33,7 @@ FxParamInfo waveParam() {
 
 const FxParamInfo kSynth[] = {
     waveParam(),
-    P("detune", "Osc 2: desafinacion", "ct", 0, 50, 7, S::Linear),
+    P("detune", "Osc 2: desafinación", "ct", 0, 50, 7, S::Linear),
     P("osc2", "Osc 2: nivel", "%", 0, 100, 50, S::Linear),
     P("cutoff", "Filtro: corte", "Hz", 40, 18000, 2400, S::Log),
     P("reso", "Filtro: resonancia", "%", 0, 100, 20, S::Linear),
@@ -42,7 +42,7 @@ const FxParamInfo kSynth[] = {
     P("attack", "Ataque", "ms", 1, 5000, 5, S::Log),
     P("decay", "Decaimiento", "ms", 5, 5000, 300, S::Log),
     P("sustain", "Sostenido", "%", 0, 100, 70, S::Linear),
-    P("release", "Liberacion", "ms", 5, 10000, 250, S::Log),
+    P("release", "Liberación", "ms", 5, 10000, 250, S::Log),
     P("gain", "Volumen", "dB", -24, 6, -6, S::Linear),
     P("velocity", "Sensibilidad a la velocidad", "%", 0, 100, 70, S::Linear),
 };
@@ -51,26 +51,26 @@ const FxParamInfo kSampler[] = {
     P("attack", "Ataque", "ms", 1, 5000, 2, S::Log),
     P("decay", "Decaimiento", "ms", 5, 5000, 500, S::Log),
     P("sustain", "Sostenido", "%", 0, 100, 100, S::Linear),
-    P("release", "Liberacion", "ms", 5, 10000, 150, S::Log),
+    P("release", "Liberación", "ms", 5, 10000, 150, S::Log),
     P("gain", "Volumen", "dB", -24, 12, 0, S::Linear),
     P("velocity", "Sensibilidad a la velocidad", "%", 0, 100, 60, S::Linear),
-    P("tune", "Afinacion", "st", -24, 24, 0, S::Linear),
-    P("root", "Nota raiz", "nota", 0, 127, 60, S::Linear),
+    P("tune", "Afinación", "st", -24, 24, 0, S::Linear),
+    P("root", "Nota raíz", "nota", 0, 127, 60, S::Linear),
     P("one_shot", "Sonar entera (ignora soltar)", "", 0, 1, 0, S::Toggle),
 };
 
 const FxParamInfo kDrums[] = {
-    P("kick_tune", "Bombo: afinacion", "Hz", 35, 90, 52, S::Linear),
-    P("kick_decay", "Bombo: duracion", "ms", 80, 2000, 450, S::Log),
+    P("kick_tune", "Bombo: afinación", "Hz", 35, 90, 52, S::Linear),
+    P("kick_decay", "Bombo: duración", "ms", 80, 2000, 450, S::Log),
     P("kick_punch", "Bombo: pegada", "%", 0, 100, 60, S::Linear),
     P("snare_tone", "Caja: tono", "Hz", 120, 320, 190, S::Linear),
-    P("snare_decay", "Caja y palmas: duracion", "ms", 40, 800, 190, S::Log),
+    P("snare_decay", "Caja y palmas: duración", "ms", 40, 800, 190, S::Log),
     P("snappy", "Caja: bordonera", "%", 0, 100, 65, S::Linear),
-    P("hat_decay", "Charles cerrado: duracion", "ms", 10, 250, 55, S::Log),
-    P("open_decay", "Charles abierto: duracion", "ms", 80, 1500, 420, S::Log),
-    P("tom_decay", "Toms: duracion", "ms", 80, 1500, 380, S::Log),
-    P("cym_decay", "Platos: duracion", "ms", 300, 5000, 1600, S::Log),
-    P("drive", "Saturacion", "%", 0, 100, 15, S::Linear),
+    P("hat_decay", "Charles cerrado: duración", "ms", 10, 250, 55, S::Log),
+    P("open_decay", "Charles abierto: duración", "ms", 80, 1500, 420, S::Log),
+    P("tom_decay", "Toms: duración", "ms", 80, 1500, 380, S::Log),
+    P("cym_decay", "Platos: duración", "ms", 300, 5000, 1600, S::Log),
+    P("drive", "Saturación", "%", 0, 100, 15, S::Linear),
     P("gain", "Volumen", "dB", -24, 6, -4, S::Linear),
     P("velocity", "Sensibilidad a la velocidad", "%", 0, 100, 80, S::Linear),
 };
@@ -80,10 +80,10 @@ const InstrumentInfo kInfos[] = {
      "Sintetizador sustractivo: dos osciladores, filtro paso bajo resonante y envolventes",
      int(sizeof kSynth / sizeof kSynth[0]), kSynth},
     {InstrumentType::Sampler, "sampler", "Sampler",
-     "Toca un audio a distintas alturas desde una nota raiz, con envolvente", int(sizeof kSampler / sizeof kSampler[0]),
+     "Toca un audio a distintas alturas desde una nota raíz, con envolvente", int(sizeof kSampler / sizeof kSampler[0]),
      kSampler},
     {InstrumentType::Drums, "drums", "SURGE Drums",
-     "Bateria sintetizada (mapa General MIDI): bombo 36, caja 38, palmas 39, charles 42/46, toms 41-50, platos 49/51",
+     "Batería sintetizada (mapa General MIDI): bombo 36, caja 38, palmas 39, charles 42/46, toms 41-50, platos 49/51",
      int(sizeof kDrums / sizeof kDrums[0]), kDrums},
 };
 

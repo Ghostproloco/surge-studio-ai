@@ -332,12 +332,12 @@ std::vector<Note> segmentNotes(const Track& t) {
 // ---------------------------------------------------------------------------
 const char* scaleName(Scale s) {
     switch (s) {
-        case Scale::Chromatic: return "Cromatica";
+        case Scale::Chromatic: return "Cromática";
         case Scale::Major: return "Mayor";
         case Scale::Minor: return "Menor";
-        case Scale::HarmonicMinor: return "Menor armonica";
-        case Scale::MajorPentatonic: return "Pentatonica mayor";
-        case Scale::MinorPentatonic: return "Pentatonica menor";
+        case Scale::HarmonicMinor: return "Menor armónica";
+        case Scale::MajorPentatonic: return "Pentatónica mayor";
+        case Scale::MinorPentatonic: return "Pentatónica menor";
         default: return "";
     }
 }
@@ -389,9 +389,9 @@ std::string keyName(int key, Scale s) {
     switch (s) {
         case Scale::Major: return n + " mayor";
         case Scale::Minor: return n + " menor";
-        case Scale::HarmonicMinor: return n + " menor armonica";
-        case Scale::MajorPentatonic: return n + " pentatonica mayor";
-        case Scale::MinorPentatonic: return n + " pentatonica menor";
+        case Scale::HarmonicMinor: return n + " menor armónica";
+        case Scale::MajorPentatonic: return n + " pentatónica mayor";
+        case Scale::MinorPentatonic: return n + " pentatónica menor";
         default: return n + " (cromatica)";
     }
 }

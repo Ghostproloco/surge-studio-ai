@@ -108,7 +108,7 @@ bool AudioEngine::initContext(std::string& error) {
     if (impl_->contextOk) return true;
     ma_context_config cc = ma_context_config_init();
     if (ma_context_init(nullptr, 0, &cc, &impl_->context) != MA_SUCCESS) {
-        error = "No se pudo iniciar ningun sistema de audio del sistema operativo";
+        error = "No se pudo iniciar ningún sistema de audio del sistema operativo";
         return false;
     }
     impl_->contextOk = true;
@@ -209,7 +209,7 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
                             std::memory_order_release);
                 return true;
             }
-            impl_->inputError = "No se pudo abrir la entrada de audio (sin microfono, sin permiso o en uso)";
+            impl_->inputError = "No se pudo abrir la entrada de audio (sin micrófono, sin permiso o en uso)";
         }
         return tryInitEx(ctx, id, false, nullptr);
     };
@@ -233,7 +233,7 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
         impl_->usingNull = ok;
     }
     if (!ok) {
-        error = "No se pudo abrir ningun dispositivo de salida";
+        error = "No se pudo abrir ningún dispositivo de salida";
         return false;
     }
     impl_->deviceOk = true;
@@ -247,7 +247,7 @@ bool AudioEngine::start(const AudioDeviceConfig& cfg, std::string& error) {
     if (ma_device_start(&impl_->device) != MA_SUCCESS) {
         ma_device_uninit(&impl_->device);
         impl_->deviceOk = false;
-        error = "El dispositivo se abrio pero no pudo arrancar";
+        error = "El dispositivo se abrió pero no pudo arrancar";
         return false;
     }
     return true;

@@ -133,7 +133,7 @@ bool App::startFromTemplate(int k, std::string& error) {
         return false;
     }
     if (hasProject_ && !project_.tracks.empty()) {
-        error = "La plantilla se usa en un proyecto vacio: crea uno nuevo (Archivo > Nuevo) y vuelve a pedirla";
+        error = "La plantilla se usa en un proyecto vacío: crea uno nuevo (Archivo > Nuevo) y vuelve a pedirla";
         return false;
     }
     if (!hasProject_) newUntitledProject();
@@ -151,13 +151,13 @@ bool App::startFromTemplate(int k, std::string& error) {
                     if (t.isInstrument() && t.name == compose::partKindName(compose::PartKind(part)))
                         compose_.trackId[part] = t.id;
             showCompose_ = true;
-            toast("Plantilla lista. Composicion: elige estilo y tonalidad y pulsa \"Crear las partes marcadas\"", kViolet, 8);
+            toast("Plantilla lista. Composición: elige estilo y tonalidad y pulsa \"Crear las partes marcadas\"", kViolet, 8);
             break;
         case templates::Kind::VocalOverBeat:
             toast("Plantilla lista. Arrastra el beat a su pista y graba la voz (pista Voz seleccionada)", kViolet, 8);
             break;
         case templates::Kind::StemsMix:
-            toast("Plantilla lista. Arrastra cada stem a su pista (voz, bateria, bajo y otros)", kViolet, 8);
+            toast("Plantilla lista. Arrastra cada stem a su pista (voz, batería, bajo y otros)", kViolet, 8);
             break;
         default:
             toast("Plantilla lista. Arma la pista Voz 1 y graba (Ctrl+R)", kViolet, 8);
@@ -215,12 +215,12 @@ void App::drawHome() {
     ImGui::TextColored(vec(kVioletHi), "Tu estudio. Tu voz. Tu sonido.");
     ImGui::SetCursorPosX(x0);
     ImGui::PushTextWrapPos(x0 + contentW);
-    ImGui::TextDisabled("Version %s  -  RICJURAM STUDIOS. Lo que aun no esta disponible aparece marcado como pendiente.",
+    ImGui::TextDisabled("Versión %s  -  RICJURAM STUDIOS. Lo que aún no está disponible aparece marcado como pendiente.",
                         SURGE_VERSION_STRING);
     if (platform::kIsWeb) {
         ImGui::SetCursorPosX(x0);
-        ImGui::TextDisabled("Version web: tus proyectos y audios se guardan solo en este navegador. Nada se sube a "
-                            "ningun servidor.");
+        ImGui::TextDisabled("Versión web: tus proyectos y audios se guardan solo en este navegador. Nada se sube a "
+                            "ningún servidor.");
     }
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 18 * s));
@@ -376,7 +376,7 @@ void App::drawHome() {
              showProducer_ = true;
              producer_.focusInput = true;
              if (hasProject_)
-                 producerAsk("produce la cancion");
+                 producerAsk("produce la canción");
              else
                  toast("Abre o crea un proyecto con audio y pide «produce la canción» en SURGE PRODUCER.", 0xF28C38, 8);
          }},
@@ -396,7 +396,7 @@ void App::drawHome() {
         ImGui::TextUnformatted("Empezar con una plantilla");
         ImGui::PopFont();
         ImGui::SameLine();
-        ImGui::TextDisabled("pistas, cadenas de voz, buses y envios ya preparados (sin audio)");
+        ImGui::TextDisabled("pistas, cadenas de voz, buses y envíos ya preparados (sin audio)");
         const int tc = narrow ? 2 : 4;
         const float tw = (contentW - gap * float(tc - 1)) / float(tc);
         const float ty = ImGui::GetCursorPosY() + 4 * s;
@@ -406,9 +406,9 @@ void App::drawHome() {
             unsigned c;
         };
         const T looks[] = {{Icon::Mic, "Beat, voz, dobles, adlibs", kViolet},
-                           {Icon::Keys, "Bateria, bajo, acordes", kYellow},
-                           {Icon::Mixer, "Voz, bateria, bajo, otros", kCyan},
-                           {Icon::Wave, "Dos voces y musica", kGreen}};
+                           {Icon::Keys, "Batería, bajo, acordes", kYellow},
+                           {Icon::Mixer, "Voz, batería, bajo, otros", kCyan},
+                           {Icon::Wave, "Dos voces y música", kGreen}};
         for (int i = 0; i < int(templates::Kind::Count); ++i) {
             const auto inf = templates::info(templates::Kind(i));
             ImGui::SetCursorPos(ImVec2(x0 + float(i % tc) * (tw + gap), ty + float(i / tc) * (54 * s + gap)));
@@ -493,7 +493,7 @@ void App::drawHome() {
     row("Salida", st.running ? st.deviceName : "-", kText);
     if (st.running) {
         char b[96];
-        std::snprintf(b, sizeof b, "%d Hz, bufer %d (%.1f ms estimado)", st.sampleRate, st.bufferFrames,
+        std::snprintf(b, sizeof b, "%d Hz, búfer %d (%.1f ms estimado)", st.sampleRate, st.bufferFrames,
                       st.reportedOutputLatencyMs);
         row("Formato", b, kText2);
     }
@@ -519,7 +519,7 @@ void App::drawHome() {
         }
         bool nvidia = false;
         for (auto& a : gpus_) nvidia = nvidia || isNvidia(a);
-        row("Tarjetas graficas", g.empty() ? "Ninguna detectada: la IA usara la CPU" : g, nvidia ? kGreen : kText2);
+        row("Tarjetas gráficas", g.empty() ? "Ninguna detectada: la IA usará la CPU" : g, nvidia ? kGreen : kText2);
         const SystemInfo si = querySystemInfo();
         row("CPU y RAM", std::to_string(si.cpuThreads) + " hilos, " + formatBytes(si.totalRamBytes), kText2);
         if (!platform::kIsWeb && !vl_.installRead) voiceRefreshInstall();
@@ -559,8 +559,8 @@ void App::drawHome() {
         ImGui::TextDisabled("Arrastra aquí audios, vídeos, MIDI, carpetas o un ZIP para empezar una canción con ellos.   Ctrl+I: importar.   Ctrl+K: comandos.");
     if (platform::kIsWeb) {
         ImGui::SetCursorPosX(x0);
-        ImGui::TextDisabled("La version completa para Windows (con Voice Lab y mas rendimiento) se descarga desde el "
-                            "menu o en legendcourt.com/surge.");
+        ImGui::TextDisabled("La versión completa para Windows (con Voice Lab y más rendimiento) se descarga desde el "
+                            "menú o en legendcourt.com/surge.");
     }
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 20 * s));
@@ -653,13 +653,13 @@ void App::drawFirstRun() {
     const float s = uiScale();
     ImGui::SetNextWindowSize(ImVec2(dialogWidth(620), 0));
     if (ImGui::BeginPopupModal("Bienvenido a SURGE STUDIO AI", nullptr, ImGuiWindowFlags_NoResize)) {
-        ImGui::TextWrapped("Configuracion inicial. Puedes cambiar todo despues en el menu (icono de engranaje).");
+        ImGui::TextWrapped("Configuración inicial. Puedes cambiar todo después en el menú (icono de engranaje).");
         ImGui::Separator();
         ImGui::TextUnformatted("Idioma");
         labelGap(200);
-        ImGui::TextUnformatted("Espanol");
+        ImGui::TextUnformatted("Español");
         if (!narrowScreen()) ImGui::SameLine();
-        ImGui::TextDisabled("(ingles: preparado, traduccion pendiente)");
+        ImGui::TextDisabled("(inglés: preparado, traducción pendiente)");
 
         if (!platform::kIsWeb) {  // en el navegador no hay carpetas ni dispositivos que elegir
         ImGui::TextUnformatted("Carpeta de proyectos");
@@ -690,7 +690,7 @@ void App::drawFirstRun() {
         ImGui::SameLine();
         if (ImGui::RadioButton("48 kHz", &r, 1)) settings_.sampleRate = 48000;
         if (!platform::kIsWeb) {
-        ImGui::TextUnformatted("Bufer");
+        ImGui::TextUnformatted("Búfer");
         labelGap(200);
         ImGui::SetNextItemWidth(140 * s);
         if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
@@ -700,14 +700,14 @@ void App::drawFirstRun() {
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        helpMarker("Bufer pequeno = menos latencia pero mas carga. 256 es un buen punto de partida.");
+        helpMarker("Búfer pequeño = menos latencia pero más carga. 256 es un buen punto de partida.");
         }
         ImGui::Separator();
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         ImGui::TextWrapped(
-            "Privacidad: SURGE STUDIO AI funciona en local. No envia audio, grabaciones, modelos de voz ni "
-            "estadisticas a ningun servidor. La telemetria esta desactivada. Los proveedores externos de IA solo se "
-            "usaran si los activas expresamente en una version futura.");
+            "Privacidad: SURGE STUDIO AI funciona en local. No envía audio, grabaciones, modelos de voz ni "
+            "estadísticas a ningún servidor. La telemetría está desactivada. Los proveedores externos de IA solo se "
+            "usarán si los activas expresamente en una versión futura.");
         ImGui::PopStyleColor();
         ImGui::Spacing();
         if (ImGui::Button("Empezar", ImVec2(150 * s, 0))) {

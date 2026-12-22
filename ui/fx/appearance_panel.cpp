@@ -133,10 +133,10 @@ void App::drawAppearance() {
         ImGui::SetItemTooltip("%s", ac.name);
     }
 
-    section("Luces RGB", currentPalette().light ? "mas contenidas en el tema claro" : nullptr);
+    section("Luces RGB", currentPalette().light ? "más contenidas en el tema claro" : nullptr);
     const bool hc = fx::light().cfg.highContrast;
     ImGui::BeginDisabled(hc);
-    static const char* kModes[5] = {"Apagadas", "Suaves", "Espectro", "Con la musica", "Un color"};
+    static const char* kModes[5] = {"Apagadas", "Suaves", "Espectro", "Con la música", "Un color"};
     const int perRow = W > 520 * s ? 5 : 3;
     for (int i = 0; i < 5; ++i) {
         if (i % perRow) ImGui::SameLine(0, gap);
@@ -145,7 +145,7 @@ void App::drawAppearance() {
     }
     ImGui::SetNextItemWidth(settings_.rgbMode == 4 ? W * 0.5f : W);
     float pct = settings_.rgbIntensity * 100.0f;
-    if (ImGui::SliderFloat("##intensidad", &pct, 0.0f, 100.0f, "Intensidad %.0f %%")) settings_.rgbIntensity = pct / 100.0f;
+    if (ui::sliderFloat("##intensidad", &pct, 0.0f, 100.0f, "Intensidad %.0f %%")) settings_.rgbIntensity = pct / 100.0f;
     if (settings_.rgbMode == 4) {
         ImGui::SameLine();
         const ImVec4 v = vec(settings_.rgbColor ? settings_.rgbColor : kViolet);
@@ -158,13 +158,14 @@ void App::drawAppearance() {
 
     section("Al pulsar");
     static const char* kClicks[3] = {"Nada", "Discreto", "Completo"};
-    const ImVec2 cb(112 * s, 30 * s);
+    const bool roomy = W > 520 * s;
+    const ImVec2 cb(roomy ? 112 * s : (W - 2 * gap) / 3, 30 * s);
     for (int i = 0; i < 3; ++i) {
         if (i) ImGui::SameLine(0, gap);
         if (chipButton(kClicks[i], settings_.clickFx == i, kViolet, cb)) settings_.clickFx = i;
     }
-    ImGui::SameLine(0, gap * 2);
-    primaryButton("Pruebalo aqui", ImVec2(ImGui::GetContentRegionAvail().x, 30 * s));
+    if (roomy) ImGui::SameLine(0, gap * 2);
+    primaryButton("Pruébalo aquí", ImVec2(ImGui::GetContentRegionAvail().x, 30 * s));
     bool calm = reducedMotion();
     if (ImGui::Checkbox("Reducir movimiento y destellos", &calm)) settings_.reduceMotion = calm ? 1 : 0;
     if (settings_.reduceMotion < 0 && calm) {
@@ -172,20 +173,20 @@ void App::drawAppearance() {
         ImGui::TextColored(vec(kText2), "(lo pide tu sistema)");
     }
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextColored(vec(kText2), "Deja las luces quietas y quita ondas, chispas y ventanas animadas. En cualquier modo, la luz nunca da mas de tres destellos por segundo.");
+    ImGui::TextColored(vec(kText2), "Deja las luces quietas y quita ondas, chispas y ventanas animadas. En cualquier modo, la luz nunca da más de tres destellos por segundo.");
     ImGui::PopTextWrapPos();
 
     section("Lectura");
     const float half = (W - gap) * 0.5f;
     ImGui::SetNextItemWidth(half);
     float cp = settings_.contrast * 100.0f;
-    if (ImGui::SliderFloat("##contraste", &cp, 0.0f, 100.0f, "Contraste %.0f %%")) {
+    if (ui::sliderFloat("##contraste", &cp, 0.0f, 100.0f, "Contraste %.0f %%")) {
         settings_.contrast = cp / 100.0f;
         styleRebuild_ = true;
     }
     ImGui::SameLine(0, gap);
     char sz[32];
-    std::snprintf(sz, sizeof sz, "Tamano %d %%", int(settings_.uiScale * 100 + 0.5f));
+    std::snprintf(sz, sizeof sz, "Tamaño %d %%", int(settings_.uiScale * 100 + 0.5f));
     ImGui::SetNextItemWidth(half);
     if (ImGui::BeginCombo("##tamano", sz)) {
         for (float sc : {0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f}) {

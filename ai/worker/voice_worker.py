@@ -121,7 +121,7 @@ def pick_device(pref):
             raise ValueError("Se pidio la GPU, pero el motor instalado es el de CPU. Instala el motor GPU (NVIDIA) "
                              "desde Voice Lab o elige CPU.")
         raise ValueError("Se pidio la GPU, pero PyTorch no encuentra una GPU NVIDIA utilizable (revisa el driver). "
-                         "Elige CPU o Automatico.")
+                         "Elige CPU o Automático.")
     if pref in ("auto", "mps") and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
         return "mps"
     return "cpu"
@@ -267,7 +267,7 @@ def download(url, dest, size, sha, label, lo, hi):
                 progress("Descargando %s (%d de %d MB)" % (label, done >> 20, size >> 20), lo + (hi - lo) * min(1.0, done / max(1, size)))
     if h.hexdigest() != sha:
         os.remove(part)
-        raise ValueError("La huella SHA-256 de %s no coincide: descarga danada o archivo distinto del oficial." % label)
+        raise ValueError("La huella SHA-256 de %s no coincide: descarga dañada o archivo distinto del oficial." % label)
     os.replace(part, dest)
 
 
@@ -313,7 +313,7 @@ def load_voice_model(path):
     try:
         ckpt = load_weights_only(path)
     except Exception as e:
-        raise ValueError("No se pudo leer el modelo de forma segura (puede contener codigo o estar danado): %s" % str(e).split("\n")[0][:200])
+        raise ValueError("No se pudo leer el modelo de forma segura (puede contener código o estar dañado): %s" % str(e).split("\n")[0][:200])
     model, info = load_rvc_model(ckpt)
     return model, info, None, None
 
@@ -432,7 +432,7 @@ def cmd_convert(req):
     if index is not None:
         want = 768 if info["version"] == "v2" else 256
         if index.dim != want:
-            raise ValueError("El indice es de %d dimensiones y el modelo necesita %d." % (index.dim, want))
+            raise ValueError("El índice es de %d dimensiones y el modelo necesita %d." % (index.dim, want))
     progress("Cargando el motor de voz", 0.01)
     hub = HubertBase()
     hub.load_state_dict(HubertBase.remap(torch.load(os.path.join(base, HUBERT_TENSORS), map_location="cpu", weights_only=True)))
@@ -492,7 +492,7 @@ def cmd_convert(req):
 
         gc.collect()
         torch.cuda.empty_cache()
-        notice("La GPU se quedo sin memoria; se repite la conversion en la CPU (mas lenta).")
+        notice("La GPU se quedó sin memoria; se repite la conversión en la CPU (más lenta).")
         device = "cpu"
         synth.to(device)
         hub.to(device)
@@ -539,7 +539,7 @@ def _threads(req):
 def _run_subdir(run_dir, name):
     d = os.path.join(run_dir, name)
     if os.path.basename(os.path.normpath(d)) != name:
-        raise ValueError("Carpeta de entrenamiento no valida.")
+        raise ValueError("Carpeta de entrenamiento no válida.")
     return d
 
 
@@ -566,7 +566,7 @@ def cmd_dataset(req):
     ids, rep = dsm.prepare_audio(req["inputs"], CONFIGS[sr_name]["sr"], ds_dir,
                                  lambda v: progress("Limpiando y cortando el audio", 0.25 * v))
     if not ids:
-        raise ValueError("No queda audio util: revisa que haya voz (no solo silencio) y que no este saturada.")
+        raise ValueError("No queda audio útil: revisa que haya voz (no solo silencio) y que no esté saturada.")
     progress("Cargando el motor de voz", 0.25)
     hub, rm = _load_base(req["base_dir"], device)
     natural = req.get("mode", "natural") != "classic"
@@ -652,13 +652,13 @@ def cmd_export(req):
     hist = ck["state"]["history"]
     epochs_done = ck["state"]["epoch"] - 1
     name = str(req["name"])[:80]
-    progress("Creando el indice", 0.2)
+    progress("Creando el índice", 0.2)
     feats = [np.load(os.path.join(ds_dir, "3_feature768", pid + ".npy"), allow_pickle=False) 
              for pid in fl["train"] + fl["val"] if not pid.startswith(QUIET)]
     index, n_ivf = build_index(np.concatenate(feats, 0))
     ib = index_to_bytes(index)
     progress("Guardando el modelo", 0.7)
-    info = "%s - %d epocas - SURGE STUDIO AI" % (name, epochs_done)
+    info = "%s - %d épocas - SURGE STUDIO AI" % (name, epochs_done)
     sr_int = CONFIGS[sr_name]["sr"] if sr_name in CONFIGS else int(cfg[-1])
     exp = req.get("export_dir") or ""
     pth = idx_path = ""
@@ -712,11 +712,11 @@ def cmd_separate(req):
 
     spec = MODELS["htdemucs"]
     if len(str(spec.get("sha256", ""))) != 64 or int(spec.get("size", 0)) <= 0:
-        raise RuntimeError("El modelo de separacion no tiene huella fijada en esta version")
+        raise RuntimeError("El modelo de separación no tiene huella fijada en esta versión")
     os.makedirs(req["model_dir"], exist_ok=True)
     path = os.path.join(req["model_dir"], spec["file"])
     if not (os.path.isfile(path) and os.path.getsize(path) == spec["size"] and sha256_file(path) == spec["sha256"]):
-        download(spec["url"], path, spec["size"], spec["sha256"], "modelo de separacion (HTDemucs)", 0.0, 0.25)
+        download(spec["url"], path, spec["size"], spec["sha256"], "modelo de separación (HTDemucs)", 0.0, 0.25)
     progress("Cargando el modelo", 0.26)
     device = pick_device(req.get("device", "auto"))
     torch.set_num_threads(max(1, min(8, os.cpu_count() or 1)))
@@ -739,7 +739,7 @@ def cmd_separate(req):
 
         gc.collect()
         torch.cuda.empty_cache()
-        notice("La GPU se quedo sin memoria; se repite la separacion en la CPU (mas lenta).")
+        notice("La GPU se quedó sin memoria; se repite la separación en la CPU (más lenta).")
         device = "cpu"
         stems = run_on(device)
     out = []

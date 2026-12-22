@@ -113,7 +113,7 @@ std::vector<std::string> App::smartTargets(std::string& error) const {
         }
     }
     if (ids.empty() && skippedTakes)
-        error = "Los clips con varias tomas no se dividen (romperia el comping): elige la toma o aplana el comping antes";
+        error = "Los clips con varias tomas no se dividen (rompería el comping): elige la toma o aplana el comping antes";
     return ids;
 }
 
@@ -373,7 +373,7 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
     }
     const Track* guide = project_.findTrack(guideTrackId);
     if (!guide || guide->isInstrument()) {
-        error = "Elige la pista guia (la voz principal)";
+        error = "Elige la pista guía (la voz principal)";
         return false;
     }
     auto ids = given ? *given : smartTargets(error);
@@ -405,8 +405,8 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
         items->push_back({id, c->start, c->offset, c->length, d});
     }
     if (items->empty()) {
-        error = skipped ? "Esos clips estan afinados o restaurados: quita la afinacion o la restauracion para alinearlos"
-                        : "Elige un doble que no este en la pista guia";
+        error = skipped ? "Esos clips están afinados o restaurados: quita la afinación o la restauración para alinearlos"
+                        : "Elige un doble que no esté en la pista guía";
         return false;
     }
     syncPluginStates(*this);
@@ -440,7 +440,7 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
             ExportProgress ep;
             auto raw = renderOffline(*graph, it.start, it.start + it.length, &ep);
             if (!raw) {
-                *err = "No se pudo renderizar la guia";
+                *err = "No se pudo renderizar la guía";
                 break;
             }
             const auto g = smartedit::monoOf(*raw, 0, it.length);
@@ -521,11 +521,11 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
 void drawSmartEdit(App& app) {
     auto& S = app.smart_;
     const float s = app.uiScale();
-    if (!ui::beginTool("Edicion inteligente###smartedit", &app.showSmartEdit_, ImVec2(660 * s, 720 * s), ui::Icon::Scissors)) {
+    if (!ui::beginTool("Edición inteligente###smartedit", &app.showSmartEdit_, ImVec2(660 * s, 720 * s), ui::Icon::Scissors)) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(vec(kViolet), "Edicion inteligente");
+    ImGui::TextColored(vec(kViolet), "Edición inteligente");
     ImGui::TextWrapped("Trabaja con los clips de audio seleccionados (o con todos los de la pista seleccionada). "
                        "Divide, quita, mueve o baja trozos de clip: todo se deshace con Ctrl+Z. Nada sale del ordenador.");
     if (!app.hasProject_) {
@@ -570,7 +570,7 @@ void drawSmartEdit(App& app) {
         }
         for (int64_t t : S.hits) dl->AddLine(ImVec2(xAt(t), p0.y), ImVec2(xAt(t), p0.y + h), col(kYellow, 0.9f), 1.0f);
         ImGui::Dummy(ImVec2(w, h));
-        ImGui::TextDisabled("Oscuro = silencio que se quitaria (umbral %.0f dBFS) · Azul = respiraciones%s · Lineas = golpes (%zu)",
+        ImGui::TextDisabled("Oscuro = silencio que se quitaría (umbral %.0f dBFS) · Azul = respiraciones%s · Líneas = golpes (%zu)",
                             S.usedThr, S.breathsReady ? (" (" + std::to_string(S.breaths.size()) + ")").c_str() : " (buscando...)",
                             S.hits.size());
     }
@@ -583,21 +583,21 @@ void drawSmartEdit(App& app) {
 
     // ---- Silencios ----
     ImGui::TextColored(vec(kCyan), "Silencios");
-    ImGui::Checkbox("Umbral automatico", &S.silAuto);
+    ImGui::Checkbox("Umbral automático", &S.silAuto);
     if (!S.silAuto) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160 * s);
-        ImGui::SliderFloat("Umbral", &S.silDb, -80.0f, -10.0f, "%.0f dBFS");
+        ui::sliderFloat("Umbral", &S.silDb, -80.0f, -10.0f, "%.0f dBFS");
     }
     ImGui::SetNextItemWidth(160 * s);
-    ImGui::SliderFloat("Silencio minimo", &S.silMinMs, 50.0f, 2000.0f, "%.0f ms");
+    ui::sliderFloat("Silencio mínimo", &S.silMinMs, 50.0f, 2000.0f, "%.0f ms");
     ImGui::SameLine();
-    helpMarker("Los silencios mas cortos se dejan (pausas entre palabras).");
+    helpMarker("Los silencios más cortos se dejan (pausas entre palabras).");
     ImGui::SetNextItemWidth(160 * s);
-    ImGui::SliderFloat("Margen antes", &S.silPreMs, 0.0f, 200.0f, "%.0f ms");
+    ui::sliderFloat("Margen antes", &S.silPreMs, 0.0f, 200.0f, "%.0f ms");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(160 * s);
-    ImGui::SliderFloat("Margen despues", &S.silPostMs, 0.0f, 500.0f, "%.0f ms");
+    ui::sliderFloat("Margen después", &S.silPostMs, 0.0f, 500.0f, "%.0f ms");
     ImGui::BeginDisabled(ids.empty());
     if (ImGui::Button("Quitar silencios")) {
         std::string e, d;
@@ -609,7 +609,7 @@ void drawSmartEdit(App& app) {
     // ---- Respiraciones ----
     ImGui::TextColored(vec(kCyan), "Respiraciones");
     ImGui::SetNextItemWidth(160 * s);
-    ImGui::SliderFloat("Bajarlas", &S.breathDb, -30.0f, -3.0f, "%.0f dB");
+    ui::sliderFloat("Bajarlas", &S.breathDb, -30.0f, -3.0f, "%.0f dB");
     ImGui::BeginDisabled(ids.empty() || busy);
     if (ImGui::Button("Bajar respiraciones")) {
         std::string e;
@@ -625,16 +625,16 @@ void drawSmartEdit(App& app) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     helpMarker("Tramos sin tono de 120 a 900 ms entre frases, por encima del ruido y por debajo de la voz (el detector de Voz "
-               "inteligente). Cada respiracion pasa a ser un trozo de clip con su ganancia y fundidos de 10 ms.");
+               "inteligente). Cada respiración pasa a ser un trozo de clip con su ganancia y fundidos de 10 ms.");
     ImGui::Separator();
 
     // ---- Golpes (transitorios) ----
     ImGui::TextColored(vec(kCyan), "Golpes (transitorios)");
     ImGui::SetNextItemWidth(160 * s);
-    ImGui::SliderFloat("Sensibilidad", &S.sens, 0.0f, 1.0f, "%.2f");
+    ui::sliderFloat("Sensibilidad", &S.sens, 0.0f, 1.0f, "%.2f");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(160 * s);
-    ImGui::SliderFloat("Separacion minima", &S.minGapMs, 20.0f, 500.0f, "%.0f ms");
+    ui::sliderFloat("Separación mínima", &S.minGapMs, 20.0f, 500.0f, "%.0f ms");
     ImGui::BeginDisabled(ids.empty());
     if (ImGui::Button("Dividir en cada golpe")) {
         std::string e, d;
@@ -650,7 +650,7 @@ void drawSmartEdit(App& app) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110 * s);
     float pct = S.quantStrength * 100.0f;
-    if (ImGui::SliderFloat("Fuerza", &pct, 10.0f, 100.0f, "%.0f %%")) S.quantStrength = pct / 100.0f;
+    if (ui::sliderFloat("Fuerza", &pct, 10.0f, 100.0f, "%.0f %%")) S.quantStrength = pct / 100.0f;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("100 %% = justo en la rejilla; menos = solo se acerca");
     if (ImGui::Button("Recortar el principio hasta el primer golpe")) {
         std::string e, d;
@@ -671,7 +671,7 @@ void drawSmartEdit(App& app) {
                     break;
                 }
         ImGui::SetNextItemWidth(220 * s);
-        if (ui::beginCombo("Pista guia", g ? g->name.c_str() : "(elige la voz principal)")) {
+        if (ui::beginCombo("Pista guía", g ? g->name.c_str() : "(elige la voz principal)")) {
             for (const auto& t : app.project_.tracks) {
                 if (t.isInstrument() || t.clips.empty()) continue;
                 if (ImGui::Selectable(t.name.c_str(), t.id == S.guideTrack)) S.guideTrack = t.id;
@@ -679,21 +679,21 @@ void drawSmartEdit(App& app) {
             ImGui::EndCombo();
         }
         ImGui::SetNextItemWidth(160 * s);
-        ImGui::SliderFloat("Cuanto", &S.alignStrength, 0.1f, 1.0f, "%.2f");
+        ui::sliderFloat("Cuánto", &S.alignStrength, 0.1f, 1.0f, "%.2f");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160 * s);
-        ImGui::SliderFloat("Desfase maximo", &S.alignMaxMs, 30.0f, 250.0f, "%.0f ms");
+        ui::sliderFloat("Desfase máximo", &S.alignMaxMs, 30.0f, 250.0f, "%.0f ms");
         ImGui::BeginDisabled(ids.empty() || busy || !g);
-        if (ImGui::Button("Alinear con la guia")) {
+        if (ImGui::Button("Alinear con la guía")) {
             std::string e;
             S.fromCommand = false;
             if (!app.smartAlign(S.guideTrack, e)) say(app, e, kYellow);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        helpMarker("Compara el espectro de la guia y del doble cada 10 ms (DTW) y mueve el doble en el tiempo para que "
-                   "sus silabas caigan con las de la guia. No cambia el tono. Crea un audio nuevo (Audio/Alineados); el "
-                   "original sigue en el disco y Ctrl+Z vuelve a el.");
+        helpMarker("Compara el espectro de la guía y del doble cada 10 ms (DTW) y mueve el doble en el tiempo para que "
+                   "sus sílabas caigan con las de la guía. No cambia el tono. Crea un audio nuevo (Audio/Alineados); el "
+                   "original sigue en el disco y Ctrl+Z vuelve a él.");
     }
     if (busy) {
         ImGui::ProgressBar(S.progress ? float(S.progress->load()) : 0.0f, ImVec2(-90 * s, 0), S.runningWhat.c_str());

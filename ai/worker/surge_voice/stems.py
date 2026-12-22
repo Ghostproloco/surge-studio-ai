@@ -31,7 +31,7 @@ def build_model(key, args, kwargs, state):
     model = HTDemucs(*args, **kwargs)
     missing, unexpected = model.load_state_dict(state, strict=False)
     if missing or unexpected:
-        raise ValueError("Los pesos no encajan con el modelo (%d que faltan, %d de mas)." % (len(missing), len(unexpected)))
+        raise ValueError("Los pesos no encajan con el modelo (%d que faltan, %d de más)." % (len(missing), len(unexpected)))
     model.eval()
     return model
 

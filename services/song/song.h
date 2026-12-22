@@ -155,6 +155,7 @@ struct SongRequest {
     Delivery verse = Delivery::Auto, chorus = Delivery::Auto;
     voice::VoiceRange voice;                  // registro de la voz entrenada (Hz); sin él, uno medio
     SongSeeds seeds;
+    static constexpr int kMaxTranspose = 12;
     int transpose = 0;                        // la persona quiere la voz más arriba o más abajo (semitonos)
     int pace = 0;                             // -1 más suelta y con más aire .. +1 más apretada
     // Voces de apoyo: -1 según el género y la parte; 0 ninguna; 1 pocas; 2 muchas.

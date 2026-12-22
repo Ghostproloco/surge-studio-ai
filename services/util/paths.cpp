@@ -30,7 +30,7 @@ bool replaceFileAtomic(const fs::path& tmp, const fs::path& target, std::string&
 #ifdef _WIN32
     if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        error = "No se pudo reemplazar el archivo (codigo " + std::to_string(GetLastError()) + ")";
+        error = "No se pudo reemplazar el archivo (código " + std::to_string(GetLastError()) + ")";
         return false;
     }
     return true;

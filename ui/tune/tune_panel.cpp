@@ -78,7 +78,7 @@ void App::tuneOpen(const std::string& clipId, bool show) {
     }
     auto src = pool_.get(c->tune.empty() ? c->mediaId : c->tune.sourceMediaId);
     if (!src || !src->buffer) {
-        if (show) toast("El audio de este clip aun no esta disponible", kYellow, 5);
+        if (show) toast("El audio de este clip aún no está disponible", kYellow, 5);
         return;
     }
     if (tune_.clipId != clipId) {
@@ -127,7 +127,7 @@ void App::tuneAnalyze() {
                          tune_.fitPending = true;
                          tune_.sel.clear();
                          if (!ok) {
-                             tune_.error = "Analisis cancelado";
+                             tune_.error = "Análisis cancelado";
                              return;
                          }
                          ClipTune d;
@@ -192,7 +192,7 @@ void App::tuneEnsureRendered() {
             if (c.tune.empty()) continue;
             const std::string want = tune::tuneMediaId(c.tune);
             DerivedRequest q{want, c.tune.sourceMediaId, "SURGE TUNE: calculando", "_afinado",
-                             "SURGE TUNE: no se pudo calcular la afinacion de", 6, {}, {}};
+                             "SURGE TUNE: no se pudo calcular la afinación de", 6, {}, {}};
             // El analisis del editor solo vale si es de este mismo tramo.
             q.render = [tu = c.tune, track = regionMatches(tune_, c.tune.sourceMediaId, c.tune.sourceOffset, c.tune.length)
                                                  ? tune_.track
@@ -240,9 +240,9 @@ void drawTune(App& app) {
     if (!c) {
         ImGui::TextColored(ImColor(col(kVioletHi)), "SURGE TUNE");
         ImGui::TextWrapped(
-            "Afinacion nota a nota de una voz grabada. Elige un clip de voz en la Playlist "
+            "Afinación nota a nota de una voz grabada. Elige un clip de voz en la Playlist "
             "(o clic derecho en el clip > Afinar con SURGE TUNE).");
-        ImGui::TextDisabled("Funciona con voces solas (monofonicas). Un acorde o una mezcla no se afinan bien.");
+        ImGui::TextDisabled("Funciona con voces solas (monofónicas). Un acorde o una mezcla no se afinan bien.");
         ImGui::End();
         return;
     }
@@ -252,7 +252,7 @@ void drawTune(App& app) {
     regionOf(*c, media, off, len);
     auto src = app.pool_.get(media);
     if (!src || !src->buffer) {
-        ImGui::TextWrapped("El audio original de \"%s\" no esta disponible (aun cargando o no encontrado).",
+        ImGui::TextWrapped("El audio original de \"%s\" no está disponible (aún cargando o no encontrado).",
                            c->name.c_str());
         ImGui::End();
         return;
@@ -308,7 +308,7 @@ void drawTune(App& app) {
         for (int k = 0; k < 12; ++k)
             if (ImGui::Selectable(pitch::pitchClassName(k), k == W.key)) {
                 W.key = k;
-                if (tuned) commit("Tonalidad de afinacion");
+                if (tuned) commit("Tonalidad de afinación");
                 else T.draft.key = k;
             }
         ImGui::EndCombo();
@@ -319,7 +319,7 @@ void drawTune(App& app) {
         for (int k = 0; k < int(pitch::Scale::Count); ++k)
             if (ImGui::Selectable(pitch::scaleName(pitch::Scale(k)), k == W.scale)) {
                 W.scale = k;
-                if (tuned) commit("Escala de afinacion");
+                if (tuned) commit("Escala de afinación");
                 else T.draft.scale = k;
             }
         ImGui::EndCombo();
@@ -338,8 +338,8 @@ void drawTune(App& app) {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", T.keyGuess.ok ? ("Parece " + pitch::keyName(T.keyGuess.key, T.keyGuess.scale) +
-                                                 " (estimacion por las notas cantadas; comprueba con tu oido)").c_str()
-                                              : "Hacen falta mas notas para estimar la tonalidad");
+                                                 " (estimación por las notas cantadas; comprueba con tu oído)").c_str()
+                                              : "Hacen falta más notas para estimar la tonalidad");
     ImGui::SameLine();
     ImGui::BeginDisabled(W.notes.empty());
     if (ImGui::Button(T.sel.empty() ? "Notas a la escala" : "Elegidas a la escala")) {
@@ -357,16 +357,16 @@ void drawTune(App& app) {
         ImGui::SameLine();
         if (chipButton(c->tune.active ? "A/B: afinado" : "A/B: original", c->tune.active, kViolet,
                        ImVec2(ImGui::CalcTextSize("A/B: original").x + 16 * s, ImGui::GetFrameHeight()),
-                       "Compara la version afinada con la original")) {
-            app.beginEdit("Comparar afinacion");
+                       "Compara la versión afinada con la original")) {
+            app.beginEdit("Comparar afinación");
             edit::setClipTuneActive(P, c->id, !c->tune.active);
             T.activateOnRender.erase(c->id);
             app.endEdit();
             c = P.findClip(T.clipId);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Quitar afinacion")) {
-            app.beginEdit("Quitar afinacion");
+        if (ImGui::Button("Quitar afinación")) {
+            app.beginEdit("Quitar afinación");
             edit::removeClipTune(P, c->id);
             T.activateOnRender.erase(c->id);
             app.endEdit();
@@ -379,32 +379,32 @@ void drawTune(App& app) {
     auto slider = [&](const char* label, float* v, float lo, float hi, const char* fmt, float mul, const char* what) {
         float x = *v * mul;
         ImGui::SetNextItemWidth(130 * s);
-        if (ImGui::SliderFloat(label, &x, lo, hi, fmt)) {
+        if (ui::sliderFloat(label, &x, lo, hi, fmt)) {
             *v = x / mul;
             T.interacting = true;
         }
         if (ImGui::IsItemDeactivatedAfterEdit()) commit(what);
         else if (ImGui::IsItemDeactivated()) T.interacting = false;
     };
-    slider("Cantidad", &W.amount, 0, 100, "%.0f %%", 100.0f, "Cantidad de afinacion");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuanto se acerca el centro de cada nota a su objetivo");
+    slider("Cantidad", &W.amount, 0, 100, "%.0f %%", 100.0f, "Cantidad de afinación");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuánto se acerca el centro de cada nota a su objetivo");
     ImGui::SameLine();
     slider("Aplanar", &W.flatten, 0, 100, "%.0f %%", 100.0f, "Aplanar vibrato");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Reduce el movimiento dentro de cada nota (vibrato, deriva). 0 = natural");
     ImGui::SameLine();
-    slider("Transicion", &W.transitionMs, 0, 300, "%.0f ms", 1.0f, "Transicion entre notas");
+    slider("Transición", &W.transitionMs, 0, 300, "%.0f ms", 1.0f, "Transición entre notas");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Suavidad del paso de una nota a otra");
     ImGui::SameLine();
     if (ImGui::Button("Ver todo")) T.fitPending = true;
     ImGui::SameLine();
     helpMarker(
         "Arrastra una nota arriba o abajo para cambiar su altura (se ajusta a semitonos; con Alt, libre).\n"
-        "Doble clic en una nota: a la nota de la escala mas cercana.\n"
+        "Doble clic en una nota: a la nota de la escala más cercana.\n"
         "Flechas arriba/abajo: +-1 semitono (Alt: +-10 cents). Ctrl/Mayus + clic: elegir varias.\n"
         "Rueda: subir/bajar. Mayus + rueda: desplazar. Ctrl + rueda: zoom. Clic en la regla: mover el cursor.\n"
-        "Linea gris: altura cantada. Linea violeta: altura tras la correccion.\n"
-        "El calculo se hace en segundo plano; mientras tanto suena la version anterior.");
+        "Línea gris: altura cantada. Línea violeta: altura tras la correccion.\n"
+        "El cálculo se hace en segundo plano; mientras tanto suena la versión anterior.");
     if (!T.error.empty()) ImGui::TextColored(ImColor(col(kYellow)), "%s", T.error.c_str());
 
     // ---- Lienzo ----

@@ -35,7 +35,7 @@ void App::restoreOpen(const std::string& clipId, bool show) {
     Clip* c = project_.findClip(clipId);
     if (!c) return;
     if (c->midi) {
-        if (show) toast("La restauracion es para audio; este es un clip MIDI", kYellow, 5);
+        if (show) toast("La restauración es para audio; este es un clip MIDI", kYellow, 5);
         return;
     }
     if (show) showRestore_ = true;
@@ -69,7 +69,7 @@ void App::restoreApply() {
     d.sourceMediaId = c->restore.sourceMediaId;
     d.restoredMediaId = c->restore.restoredMediaId;
     d.active = c->restore.active;
-    beginEdit("Ajustes de restauracion");
+    beginEdit("Ajustes de restauración");
     c = project_.findClip(restore_.clipId);
     c->restore = d;
     if (!d.active) restore_.activateOnRender.insert(c->id);
@@ -84,7 +84,7 @@ void App::restoreEnsureRendered() {
             if (c.restore.empty()) continue;
             const std::string want = restore::restoreMediaId(c.restore);
             // Sin guardar versiones sin uso: cada una es el archivo entero en memoria.
-            DerivedRequest q{want, c.restore.sourceMediaId, "Restaurando", "_restaurado", "Restauracion: no se pudo calcular", 0, {}, {}};
+            DerivedRequest q{want, c.restore.sourceMediaId, "Restaurando", "_restaurado", "Restauración: no se pudo calcular", 0, {}, {}};
             auto report = std::make_shared<restore::Report>();
             q.render = [r = c.restore, report](const AudioBuffer& b, const std::function<bool(float)>& progress) {
                 return restore::renderRestored(b, r, report.get(), progress);
@@ -124,9 +124,9 @@ void drawRestore(App& app) {
     if (!c) {
         ImGui::TextColored(ImColor(col(kCyan)), "Restaurar audio");
         ImGui::TextWrapped(
-            "Limpia una grabacion: ruido de fondo, clics y chasquidos, zumbido de la red electrica (50/60 Hz) "
-            "y picos recortados por saturacion. Elige un clip en la Playlist (o clic derecho en el clip > Restaurar audio).");
-        ImGui::TextDisabled("El archivo original nunca se modifica: se crea una version nueva y puedes comparar (A/B).");
+            "Limpia una grabación: ruido de fondo, clics y chasquidos, zumbido de la red eléctrica (50/60 Hz) "
+            "y picos recortados por saturación. Elige un clip en la Playlist (o clic derecho en el clip > Restaurar audio).");
+        ImGui::TextDisabled("El archivo original nunca se modifica: se crea una versión nueva y puedes comparar (A/B).");
         ImGui::End();
         return;
     }
@@ -151,16 +151,16 @@ void drawRestore(App& app) {
                            c->restore.active ? "Suena: restaurado" : "Suena: original");
     }
     if (!src || !src->buffer) {
-        ImGui::TextWrapped("El audio original de este clip no esta disponible (aun cargando o no encontrado).");
+        ImGui::TextWrapped("El audio original de este clip no está disponible (aún cargando o no encontrado).");
         ImGui::End();
         return;
     }
     if (tuned) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(kYellow));
-        ImGui::TextWrapped(restored ? "Este clip esta afinado sobre el audio restaurado. Para cambiar la restauracion, "
-                                      "quita antes la afinacion (SURGE TUNE) y vuelve a afinar despues."
-                                    : "Este clip esta afinado. Restaura antes de afinar: quita la afinacion, "
-                                      "restaura y vuelve a afinar (la afinacion se calcula sobre el audio restaurado).");
+        ImGui::TextWrapped(restored ? "Este clip está afinado sobre el audio restaurado. Para cambiar la restauración, "
+                                      "quita antes la afinación (SURGE TUNE) y vuelve a afinar después."
+                                    : "Este clip está afinado. Restaura antes de afinar: quita la afinación, "
+                                      "restaura y vuelve a afinar (la afinación se calcula sobre el audio restaurado).");
         ImGui::PopStyleColor();
     }
     ImGui::Separator();
@@ -178,11 +178,11 @@ void drawRestore(App& app) {
     if (D.noise) {
         ImGui::Indent();
         slider("Reducción máxima");
-        ImGui::SliderFloat("Reducción máxima", &D.noiseDb, 3.0f, 30.0f, "%.0f dB");
+        ui::sliderFloat("Reducción máxima", &D.noiseDb, 3.0f, 30.0f, "%.0f dB");
         slider("Sensibilidad##ns");
-        ImGui::SliderFloat("Sensibilidad##ns", &D.noiseSensitivity, 0.5f, 3.0f, "%.1f");
+        ui::sliderFloat("Sensibilidad##ns", &D.noiseSensitivity, 0.5f, 3.0f, "%.1f");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Mas alta quita mas ruido, pero puede apagar la voz o dejar ruido \"musical\".");
+            ImGui::SetTooltip("Más alta quita más ruido, pero puede apagar la voz o dejar ruido \"musical\".");
         // Perfil: automatico o el tramo del bucle (solo ruido) dentro de este clip.
         const int64_t loopA = std::max(P.loopStart, c->start), loopB = std::min(P.loopEnd, c->end());
         const bool loopOk = P.loopEnd > P.loopStart && loopB - loopA >= int64_t(sr / 5);
@@ -213,7 +213,7 @@ void drawRestore(App& app) {
     if (D.clicks) {
         ImGui::Indent();
         slider("Sensibilidad##cs");
-        ImGui::SliderFloat("Sensibilidad##cs", &D.clickSensitivity, 0.5f, 3.0f, "%.1f");
+        ui::sliderFloat("Sensibilidad##cs", &D.clickSensitivity, 0.5f, 3.0f, "%.1f");
         ImGui::Unindent();
     }
 
@@ -246,8 +246,8 @@ void drawRestore(App& app) {
         if (D.humHz > 0) {
             ImGui::Indent();
             slider("Armónicos");
-            ImGui::SliderInt("Armónicos", &D.humHarmonics, 1, 16);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuantos multiplos de %d Hz se quitan (filtros muy estrechos)", D.humHz);
+            ui::sliderInt("Armónicos", &D.humHarmonics, 1, 16);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuántos múltiplos de %d Hz se quitan (filtros muy estrechos)", D.humHz);
             ImGui::Unindent();
         }
     }
@@ -255,7 +255,7 @@ void drawRestore(App& app) {
     // ---- Saturacion ----
     ImGui::Checkbox("Reparar picos recortados", &D.declip);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Reconstruye los picos cortados de una grabacion saturada. Funciona mejor con recortes leves "
+        ImGui::SetTooltip("Reconstruye los picos cortados de una grabación saturada. Funciona mejor con recortes leves "
                           "o moderados; escucha el resultado con A/B.");
 
     ImGui::Spacing();
@@ -271,16 +271,16 @@ void drawRestore(App& app) {
         ImGui::SameLine();
         if (chipButton(c->restore.active ? "A/B: restaurado" : "A/B: original", c->restore.active, kCyan,
                        ImVec2(ImGui::CalcTextSize("A/B: restaurado").x + 16 * s, ImGui::GetFrameHeight()),
-                       "Compara la version restaurada con la original")) {
-            app.beginEdit("Comparar restauracion");
+                       "Compara la versión restaurada con la original")) {
+            app.beginEdit("Comparar restauración");
             edit::setClipRestoreActive(P, c->id, !c->restore.active);
             R.activateOnRender.erase(c->id);
             app.endEdit();
             c = P.findClip(R.clipId);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Quitar restauracion")) {
-            app.beginEdit("Quitar restauracion");
+        if (ImGui::Button("Quitar restauración")) {
+            app.beginEdit("Quitar restauración");
             edit::removeClipRestore(P, c->id);
             R.activateOnRender.erase(c->id);
             app.endEdit();
@@ -292,7 +292,7 @@ void drawRestore(App& app) {
         auto it = R.reports.find(c->restore.restoredMediaId);
         if (it != R.reports.end()) {
             const auto& rp = it->second;
-            std::string txt = "Ultimo calculo:";
+            std::string txt = "Último cálculo:";
             if (c->restore.clicks) txt += " " + std::to_string(rp.clicks) + " clics reparados.";
             if (c->restore.declip)
                 txt += " " + std::to_string(rp.clipRuns) + " tramos recortados (" +

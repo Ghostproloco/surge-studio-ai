@@ -869,7 +869,7 @@ static bool writePreset(const fs::path& dir, const std::string& name, bool chain
         return false;
     }
     if (fx.empty()) {
-        error = "No hay ningun efecto que guardar";
+        error = "No hay ningún efecto que guardar";
         return false;
     }
     std::vector<Effect> clean = fx;
@@ -900,7 +900,7 @@ bool loadPreset(const fs::path& file, PresetEntry& info, std::vector<Effect>& ef
     }
     effects = effectsFromJson(j.value("effects", json::array()));
     if (effects.empty()) {
-        error = "El preajuste no tiene efectos que esta version conozca";
+        error = "El preajuste no tiene efectos que esta versión conozca";
         return false;
     }
     for (Effect& e : effects) {

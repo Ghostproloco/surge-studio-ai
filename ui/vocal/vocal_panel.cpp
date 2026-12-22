@@ -70,11 +70,11 @@ bool trackSpan(const Track& t, int64_t& a, int64_t& b) {
 
 bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std::string& error) {
     if (!hasProject_) {
-        error = "No hay ningun proyecto abierto";
+        error = "No hay ningún proyecto abierto";
         return false;
     }
     if (vocal_.running) {
-        error = "Ya se esta analizando una voz";
+        error = "Ya se está analizando una voz";
         return false;
     }
     const Track* t = project_.findTrack(trackId);
@@ -83,7 +83,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
         return false;
     }
     if (t->isInstrument()) {
-        error = "'" + t->name + "' es una pista de instrumento: el analisis es para tomas de voz grabadas";
+        error = "'" + t->name + "' es una pista de instrumento: el análisis es para tomas de voz grabadas";
         return false;
     }
     int64_t a = 0, b = 0;
@@ -135,7 +135,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
             vocal_.fromCommand = false;
             if (!hasProject_ || project_.id != projectId || cancel->load() || !raw) {
                 vocal_.error = "Cancelado";
-                if (fromCmd) producerSay("Analisis de voz cancelado.", kYellow);
+                if (fromCmd) producerSay("Análisis de voz cancelado.", kYellow);
                 return;
             }
             // Los tiempos del informe pasan a la linea temporal del proyecto.
@@ -162,7 +162,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
                 if (fromCmd) producerSay("No pude analizar '" + name + "': " + report->error, kRed);
                 return;
             }
-            if (fromCmd) producerSay("Analisis de la voz de '" + name + "':", kGreen, vocal::describe(*report));
+            if (fromCmd) producerSay("Análisis de la voz de '" + name + "':", kGreen, vocal::describe(*report));
             if (vocal_.applyWhenReady) {
                 vocal_.applyWhenReady = false;
                 std::string err;
@@ -173,7 +173,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
                     std::vector<std::string> lines = vocal_.plan->notes;
                     if (vocal_.plan->simulated)
                         lines.push_back("Comprobado: " + num("%.1f LUFS", report->lufs) + " -> " +
-                                        num("%.1f LUFS", vocal_.plan->lufsAfter) + ", dinamica " +
+                                        num("%.1f LUFS", vocal_.plan->lufsAfter) + ", dinámica " +
                                         num("%.0f dB", report->dynamicsDb) + " -> " +
                                         num("%.0f dB.", vocal_.plan->dynamicsAfter));
                     producerSay("Cadena puesta en '" + name + "':", kGreen, lines);
@@ -186,15 +186,15 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
 
 bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::PartKind>& kinds, std::string& error) {
     if (!hasProject_) {
-        error = "No hay ningun proyecto abierto";
+        error = "No hay ningún proyecto abierto";
         return false;
     }
     if (vocal_.partsRunning) {
-        error = "Ya se estan creando voces";
+        error = "Ya se están creando voces";
         return false;
     }
     if (kinds.empty()) {
-        error = "Elige al menos un doble o una armonia";
+        error = "Elige al menos un doble o una armonía";
         return false;
     }
     const Track* t = project_.findTrack(trackId);
@@ -203,7 +203,7 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
         return false;
     }
     if (t->isInstrument()) {
-        error = "'" + t->name + "' es una pista de instrumento: los dobles y armonias son para tomas de voz";
+        error = "'" + t->name + "' es una pista de instrumento: los dobles y armonías son para tomas de voz";
         return false;
     }
     int64_t a = 0, b = 0;
@@ -243,7 +243,7 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
     auto cancel = vocal_.partsCancel;
     const std::string projectId = project_.id, baseName = sanitizeFileName(t->name.empty() ? "Voz" : t->name),
                       stamp = timestampForFilename();
-    jobs_.submit("Creando dobles y armonias", [=, this](Job& job) -> std::function<void()> {
+    jobs_.submit("Creando dobles y armonías", [=, this](Job& job) -> std::function<void()> {
         ExportProgress ep;
         auto res = std::make_shared<vocal::PartsResult>();
         std::vector<std::string> paths;
@@ -287,7 +287,7 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
             const Track* src = project_.findTrack(trackId);
             if (!src) return fail("La pista de la voz ya no existe");
             const std::string srcName = src->name;
-            beginEdit("Dobles y armonias");
+            beginEdit("Dobles y armonías");
             // Debajo de la voz y de las voces que ya se hayan creado de ella.
             std::string after = trackId;
             for (size_t i = 0; i + 1 < project_.tracks.size(); ++i)
@@ -336,7 +336,7 @@ bool App::vocalReplan(std::string& error) {
         return false;
     }
     if (vocal_.running) {
-        error = "Espera a que termine el analisis";
+        error = "Espera a que termine el análisis";
         return false;
     }
     vocal::ChainOptions opt;
@@ -380,7 +380,7 @@ bool App::vocalApply(std::string& error) {
         kept = t->inserts;
     }
     if (kept.size() + chain.size() > size_t(kMaxInserts)) {
-        error = "No caben " + std::to_string(chain.size()) + " efectos mas en '" + t->name + "' (maximo " +
+        error = "No caben " + std::to_string(chain.size()) + " efectos más en '" + t->name + "' (máximo " +
                 std::to_string(kMaxInserts) + "). Marca \"Sustituir los efectos de la pista\".";
         return false;
     }
@@ -429,9 +429,9 @@ void drawVocal(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(vec(kPink), "Produccion vocal inteligente");
+    ImGui::TextColored(vec(kPink), "Producción vocal inteligente");
     ImGui::TextWrapped("Analiza la toma tal cual (sin efectos): nivel, recortes, ruido de fondo, eses, respiraciones, "
-                       "golpes de aire, tono y tonalidad. Despues propone una cadena SURGE ajustada a lo medido y al "
+                       "golpes de aire, tono y tonalidad. Después propone una cadena SURGE ajustada a lo medido y al "
                        "estilo, la comprueba sobre tu toma y la pone en la pista con deshacer. Todo se hace en tu "
                        "ordenador.");
     if (!app.hasProject_) {
@@ -490,7 +490,7 @@ void drawVocal(App& app) {
             cell("True peak", num("%.1f dBTP", R->truePeakDb), R->truePeakDb > -1.0 ? kYellow : 0);
             cell("Voz", num("%.0f dBFS", R->activeDb), R->activeDb < -40 ? kYellow : 0);
             cell("Ruido de fondo", num("%.0f dBFS", R->floorDb), R->snrDb < 30 ? kYellow : 0);
-            cell("Dinamica", num("%.0f dB", R->dynamicsDb));
+            cell("Dinámica", num("%.0f dB", R->dynamicsDb));
             cell("Recortes", std::to_string(R->clipEvents), R->clipEvents ? kRed : kGreen);
             cell("Eses", std::to_string(R->sibilantEvents) + num(" (%.1f kHz)", R->sibFreqHz / 1000.0),
                  R->sibilanceDb > -6 ? kYellow : 0);
@@ -499,14 +499,14 @@ void drawVocal(App& app) {
             if (R->pitchOk) {
                 cell("Rango", pitch::noteName(R->lowMidi) + " - " + pitch::noteName(R->highMidi));
                 cell("Tonalidad", R->keyOk ? R->keyText : std::string("no clara"));
-                cell("Desafinacion", num("%.0f cents", R->meanDetuneCents), R->meanDetuneCents > 25 ? kYellow : 0);
+                cell("Desafinación", num("%.0f cents", R->meanDetuneCents), R->meanDetuneCents > 25 ? kYellow : 0);
             } else {
                 cell("Tono", "sin tono suficiente");
             }
             ImGui::EndTable();
         }
         // Balance tonal
-        ImGui::TextDisabled("Balance de las partes cantadas (energia de cada banda respecto al total)");
+        ImGui::TextDisabled("Balance de las partes cantadas (energía de cada banda respecto al total)");
         for (int b = 0; b < vocal::kBands; ++b) {
             const double db = std::max(-60.0, R->bandDb[b]);
             char lbl[64];
@@ -559,7 +559,7 @@ void drawVocal(App& app) {
                 }
             ImGui::EndCombo();
         }
-        changed |= ImGui::Checkbox("Afinacion automatica", &V.autotune);
+        changed |= ImGui::Checkbox("Afinación automática", &V.autotune);
         ImGui::SameLine();
         changed |= ImGui::Checkbox("Puerta si hay ruido", &V.gate);
         if (changed && !V.running) {
@@ -576,7 +576,7 @@ void drawVocal(App& app) {
             if (P->simulated) {
                 ImGui::TextColored(vec(kGreen), "Comprobado sobre tu toma:");
                 ImGui::BulletText("Sonoridad %s -> %s", num("%.1f LUFS", R->lufs).c_str(), num("%.1f LUFS", P->lufsAfter).c_str());
-                ImGui::BulletText("Dinamica %s -> %s", num("%.0f dB", R->dynamicsDb).c_str(),
+                ImGui::BulletText("Dinámica %s -> %s", num("%.0f dB", R->dynamicsDb).c_str(),
                                   num("%.0f dB", P->dynamicsAfter).c_str());
                 if (R->sibilantEvents > 0)
                     ImGui::BulletText("Eses %s -> %s (respecto a la voz)", num("%.1f dB", R->sibilanceDb).c_str(),
@@ -602,9 +602,9 @@ void drawVocal(App& app) {
     // ---- Dobles y armonias ----
     if (cur) {
         ImGui::Separator();
-        ImGui::TextColored(vec(kVioletHi), "Dobles y armonias");
+        ImGui::TextColored(vec(kVioletHi), "Dobles y armonías");
         ImGui::TextWrapped("Crea voces nuevas a partir de esta toma, cada una en su pista debajo (mismos efectos, "
-                           "volumen mas bajo y abiertas a los lados). Se pueden deshacer.");
+                           "volumen más bajo y abiertas a los lados). Se pueden deshacer.");
         for (int i = 0; i < int(vocal::PartKind::Count); ++i) {
             if (i % 3) ImGui::SameLine(float(i % 3) * 200.0f * s);
             ImGui::Checkbox(vocal::partName(vocal::PartKind(i)), &V.partOn[i]);
@@ -614,7 +614,7 @@ void drawVocal(App& app) {
         if (V.partsKey >= 0) keyLbl = pitch::keyName(V.partsKey, V.partsMinor ? pitch::Scale::Minor : pitch::Scale::Major);
         else if (fresh && R->keyOk) keyLbl = "Detectar (" + R->keyText + ")";
         ImGui::SetNextItemWidth(260 * s);
-        if (ui::beginCombo("Tonalidad de las armonias", keyLbl.c_str())) {
+        if (ui::beginCombo("Tonalidad de las armonías", keyLbl.c_str())) {
             if (ImGui::Selectable("Detectar en la toma", V.partsKey < 0)) V.partsKey = -1;
             for (int minor = 0; minor < 2; ++minor)
                 for (int k = 0; k < 12; ++k) {

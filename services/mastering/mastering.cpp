@@ -56,9 +56,9 @@ double meanSquareStereo(const AudioBuffer& b, int64_t from, int64_t to) {
 const std::vector<MasterPreset>& masterPresets() {
     static const std::vector<MasterPreset> k = {
         {"streaming", "Streaming (Spotify, YouTube, Tidal)", -14.0, -1.0,
-         "Las plataformas bajan lo que pase de -14 LUFS: mas fuerte no suena mas alto alli."},
+         "Las plataformas bajan lo que pase de -14 LUFS: más fuerte no suena más alto allí."},
         {"apple", "Apple Music", -16.0, -1.0, "Apple Music normaliza a -16 LUFS."},
-        {"loud", "Fuerte (club, CD)", -9.0, -1.0, "Mucho mas fuerte: el limitador trabaja mas y se pierde pegada."},
+        {"loud", "Fuerte (club, CD)", -9.0, -1.0, "Mucho más fuerte: el limitador trabaja más y se pierde pegada."},
         {"podcast", "Voz y podcast", -16.0, -1.0, "Nivel habitual para voz hablada."},
     };
     return k;
@@ -196,7 +196,7 @@ MasterPlan planMaster(const AudioBuffer& mix, const MasterSettings& s, double bp
     prog(0.02);
     plan.before = analyzeMaster(mix);
     if (plan.before.silent) {
-        plan.error = "La mezcla esta en silencio (o casi): no hay nada que masterizar.";
+        plan.error = "La mezcla está en silencio (o casi): no hay nada que masterizar.";
         return plan;
     }
     prog(0.15);
@@ -313,8 +313,8 @@ MasterPlan planMaster(const AudioBuffer& mix, const MasterSettings& s, double bp
     prog(1.0);
 
     // Explicaciones.
-    plan.notes.push_back(fmt2("Sonoridad: %.1f LUFS antes, %.1f LUFS despues.", plan.before.lufs, plan.lufsAfter));
-    plan.notes.push_back(fmt2("True peak: %.1f dBTP antes, %.1f dBTP despues.", plan.before.truePeakDb, plan.truePeakAfter));
+    plan.notes.push_back(fmt2("Sonoridad: %.1f LUFS antes, %.1f LUFS después.", plan.before.lufs, plan.lufsAfter));
+    plan.notes.push_back(fmt2("True peak: %.1f dBTP antes, %.1f dBTP después.", plan.before.truePeakDb, plan.truePeakAfter));
     plan.notes.push_back("EQ: corte de subgraves por debajo de 25 Hz.");
     if (s.tonal) {
         if (plan.lowShelfDb == 0.0 && plan.highShelfDb == 0.0)
@@ -323,7 +323,7 @@ MasterPlan planMaster(const AudioBuffer& mix, const MasterSettings& s, double bp
         else
             plan.notes.push_back(fmt2("Correccion tonal suave: graves %+.1f dB, agudos %+.1f dB", plan.lowShelfDb,
                                       plan.highShelfDb) +
-                                 fmt1(" (la mezcla tenia una pendiente de %.1f dB/octava).", plan.before.slope));
+                                 fmt1(" (la mezcla tenía una pendiente de %.1f dB/octava).", plan.before.slope));
     }
     if (s.glue) plan.notes.push_back(fmt1("Compresor suave 1,5:1 con el umbral en %.0f dB.", plan.compThresholdDb));
     plan.notes.push_back(fmt2("Limitador true peak: %+.1f dB de entrada, techo %.1f dBTP.", plan.gainDb, s.ceilingDb));

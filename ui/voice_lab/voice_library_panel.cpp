@@ -413,15 +413,18 @@ void voicePicker(App& app) {
     fx::gradientV(dl, a, b, mix(kPanelHi, color, 0.12f + 0.06f * hv), mix(kPanel, color, 0.04f), 12 * s);
     dl->AddRect(a, b, col(mix(kBorder, color, 0.35f + 0.4f * hv)), 12 * s);
     const float cy = a.y + h * 0.5f;
+    const char* change = c ? "Cambiar" : vl.voices.empty() ? "Ver opciones" : "Elegir";
+    const ImVec2 ts = ImGui::CalcTextSize(change);
     if (c) {
+        const float room = w - ts.x - 112 * s;
         emblem(dl, ImVec2(a.x + 34 * s, cy), 23 * s, c->name, 0, !c->rights.complete());
         ImGui::PushFont(fonts().semibold);
-        dl->AddText(ImVec2(a.x + 70 * s, a.y + 11 * s), col(kText), fitText(c->name.c_str(), w - 190 * s).c_str());
+        dl->AddText(ImVec2(a.x + 70 * s, a.y + 11 * s), col(kText), fitText(c->name.c_str(), room).c_str());
         ImGui::PopFont();
-        std::string sub = voice::rightsLabel(c->rights);
-        const std::string range = rangeText(*c);
-        if (!range.empty()) sub += "   " + range;
-        dl->AddText(ImVec2(a.x + 70 * s, a.y + 32 * s), col(c->rights.complete() ? kText2 : kYellow), fitText(sub.c_str(), w - 190 * s).c_str());
+        const std::string whose = voice::rightsLabel(c->rights), range = rangeText(*c);
+        std::string sub = range.empty() ? whose : whose + "   " + range;
+        if (ImGui::CalcTextSize(sub.c_str()).x > room && !range.empty()) sub = whose + "   " + range.substr(0, range.find("  "));  // sin las cifras
+        dl->AddText(ImVec2(a.x + 70 * s, a.y + 32 * s), col(c->rights.complete() ? kText2 : kYellow), fitText(sub.c_str(), room).c_str());
     } else {
         drawIcon(dl, Icon::Mic, ImVec2(a.x + 34 * s, cy), 24 * s, col(kVioletHi));
         ImGui::PushFont(fonts().semibold);
@@ -429,8 +432,6 @@ void voicePicker(App& app) {
                     vl.voices.empty() ? "Todavía no tienes voces" : "Elige una voz");
         ImGui::PopFont();
     }
-    const char* change = c ? "Cambiar" : vl.voices.empty() ? "Ver opciones" : "Elegir";
-    const ImVec2 ts = ImGui::CalcTextSize(change);
     dl->AddText(ImVec2(b.x - ts.x - 30 * s, cy - ts.y * 0.5f), col(mix(kText2, kText, hv)), change);
     drawIcon(dl, Icon::Forward, ImVec2(b.x - 16 * s, cy), 11 * s, col(kText2));
     if (hit) {

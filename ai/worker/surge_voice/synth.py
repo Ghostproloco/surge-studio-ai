@@ -374,15 +374,15 @@ def load_rvc_model(ckpt):
     Devuelve (modelo, info) o lanza ValueError con un mensaje claro."""
     if not isinstance(ckpt, dict) or "weight" not in ckpt or "config" not in ckpt:
         raise ValueError("No es un modelo de voz RVC (faltan 'weight' o 'config'). Si es un punto de control de "
-                         "entrenamiento (G_xxxx.pth), exporta primero el modelo pequeno.")
+                         "entrenamiento (G_xxxx.pth), exporta primero el modelo pequeño.")
     w = ckpt["weight"]
     cfg = list(ckpt["config"])
     if len(cfg) < 18:
-        raise ValueError("Configuracion del modelo incompleta (%d valores)." % len(cfg))
+        raise ValueError("Configuración del modelo incompleta (%d valores)." % len(cfg))
     cfg[-3] = int(w["emb_g.weight"].shape[0])
     version = ckpt.get("version", "v1")
     if version not in ("v1", "v2"):
-        raise ValueError("Version de modelo no admitida: %s" % version)
+        raise ValueError("Versión de modelo no admitida: %s" % version)
     f0 = int(ckpt.get("f0", 1)) == 1
     phone_dim = w["enc_p.emb_phone.weight"].shape[1]
     if (version == "v2") != (phone_dim == 768):

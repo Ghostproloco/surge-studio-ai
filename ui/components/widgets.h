@@ -52,6 +52,9 @@ bool optionTile(const char* id, Icon icon, const char* title, const char* text, 
 // Pastilla informativa pequena ("Grave", "40 kHz"). Se dibuja en la linea actual.
 void tag(const char* text, unsigned color = 0);
 // Como ImGui::SliderFloat, pero el valor es una barra desde 'rest' (su punto de reposo) y el numero se lee entero.
+// El deslizador de siempre con otra cara: el valor se lee aunque el tirador pase por encima.
+bool sliderFloat(const char* label, float* v, float lo, float hi, const char* fmt = "%.3f", ImGuiSliderFlags flags = 0);
+bool sliderInt(const char* label, int* v, int lo, int hi, const char* fmt = "%d", ImGuiSliderFlags flags = 0);
 bool barSlider(const char* label, float* value, float lo, float hi, float rest, const char* format, ImGuiSliderFlags flags = 0);
 
 // Fader vertical en dB (-inf..+6). Devuelve true mientras cambia.

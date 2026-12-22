@@ -146,14 +146,14 @@ std::vector<SelfTest> runSelfTests(const fs::path& workDir) {
             const double d = maxDiff(tone, *back);
             t.ok = d < 1e-6;
             char b[96];
-            std::snprintf(b, sizeof b, "%lld muestras, diferencia maxima %.2g", (long long)back->frames, d);
+            std::snprintf(b, sizeof b, "%lld muestras, diferencia máxima %.2g", (long long)back->frames, d);
             t.detail = b;
         }
         out.push_back(t);
     }
     // FLAC 24 bits sin dither: sin perdida respecto al WAV de 24 bits.
     {
-        SelfTest t{"FLAC: escribir y leer (sin perdida)", false, false, ""};
+        SelfTest t{"FLAC: escribir y leer (sin pérdida)", false, false, ""};
         std::string err;
         const fs::path f = dir / pathFromUtf8("prueba flac ñ.flac");
         WavWriteOptions o;
@@ -167,7 +167,7 @@ std::vector<SelfTest> runSelfTests(const fs::path& workDir) {
             const double d = maxDiff(tone, *back);
             t.ok = d < 2.0 / 8388608.0;  // cuantizacion de 24 bits
             char b[96];
-            std::snprintf(b, sizeof b, "diferencia maxima %.2g (24 bits)", d);
+            std::snprintf(b, sizeof b, "diferencia máxima %.2g (24 bits)", d);
             t.detail = b;
         }
         out.push_back(t);
@@ -200,7 +200,7 @@ std::vector<SelfTest> runSelfTests(const fs::path& workDir) {
     }
     // Ruta larga (mas de 260 caracteres).
     {
-        SelfTest t{"Ruta de mas de 260 caracteres", false, false, ""};
+        SelfTest t{"Ruta de más de 260 caracteres", false, false, ""};
         fs::path p = dir;
         while (pathToUtf8(p).size() < 280) p /= "carpeta_larga_de_prueba";
         fs::create_directories(p, ec);
@@ -235,8 +235,8 @@ std::string buildDiagnosticsReport(const DiagnosticsInput& in) {
     o << "SURGE STUDIO AI - informe de diagnostico\n";
     o << "RICJURAM STUDIOS. Este archivo no contiene audio, proyectos, modelos ni rutas personales.\n\n";
     o << "[Programa]\n";
-    line("Version", in.appVersion);
-    line("Compilacion", in.buildInfo);
+    line("Versión", in.appVersion);
+    line("Compilación", in.buildInfo);
     o << "\n[Sistema]\n";
     line("Sistema operativo", in.os);
     line("Hilos de CPU", std::to_string(in.cpuThreads));
@@ -250,7 +250,7 @@ std::string buildDiagnosticsReport(const DiagnosticsInput& in) {
     std::snprintf(b, sizeof b, "sistema %.2f, interfaz %.2f", double(in.dpiScale), double(in.uiScale));
     line("Escala", b);
     line("OpenGL", in.glRenderer.empty() ? "-" : in.glRenderer);
-    o << "\n[Tarjetas graficas (detectadas por el sistema)]\n";
+    o << "\n[Tarjetas gráficas (detectadas por el sistema)]\n";
     if (in.gpus.empty()) o << "  Ninguna detectada\n";
     for (auto& g : in.gpus) {
         std::snprintf(b, sizeof b, "  - %s | %s | VRAM %s%s\n", g.name.c_str(), gpuVendorName(g.vendorId),
@@ -262,9 +262,9 @@ std::string buildDiagnosticsReport(const DiagnosticsInput& in) {
     line("Motor", in.audioRunning ? (in.audioNull ? "activo SIN hardware (silencioso)" : "activo") : "detenido");
     line("Backend", in.audioBackend.empty() ? "-" : in.audioBackend);
     line("Salida", in.outputDevice.empty() ? "-" : in.outputDevice);
-    std::snprintf(b, sizeof b, "%d Hz, bufer concedido %d (pedido %d)", in.sampleRate, in.bufferFrames, in.requestedBuffer);
+    std::snprintf(b, sizeof b, "%d Hz, búfer concedido %d (pedido %d)", in.sampleRate, in.bufferFrames, in.requestedBuffer);
     line("Formato", b);
-    std::snprintf(b, sizeof b, "salida %.1f ms, entrada %.1f ms (ESTIMADAS por el bufer, no medidas)", in.outLatencyMs,
+    std::snprintf(b, sizeof b, "salida %.1f ms, entrada %.1f ms (ESTIMADAS por el búfer, no medidas)", in.outLatencyMs,
                   in.inLatencyMs);
     line("Latencia", b);
     if (in.measuredLatencyFrames >= 0 && in.sampleRate > 0) {
@@ -272,7 +272,7 @@ std::string buildDiagnosticsReport(const DiagnosticsInput& in) {
                       1000.0 * double(in.measuredLatencyFrames) / in.sampleRate);
         line("Latencia medida", b);
     } else {
-        line("Latencia medida", "sin medir con esta configuracion");
+        line("Latencia medida", "sin medir con esta configuración");
     }
     line("Entrada", in.inputDevice.empty() ? (in.inputError.empty() ? "cerrada" : "error: " + in.inputError) : in.inputDevice);
     std::snprintf(b, sizeof b, "%llu bloques, %llu por encima del 90 %% del tiempo, pico de carga %.0f %%",
@@ -291,10 +291,10 @@ std::string buildDiagnosticsReport(const DiagnosticsInput& in) {
     } else {
         line("Motor de voz", "no instalado");
     }
-    if (!in.hwJson.empty()) line("Hardware segun PyTorch", in.hwJson);
+    if (!in.hwJson.empty()) line("Hardware según PyTorch", in.hwJson);
     o << "\n[Codificadores y plugins]\n";
     line("MP3 (LAME)", in.mp3 ? in.mp3Version : "no disponible: " + in.mp3Why);
-    line("Carpetas VST3 anadidas", std::to_string(in.vst3Folders));
+    line("Carpetas VST3 añadidas", std::to_string(in.vst3Folders));
     o << "\n[Autopruebas]\n";
     int ok = 0, fail = 0, skip = 0;
     for (auto& t : in.tests) {

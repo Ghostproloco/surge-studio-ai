@@ -119,7 +119,7 @@ Register registerFor(const SongRequest& r, const FlowDef& f) {
     if (hi - lo < 13) hi = lo + 13;
     lo = std::max(lo, mid - 9);
     hi = std::min(hi, std::max(mid + 12, lo + 13));
-    const int t = std::clamp(r.transpose, -7, 7);
+    const int t = std::clamp(r.transpose, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
     Register g;
     g.lo = lo + t;
     g.hi = hi + t;

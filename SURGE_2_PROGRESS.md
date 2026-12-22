@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.10.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.11.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -88,6 +88,21 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Edición: estirar, tono, al revés, repetir, mover por dentro, unir, partes, cambiar el tempo | Probada manualmente | Pruebas del motor y cada gesto en la app (Linux), con deshacer y Esc |
 | Conversor de frecuencia propio (al importar y al exportar a 44,1 kHz) | Probada automáticamente | Plano hasta 20 kHz y tonos falsos por debajo de −119 dB, medido con barridos y senos |
 | Luces RGB, respuesta al clic y ventana «Apariencia y luces» | Probada manualmente | Pruebas de los límites de destello; en la app (Linux). Sin probar con una tarjeta gráfica real |
+
+## 1.11 · Instrumentales, canciones desde la letra y versión web
+
+| Función | Estado | Cómo se comprobó |
+|---|---|---|
+| Crear una instrumental con una frase o con botones; ideas, parecidas, cambios y bucles | Probada manualmente | En la app (Linux): crear, elegir, usar, cambiar y deshacer. Catorce canciones medidas a −14,0/−14,1 LUFS y −1,02 dBTP; 1.500 frases al azar sin fallos con los comprobadores de memoria. Nadie las ha escuchado |
+| Sonidos nuevos: 808, kit, teclas, cuerdas, vientos, campanas, percusión y transiciones | Probada automáticamente | Pruebas `instr2_`: afinación, niveles, sin chasquidos y mismo resultado con cualquier tamaño de bloque |
+| Canción desde la letra: estrofas, acentos, melodía, coros y adornos | Probada manualmente | En la app (Linux). 130 canciones: 94 % de los acentos en parte fuerte (la peor, 73 %), 99 % de las notas dentro del acorde, ninguna fuera de registro |
+| Conservar la melodía al cambiar tempo, altura o voz | Probada automáticamente | 26 canciones y 524 versos: a otra altura o con otra voz, 100 % igual; más lenta, 95 % |
+| Cantar la canción con una voz entrenada | Probada automáticamente | Seis canciones (108 líneas, ninguna fallida) en CPU: error de tono de 1,3 centésimas de semitono y 15 % de palabras mal entendidas por un reconocedor (13 % la voz guía sola) |
+| Web: guardado confirmado, sin sitio, copia automática y rescate de la toma | Probada manualmente | En Chromium (Linux): recargar y matar la pestaña guardando y grabando |
+| Web: exportar por trozos, cancelar y pistas en un ZIP | Probada manualmente | Una hora de audio exportada en Chromium y comprobada con ffprobe |
+| Web: proyectos en ZIP, sitio que ocupan, arrastrar y portapapeles | Probada manualmente | En Chromium (Linux) |
+| Proyecto dañado que se abre desde su copia, audios cortados, grabación con huecos en su sitio | Probada automáticamente | Pruebas `proyecto_danado`, `archivo_cortado` y `grabacion_que_desborda` |
+| Todo lo anterior en Windows, con GPU, en Safari o en un teléfono | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md` |
 
 ## 1.9 · Optimización y distribución
 
@@ -181,7 +196,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.4 resto: inicio, playlist y mezclador 2.0 | En desarrollo (1.8.0-alpha.2: ver 1.4) |
 | 1.9 Optimización y distribución | En desarrollo (1.9.0-alpha.1: ver 1.9) |
 | 1.10 Voces naturales, entrenar con un botón, enlaces, importar, editar y diseño | En desarrollo (1.10.0-alpha.1: ver 1.10) |
-| 1.11 Instrumentales a petición y canciones cantadas desde la letra | En desarrollo |
+| 1.11 Instrumentales a petición, canciones cantadas desde la letra y versión web que no pierde trabajo | En desarrollo (1.11.0-alpha.1: ver 1.11) |
 | 1.12 SURGE PRODUCER que escucha la canción | En desarrollo |
 | 1.13 Versión web y móvil | En desarrollo |
 | 2.0 Beta / RC / Estable | Pendiente |

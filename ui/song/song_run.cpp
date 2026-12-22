@@ -522,7 +522,7 @@ SongRequest requestOf(App& app) {
     constexpr float tunes[] = {0.1f, 0.35f, 0.9f, -1.0f};
     if (k.tune >= 0) r.tune = tunes[k.tune];
     if (k.pace >= -1) r.pace = k.pace;
-    r.transpose = std::clamp(r.transpose + k.transpose, -12, 12);
+    r.transpose = std::clamp(r.transpose + k.transpose, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
     // La voz entrenada trae su propio registro: manda sobre lo que diga la frase.
     if (const voice::VoiceCard* c = sg.sing ? songui::singer(app) : nullptr)
         if (const voice::VoiceRange range = c->range(); range.known()) r.voice = range;

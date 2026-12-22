@@ -51,7 +51,7 @@ LatencyResult measureLatency(const LatencyTestSignal& test, const std::vector<fl
     const int len = test.burstLength;
     const float* sig = test.signal.channels.empty() ? nullptr : test.signal.channel(0);
     if (!sig || len <= 0) {
-        r.message = "Senal de prueba vacia";
+        r.message = "Señal de prueba vacía";
         return r;
     }
     constexpr double kMinCorr = 0.25;
@@ -91,8 +91,8 @@ LatencyResult measureLatency(const LatencyTestSignal& test, const std::vector<fl
     r.burstsFound = int(r.perBurst.size());
     r.minCorrelation = r.burstsFound ? worst : 0.0;
     if (r.burstsFound == 0) {
-        r.message = "No se detecto la senal en la entrada. Conecta la salida a la entrada (cable o "
-                    "altavoz cerca del microfono) y sube el nivel de entrada.";
+        r.message = "No se detectó la señal en la entrada. Conecta la salida a la entrada (cable o "
+                    "altavoz cerca del micrófono) y sube el nivel de entrada.";
         return r;
     }
     auto sorted = r.perBurst;
@@ -103,12 +103,12 @@ LatencyResult measureLatency(const LatencyTestSignal& test, const std::vector<fl
     r.inverted = negatives * 2 > r.burstsFound;
     if (r.burstsFound < r.burstsTotal) {
         r.message = "Solo se encontraron " + std::to_string(r.burstsFound) + " de " +
-                    std::to_string(r.burstsTotal) + " rafagas: medicion no fiable. Repite con mas nivel o menos ruido.";
+                    std::to_string(r.burstsTotal) + " ráfagas: medición no fiable. Repite con más nivel o menos ruido.";
         return r;
     }
     if (r.spread > 2) {
-        r.message = "Las rafagas dieron retardos distintos (diferencia de " + std::to_string(r.spread) +
-                    " muestras): medicion inestable. Repite la prueba.";
+        r.message = "Las ráfagas dieron retardos distintos (diferencia de " + std::to_string(r.spread) +
+                    " muestras): medición inestable. Repite la prueba.";
         return r;
     }
     r.valid = true;

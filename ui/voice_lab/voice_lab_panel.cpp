@@ -125,7 +125,7 @@ void App::voiceStartInstall() {
                 toast("Motor de voz instalado. Elige un modelo y un clip para convertir.", kGreen, 8);
             } else {
                 vl_.installError = err;
-                toast(err == "Cancelado" ? "Instalacion cancelada" : "No se pudo instalar el motor de voz", kYellow, 6);
+                toast(err == "Cancelado" ? "Instalación cancelada" : "No se pudo instalar el motor de voz", kYellow, 6);
             }
         };
     }, [this](const std::string& why) {
@@ -213,7 +213,7 @@ static void computeSection(App& app) {
         if (dev != 1) {
             label("Memoria de la GPU");
             ImGui::SetNextItemWidth(200 * s);
-            if (ImGui::SliderInt("##vvram", &st.voiceVramPercent, 10, 100, "%d %%")) changed = true;
+            if (ui::sliderInt("##vvram", &st.voiceVramPercent, 10, 100, "%d %%")) changed = true;
             ImGui::SetItemTooltip("Parte de la memoria de la tarjeta que puede usar el motor. Si se queda corta al entrenar, divide el\n"
                                   "trabajo en trozos (hasta 3 reintentos) sin perder lo ya guardado.");
         }

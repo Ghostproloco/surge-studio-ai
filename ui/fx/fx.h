@@ -36,6 +36,7 @@ void decorate(ImDrawData* data);  // tras ImGui::Render(): sombras y borde de lu
 Need need();
 
 // Formas con luz.
+void nextIsField();             // el proximo control es un campo o un deslizador: anillo al usarlo, sin onda
 void additive(ImDrawList* dl);  // suma de luz (en el tema claro no hace nada)
 void normal(ImDrawList* dl);
 void glow(ImDrawList* dl, ImVec2 a, ImVec2 b, float radius, ImU32 color, float rounding = -1);  // halo exterior (-1: 6 px)

@@ -40,7 +40,7 @@ using namespace surge::theme;
 const char* snapModeName(SnapMode m) {
     switch (m) {
         case SnapMode::Off: return "Libre";
-        case SnapMode::Bar: return "Compas";
+        case SnapMode::Bar: return "Compás";
         case SnapMode::Beat: return "Negra";
         case SnapMode::Eighth: return "Corchea";
         case SnapMode::Sixteenth: return "Semicorchea";
@@ -314,7 +314,7 @@ void App::startAudio() {
     if (st.nullBackend)
         toast("No hay dispositivo de salida: el motor funciona en modo silencioso (sin hardware).", kYellow, 10);
     else if (!settings_.outputDevice.empty() && st.deviceName != settings_.outputDevice)
-        toast("El dispositivo elegido no esta disponible; se usa: " + st.deviceName, kYellow, 10);
+        toast("El dispositivo elegido no está disponible; se usa: " + st.deviceName, kYellow, 10);
     if (settings_.inputEnabled && !st.inputRunning)
         toast("Entrada de audio: " + (st.inputError.empty() ? std::string("no disponible") : st.inputError), kYellow, 10);
     if (hasProject_) republish();
@@ -468,7 +468,7 @@ void App::copySelection(bool cut) {
         endEdit();
     }
     toast(std::to_string(clipboard_.items.size()) + (clipboard_.items.size() == 1 ? " clip " : " clips ") +
-              (cut ? "cortado" : "copiado") + (clipboard_.items.size() == 1 ? "" : "s") + ": se pega en el cursor (Ctrl+V o menu Edicion de clips)",
+              (cut ? "cortado" : "copiado") + (clipboard_.items.size() == 1 ? "" : "s") + ": se pega en el cursor (Ctrl+V o menú Edición de clips)",
           kText2, 3);
 }
 
@@ -708,7 +708,7 @@ static void resetSession(App& a) {
         std::string err;
         for (auto& l : a.rec_.lanes)
             if (l.file) l.file->close(err);
-        a.toast("Grabacion detenida al cerrar el proyecto; el archivo de la toma se conserva", kYellow, 8);
+        a.toast("Grabación detenida al cerrar el proyecto; el archivo de la toma se conserva", kYellow, 8);
         a.rec_ = App::RecordState();
     }
     a.engine_.pause();
@@ -1107,14 +1107,14 @@ bool App::restoreRevision(const std::string& file, std::string& error) {
     if (!deserializeProject(text, pathFromUtf8(projectDir()), p, refs, error)) return false;
     for (auto& r : refs)
         if (!pool_.get(r.id)) {
-            error = "La revision usa audio que ya no esta cargado (" + r.name + "). Abre la revision como proyecto.";
+            error = "La revisión usa audio que ya no está cargado (" + r.name + "). Abre la revisión como proyecto.";
             return false;
         }
     if (p.sampleRate != project_.sampleRate) {
-        error = "La revision tiene otra frecuencia de muestreo";
+        error = "La revisión tiene otra frecuencia de muestreo";
         return false;
     }
-    beginEdit("Restaurar revision");
+    beginEdit("Restaurar revisión");
     p.id = project_.id;
     project_ = std::move(p);
     validateSelection(*this);
@@ -1565,15 +1565,15 @@ void App::drawUpdateMenu() {
         std::string e;
         saveSettings(settings_, e);
     }
-    ImGui::SetItemTooltip("Desactivado por defecto. Si lo activas, una vez al dia se consulta un archivo pequeno en\n"
-                          "legendcourt.com (sin enviar datos tuyos) y se avisa si hay una version nueva.\n"
-                          "Nunca se descarga ni se instala nada solo: tu decides.");
+    ImGui::SetItemTooltip("Desactivado por defecto. Si lo activas, una vez al día se consulta un archivo pequeño en\n"
+                          "legendcourt.com (sin enviar datos tuyos) y se avisa si hay una versión nueva.\n"
+                          "Nunca se descarga ni se instala nada solo: tú decides.");
     if (ImGui::MenuItem("Incluir versiones de prueba (beta)", nullptr, &settings_.updateIncludeBeta)) {
         std::string e;
         saveSettings(settings_, e);
     }
     if (ImGui::MenuItem("Comprobar ahora", nullptr, false, !upd_.running)) checkUpdates(true);
-    if (upd_.newer && ImGui::MenuItem(("Abrir la pagina de descarga (" + upd_.version + ")").c_str()) &&
+    if (upd_.newer && ImGui::MenuItem(("Abrir la página de descarga (" + upd_.version + ")").c_str()) &&
         update::trustedUrl(upd_.page))
         platform::openUrl(upd_.page);
     if (!upd_.status.empty()) {

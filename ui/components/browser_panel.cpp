@@ -41,7 +41,7 @@ static void filesTab(App& app) {
     ImGui::SameLine();
     bool fav = std::find(app.settings_.libraryFolders.begin(), app.settings_.libraryFolders.end(), app.browseDir_) !=
                app.settings_.libraryFolders.end();
-    if (chipButton(fav ? "Favorita" : "+ Favorita", fav, kYellow, ImVec2(0, b), "Anadir o quitar esta carpeta de favoritos")) {
+    if (chipButton(fav ? "Favorita" : "+ Favorita", fav, kYellow, ImVec2(0, b), "Añadir o quitar esta carpeta de favoritos")) {
         auto& v = app.settings_.libraryFolders;
         if (fav)
             v.erase(std::remove(v.begin(), v.end(), app.browseDir_), v.end());
@@ -119,12 +119,12 @@ static void filesTab(App& app) {
 
 static void projectTab(App& app) {
     if (app.pool_.items().empty()) {
-        ImGui::TextDisabled("El proyecto aun no tiene audio.");
+        ImGui::TextDisabled("El proyecto aún no tiene audio.");
         return;
     }
     if (ImGui::BeginTable("##media", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Archivo", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-        ImGui::TableSetupColumn("Duracion", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("Duración", ImGuiTableColumnFlags_WidthStretch, 1.2f);
         ImGui::TableSetupColumn("Formato", ImGuiTableColumnFlags_WidthStretch, 1.6f);
         ImGui::TableHeadersRow();
         for (auto& [id, m] : app.pool_.items()) {

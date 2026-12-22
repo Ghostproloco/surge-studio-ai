@@ -72,7 +72,7 @@ bool parseManifest(const std::string& text, Manifest& out, std::string& error) {
     }
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
-        error = "El archivo de versiones no es valido";
+        error = "El archivo de versiones no es válido";
         return false;
     }
     auto str = [&](const char* k) {
@@ -86,13 +86,13 @@ bool parseManifest(const std::string& text, Manifest& out, std::string& error) {
     m.notes = str("notes").substr(0, 400);
     Version v;
     if (!parseVersion(m.latest, v)) {
-        error = "El archivo de versiones no dice cual es la ultima version";
+        error = "El archivo de versiones no dice cuál es la última versión";
         return false;
     }
     if (!m.latestBeta.empty() && !parseVersion(m.latestBeta, v)) m.latestBeta.clear();
     if (m.page.empty()) m.page = "https://legendcourt.com/surge";
     if (!trustedUrl(m.page)) {
-        error = "La pagina de descarga no es de legendcourt.com: se ignora";
+        error = "La página de descarga no es de legendcourt.com: se ignora";
         return false;
     }
     out = m;
@@ -104,7 +104,7 @@ Decision decide(const std::string& current, const Manifest& m, bool includeBeta)
     d.page = m.page;
     Version cur, best;
     if (!parseVersion(current, cur) || !parseVersion(m.latest, best)) {
-        d.message = "No se pudo comparar la version";
+        d.message = "No se pudo comparar la versión";
         return d;
     }
     std::string bestText = m.latest;
@@ -118,9 +118,9 @@ Decision decide(const std::string& current, const Manifest& m, bool includeBeta)
     if (compare(best, cur) > 0) {
         d.newer = true;
         d.version = bestText;
-        d.message = "Hay una version nueva: " + bestText + " (tienes " + current + "). No se descarga ni se instala sola.";
+        d.message = "Hay una versión nueva: " + bestText + " (tienes " + current + "). No se descarga ni se instala sola.";
     } else {
-        d.message = "Tienes la ultima version (" + current + ")";
+        d.message = "Tienes la última versión (" + current + ")";
     }
     return d;
 }
@@ -131,7 +131,7 @@ bool dueForCheck(int64_t last, int64_t now) { return last <= 0 || now - last >= 
 bool fetch(const std::string& url, std::string& body, std::string& error, int timeoutMs) {
     body.clear();
     if (!trustedUrl(url)) {
-        error = "Direccion no permitida";
+        error = "Dirección no permitida";
         return false;
     }
     const std::string rest = url.substr(8);  // sin "https://"
@@ -146,7 +146,7 @@ bool fetch(const std::string& url, std::string& body, std::string& error, int ti
     HINTERNET ses = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                 WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) {
-        error = "No se pudo iniciar la conexion";
+        error = "No se pudo iniciar la conexión";
         return false;
     }
     WinHttpSetTimeouts(ses, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
@@ -175,10 +175,10 @@ bool fetch(const std::string& url, std::string& body, std::string& error, int ti
                 }
             }
         } else {
-            error = "La web respondio " + std::to_string(status);
+            error = "La web respondió " + std::to_string(status);
         }
     } else {
-        error = "Sin conexion con legendcourt.com";
+        error = "Sin conexión con legendcourt.com";
     }
     if (req) WinHttpCloseHandle(req);
     if (con) WinHttpCloseHandle(con);
@@ -188,8 +188,8 @@ bool fetch(const std::string& url, std::string& body, std::string& error, int ti
 #else
 bool fetch(const std::string& url, std::string& body, std::string& error, int) {
     body.clear();
-    error = trustedUrl(url) ? "Comprobar actualizaciones solo esta disponible en la version para Windows"
-                            : "Direccion no permitida";
+    error = trustedUrl(url) ? "Comprobar actualizaciones solo está disponible en la versión para Windows"
+                            : "Dirección no permitida";
     return false;
 }
 #endif

@@ -146,7 +146,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.updateIncludeBeta = j.value("updateIncludeBeta", false);
         s.updateLastCheck = j.value("updateLastCheck", int64_t(0));
     } catch (const std::exception& e) {
-        error = std::string("Preferencias danadas, se usan valores por defecto: ") + e.what();
+        error = std::string("Preferencias dañadas, se usan valores por defecto: ") + e.what();
         return false;
     }
     return true;

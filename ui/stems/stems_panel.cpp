@@ -49,7 +49,7 @@ void App::stemsStart() {
     voiceEnsurePaths();
     voiceRefreshInstall();
     if (!vl_.install.installed || vl_.install.outdated || vl_.installing) {
-        toast("Hace falta el motor de IA de Voice Lab (instalalo o actualizalo desde Voice Lab)", kYellow, 8);
+        toast("Hace falta el motor de IA de Voice Lab (instálalo o actualízalo desde Voice Lab)", kYellow, 8);
         showVoiceLab_ = true;
         return;
     }
@@ -60,7 +60,7 @@ void App::stemsStart() {
     }
     auto item = pool_.get(clip->mediaId);
     if (!item || !item->buffer) {
-        toast("El audio de ese clip no esta cargado", kYellow, 6);
+        toast("El audio de ese clip no está cargado", kYellow, 6);
         return;
     }
     const int ti = edit::trackIndexOfClip(project_, clip->id);
@@ -103,12 +103,12 @@ void App::stemsStart() {
             return [this, msg]() {
                 stems_.running = false;
                 stems_.lastError = msg == "Cancelado" ? "" : msg;
-                toast(msg == "Cancelado" ? "Separacion cancelada" : "Separacion fallida: " + msg,
+                toast(msg == "Cancelado" ? "Separación cancelada" : "Separación fallida: " + msg,
                       msg == "Cancelado" ? kText2 : kRed, 8);
             };
         };
         // 1. Tramo exacto del clip (sin ganancia ni fundidos).
-        if (length <= 0) return fail("El clip esta vacio");
+        if (length <= 0) return fail("El clip está vacío");
         {
             AudioBuffer region;
             region.allocate(int(src->channels.size()), length, sr);
@@ -140,7 +140,7 @@ void App::stemsStart() {
         fs::remove(in, e);
         if (!r.ok) return fail(r.cancelled ? "Cancelado" : r.error);
         std::vector<voice::StemFile> files;
-        if (!voice::parseStemFiles(r.result, files)) return fail("El motor no devolvio las pistas separadas");
+        if (!voice::parseStemFiles(r.result, files)) return fail("El motor no devolvió las pistas separadas");
         // 3. Cargar las partes.
         {
             std::lock_guard<std::mutex> lk(prog->m);
@@ -182,7 +182,7 @@ void App::stemsStart() {
             const Clip* still = project_.findClip(clipId);
             const int srcTi = still ? edit::trackIndexOfClip(project_, clipId) : -1;
             if (!still || srcTi < 0) {
-                toast("El clip original ya no existe; las pistas separadas estan en " + outDir, kYellow, 12);
+                toast("El clip original ya no existe; las pistas separadas están en " + outDir, kYellow, 12);
                 return;
             }
             const std::string srcTrackName = project_.tracks[size_t(srcTi)].name;
@@ -195,7 +195,7 @@ void App::stemsStart() {
             endEdit();
             platform::persistStorage();
             if (placed.empty()) {
-                toast("No se pudieron colocar las pistas; estan en " + outDir, kYellow, 12);
+                toast("No se pudieron colocar las pistas; están en " + outDir, kYellow, 12);
                 return;
             }
             stems_.lastTracks.clear();
@@ -224,12 +224,12 @@ void drawStems(App& app) {
         return;
     }
     ImGui::TextColored(ImColor(col(kCyan)), "Separar pistas");
-    ImGui::TextWrapped("Divide una cancion mezclada en voz, bateria, bajo y el resto (o voz y acompanamiento) con IA local. "
+    ImGui::TextWrapped("Divide una canción mezclada en voz, batería, bajo y el resto (o voz y acompañamiento) con IA local. "
                        "Cada parte va a una pista nueva debajo; el clip original se silencia y no se modifica.");
     if (platform::kIsWeb) {
         ImGui::Spacing();
         ImGui::TextColored(ImColor(col(kYellow)), "Solo en la app de escritorio.");
-        ImGui::TextWrapped("La separacion usa el motor de IA local (PyTorch), que no funciona en el navegador.");
+        ImGui::TextWrapped("La separación usa el motor de IA local (PyTorch), que no funciona en el navegador.");
         ImGui::End();
         return;
     }
@@ -247,8 +247,8 @@ void drawStems(App& app) {
     }
     ImGui::Spacing();
     ImGui::BeginDisabled(S.running);
-    if (ImGui::RadioButton("4 pistas: voz, bateria, bajo y otros", !S.twoStems)) S.twoStems = false;
-    if (ImGui::RadioButton("2 pistas: voz y acompanamiento", S.twoStems)) S.twoStems = true;
+    if (ImGui::RadioButton("4 pistas: voz, batería, bajo y otros", !S.twoStems)) S.twoStems = false;
+    if (ImGui::RadioButton("2 pistas: voz y acompañamiento", S.twoStems)) S.twoStems = true;
     ImGui::EndDisabled();
     ImGui::Spacing();
 
@@ -257,9 +257,9 @@ void drawStems(App& app) {
     const bool engineOk = vl.install.installed && !vl.install.outdated && !vl.installing;
     if (!engineOk) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(kYellow));
-        ImGui::TextWrapped(vl.installing ? "El motor de IA se esta instalando (Voice Lab)."
+        ImGui::TextWrapped(vl.installing ? "El motor de IA se está instalando (Voice Lab)."
                            : vl.install.outdated
-                               ? "El motor de IA instalado es de otra version: actualizalo en Voice Lab (Reparar)."
+                               ? "El motor de IA instalado es de otra versión: actualízalo en Voice Lab (Reparar)."
                                : "Hace falta el motor de IA local de Voice Lab (se instala una vez).");
         ImGui::PopStyleColor();
         if (ImGui::Button("Abrir Voice Lab")) app.showVoiceLab_ = true;
@@ -284,19 +284,19 @@ void drawStems(App& app) {
             if (voice::stemsModelPresent(vl.paths))
                 app.stemsStart();
             else
-                ImGui::OpenPopup("Descargar modelo de separacion");
+                ImGui::OpenPopup("Descargar modelo de separación");
         }
         ImGui::EndDisabled();
         ImGui::SetNextWindowSize(ImVec2(520 * s, 0), ImGuiCond_Appearing);
-        if (ImGui::BeginPopupModal("Descargar modelo de separacion", nullptr, ImGuiWindowFlags_NoResize)) {
+        if (ImGui::BeginPopupModal("Descargar modelo de separación", nullptr, ImGuiWindowFlags_NoResize)) {
             ImGui::TextWrapped("Para separar pistas hace falta el modelo HTDemucs (unos 80 MB). SURGE STUDIO AI no lo incluye: "
                                "se descarga una vez del servidor oficial de Demucs (dl.fbaipublicfiles.com) y se comprueba "
-                               "su huella SHA-256. Tu audio no se envia a ningun sitio.");
+                               "su huella SHA-256. Tu audio no se envía a ningún sitio.");
             ImGui::Spacing();
             ImGui::PushStyleColor(ImGuiCol_Text, col(kYellow));
-            ImGui::TextWrapped("Licencia del modelo: el codigo de Demucs es MIT, pero su autor indica que la licencia de los "
-                               "pesos no esta clara, porque parte de los datos de entrenamiento (MUSDB) solo se podian usar "
-                               "para investigacion. Antes de publicar o vender musica hecha con pistas separadas, comprueba "
+            ImGui::TextWrapped("Licencia del modelo: el código de Demucs es MIT, pero su autor indica que la licencia de los "
+                               "pesos no está clara, porque parte de los datos de entrenamiento (MUSDB) solo se podían usar "
+                               "para investigación. Antes de publicar o vender música hecha con pistas separadas, comprueba "
                                "que tienes derecho a usarlas.");
             ImGui::PopStyleColor();
             ImGui::Spacing();
@@ -310,7 +310,7 @@ void drawStems(App& app) {
         }
         if (!S.lastError.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, col(kRed));
-            ImGui::TextWrapped("Ultimo error: %s", S.lastError.c_str());
+            ImGui::TextWrapped("Último error: %s", S.lastError.c_str());
             ImGui::PopStyleColor();
         }
     }
@@ -318,7 +318,7 @@ void drawStems(App& app) {
     ImGui::PushStyleColor(ImGuiCol_Text, col(kTextOff));
     ImGui::TextWrapped("La primera vez se descarga el modelo HTDemucs (unos 80 MB) del servidor oficial de Demucs y se "
                        "comprueba su huella. Tu audio nunca sale del ordenador. En CPU tarda aprox. lo que dura la "
-                       "cancion; con GPU NVIDIA, mucho menos. Licencia de los pesos del modelo: no esta clara "
+                       "canción; con GPU NVIDIA, mucho menos. Licencia de los pesos del modelo: no está clara "
                        "(ver LICENSES.md).");
     ImGui::PopStyleColor();
     ImGui::End();

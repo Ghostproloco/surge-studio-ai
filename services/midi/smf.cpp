@@ -74,7 +74,7 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
         return fail("No es un archivo MIDI (falta la cabecera MThd)");
     r.skip(4);
     const uint32_t hlen = r.be(4);
-    if (hlen < 6) return fail("Cabecera MIDI no valida");
+    if (hlen < 6) return fail("Cabecera MIDI no válida");
     const int format = int(r.be(2));
     const int ntrk = int(r.be(2));
     const uint32_t div = r.be(2);
@@ -83,7 +83,7 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
     if (format < 0 || format > 2) return fail("Formato MIDI desconocido (" + std::to_string(format) + ")");
     if (format == 2) return fail("Los archivos MIDI de formato 2 (patrones independientes) no se pueden importar");
     if (div & 0x8000) return fail("Los archivos MIDI con tiempo SMPTE no se pueden importar");
-    if (div == 0) return fail("Resolucion MIDI no valida");
+    if (div == 0) return fail("Resolución MIDI no válida");
     out.format = format;
     out.ppq = int(div);
 
@@ -147,14 +147,14 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
                 status = 0;
                 continue;
             }
-            if (b >= 0xF0) return fail("Evento de sistema no valido en un archivo MIDI");
+            if (b >= 0xF0) return fail("Evento de sistema no válido en un archivo MIDI");
             status = b;
             const int kind = b & 0xF0, ch = b & 0x0F;
             const int nData = (kind == 0xC0 || kind == 0xD0) ? 1 : 2;
             const uint8_t d1 = tr.u8();
             const uint8_t d2 = nData == 2 ? tr.u8() : 0;
             if (!tr.ok) break;
-            if ((d1 | d2) & 0x80) return fail("Dato MIDI no valido");
+            if ((d1 | d2) & 0x80) return fail("Dato MIDI no válido");
             const int key = ch * 128 + d1;
             if (kind == 0x90 && d2 > 0) {
                 Note nt;
@@ -174,7 +174,7 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
                 }
             }
         }
-        if (!tr.ok) return fail("Pista MIDI danada");
+        if (!tr.ok) return fail("Pista MIDI dañada");
         // Notas sin final: terminan con la pista.
         for (auto& [k, q] : open)
             for (Note nt : q) {

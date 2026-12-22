@@ -114,6 +114,11 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   entrenamiento guiado) y `ui/fx/` (luces y efectos: no dibujar brillos a mano, usar `fx::`). En el trabajador: `natural.py` (voz natural), `resample.py` (mismo conversor en Python), `auto*.py`,
   `clean.py`, `pick.py`, `links*.py`. Normas: una voz sin permiso completo (`VoiceRights::complete`) no se usa; los audios de un enlace llevan su declaración de derechos.
   Ver `docs/EDITING.md`, `docs/LINKS.md` y `docs/VOICE_LAB.md`.
+  1.11: `services/beat/` y `ui/beat/` (instrumentales), `services/song/` y `ui/song/` (canciones desde la letra), `services/voice/voice_sing.*` y, en el trabajador, `guide.py`, `expression.py`,
+  `singer.py` y `commands_sing.py` (cantar); `services/projects/{recovery,project_zip,project_shelf}.*` (copia automática y toma a medias, proyecto en un ZIP, lo que ocupa cada uno),
+  `services/export/audio_sink.*` y `MixExport` (exportar por pasos), `services/util/failure.*` (un fallo contado en una frase) y la página `web/app.html`. Normas: un trabajo que pueda durar más de un
+  segundo en la web va con `JobManager::submitSteps`; todo `submit` que marque algo como «en marcha» lleva su función de fallo; los mensajes de error son frases enteras, sin jerga.
+  Ver `docs/SONGS.md` y `docs/WEB.md`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

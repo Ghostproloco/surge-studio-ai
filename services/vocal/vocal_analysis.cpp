@@ -155,7 +155,7 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
         r.truePeakDb = lv.truePeakDb;
         r.lufs = lv.integratedLufs;
         if (lv.silent) {
-            r.error = "La pista esta en silencio";
+            r.error = "La pista está en silencio";
             return r;
         }
     }
@@ -385,21 +385,21 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
         r.issues.push_back({sv, code, std::move(text), std::move(sug), std::move(where)});
     };
     if (r.clipEvents > 0)
-        add(Severity::Problem, "clip", fmt("%.0f recortes (la senal llega al maximo y se aplana).", r.clipEvents),
+        add(Severity::Problem, "clip", fmt("%.0f recortes (la señal llega al máximo y se aplana).", r.clipEvents),
             "Un recorte grabado no se arregla bajando el volumen. Si puedes, regraba esas partes con menos ganancia "
-            "en la interfaz, o prueba Restaurar audio > Reparar saturacion.",
+            "en la interfaz, o prueba Restaurar audio > Reparar saturación.",
             r.clipTimes);
     if (r.truePeakDb > -1.0 && r.clipEvents == 0)
         add(Severity::Warning, "hot", fmt("Toma muy alta: true peak %.1f dBTP.", r.truePeakDb),
             "Graba con picos alrededor de -10 a -6 dBFS: deja margen para los efectos.");
     if (r.activeDb < -40.0)
         add(Severity::Warning, "low", fmt("Toma muy baja: la voz ronda %.0f dBFS.", r.activeDb),
-            "Sube la ganancia de la interfaz al grabar (no el fader): asi el ruido queda mas lejos.");
+            "Sube la ganancia de la interfaz al grabar (no el fader): así el ruido queda más lejos.");
     if (r.snrDb < 30.0)
         add(r.snrDb < 20.0 ? Severity::Problem : Severity::Warning, "noise",
-            fmt2("Ruido de fondo alto: %.0f dBFS (la voz esta solo %.0f dB por encima).", r.floorDb, r.snrDb),
-            "Usa Restaurar audio > Reducir ruido antes de comprimir (la compresion sube el ruido). La cadena "
-            "propuesta anade una puerta suave.");
+            fmt2("Ruido de fondo alto: %.0f dBFS (la voz está solo %.0f dB por encima).", r.floorDb, r.snrDb),
+            "Usa Restaurar audio > Reducir ruido antes de comprimir (la compresión sube el ruido). La cadena "
+            "propuesta añade una puerta suave.");
     if (std::fabs(r.dcOffset) > 0.005)
         add(Severity::Warning, "dc", fmt("Desplazamiento continuo de %.3f (DC).", r.dcOffset),
             "El corte de graves de la cadena lo elimina.");
@@ -423,10 +423,10 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
                 "La cadena recorta un poco esa zona y realza la presencia.");
         if (r.bandDb[BandAir] < -38.0)
             add(Severity::Info, "dull", "Poco brillo por encima de 10 kHz.",
-                "La cadena sube el aire con una estanteria suave (no lo hace si hay eses fuertes).");
+                "La cadena sube el aire con una estantería suave (no lo hace si hay eses fuertes).");
         if (r.meanDetuneCents > 25.0)
             add(Severity::Info, "pitch", fmt("Las notas se alejan de media %.0f cents del semitono.", r.meanDetuneCents),
-                "Prueba SURGE TUNE o la afinacion automatica" +
+                "Prueba SURGE TUNE o la afinación automática" +
                     std::string(r.keyOk ? " (tonalidad detectada: " + r.keyText + ")." : "."));
     }
     r.ok = true;
@@ -446,7 +446,7 @@ std::vector<std::string> describe(const Report& r) {
                   r.lufs, r.samplePeakDb, r.truePeakDb, r.activeDb, r.floorDb, r.snrDb);
     out.push_back(b);
     if (r.pitchOk) {
-        std::snprintf(b, sizeof b, "Tono: de %s a %s (centro %s)%s%s. Desafinacion media %.0f cents.",
+        std::snprintf(b, sizeof b, "Tono: de %s a %s (centro %s)%s%s. Desafinación media %.0f cents.",
                       pitch::noteName(r.lowMidi).c_str(), pitch::noteName(r.highMidi).c_str(),
                       pitch::noteName(r.medianMidi).c_str(), r.keyOk ? ", tonalidad " : "",
                       r.keyOk ? r.keyText.c_str() : "", r.meanDetuneCents);
@@ -454,7 +454,7 @@ std::vector<std::string> describe(const Report& r) {
     } else {
         out.push_back("Tono: no hay suficiente voz cantada o hablada con tono para medirlo.");
     }
-    std::snprintf(b, sizeof b, "Dinamica %.0f dB. Eses: %d (%.0f/min, %.1f kHz). Respiraciones: %d. Golpes de aire: %d. "
+    std::snprintf(b, sizeof b, "Dinámica %.0f dB. Eses: %d (%.0f/min, %.1f kHz). Respiraciones: %d. Golpes de aire: %d. "
                                "Recortes: %d.",
                   r.dynamicsDb, r.sibilantEvents, r.sibilantsPerMin, r.sibFreqHz / 1000.0, r.breaths, r.plosives,
                   r.clipEvents);
@@ -488,7 +488,7 @@ const char* styleKey(Style s) {
 
 const char* styleName(Style s) {
     switch (s) {
-        case Style::Urban: return "Urbano (reggaeton, trap)";
+        case Style::Urban: return "Urbano (reggaetón, trap)";
         case Style::Pop: return "Pop";
         case Style::RnB: return "R&B / balada";
         case Style::Rap: return "Rap / hip hop";
@@ -559,10 +559,10 @@ ChainPlan planChain(const Report& r, const ChainOptions& o) {
             setp(t, TuneKey, r.key);
             setp(t, TuneScale, r.scale);
             setp(t, TuneSpeed, sd.tuneSpeedMs);
-            plan.notes.push_back("Afinacion automatica en " + r.keyText +
+            plan.notes.push_back("Afinación automática en " + r.keyText +
                                  fmt(" con %.0f ms de velocidad (", sd.tuneSpeedMs) + styleName(o.style) + ").");
         } else {
-            plan.notes.push_back("Sin afinacion automatica: no se pudo detectar la tonalidad de la toma.");
+            plan.notes.push_back("Sin afinación automática: no se pudo detectar la tonalidad de la toma.");
         }
     }
     // 1. Puerta suave si el ruido es alto.
@@ -571,7 +571,7 @@ ChainPlan planChain(const Report& r, const ChainOptions& o) {
         setp(g, GateThr, r.floorDb + 8.0);
         setp(g, GateRange, 12.0);
         setp(g, GateRel, 180.0);
-        plan.notes.push_back(fmt2("Puerta suave: umbral %.0f dBFS (ruido de fondo + 8 dB), atenua %.0f dB.",
+        plan.notes.push_back(fmt2("Puerta suave: umbral %.0f dBFS (ruido de fondo + 8 dB), atenúa %.0f dB.",
                                   r.floorDb + 8.0, 12.0));
     }
     // 2. EQ de limpieza
@@ -593,7 +593,7 @@ ChainPlan planChain(const Report& r, const ChainOptions& o) {
         setp(e, EqP1G, mud);
         setp(e, EqP1Q, 1.2);
         plan.notes.push_back(fmt2("EQ de limpieza: corte de graves en %.0f Hz y %.1f dB en 350 Hz.", hpf, mud) +
-                             (r.plosives > 3 ? " Corte algo mas alto por los golpes de aire." : ""));
+                             (r.plosives > 3 ? " Corte algo más alto por los golpes de aire." : ""));
     }
     // 3. Compresor segun el estilo y la dinamica medida.
     {
@@ -609,7 +609,7 @@ ChainPlan planChain(const Report& r, const ChainOptions& o) {
         const double gr = sd.depthDb * (1.0 - 1.0 / ratio);
         setp(c, CompMakeup, std::round(gr * 0.5 * 2.0) / 2.0);
         plan.notes.push_back(fmt2("Compresor %.1f:1 con umbral %.0f dBFS", ratio, thr) +
-                             fmt(" (picos de la voz en %.0f dBFS; dinamica medida ", r.activePeakDb) +
+                             fmt(" (picos de la voz en %.0f dBFS; dinámica medida ", r.activePeakDb) +
                              fmt("%.0f dB).", r.dynamicsDb));
     }
     // 4. De-esser despues del compresor (la ganancia de salida sube las eses); umbral medido en las eses.
@@ -626,7 +626,7 @@ ChainPlan planChain(const Report& r, const ChainOptions& o) {
         setp(d, DsThr, thr);
         setp(d, DsRange, range);
         plan.notes.push_back(fmt2("De-esser en %.1f kHz, umbral %.0f dB", r.sibFreqHz / 1000.0, thr) +
-                             fmt(" (medido en tus eses), reduccion maxima %.0f dB.", range));
+                             fmt(" (medido en tus eses), reducción máxima %.0f dB.", range));
     }
     // 5. EQ de tono: presencia y aire.
     {

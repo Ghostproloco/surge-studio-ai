@@ -29,7 +29,7 @@ bool loadTraining(const fs::path& dir, Training& out, std::string& error) {
     if (!readFileToString(dir / kTrainingFile, text, error)) return false;
     json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || j.value("format", 0) != 1) {
-        error = "entrenamiento.json no es valido";
+        error = "entrenamiento.json no es válido";
         return false;
     }
     out.dir = dir;
@@ -250,15 +250,15 @@ std::string trainingStatusText(const Training& t) {
     const int total = t.meta.contains("params") ? t.meta["params"].value("epochs", 0) : 0;
     char b[120];
     if (st == "trained") {
-        std::snprintf(b, sizeof b, "Entrenado: %d epocas", done);
+        std::snprintf(b, sizeof b, "Entrenado: %d épocas", done);
         return b;
     }
     if (st == "paused" || st == "stopped") {
-        std::snprintf(b, sizeof b, "%s en la epoca %d de %d", st == "paused" ? "En pausa" : "Detenido", done, total);
+        std::snprintf(b, sizeof b, "%s en la época %d de %d", st == "paused" ? "En pausa" : "Detenido", done, total);
         return b;
     }
     if (st == "dataset") return "Dataset listo";
-    return listSources(t).empty() ? "Sin audio todavia" : "Audio anadido; falta preparar el dataset";
+    return listSources(t).empty() ? "Sin audio todavía" : "Audio añadido; falta preparar el dataset";
 }
 
 }  // namespace surge::voice

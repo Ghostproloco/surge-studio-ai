@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 #include <SDL_opengl.h>
 
@@ -57,6 +58,7 @@ struct State {
     float s = 1, dt = 0;
     int spriteId = -1;
     ImVec2 uvC, uvPx;
+    bool nextField = false;
     ImGuiID pendingClick = 0, edgeId = 0;
     float edge = 0;
     double pendingAt = -10;
@@ -258,6 +260,8 @@ void rgbBorder(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, float th, float gIn,
 void tintItem(unsigned color) {
     if (Anim* a = find(ImGui::GetItemID())) a->color = color;
 }
+void nextIsField() { S().nextField = true; }
+
 float hoverOf(ImGuiID id) {
     const Anim* a = find(id);
     return a ? a->hover : 0.0f;
@@ -606,6 +610,7 @@ static void hookItemAdd(ImGuiContext* ctx, ImGuiID id, const ImRect& bb, const I
     const ImGuiContext& g = *ctx;
     ++st.st.items;
     ImGuiWindow* w = g.CurrentWindow;
+    const bool field = std::exchange(st.nextField, false);
     st.vtxId = 0;
     if (!data || !w || id == w->ID || id == w->MoveId) return;  // ventanas, barras de titulo y barras de desplazamiento
     Anim* a = find(id);
@@ -622,6 +627,7 @@ static void hookItemAdd(ImGuiContext* ctx, ImGuiID id, const ImRect& bb, const I
     a->rounding = g.Style.FrameRounding;
     a->big = bb.GetHeight() > 72.0f * st.s;  // lienzos y faders: responden con su propio dibujo
     a->color = 0;
+    a->field = field;
     st.vtxId = id;
     st.vtxStart = w->DrawList->VtxBuffer.Size;
 }
@@ -632,7 +638,7 @@ static void hookItemInfo(ImGuiContext* ctx, ImGuiID id, ImGuiItemStatusFlags fla
     st.vtxId = 0;
     Anim* a = find(id);
     if (!a) return;
-    a->field = (flags & ImGuiItemStatusFlags_Inputable) != 0;
+    a->field |= (flags & ImGuiItemStatusFlags_Inputable) != 0;
     if (a->press <= 0.01f || a->field || a->big || st.light.cfg.reduceMotion || st.light.cfg.highContrast) return;
     // Hundirse: se encogen los vertices que acaba de escribir el control (hasta un 3 %).
     ImDrawList* dl = ctx->CurrentWindow->DrawList;

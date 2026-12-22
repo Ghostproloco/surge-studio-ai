@@ -782,7 +782,7 @@ TEST(cancion_la_misma_a_otro_tempo_altura_o_voz) {
         const Kept h = compare(s, hundred, "principal");
         CHECK(hundred.bpm == 100 && form(hundred) == form(s) && h.rhythm * 100 >= h.lines * 90);
         // Más alta o más baja es la canción entera, y volver atrás la deja como estaba.
-        for (int by : {2, -3}) {
+        for (int by : {2, -3, 9, -12}) {
             SongRequest q = s.request;
             q.transpose += by;
             const Song b = recompose(q, s);

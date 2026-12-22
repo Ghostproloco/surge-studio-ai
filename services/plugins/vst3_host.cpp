@@ -144,7 +144,7 @@ std::vector<ClassInfo> readModuleInfo(const std::string& bundlePath) {
         ci.uid = str(c, "CID");
         ci.name = str(c, "Name");
         ci.vendor = str(c, "Vendor");
-        ci.version = str(c, "Version");
+        ci.version = str(c, "Versión");
         if (c.contains("Sub Categories") && c["Sub Categories"].is_array()) {
             for (const auto& s : c["Sub Categories"]) {
                 if (!s.is_string()) continue;
@@ -204,7 +204,7 @@ struct Plugin::Impl {
 Plugin::Plugin(std::unique_ptr<Impl> impl) : d_(std::move(impl)) {}
 Plugin::~Plugin() = default;
 std::unique_ptr<Plugin> Plugin::load(const std::string&, const std::string&, int, int, std::string& err) {
-    err = "Los plugins VST3 solo funcionan en la aplicacion de escritorio.";
+    err = "Los plugins VST3 solo funcionan en la aplicación de escritorio.";
     return nullptr;
 }
 const ClassInfo& Plugin::info() const { return d_->info; }
@@ -704,7 +704,7 @@ std::shared_ptr<Module> openModule(const std::string& path, std::string& err) {
     using EntryFn = bool(PLUGIN_API*)(void*);
     auto entry = reinterpret_cast<EntryFn>(symbol(m->handle, "ModuleEntry"));
     if (!entry) {
-        err = "La biblioteca no es un plugin VST3 valido (falta ModuleEntry).";
+        err = "La biblioteca no es un plugin VST3 válido (falta ModuleEntry).";
         return nullptr;
     }
     if (!entry(m->handle)) {
@@ -715,12 +715,12 @@ std::shared_ptr<Module> openModule(const std::string& path, std::string& err) {
     using FactoryFn = IPluginFactory*(PLUGIN_API*)();
     auto getFactory = reinterpret_cast<FactoryFn>(symbol(m->handle, "GetPluginFactory"));
     if (!getFactory) {
-        err = "La biblioteca no es un plugin VST3 valido (falta GetPluginFactory).";
+        err = "La biblioteca no es un plugin VST3 válido (falta GetPluginFactory).";
         return nullptr;
     }
     m->factory = getFactory();
     if (!m->factory) {
-        err = "El plugin no entrego su fabrica de clases.";
+        err = "El plugin no entregó su fabrica de clases.";
         return nullptr;
     }
     cache[path] = m;
@@ -853,7 +853,7 @@ std::unique_ptr<Plugin> Plugin::load(const std::string& path, const std::string&
     }
     if (f2) f2->release();
     if (!found) {
-        err = want.empty() ? "El paquete no contiene ningun efecto de audio VST3 (puede que solo tenga instrumentos)."
+        err = want.empty() ? "El paquete no contiene ningún efecto de audio VST3 (puede que solo tenga instrumentos)."
                            : "El paquete ya no contiene la clase de plugin guardada (" + want + ").";
         return nullptr;
     }
@@ -940,7 +940,7 @@ std::unique_ptr<Plugin> Plugin::load(const std::string& path, const std::string&
     d->inCh = nIn > 0 ? SpeakerArr::getChannelCount(inArr[0]) : 0;
     d->outCh = SpeakerArr::getChannelCount(outArr[0]);
     if (d->outCh < 1 || d->outCh > 2 || d->inCh > 2) {
-        err = "El plugin usa una configuracion de canales que SURGE aun no admite (" + std::to_string(d->inCh) +
+        err = "El plugin usa una configuración de canales que SURGE aún no admite (" + std::to_string(d->inCh) +
               " entrada, " + std::to_string(d->outCh) + " salida).";
         return nullptr;
     }
@@ -974,7 +974,7 @@ std::unique_ptr<Plugin> Plugin::load(const std::string& path, const std::string&
 
     ProcessSetup setup{kRealtime, kSample32, d->maxBlock, double(sampleRate)};
     if (d->proc->setupProcessing(setup) != kResultOk) {
-        err = "El plugin no acepta la frecuencia de muestreo o el tamano de bloque.";
+        err = "El plugin no acepta la frecuencia de muestreo o el tamaño de bloque.";
         return nullptr;
     }
     if (d->comp->setActive(true) != kResultOk) {

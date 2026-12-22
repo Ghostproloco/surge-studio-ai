@@ -69,10 +69,10 @@ void App::setPunchRange(int64_t in, int64_t out, bool enable) {
     if (in > out) std::swap(in, out);
     in = std::max<int64_t>(0, in);
     if (out - in < project_.sampleRate / 10) {
-        toast("La region de pinchazo es demasiado corta", kYellow, 4);
+        toast("La región de pinchazo es demasiado corta", kYellow, 4);
         return;
     }
-    beginEdit("Region de pinchazo");
+    beginEdit("Región de pinchazo");
     project_.punchIn = in;
     project_.punchOut = out;
     project_.punchEnabled = enable;
@@ -115,7 +115,7 @@ void App::toggleRecord() {
 
 bool App::startRecording() {
     if (lat_.running) {
-        toast("Espera a que termine la medicion de latencia", kYellow, 3);
+        toast("Espera a que termine la medición de latencia", kYellow, 3);
         return false;
     }
     if (!hasProject_) newUntitledProject();
@@ -147,8 +147,8 @@ bool App::startRecording() {
     if (tids.empty() && project_.findTrack(selectedTrack_) && !project_.findTrack(selectedTrack_)->isInstrument())
         tids.push_back(selectedTrack_);
     if (tids.empty()) {
-        beginEdit("Nueva pista de grabacion");
-        tids.push_back(edit::addTrack(project_, "Grabacion", TrackRole::LeadVocal).id);
+        beginEdit("Nueva pista de grabación");
+        tids.push_back(edit::addTrack(project_, "Grabación", TrackRole::LeadVocal).id);
         endEdit();
     }
     for (auto& id : tids)
@@ -292,7 +292,7 @@ void App::recordTick() {
                 if (l.file && !l.writeFailed && !l.file->append(l.data.data() + before, frames)) {
                     l.writeFailed = true;
                     toast("No se puede escribir la toma de " + l.trackName +
-                              " en el disco (lleno o sin permiso). La grabacion sigue en memoria.",
+                              " en el disco (lleno o sin permiso). La grabación sigue en memoria.",
                           kRed, 12);
                 }
             }
@@ -341,7 +341,7 @@ void App::recordTick() {
                               (long long)lat_.result.frames);
                 toast(b, kGreen, 6);
             } else {
-                toast("Medicion de latencia no valida: " + lat_.result.message, kYellow, 10);
+                toast("Medición de latencia no válida: " + lat_.result.message, kYellow, 10);
             }
         }
     }
@@ -514,12 +514,12 @@ void App::finishRecording() {
     }
 
     if (!any) {
-        toast("No se grabo nada (se detuvo antes de empezar)", kText2, 4);
+        toast("No se grabó nada (se detuvo antes de empezar)", kText2, 4);
         recovery::clearTake(notes);
         rec_ = RecordState();
         return;
     }
-    if (anyEmpty) toast("Alguna pista no recibio audio", kYellow, 6);
+    if (anyEmpty) toast("Alguna pista no recibió audio", kYellow, 6);
     const Placed done = placeTakes(rec_.take, items, items.size() > 1 ? "Grabar tomas (" + std::to_string(items.size()) + " pistas)" : "Grabar toma");
     // En la cancion ya esta, pero solo aqui dentro: hasta que haya copia, la nota de la toma se queda.
     if (settings_.autosaveMinutes > 0 && autosaveTick(true)) recovery::clearTake(notes);
@@ -527,7 +527,7 @@ void App::finishRecording() {
 
     const size_t placed = done.tracks, maxTakes = done.takes;
     if (placed == 0) {
-        toast(done.missedPunch ? "La toma no llego a la region de pinchazo: el archivo se guardo, pero no cambia nada "
+        toast(done.missedPunch ? "La toma no llegó a la región de pinchazo: el archivo se guardo, pero no cambia nada "
                                  "del proyecto"
                                : "La toma era demasiado corta para crear un clip",
               kYellow, 10);
@@ -564,7 +564,7 @@ void App::startLatencyMeasurement() {
     if (rec_.active || lat_.running) return;
     if (!ensureInput()) return;
     if (platform::kIsWeb && webMicState() != "ok") {
-        toast("Permite el uso del microfono en el navegador y vuelve a intentarlo", kYellow, 8);
+        toast("Permite el uso del micrófono en el navegador y vuelve a intentarlo", kYellow, 8);
         return;
     }
     if (engine_.playRequested()) engine_.pause();
@@ -588,7 +588,7 @@ void App::startLatencyMeasurement() {
 void App::drawRecordingSection() {
     const float s = uiScale();
     ImGui::PushFont(fonts().semibold);
-    ImGui::TextUnformatted("Entrada y grabacion");
+    ImGui::TextUnformatted("Entrada y grabación");
     ImGui::PopFont();
     bool en = settings_.inputEnabled;
     if (ImGui::Checkbox("Activar entrada de audio", &en)) {
@@ -596,9 +596,9 @@ void App::drawRecordingSection() {
         applyAudioSettings();
     }
     ImGui::SameLine();
-    helpMarker(platform::kIsWeb ? "El navegador pedira permiso para usar el microfono. El audio no sale de este "
+    helpMarker(platform::kIsWeb ? "El navegador pedirá permiso para usar el micrófono. El audio no sale de este "
                                   "dispositivo: se guarda solo en este navegador."
-                                : "Abre la entrada junto con la salida (modo duplex). El audio grabado se guarda solo "
+                                : "Abre la entrada junto con la salida (modo dúplex). El audio grabado se guarda solo "
                                   "en este equipo.");
     if (!settings_.inputEnabled) {
         ImGui::TextDisabled("Activala para grabar, monitorizar y medir la latencia.");
@@ -632,10 +632,10 @@ void App::drawRecordingSection() {
         }
     } else {
         const std::string mic = webMicState();
-        ImGui::TextUnformatted("Microfono");
+        ImGui::TextUnformatted("Micrófono");
         labelGap(170);
         if (mic == "ok")
-            ImGui::TextColored(vec(kGreen), "Permitido (sin cancelacion de eco ni control automatico)");
+            ImGui::TextColored(vec(kGreen), "Permitido (sin cancelación de eco ni control automático)");
         else if (mic == "pending")
             ImGui::TextColored(vec(kYellow), "Esperando permiso del navegador...");
         else if (mic.rfind("error", 0) == 0)
@@ -656,7 +656,7 @@ void App::drawRecordingSection() {
     ImGui::SameLine();
     modeChanged |= ImGui::RadioButton("Mono (entrada 2)", &mode, 2);
     ImGui::SameLine();
-    modeChanged |= ImGui::RadioButton("Estereo", &mode, 0);
+    modeChanged |= ImGui::RadioButton("Estéreo", &mode, 0);
     if (modeChanged && !rec_.active) settings_.inputMode = mode;
 
     ImGui::TextUnformatted("Nivel de entrada");
@@ -669,29 +669,29 @@ void App::drawRecordingSection() {
     ImGui::Checkbox("Monitorizar la entrada", &settings_.monitorInput);
     ImGui::SameLine();
     helpMarker("Se oye la entrada por la salida, con la latencia del sistema. Usa auriculares: con altavoces se "
-               "acopla. Si tu interfaz tiene monitorizacion directa, es mejor dejar esto apagado.");
+               "acopla. Si tu interfaz tiene monitorización directa, es mejor dejar esto apagado.");
     if (settings_.monitorInput) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(140 * s);
-        ImGui::SliderFloat("##mong", &settings_.monitorGainDb, -40.0f, 6.0f, "%.0f dB");
+        ui::sliderFloat("##mong", &settings_.monitorGainDb, -40.0f, 6.0f, "%.0f dB");
     }
 
     ImGui::Separator();
     ImGui::PushFont(fonts().semibold);
-    ImGui::TextUnformatted("Metronomo");
+    ImGui::TextUnformatted("Metrónomo");
     ImGui::PopFont();
     ImGui::Checkbox("Al reproducir y grabar", &settings_.metronome);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140 * s);
-    ImGui::SliderFloat("##metg", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
+    ui::sliderFloat("##metg", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
     ImGui::TextUnformatted("Cuenta previa al grabar");
     labelGap(170);
     ImGui::RadioButton("Ninguna", &settings_.countInBars, 0);
     ImGui::SameLine();
-    ImGui::RadioButton("1 compas", &settings_.countInBars, 1);
+    ImGui::RadioButton("1 compás", &settings_.countInBars, 1);
     ImGui::SameLine();
     ImGui::RadioButton("2 compases", &settings_.countInBars, 2);
-    ImGui::TextDisabled("El metronomo no se graba ni se exporta.");
+    ImGui::TextDisabled("El metrónomo no se graba ni se exporta.");
 
     ImGui::Separator();
     ImGui::PushFont(fonts().semibold);
@@ -701,31 +701,31 @@ void App::drawRecordingSection() {
     char b[200];
     const bool sameCfg = settings_.measuredLatency >= 0 && settings_.measuredLatencyKey == latencyKey();
     if (sameCfg) {
-        std::snprintf(b, sizeof b, "Medida: %.1f ms (%lld muestras) con la configuracion actual",
+        std::snprintf(b, sizeof b, "Medida: %.1f ms (%lld muestras) con la configuración actual",
                       1000.0 * double(settings_.measuredLatency) / sr, (long long)settings_.measuredLatency);
         ImGui::TextColored(vec(kGreen), "%s", b);
     } else if (settings_.measuredLatency >= 0) {
-        ImGui::TextColored(vec(kYellow), "La medida guardada es de otra configuracion (dispositivo o bufer): vuelve a medir.");
+        ImGui::TextColored(vec(kYellow), "La medida guardada es de otra configuración (dispositivo o búfer): vuelve a medir.");
     } else {
         ImGui::TextColored(vec(kYellow), "Sin medir: las tomas no se compensan.");
     }
     if (st.running) {
-        std::snprintf(b, sizeof b, "Estimacion del sistema (no medida): salida %.1f ms + entrada %.1f ms",
+        std::snprintf(b, sizeof b, "Estimación del sistema (no medida): salida %.1f ms + entrada %.1f ms",
                       st.reportedOutputLatencyMs, st.reportedInputLatencyMs);
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("%s", b);
         ImGui::PopTextWrapPos();
     }
     ImGui::Checkbox("Compensar la latencia medida al grabar", &settings_.compensateLatency);
-    ImGui::TextWrapped("Para medir: une con un cable la salida y la entrada de la interfaz, o acerca el microfono al "
-                       "altavoz con volumen moderado. Sonaran cinco chasquidos de ruido (unos 2,5 s).");
+    ImGui::TextWrapped("Para medir: une con un cable la salida y la entrada de la interfaz, o acerca el micrófono al "
+                       "altavoz con volumen moderado. Sonarán cinco chasquidos de ruido (unos 2,5 s).");
     ImGui::BeginDisabled(lat_.running || rec_.active || !st.inputRunning);
     if (ImGui::Button(lat_.running ? "Midiendo..." : "Medir latencia", ImVec2(160 * s, 0))) startLatencyMeasurement();
     ImGui::EndDisabled();
     if (lat_.has) {
         const auto& r = lat_.result;
         if (r.valid) {
-            std::snprintf(b, sizeof b, "Resultado: %.2f ms (%lld muestras), %d/%d rafagas, correlacion minima %.2f%s",
+            std::snprintf(b, sizeof b, "Resultado: %.2f ms (%lld muestras), %d/%d ráfagas, correlación mínima %.2f%s",
                           r.ms, (long long)r.frames, r.burstsFound, r.burstsTotal, r.minCorrelation,
                           r.inverted ? ", polaridad invertida" : "");
             ImGui::TextColored(vec(kGreen), "%s", b);

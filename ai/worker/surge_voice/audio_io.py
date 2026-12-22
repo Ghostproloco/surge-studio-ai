@@ -40,7 +40,7 @@ def read_wav(path):
     elif tag == 1 and bits == 32:
         x = np.frombuffer(raw[: len(raw) // 4 * 4], dtype="<i4").astype(np.float32) / 2147483648.0
     else:
-        raise ValueError("Formato WAV no admitido (codigo %d, %d bits)" % (tag, bits))
+        raise ValueError("Formato WAV no admitido (código %d, %d bits)" % (tag, bits))
     n = len(x) // ch
     return x[: n * ch].reshape(n, ch), sr
 

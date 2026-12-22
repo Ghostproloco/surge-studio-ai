@@ -85,8 +85,8 @@ void App::voiceTrainCreate() {
     json consent = {{"own_voice", vt_.newConsent == 0},
                     {"authorized", vt_.newConsent == 1},
                     {"statement", vt_.newConsent == 0
-                                      ? "Declaro que la voz del dataset es la mia."
-                                      : "Declaro que tengo autorizacion expresa de la persona duena de la voz."},
+                                      ? "Declaro que la voz del dataset es la mía."
+                                      : "Declaro que tengo autorización expresa de la persona dueña de la voz."},
                     {"confirmed_at", timestampIso()}};
     voice::Training t;
     std::string err;
@@ -100,7 +100,7 @@ void App::voiceTrainCreate() {
     vt_.newConsent = -1;
     vt_.listed = false;
     voiceTrainSelect(pathToUtf8(t.dir));
-    toast("Entrenamiento creado. Anade el audio de la voz (clips del proyecto o archivos).", kGreen, 7);
+    toast("Entrenamiento creado. Añade el audio de la voz (clips del proyecto o archivos).", kGreen, 7);
 }
 
 // Fuente pendiente de copiar a fuentes/.
@@ -127,7 +127,7 @@ static void startAddSources(App& app, std::vector<TrainSource> sources) {
     vt.prog = std::make_shared<App::VoiceTrainProgress>();
     auto prog = vt.prog;
     const voice::Training t = vt.cur;
-    app.jobs_.submit("Anadiendo audio al entrenamiento", [&app, prog, t, sources](Job& job) -> std::function<void()> {
+    app.jobs_.submit("Añadiendo audio al entrenamiento", [&app, prog, t, sources](Job& job) -> std::function<void()> {
         json added = json::array();
         std::vector<std::string> errors;
         std::error_code ec;
@@ -185,11 +185,11 @@ static void startAddSources(App& app, std::vector<TrainSource> sources) {
             if (!added.empty() && vt.cur.meta.value("report", json()).is_object()) vt.cur.meta["dataset_stale"] = true;
             saveMeta(app);
             if (!errors.empty()) {
-                vt.lastError = "No se pudieron anadir " + std::to_string(errors.size()) + " archivos. " + errors.front();
+                vt.lastError = "No se pudieron añadir " + std::to_string(errors.size()) + " archivos. " + errors.front();
                 app.toast(vt.lastError, kYellow, 10);
             } else if (!cancelled) {
-                app.toast(added.size() == 1 ? std::string("1 audio anadido al entrenamiento")
-                                            : std::to_string(added.size()) + " audios anadidos al entrenamiento",
+                app.toast(added.size() == 1 ? std::string("1 audio añadido al entrenamiento")
+                                            : std::to_string(added.size()) + " audios añadidos al entrenamiento",
                           kGreen, 5);
             }
         };
@@ -252,7 +252,7 @@ void App::voiceTrainAddFiles(const std::vector<std::string>& files) {
         }
     }
     if (list.empty()) {
-        toast("No se encontro audio compatible (WAV, FLAC, MP3, OGG...)", kYellow, 6);
+        toast("No se encontró audio compatible (WAV, FLAC, MP3, OGG...)", kYellow, 6);
         return;
     }
     std::sort(list.begin(), list.end(), [](const TrainSource& a, const TrainSource& b) { return a.file < b.file; });
@@ -286,7 +286,7 @@ void App::voiceTrainDataset() {
     voiceEnsurePaths();
     if (!vt_.busy.empty() || va_.run != VoiceAuto::Run::None || !vt_.hasCur || vl_.converting || vl_.installing) return;
     if (voice::listSources(vt_.cur).empty()) {
-        toast("Anade primero audio de la voz", kYellow, 5);
+        toast("Añade primero audio de la voz", kYellow, 5);
         return;
     }
     vt_.busy = "dataset";
@@ -318,7 +318,7 @@ void App::voiceTrainDataset() {
             if (!vt_.hasCur) return;
             if (!r.ok) {
                 vt_.lastError = r.cancelled ? "" : r.error;
-                toast(r.cancelled ? "Preparacion cancelada" : "No se pudo preparar el dataset: " + r.error,
+                toast(r.cancelled ? "Preparación cancelada" : "No se pudo preparar el dataset: " + r.error,
                       r.cancelled ? kText2 : kRed, 8);
                 return;
             }
@@ -328,7 +328,7 @@ void App::voiceTrainDataset() {
             vt_.cur.meta["status"] = "dataset";
             saveMeta(*this);
             const double kept = r.result.value("kept_seconds", 0.0);
-            toast("Dataset listo: " + voice::formatDuration(kept) + " de voz util.",
+            toast("Dataset listo: " + voice::formatDuration(kept) + " de voz útil.",
                   kept < voice::kRecommendedDatasetSeconds ? kYellow : kGreen, 8);
         };
     }, [this](const std::string& why) { broken(*this, why); });
@@ -444,7 +444,7 @@ void App::voiceTrainStart(bool resume) {
             } else {
                 status = "stopped";
                 vt_.lastError = r.cancelled ? "" : r.error;
-                toast(r.cancelled ? "Entrenamiento detenido. Se conserva el ultimo punto de control."
+                toast(r.cancelled ? "Entrenamiento detenido. Se conserva el último punto de control."
                                   : "El entrenamiento fallo: " + r.error,
                       r.cancelled ? kText2 : kRed, 10);
             }
@@ -492,7 +492,7 @@ void App::voiceTrainExport() {
     voiceEnsurePaths();
     if (!vt_.busy.empty() || !vt_.hasCur) return;
     if (!voice::hasCheckpoint(vt_.cur)) {
-        toast("Todavia no hay un punto de control que exportar", kYellow, 5);
+        toast("Todavía no hay un punto de control que exportar", kYellow, 5);
         return;
     }
     const fs::path dir = defaultDocumentsDirectory() / "Modelos de voz";
@@ -528,7 +528,7 @@ void App::voiceTrainExport() {
             vt_.prog.reset();
             if (!r.ok) {
                 vt_.lastError = r.cancelled ? "" : r.error;
-                toast(r.cancelled ? "Exportacion cancelada" : "No se pudo exportar: " + r.error, r.cancelled ? kText2 : kRed, 8);
+                toast(r.cancelled ? "Exportación cancelada" : "No se pudo exportar: " + r.error, r.cancelled ? kText2 : kRed, 8);
                 return;
             }
             const std::string o = pathToUtf8(out);
@@ -585,13 +585,13 @@ static void newTrainingForm(App& app) {
     ImGui::SetNextItemWidth(-1);
     const char* rates[] = {"40 kHz (recomendado)", "48 kHz", "32 kHz"};
     ui::combo("##trate", &vt.newRate, rates, 3);
-    ImGui::SetItemTooltip("Frecuencia del modelo. 40 kHz es la opcion equilibrada; 48 kHz da algo mas de brillo y\n"
-                          "entrena un poco mas lento.");
+    ImGui::SetItemTooltip("Frecuencia del modelo. 40 kHz es la opción equilibrada; 48 kHz da algo más de brillo y\n"
+                          "entrena un poco más lento.");
     ImGui::Spacing();
-    ImGui::TextWrapped("Solo se puede entrenar con una voz propia o con autorizacion expresa de su dueno. Esta "
-                       "declaracion se guarda dentro del modelo exportado.");
+    ImGui::TextWrapped("Solo se puede entrenar con una voz propia o con autorización expresa de su dueño. Esta "
+                       "declaración se guarda dentro del modelo exportado.");
     ImGui::RadioButton("Es mi propia voz", &vt.newConsent, 0);
-    ImGui::RadioButton("Tengo autorizacion expresa de la persona duena de la voz", &vt.newConsent, 1);
+    ImGui::RadioButton("Tengo autorización expresa de la persona dueña de la voz", &vt.newConsent, 1);
     ImGui::Checkbox("Confirmo que lo anterior es cierto", &vt.newConfirm);
     const bool ok = vt.newConsent >= 0 && vt.newConfirm && vt.newName[0] != 0;
     ImGui::BeginDisabled(!ok);
@@ -618,25 +618,25 @@ static double cachedSeconds(const fs::path& f) {
 static void sourcesBlock(App& app) {
     auto& vt = app.vt_;
     title("1. Audio de la voz");
-    ImGui::TextWrapped("Voz sola (sin musica ni coros), seca y sin saturar. Lo ideal son 10 a 30 minutos. Se guarda una "
+    ImGui::TextWrapped("Voz sola (sin música ni coros), seca y sin saturar. Lo ideal son 10 a 30 minutos. Se guarda una "
                        "copia en la carpeta del entrenamiento; tus grabaciones originales no se tocan.");
     const bool idle = vt.busy.empty();
     ImGui::BeginDisabled(!idle);
-    if (ImGui::Button("Anadir clip seleccionado")) app.voiceTrainAddClips(false);
+    if (ImGui::Button("Añadir clip seleccionado")) app.voiceTrainAddClips(false);
     ImGui::SameLine();
-    if (ImGui::Button("Anadir pista seleccionada")) app.voiceTrainAddClips(true);
-    ImGui::SetItemTooltip("Anade todos los clips (no silenciados) de la pista seleccionada en la Playlist.");
+    if (ImGui::Button("Añadir pista seleccionada")) app.voiceTrainAddClips(true);
+    ImGui::SetItemTooltip("Añade todos los clips (no silenciados) de la pista seleccionada en la Playlist.");
     if (!app.narrowScreen()) ImGui::SameLine();
-    if (ImGui::Button("Anadir archivos...")) {
+    if (ImGui::Button("Añadir archivos...")) {
         auto r = platform::openAudioFiles("Audio para entrenar", true);
         if (r.accepted) app.voiceTrainAddFiles(r.paths);
-        if (!r.available) app.toast("No hay dialogo de archivos en este sistema: arrastra una carpeta al campo de abajo", kYellow, 6);
+        if (!r.available) app.toast("No hay diálogo de archivos en este sistema: arrastra una carpeta al campo de abajo", kYellow, 6);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Anadir carpeta...")) {
+    if (ImGui::Button("Añadir carpeta...")) {
         auto r = platform::pickFolder("Carpeta con audio para entrenar", "");
         if (r.accepted && !r.paths.empty()) app.voiceTrainAddFiles(r.paths);
-        if (!r.available) app.toast("No hay dialogo de carpetas en este sistema", kYellow, 6);
+        if (!r.available) app.toast("No hay diálogo de carpetas en este sistema", kYellow, 6);
     }
     ImGui::EndDisabled();
     if (vt.busy == "sources") progressOf(app, "Copiando audio");
@@ -644,7 +644,7 @@ static void sourcesBlock(App& app) {
     double total = 0;
     const json src = vt.cur.meta.value("sources", json::array());
     if (files.empty()) {
-        ImGui::TextDisabled("Todavia no hay audio.");
+        ImGui::TextDisabled("Todavía no hay audio.");
         return;
     }
     const float h = std::min(float(files.size()) * ImGui::GetFrameHeightWithSpacing() + 6, 170 * app.uiScale());
@@ -692,31 +692,31 @@ static void datasetBlock(App& app) {
     }
     if (rep.is_object()) {
         const double kept = rep.value("kept_seconds", 0.0), input = rep.value("input_seconds", 0.0);
-        ImGui::Text("Voz util: %s de %s  -  %d trozos (%d para entrenar, %d para validar)",
+        ImGui::Text("Voz útil: %s de %s  -  %d trozos (%d para entrenar, %d para validar)",
                     voice::formatDuration(kept).c_str(), voice::formatDuration(input).c_str(), rep.value("pieces", 0),
                     rep.value("train_pieces", 0), rep.value("val_pieces", 0));
         const int clipped = rep.value("clipped_pieces", 0);
         if (clipped > 0)
-            warnText(kYellow, std::to_string(clipped) + " trozos descartados por saturacion (" +
+            warnText(kYellow, std::to_string(clipped) + " trozos descartados por saturación (" +
                                   voice::formatDuration(rep.value("clipped_seconds", 0.0)) + ").");
         if (rep.value("silent_files", 0) > 0)
             warnText(kYellow, std::to_string(rep.value("silent_files", 0)) + " audios sin voz (solo silencio).");
         if (rep.contains("unreadable") && rep["unreadable"].is_array() && !rep["unreadable"].empty())
             warnText(kYellow, std::to_string(rep["unreadable"].size()) + " audios no se pudieron leer.");
         if (kept < voice::kMinDatasetSeconds)
-            warnText(kRed, "Muy poca voz para entrenar (minimo 1 minuto). Anade mas audio.");
+            warnText(kRed, "Muy poca voz para entrenar (mínimo 1 minuto). Añade más audio.");
         else if (kept < voice::kRecommendedDatasetSeconds)
             warnText(kYellow, "Menos de 10 minutos: el modelo puede sonar inestable. Se recomiendan 10 a 30 minutos.");
         if (stale) warnText(kYellow, "Has cambiado el audio: vuelve a preparar el dataset.");
     } else {
         ImGui::TextWrapped("Limpia el audio (filtro de graves, cortes en los silencios, descarta lo saturado), lo divide "
-                           "en trozos y analiza la entonacion y el contenido.");
+                           "en trozos y analiza la entonación y el contenido.");
     }
     const char* why = nullptr;
     if (!engineOk)
         why = "Instala primero el motor de voz (arriba)";
     else if (voice::listSources(vt.cur).empty())
-        why = "Anade audio primero";
+        why = "Añade audio primero";
     else if (!vt.busy.empty())
         why = "Espera a que termine la tarea en curso";
     ImGui::BeginDisabled(why != nullptr);
@@ -757,26 +757,26 @@ static void trainBlock(App& app) {
         ImGui::SetNextItemWidth(-1);
     };
     ImGui::BeginDisabled(training);
-    label("Epocas");
-    ImGui::SliderInt("##ep", &vt.params.epochs, std::max(1, doneEpochs), 1000);
+    label("Épocas");
+    ui::sliderInt("##ep", &vt.params.epochs, std::max(1, doneEpochs), 1000);
     ImGui::SetItemTooltip("Pasadas completas por el dataset. 10 minutos de voz: 100-300 suele bastar.\n"
-                          "Mas no siempre es mejor: escucha las exportaciones intermedias.");
+                          "Más no siempre es mejor: escucha las exportaciones intermedias.");
     ImGui::BeginDisabled(ck);
-    label("Tamano de lote");
-    ImGui::SliderInt("##bs", &vt.params.batchSize, 1, 16);
+    label("Tamaño de lote");
+    ui::sliderInt("##bs", &vt.params.batchSize, 1, 16);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip(ck ? "No se puede cambiar al reanudar (empieza de cero para cambiarlo)."
-                             : "Trozos por paso. Mas grande = mas memoria. 4 va bien en CPU; 8-12 con GPU de 8 GB.");
+                             : "Trozos por paso. Más grande = más memoria. 4 va bien en CPU; 8-12 con GPU de 8 GB.");
     label("Guardar cada");
-    ImGui::SliderInt("##se", &vt.params.saveEvery, 1, 50, vt.params.saveEvery == 1 ? "cada epoca" : "cada %d epocas");
-    ImGui::SetItemTooltip("Cada cuantas epocas se guarda el punto de control (tambien al pausar y al terminar).");
+    ui::sliderInt("##se", &vt.params.saveEvery, 1, 50, vt.params.saveEvery == 1 ? "cada época" : "cada %d épocas");
+    ImGui::SetItemTooltip("Cada cuántas épocas se guarda el punto de control (también al pausar y al terminar).");
     ImGui::EndDisabled();
     if (rep.is_object()) {
         const int pieces = rep.value("train_pieces", 0);
         const int steps = (pieces + std::max(1, vt.params.batchSize) - 1) / std::max(1, vt.params.batchSize);
-        ImGui::TextDisabled("%d pasos por epoca. La primera vez se descargan los modelos preentrenados (unos 215 MB).", steps);
+        ImGui::TextDisabled("%d pasos por época. La primera vez se descargan los modelos preentrenados (unos 215 MB).", steps);
     }
-    ImGui::TextDisabled("En CPU es lento (horas); con una GPU NVIDIA es mucho mas rapido. Puedes pausar y seguir otro dia.");
+    ImGui::TextDisabled("En CPU es lento (horas); con una GPU NVIDIA es mucho más rápido. Puedes pausar y seguir otro día.");
     if (training) {
         auto prog = vt.prog;
         voice::TrainStep st;
@@ -801,7 +801,7 @@ static void trainBlock(App& app) {
             const double total = double(st.epochs) * st.steps;
             const double f = total > 0 ? ((st.epoch - 1) * double(st.steps) + st.step) / total : 0;
             char over[64];
-            std::snprintf(over, sizeof over, "Epoca %d de %d", st.epoch, st.epochs);
+            std::snprintf(over, sizeof over, "Época %d de %d", st.epoch, st.epochs);
             ImGui::ProgressBar(float(f), ImVec2(-1, 0), over);
             ImGui::Text("Paso %d de %d  -  %.2f s por paso  -  quedan unos %s", st.step, st.steps, st.secPerStep,
                         voice::formatDuration(voice::etaSeconds(st)).c_str());
@@ -813,18 +813,18 @@ static void trainBlock(App& app) {
             ImGui::TextDisabled("Pausando: termina el paso en curso y guarda...");
         } else {
             if (ImGui::Button("Pausar", ImVec2(110 * s, 0))) app.voiceTrainPause();
-            ImGui::SetItemTooltip("Termina el paso en curso, guarda el punto de control y para. Se reanuda despues.");
+            ImGui::SetItemTooltip("Termina el paso en curso, guarda el punto de control y para. Se reanuda después.");
             ImGui::SameLine();
             if (ImGui::Button("Detener", ImVec2(110 * s, 0))) vt.confirmStop = true;
-            ImGui::SetItemTooltip("Para de inmediato. Se pierde lo hecho desde el ultimo punto de control.");
+            ImGui::SetItemTooltip("Para de inmediato. Se pierde lo hecho desde el último punto de control.");
         }
-        if (has) plot("##stepmel", mels, "Perdida mel por paso", 50 * s);
+        if (has) plot("##stepmel", mels, "Pérdida mel por paso", 50 * s);
     } else {
         const char* why = nullptr;
         if (!(app.vl_.install.installed && !app.vl_.install.outdated))
             why = "Instala primero el motor de voz";
         else if (!hasData)
-            why = rep.is_object() ? "El dataset no es valido o esta desactualizado" : "Prepara primero el dataset";
+            why = rep.is_object() ? "El dataset no es válido o está desactualizado" : "Prepara primero el dataset";
         else if (!vt.busy.empty())
             why = "Espera a que termine la tarea en curso";
         ImGui::BeginDisabled(why != nullptr);
@@ -840,10 +840,10 @@ static void trainBlock(App& app) {
         ImGui::EndDisabled();
         const json ls = vt.cur.meta.value("last_step", json());
         if (ck && ls.is_object() && vt.cur.meta.value("status", std::string()) == "paused")
-            ImGui::TextDisabled("En pausa en la epoca %d (paso %d de %d).", ls.value("epoch", 0), ls.value("step", 0),
+            ImGui::TextDisabled("En pausa en la época %d (paso %d de %d).", ls.value("epoch", 0), ls.value("step", 0),
                                 ls.value("steps", 0));
         if (ck && doneEpochs >= vt.params.epochs && !why)
-            ImGui::TextDisabled("Terminado. Para seguir entrenando, sube el numero de epocas.");
+            ImGui::TextDisabled("Terminado. Para seguir entrenando, sube el número de épocas.");
         if (why) ImGui::TextDisabled("%s", why);
     }
     if (hist.size() >= 1) {
@@ -853,19 +853,19 @@ static void trainBlock(App& app) {
             if (e.contains("val_mel") && e["val_mel"].is_number()) val.push_back(float(e["val_mel"].get<double>()));
         }
         const json& last = hist.back();
-        ImGui::Text("Epocas hechas: %d  -  ultima: mel %.2f%s", doneEpochs, last.value("loss_mel", 0.0),
+        ImGui::Text("Épocas hechas: %d  -  última: mel %.2f%s", doneEpochs, last.value("loss_mel", 0.0),
                     last.contains("val_mel") && last["val_mel"].is_number()
-                        ? ("  -  validacion " + std::to_string(last["val_mel"].get<double>()).substr(0, 6)).c_str()
+                        ? ("  -  validación " + std::to_string(last["val_mel"].get<double>()).substr(0, 6)).c_str()
                         : "");
-        plot("##epmel", mel, "Perdida mel por epoca (entrenamiento)", 50 * s);
-        plot("##valmel", val, "Distancia mel en validacion (menor = mejor)", 50 * s);
+        plot("##epmel", mel, "Pérdida mel por época (entrenamiento)", 50 * s);
+        plot("##valmel", val, "Distancia mel en validación (menor = mejor)", 50 * s);
     }
 }
 
 static void exportBlock(App& app) {
     auto& vt = app.vt_;
     title("4. Exportar");
-    ImGui::TextWrapped("Crea un archivo .surgevoice (pesos, indice y datos del entrenamiento con la declaracion de "
+    ImGui::TextWrapped("Crea un archivo .surgevoice (pesos, índice y datos del entrenamiento con la declaración de "
                        "permiso) en la carpeta Modelos de voz, y una copia .pth + .index en la carpeta export del "
                        "entrenamiento para programas compatibles con RVC.");
     if (vt.busy == "export") {
@@ -878,14 +878,14 @@ static void exportBlock(App& app) {
     ImGui::EndDisabled();
     if (!ck) {
         ImGui::SameLine();
-        ImGui::TextDisabled("Entrena al menos una epoca (o pausa) para tener algo que exportar.");
+        ImGui::TextDisabled("Entrena al menos una época (o pausa) para tener algo que exportar.");
     } else if (vt.busy == "train") {
         ImGui::SameLine();
         ImGui::TextDisabled("Pausa el entrenamiento para exportar.");
     }
     const json ex = vt.cur.meta.value("exports", json::array());
     for (auto& e : ex)
-        ImGui::TextDisabled("%s  (%d epocas)", pathToUtf8(pathFromUtf8(e.value("file", std::string())).filename()).c_str(),
+        ImGui::TextDisabled("%s  (%d épocas)", pathToUtf8(pathFromUtf8(e.value("file", std::string())).filename()).c_str(),
                             e.value("epochs", 0));
 }
 
@@ -897,7 +897,7 @@ static void trainDialogs(App& app) {
         vt.confirmRestart = false;
     }
     if (ImGui::BeginPopupModal("Preparar de nuevo el dataset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Se borrara el punto de control actual (el entrenamiento empezara de cero).");
+        ImGui::TextUnformatted("Se borrará el punto de control actual (el entrenamiento empezará de cero).");
         ImGui::TextUnformatted("Los modelos ya exportados no se tocan.");
         if (ImGui::Button("Continuar", ImVec2(120 * s, 0))) {
             app.voiceTrainDataset();
@@ -912,7 +912,7 @@ static void trainDialogs(App& app) {
         vt.confirmStop = false;
     }
     if (ImGui::BeginPopupModal("Detener el entrenamiento", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Se perdera lo entrenado desde el ultimo punto de control.");
+        ImGui::TextUnformatted("Se perderá lo entrenado desde el último punto de control.");
         ImGui::TextUnformatted("Para no perder nada, usa Pausar.");
         if (ImGui::Button("Detener", ImVec2(120 * s, 0))) {
             if (vt.cancel) vt.cancel->store(true);
@@ -951,7 +951,7 @@ void drawVoiceTrain(App& app) {
         const json c = vt.cur.meta.value("consent", json::object());
         ImGui::SameLine();
         ImGui::TextDisabled("%s  -  %s", vt.cur.meta.value("sample_rate", std::string("40k")).c_str(),
-                            c.value("own_voice", false) ? "voz propia" : c.value("authorized", false) ? "voz autorizada" : "sin declaracion");
+                            c.value("own_voice", false) ? "voz propia" : c.value("authorized", false) ? "voz autorizada" : "sin declaración");
     }
     ImGui::Separator();
     if (vt.newForm || !vt.hasCur) {

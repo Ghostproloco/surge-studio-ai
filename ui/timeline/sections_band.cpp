@@ -161,7 +161,7 @@ void contextMenu(App& app, const std::vector<Block>& blocks) {
     item("Insertar 4 compases antes", "Insertar 4 compases", [&] { edit::insertTime(P, b.from, std::llround(4 * bar)); });
     item("Borrar y cerrar el hueco", "Borrar: " + b.name, [&] { edit::deleteTime(P, b.from, b.to); });
     ImGui::Separator();
-    item("Repetir en bucle", "Region de loop", [&] {
+    item("Repetir en bucle", "Región de loop", [&] {
         P.loopStart = b.from;
         P.loopEnd = b.to;
         P.loopEnabled = true;
