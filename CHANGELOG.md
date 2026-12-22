@@ -1,5 +1,42 @@
 # Cambios
 
+## 1.11.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+Instrumentales a petición, canciones cantadas desde tu letra con una voz entrenada, y una versión web que ya no pierde trabajo.
+
+### Crear una instrumental
+- **Di cómo la quieres y la hace**: «trap oscuro a 140 con guitarra», «reggaetón romántico», «house alegre con piano de un minuto». Trece géneros (trap, reggaetón, perreo, dembow, drill, boom bap,
+  R&B, afrobeat, corrido, house, pop, lo-fi y balada), ambiente, sonidos, duración, tempo y tono, escritos o con botones.
+- **Cada instrumento sale en su propia pista**, con sus notas, sus efectos y la canción dividida en partes. Todo se edita como lo que hagas a mano.
+- **Varias ideas para elegir**: se oyen antes de usar ninguna, y de una que guste se piden otras parecidas.
+- **Se cambia hablando**: «más oscura», «sin batería», «con 808», «a 100 BPM». Solo cambia lo que toca, y se deshace en un paso.
+- Sonidos nuevos hechos por el programa: 808, kit moderno, teclas, cuerdas pulsadas, vientos, campanas, cuerdas, percusión y transiciones. **Ni muestras ni melodías de nadie.**
+- Sale ya mezclada, a −14 LUFS y sin pasar de −1 dBTP.
+
+### Canción desde la letra
+- **Pega tu letra, di el estilo y la canción se hace entera**: música, melodía con los acentos de las palabras en su sitio, y estrofas y estribillo reconocidos.
+- **La canta una voz entrenada por ti** (o la melodía sola, para cantarla tú). Solo voces tuyas o con el permiso por escrito guardado. Cada voz, coro, doble y adorno va en su pista.
+- **Verso a verso**: oír uno, otra toma, otra melodía o cambiar la letra de una línea. Lo demás no se mueve, y lo que quede por cantar se ve marcado.
+- «Más lenta», otra voz u otra altura conservan la misma melodía. También se puede tocar nota a nota en el piano roll.
+- La voz guía y sus herramientas (148 MB) se bajan la primera vez, solo si lo pides. Todo se hace en tu ordenador.
+- Al publicar una canción así hay que indicar que lleva una voz hecha con IA.
+
+### Versión web
+- **Lo guardado está guardado de verdad**: «Guardado en este navegador» sale cuando el navegador lo confirma, no antes. Si no queda sitio lo dice y ofrece descargar el proyecto o hacer sitio.
+- **Recuperar**: si la página se cierra o se queda sin memoria, al volver ofrece lo que quedó sin guardar. **También la toma que estuvieras grabando**, en su pista y en su sitio.
+- **Exportar canciones largas**: una hora de audio, sin colgarse, con su barra y su «Cancelar». Las pistas sueltas bajan juntas en un ZIP.
+- **Mis proyectos**: lo que ocupa cada uno, borrarlos sin llevarse el audio de otra canción, y descargar un proyecto entero con sus audios para abrirlo en otro sitio.
+- **Arrastrar** archivos, carpetas y ZIP a su sitio exacto, y copiar y pegar texto con otros programas.
+- **Sigue grabando con la pestaña escondida**. Si falla algo por dentro, lo explica, guarda y deja seguir.
+- La grabación empieza sola al dar permiso al micrófono.
+
+### También
+- Un proyecto dañado se abre desde su última copia de seguridad, sin tocar el archivo estropeado.
+- Un audio cortado (una descarga a medias) entra con lo que hay y dice cuánto le falta.
+- Si el ordenador va tan cargado que se pierde un trozo de grabación, lo demás sigue en su sitio y te avisa.
+- Al cerrar o cambiar de canción mientras grabas, lo grabado entra antes en la canción.
+- Arreglado: al exportar varias veces seguidas, la segunda podía empezar con el final de la reverberación de la primera.
+- Arreglado: el medidor de sonoridad seguía contando la canción anterior al abrir otra.
+
 ## 1.10.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Voces que no suenan a robot, entrenar una voz con un solo botón, audio desde enlaces, importar y editar mucho mejor, y diseño nuevo.
 

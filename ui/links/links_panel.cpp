@@ -57,6 +57,10 @@ void App::linksCheck(bool online) {
             lt_.askUpdate = t.update;
             if (!t.update) toast(t.ready ? "Ya tienes la última versión de la herramienta de descarga." : t.message, kText2, 6);
         };
+    }, [this](const std::string& why) {
+        lt_.checking = false;
+        lt_.now.known = true;
+        lt_.now.message = why;
     });
 }
 
@@ -125,7 +129,7 @@ void App::linksInstall(bool update) {
             lt_.error = ok || err == "Cancelado" ? std::string() : err;
             if (ok) toast("Listo: ya puedes traer audio desde enlaces.", kGreen, 6);
         };
-    });
+    }, [this](const std::string& why) { lt_.installing = false, lt_.error = why; });
 }
 
 void App::linksLook(LinksUi& lk) {
@@ -155,6 +159,10 @@ void App::linksLook(LinksUi& lk) {
             self->list.finishLook(batch, r.error, r.cancelled);
             if (!r.ok && !r.cancelled) self->error = r.error;
         };
+    }, [self, batch](const std::string& why) {
+        self->looking = std::max(0, self->looking - 1);
+        self->list.finishLook(batch, why, false);
+        self->error = why;
     });
 }
 
@@ -194,6 +202,11 @@ void App::linksGet(LinksUi& lk, const std::vector<std::string>& ids) {
             const int n = r.ok ? r.result.value("done", 0) : 0;
             if (n > 0) toast(n == 1 ? "Audio bajado" : std::to_string(n) + " audios bajados", kGreen, 6);
         };
+    }, [self](const std::string& why) {
+        self->getting = false;
+        self->stopAt = -1;
+        self->list.finishGet(why, false);
+        self->error = why;
     });
 }
 
@@ -233,7 +246,7 @@ void App::linksToMp3(LinksUi& lk, const std::string& id) {
             if (links::Link* l = self->list.find(id); l && ok) l->mp3 = pathToUtf8(to), l->path.clear();
             if (!ok) toast("No se ha podido hacer el MP3: " + err + " El WAV está en la carpeta.", kYellow, 8);
         };
-    });
+    }, [self, id](const std::string&) { self->toMp3.erase(id); });
 }
 
 void App::linksTick(LinksUi& lk) {
@@ -642,7 +655,7 @@ void updateWindow(App& app) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Ahora no", ImVec2(110 * s, 0))) ImGui::CloseCurrentPopup();
+        if (sideButton("Ahora no", 110 * s)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }

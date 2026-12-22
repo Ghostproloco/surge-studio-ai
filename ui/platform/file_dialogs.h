@@ -62,9 +62,26 @@ void webPickAudioFiles();
 void webPickLyricsFile();
 // Igual para un archivo MIDI (.mid).
 void webPickMidiFile();
+// Un proyecto de otro ordenador: su ZIP, o un .surge suelto.
+void webPickProject();
 // Ofrece un archivo del sistema de archivos virtual como descarga.
 void webDownloadFile(const std::string& path, const std::string& name);
-// Guarda en IndexedDB los cambios del sistema de archivos virtual.
-void persistStorage();
+// Aqui deja la pagina lo que se importa. Es una carpeta de paso: no se guarda en el navegador.
+constexpr const char* kArrivals = "/home/web_user/.llegada/";
+// Guarda en IndexedDB los cambios del sistema de archivos virtual. No espera: devuelve el numero de este guardado, y storage()
+// dice cuando esta hecho. 'again': intentar otra vez tambien lo que no cupo.
+int persistStorage(bool again = false);
+struct Storage {
+    int done = 0;      // hasta que guardado ha contestado el navegador
+    int code = 0;      // el ultimo: 0 bien, 1 no queda sitio, 2 otro fallo
+    std::string what;  // el archivo que no se ha podido guardar, o el motivo
+};
+const Storage& storage();
+void webStorageSpace(uint64_t& used, uint64_t& quota);  // lo que ocupa y lo que deja el navegador (0 = no se sabe todavia)
+bool webStorageAtRisk();  // Safari borra lo guardado tras una semana sin entrar, si no esta en la pantalla de inicio
+void storageDone(int ticket, int code, const std::string& what);  // lo llama la pagina
+// El portapapeles del ordenador y el del estudio, el mismo.
+void webShareClipboard();
+void webSetClipboard(const std::string& text);
 
 }  // namespace surge::platform

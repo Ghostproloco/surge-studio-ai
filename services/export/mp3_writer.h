@@ -9,6 +9,7 @@
 #include <string>
 
 #include "engine/audio/audio_buffer.h"
+#include "services/export/audio_sink.h"
 #include "services/util/paths.h"
 
 namespace surge {
@@ -30,5 +31,7 @@ std::string mp3EncoderVersion();
 int mp3OutputRate(int inputRate);
 
 bool writeMp3(const fs::path& path, const AudioBuffer& buf, const Mp3Options& opt, std::string& error);
+// Lo mismo por trozos. nullptr si no se puede.
+std::unique_ptr<AudioSink> openMp3(const fs::path& path, const AudioShape& shape, const Mp3Options& opt, std::string& error);
 
 }  // namespace surge

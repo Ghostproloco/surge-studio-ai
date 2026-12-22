@@ -2,7 +2,7 @@
 // Exportacion offline. Usa el mismo Renderer que la reproduccion, con un
 // grafo inmutable, de modo que puede ejecutarse en un hilo de trabajo sin
 // tocar el motor en tiempo real. Tras escribir, vuelve a abrir el archivo
-// y verifica duracion, canales, frecuencia y nivel.
+// y verifica duracion, canales, frecuencia y nivel (en MP3, con tolerancia).
 
 #include <atomic>
 #include <memory>
@@ -27,6 +27,7 @@ struct ExportRequest {
     int sampleRate = 0;            // 0 = la del proyecto; con otra, se convierte antes de normalizar y medir
     bool normalize = false;        // normalizar a 'normalizeTargetDb' de pico de muestra
     float normalizeTargetDb = -1.0f;
+    bool keepMix = true;           // si hacen falta dos pasadas y cabe en memoria, guardar la mezcla en vez de calcularla dos veces
 };
 
 struct ExportVerification {
@@ -63,11 +64,24 @@ struct ExportProgress {
 std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t start, int64_t end,
                                            ExportProgress* progress = nullptr);
 
-ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, ExportProgress* progress = nullptr);
+// Una exportacion a pasos cortos: sin hilos (el navegador), entre paso y paso se atiende la pantalla. No guarda la mezcla entera,
+// asi que lo largo que sea la cancion no importa. Destruirla a medias la cancela y no deja nada escrito.
+class MixExport {
+public:
+    MixExport(const RenderGraph& graph, const ExportRequest& req);  // 'graph' tiene que seguir vivo
+    ~MixExport();
+    MixExport(const MixExport&) = delete;
+    MixExport& operator=(const MixExport&) = delete;
+    bool step();  // hace un trozo; false = no queda nada
+    double fraction() const;
+    const ExportResult& result() const;
 
-// Verificacion independiente de un archivo ya escrito.
-ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendered, WavFormat fmt);
-// MP3: con perdida, asi que se comprueba con tolerancia (duracion +-1 fotograma, pico +-1,5 dB).
-ExportVerification verifyMp3(const fs::path& path, const AudioBuffer& rendered);
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
+
+// De una vez.
+ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, ExportProgress* progress = nullptr);
 
 }  // namespace surge

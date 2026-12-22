@@ -213,7 +213,7 @@ void App::stemsStart() {
                           "): baja la ganancia del clip o el fader.",
                       kYellow, 10);
         };
-    });
+    }, [this](const std::string& why) { stems_.running = false, stems_.lastError = why; });
 }
 
 void drawStems(App& app) {

@@ -225,14 +225,20 @@ void App::drawTopBar() {
             ImVec2 p = ImGui::GetCursorScreenPos();
             float hh = ImGui::GetFrameHeight();
             ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * s, p.y + hh / 2), 4 * s,
-                                                        col(!hasProject_ ? kText2 : dirty_ ? kYellow : kGreen));
+                                                        col(!hasProject_ || saveTicket_ || (!dirty_ && projectFile_.empty()) ? kText2 : dirty_ ? kYellow : kGreen));
             ImGui::Dummy(ImVec2(10 * s, hh));
-            ImGui::SetItemTooltip("%s", !hasProject_ ? "Sin proyecto" : dirty_ ? "Cambios sin guardar" : "Guardado");
+            ImGui::SetItemTooltip("%s", !hasProject_ ? "Sin proyecto" : dirty_ || projectFile_.empty() ? "Cambios sin guardar" : saveTicket_ ? "Guardando..." : "Guardado");
         } else if (hasProject_) {
-            ImGui::TextUnformatted(project_.name.c_str());
+            const std::string name = fitText(project_.name.c_str(), (medium ? 200 : 320) * s);
+            ImGui::TextUnformatted(name.c_str());
+            if (name != project_.name) ImGui::SetItemTooltip("%s", project_.name.c_str());
             ImGui::SameLine();
             if (dirty_)
                 ImGui::TextColored(vec(kYellow), projectFile_.empty() ? "sin guardar" : "cambios sin guardar");
+            else if (saveTicket_)
+                ImGui::TextColored(vec(kText2), "guardando...");
+            else if (projectFile_.empty())
+                ImGui::TextColored(vec(kText2), "sin guardar");
             else
                 ImGui::TextColored(vec(kGreen), "guardado");
         } else {
@@ -465,17 +471,18 @@ void App::drawTopBar() {
                 if (ImGui::MenuItem("Quitar seleccion", "Esc", false, sel)) clearClipSelection();
                 endSubmenu();
             }
-            if (ImGui::MenuItem("Nuevo proyecto...", "Ctrl+N")) showNewProject_ = true;
+            if (ImGui::MenuItem("Nuevo proyecto...", platform::kIsWeb ? nullptr : "Ctrl+N")) showNewProject_ = true;  // en el navegador abre otra ventana
             if (ImGui::MenuItem("Abrir proyecto...", "Ctrl+O")) requestOpenProject();
             if (ImGui::MenuItem("Guardar", "Ctrl+S", false, hp)) saveProject();
             if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) {
-                auto r = platform::pickFolder("Carpeta donde crear el proyecto", settings_.projectsDir);
+                const auto r = platform::pickFolder("Carpeta donde crear el proyecto", settings_.projectsDir);
                 if (r.accepted && !r.paths.empty()) {
                     saveProjectAs(r.paths[0], project_.name);
                 } else if (!r.available) {
                     // Sin dialogo de carpetas (web, Linux sin zenity): se pide solo el nombre.
                     pathPromptTitle_ = "Guardar como: nombre del proyecto (se guarda en " +
                                        std::string(platform::kIsWeb ? "este navegador" : settings_.projectsDir) + ")";
+                    pathPromptName_ = true;
                     std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
                     pathPromptCallback_ = [this](const std::string& name) {
                         if (name.empty()) return;
@@ -487,6 +494,7 @@ void App::drawTopBar() {
                     showPathPrompt_ = true;
                 }
             }
+            if (ImGui::MenuItem(platform::kIsWeb ? "Descargar el proyecto (.zip)..." : "Guardar una copia en ZIP...", nullptr, false, hp && !zipping_)) downloadProject();
             if (ImGui::MenuItem("Importar audio...", "Ctrl+I", false, true)) requestImportDialog();
             if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) showLinks_ = true;
             if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
@@ -500,12 +508,7 @@ void App::drawTopBar() {
             if (ImGui::MenuItem("Exportar...", "Ctrl+E", false, hp)) showExport_ = true;
             if (!platform::kIsWeb && ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty()))
                 platform::revealInFileManager(projectDir());
-            if (ImGui::MenuItem("Cerrar proyecto", nullptr, false, hp)) {
-                if (dirty_)
-                    toast("Guarda o deshaz los cambios antes de cerrar (o usa Guardar)", kYellow, 6);
-                else
-                    closeProject();
-            }
+            if (ImGui::MenuItem("Cerrar proyecto", nullptr, false, hp)) leaveProject([this] { closeProject(); });
             ImGui::Separator();
             if (beginSubmenu("Ventanas")) {
                 ImGui::MenuItem("Playlist", nullptr, &showPlaylist_);
@@ -514,13 +517,13 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Mezclador", nullptr, &showMixer_);
                 ImGui::MenuItem("Editor de efectos", nullptr, &showFxEditor_);
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
-                ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
-                ImGui::MenuItem("Audio desde enlaces", nullptr, &showLinks_);
+                ImGui::MenuItem("Voice Lab", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showVoiceLab_);
+                ImGui::MenuItem("Audio desde enlaces", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showLinks_);
                 ImGui::MenuItem("Canción desde la letra", nullptr, &showSong_);
                 ImGui::MenuItem("Crear una instrumental", nullptr, &showBeat_);
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
-                ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
+                ImGui::MenuItem("Separar pistas", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showStems_);
                 ImGui::MenuItem("Mastering", nullptr, &showMaster_);
                 ImGui::MenuItem("Voz inteligente", nullptr, &showVocal_);
                 ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
@@ -646,7 +649,7 @@ void App::drawStatusBar() {
         ImGui::TextDisabled(" | ");
         ImGui::SameLine();
         if (hasProject_)
-            ImGui::TextColored(vec(kText2), "%d Hz  |  %zu pistas  |  %s", project_.sampleRate, project_.tracks.size(),
+            ImGui::TextColored(vec(kText2), "%d Hz  |  %zu %s  |  %s", project_.sampleRate, project_.tracks.size(), project_.tracks.size() == 1 ? "pista" : "pistas",
                                formatTime(double(project_.contentEnd()) / project_.sampleRate).c_str());
         auto jobs = jobs_.active();
         for (auto& j : jobs) {
@@ -658,9 +661,13 @@ void App::drawStatusBar() {
             ImGui::ProgressBar(float(j.progress), ImVec2(110 * s, ImGui::GetTextLineHeight()));
         }
         if (!statusLine_.empty()) {
-            float w = ImGui::CalcTextSize(statusLine_.c_str()).x;
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 20 * s, (ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x) - w));
-            ImGui::TextDisabled("%s", statusLine_.c_str());
+            ImGui::SameLine(0, 20 * s);
+            const float room = ImGui::GetContentRegionAvail().x;
+            const std::string line = fitText(statusLine_.c_str(), room);
+            if (room > 80 * s) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + room - ImGui::CalcTextSize(line.c_str()).x);
+                ImGui::TextDisabled("%s", line.c_str());
+            }
         }
         }
     }

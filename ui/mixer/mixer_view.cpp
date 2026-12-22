@@ -177,6 +177,7 @@ void drawMixer(App& app) {
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
             ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 5 * s);
             ImGui::BeginChild("fx", ImVec2(stripW - 8 * s, areaH), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs);
+            ImGui::PopStyleVar(2);  // los menus que se abren dentro, con su margen de siempre
             drawFxChain(app, *chain, "ins", true, track != nullptr);
             if (track) {
                 ImGui::Dummy(ImVec2(1, 2 * s));
@@ -187,7 +188,7 @@ void drawMixer(App& app) {
                 drawBusRouting(app, *bus, true);
             }
             ImGui::EndChild();
-            ImGui::PopStyleVar(3);
+            ImGui::PopStyleVar();
             y += areaH + 6 * s;
         }
 

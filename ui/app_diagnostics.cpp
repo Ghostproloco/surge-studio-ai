@@ -105,7 +105,7 @@ void App::exportDiagnostics() {
                   fails ? kYellow : kGreen, 8);
             platform::revealInFileManager(pathToUtf8(out));
         };
-    });
+    }, [this](const std::string&) { diagRunning_ = false; });
 }
 
 }  // namespace surge

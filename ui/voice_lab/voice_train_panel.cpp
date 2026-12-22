@@ -112,6 +112,13 @@ struct TrainSource {
     int rate = 0;
 };
 
+// El trabajo se ha roto a medias: la ventana vuelve a estar libre y dice por que.
+static void broken(App& app, const std::string& why) {
+    app.vt_.busy.clear();
+    app.vt_.prog.reset();
+    app.vt_.lastError = why;
+}
+
 static void startAddSources(App& app, std::vector<TrainSource> sources) {
     auto& vt = app.vt_;
     if (sources.empty() || !vt.busy.empty() || !vt.hasCur) return;
@@ -186,7 +193,7 @@ static void startAddSources(App& app, std::vector<TrainSource> sources) {
                           kGreen, 5);
             }
         };
-    });
+    }, [&app](const std::string& why) { broken(app, why); });
 }
 
 void App::voiceTrainAddClips(bool wholeTrack) {
@@ -324,7 +331,7 @@ void App::voiceTrainDataset() {
             toast("Dataset listo: " + voice::formatDuration(kept) + " de voz util.",
                   kept < voice::kRecommendedDatasetSeconds ? kYellow : kGreen, 8);
         };
-    });
+    }, [this](const std::string& why) { broken(*this, why); });
 }
 
 void App::voiceTrainDrainEpochs() {
@@ -446,6 +453,12 @@ void App::voiceTrainStart(bool resume) {
             std::error_code ec;
             fs::remove(voice::pauseFile(vt_.cur), ec);
         };
+    }, [this, running](const std::string& why) {
+        running->store(false);
+        vt_.pauseRequested = false;
+        vt_.cur.meta["status"] = "stopped";
+        saveMeta(*this);
+        broken(*this, why);
     });
 }
 
@@ -528,7 +541,7 @@ void App::voiceTrainExport() {
             if (vt_.hasCur) voiceKeep(out, vt_.cur, voice::rightsFromConsent(vt_.cur.meta.value("consent", json())), voice::previewFile(vt_.cur));
             toast("Voz lista: " + pathToUtf8(out.stem()) + ". Ya está elegida en Convertir.", kGreen, 10);
         };
-    });
+    }, [this](const std::string& why) { broken(*this, why); });
 }
 
 // ---------------------------------------------------------------------------

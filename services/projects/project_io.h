@@ -27,6 +27,9 @@ struct MediaRef {
     std::string resolvedPath;   // ruta que existe ahora (vacia si falta)
 };
 
+// Los audios de los que depende la cancion: los de los clips, las muestras y los originales de lo afinado, limpiado o estirado.
+std::vector<std::string> mediaInUse(const Project& p);
+
 std::string serializeProject(const Project& p, const MediaPool& pool, const fs::path& projectDir);
 bool deserializeProject(const std::string& json, const fs::path& projectDir, Project& out,
                         std::vector<MediaRef>& media, std::string& error);
@@ -41,6 +44,9 @@ int consolidateMedia(MediaPool& pool, const fs::path& projectDir, std::string& e
 bool saveProjectFile(const fs::path& file, const Project& p, const MediaPool& pool, std::string& error,
                      int keepBackups = 20);
 bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& media, std::string& error);
+
+// La copia de seguridad mas reciente que se deja leer de un proyecto que no se abre; vacia si no hay ninguna.
+fs::path lastGoodBackup(const fs::path& file);
 
 // Nombre de archivo seguro (sin caracteres prohibidos en Windows).
 std::string sanitizeFileName(const std::string& name);

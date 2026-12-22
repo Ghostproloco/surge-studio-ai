@@ -8,6 +8,7 @@
 #include <string>
 
 #include "engine/audio/audio_buffer.h"
+#include "services/export/audio_sink.h"
 #include "services/util/paths.h"
 
 namespace surge {
@@ -36,6 +37,8 @@ private:
 };
 
 bool writeWav(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error);
+// Lo mismo por trozos. nullptr si no se puede.
+std::unique_ptr<AudioSink> openWav(const fs::path& path, const AudioShape& shape, const WavWriteOptions& opt, std::string& error);
 
 // Escritura incremental de un WAV de 32 bits flotante (grabacion). La cabecera se
 // actualiza cada segundo de audio, de modo que si el programa se cierra de golpe el

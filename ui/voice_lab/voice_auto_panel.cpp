@@ -452,6 +452,11 @@ void launch(App& app, bool planOnly) {
         alive->store(false);
         job.progress.store(1.0);
         return [&app, r, planOnly] { ended(app, r, planOnly); };
+    }, [&app, alive, planOnly](const std::string& why) {
+        alive->store(false);
+        voice::WorkerResult r;
+        r.error = why;
+        ended(app, r, planOnly);
     });
 }
 
@@ -1077,13 +1082,13 @@ static void finished(App& app) {
     ImGui::Spacing();
     if (ImGui::Button("Abrir la carpeta")) platform::revealInFileManager(pathToUtf8(pathFromUtf8(va.done.output).parent_path()));
     ImGui::SameLine();
-    if (ImGui::Button("Añadir audio y mejorarla")) {
+    if (sideButton("Añadir audio y mejorarla")) {
         va.finished = false;
         va.paused = false;
     }
     ImGui::SetItemTooltip("Vuelve a entrenar con lo que ya hay y lo que añadas. La voz de ahora se guarda hasta que termine la nueva.");
     ImGui::SameLine();
-    if (ImGui::Button("Entrenar otra voz")) app.voiceAutoNew();
+    if (sideButton("Entrenar otra voz")) app.voiceAutoNew();
 }
 
 // Con sitio, dos columnas: así el botón de entrenar se ve siempre, sin desplazarse.

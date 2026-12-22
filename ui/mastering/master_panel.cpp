@@ -158,7 +158,7 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
             std::snprintf(b, sizeof b, "Masterizado: %.1f LUFS, %.1f dBTP", plan->lufsAfter, plan->truePeakAfter);
             toast(b, kGreen, 6);
         };
-    });
+    }, [this](const std::string& why) { master_.running = false, master_.error = why; });
     return true;
 }
 

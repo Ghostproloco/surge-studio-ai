@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <fstream>
 #include <limits>
 
 namespace surge {
@@ -316,7 +315,7 @@ uint32_t sampleRateCode(int sr) {
 
 class FlacStream {
 public:
-    FlacStream(std::ofstream& f, int channels, int sampleRate, int bps)
+    FlacStream(std::fstream& f, int channels, int sampleRate, int bps)
         : f_(f), ch_(channels), sr_(sampleRate), bps_(bps) {
         // Cabecera provisional; finish() reescribe STREAMINFO con los valores finales.
         writeHeader();
@@ -415,7 +414,7 @@ public:
     }
 
 private:
-    std::ofstream& f_;
+    std::fstream& f_;
     int ch_, sr_, bps_;
     uint64_t frameNumber_ = 0, total_ = 0;
     uint32_t minFrame_ = 0xFFFFFFu, maxFrame_ = 0;
@@ -447,86 +446,101 @@ private:
     }
 };
 
-template <typename Fill>
-bool writeFlacImpl(const fs::path& path, int channels, int sampleRate, int bps, int64_t frames, Fill fill,
-                   std::string& error) {
-    if (channels < 1 || channels > 2) {
-        error = "Numero de canales no soportado";
-        return false;
-    }
-    if (bps != 16 && bps != 24) {
-        error = "FLAC solo se exporta a 16 o 24 bits";
-        return false;
-    }
-    if (sampleRate <= 0 || sampleRate > 655350) {
-        error = "Frecuencia de muestreo no valida para FLAC";
-        return false;
-    }
-    fs::path tmp = path;
-    tmp += ".part";
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        error = "No se puede crear el archivo de destino";
-        return false;
-    }
-    {
-        FlacStream s(f, channels, sampleRate, bps);
-        std::vector<int32_t> block(size_t(kBlockSize) * size_t(channels));
-        for (int64_t pos = 0; pos < frames; pos += kBlockSize) {
-            const int n = int(std::min<int64_t>(kBlockSize, frames - pos));
-            fill(pos, n, block.data());
-            s.block(block.data(), n);
+// El archivo entero: junta las muestras en bloques y los codifica.
+class FlacFile {
+public:
+    bool open(const fs::path& path, int channels, int sampleRate, int bps, std::string& error) {
+        if (channels < 1 || channels > 2) {
+            error = "Número de canales no soportado";
+            return false;
         }
-        s.finish();
+        if (bps != 16 && bps != 24) {
+            error = "FLAC solo se exporta a 16 o 24 bits";
+            return false;
+        }
+        if (sampleRate <= 0 || sampleRate > 655350) {
+            error = "Frecuencia de muestreo no válida para FLAC";
+            return false;
+        }
+        if (!file_.open(path, 0, error)) return false;
+        ch_ = channels;
+        block_.reserve(size_t(kBlockSize) * size_t(channels));
+        stream_ = std::make_unique<FlacStream>(file_.out(), channels, sampleRate, bps);
+        return true;
     }
-    f.flush();
-    const bool ok = bool(f);
-    f.close();
-    if (!ok) {
-        std::error_code ec;
-        fs::remove(tmp, ec);
-        error = "Error al escribir el audio (disco lleno o sin permisos)";
+
+    void put(int32_t sample) {
+        block_.push_back(sample);
+        if (block_.size() == size_t(kBlockSize) * size_t(ch_)) flush();
+    }
+
+    bool good(std::string& error) {
+        if (file_.out()) return true;
+        error = "No se ha podido escribir el audio: el disco está lleno o no deja escribir";
         return false;
     }
-    if (!replaceFileAtomic(tmp, path, error)) {
-        std::error_code ec;
-        fs::remove(tmp, ec);
-        return false;
+
+    bool finish(std::string& error) {
+        flush();
+        stream_->finish();
+        return file_.commit(error);
     }
-    return true;
-}
+
+private:
+    void flush() {
+        stream_->block(block_.data(), int(block_.size() / size_t(ch_)));
+        block_.clear();
+    }
+
+    PartFile file_;
+    std::unique_ptr<FlacStream> stream_;
+    std::vector<int32_t> block_;
+    int ch_ = 1;
+};
+
+class FlacSink : public AudioSink {
+public:
+    FlacSink(int channels, const WavWriteOptions& opt) : quant_(opt.format, opt.dither, opt.ditherSeed), channels_(channels) {}
+    FlacFile file;
+
+    bool write(const float* const* ch, int64_t frames, std::string& error) override {
+        for (int64_t i = 0; i < frames; ++i)
+            for (int c = 0; c < channels_; ++c) file.put(quant_(ch[c][i]));
+        return file.good(error);
+    }
+    bool finish(std::string& error) override { return file.finish(error); }
+
+private:
+    SampleQuantizer quant_;
+    int channels_;
+};
 
 }  // namespace
 
-bool writeFlac(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error) {
+std::unique_ptr<AudioSink> openFlac(const fs::path& path, const AudioShape& shape, const WavWriteOptions& opt, std::string& error) {
     if (opt.format == WavFormat::Float32) {
         error = "FLAC no admite coma flotante: elige 16 o 24 bits";
-        return false;
+        return nullptr;
     }
-    const int nch = buf.numChannels();
-    SampleQuantizer quant(opt.format, opt.dither, opt.ditherSeed);
-    return writeFlacImpl(
-        path, nch, buf.sampleRate, opt.format == WavFormat::Pcm16 ? 16 : 24, buf.frames,
-        [&](int64_t pos, int n, int32_t* out) {
-            for (int i = 0; i < n; ++i)
-                for (int c = 0; c < nch; ++c) out[i * nch + c] = quant(buf.channel(c)[pos + i]);
-        },
-        error);
+    auto s = std::make_unique<FlacSink>(shape.channels, opt);
+    if (!s->file.open(path, shape.channels, shape.sampleRate, opt.format == WavFormat::Pcm16 ? 16 : 24, error)) return nullptr;
+    return s;
+}
+
+bool writeFlac(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error) {
+    return writeAll(openFlac(path, {buf.numChannels(), buf.sampleRate, buf.frames}, opt, error), buf, error);
 }
 
 bool writeFlacInt(const fs::path& path, const std::vector<int32_t>& interleaved, int channels, int sampleRate,
                   int bitsPerSample, std::string& error) {
     if (channels < 1 || interleaved.size() % size_t(channels) != 0) {
-        error = "Datos intercalados no validos";
+        error = "Datos intercalados no válidos";
         return false;
     }
-    const int64_t frames = int64_t(interleaved.size() / size_t(channels));
-    return writeFlacImpl(
-        path, channels, sampleRate, bitsPerSample, frames,
-        [&](int64_t pos, int n, int32_t* out) {
-            std::memcpy(out, interleaved.data() + pos * channels, size_t(n) * size_t(channels) * sizeof(int32_t));
-        },
-        error);
+    FlacFile f;
+    if (!f.open(path, channels, sampleRate, bitsPerSample, error)) return false;
+    for (int32_t x : interleaved) f.put(x);
+    return f.finish(error);
 }
 
 }  // namespace surge

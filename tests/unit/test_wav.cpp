@@ -5,6 +5,7 @@
 #include "dsp/analysis/loudness.h"
 #include "engine/audio/media_decoder.h"
 #include "services/export/exporter.h"
+#include "services/export/flac_writer.h"
 #include "test_framework.h"
 #include "test_helpers.h"
 
@@ -152,6 +153,37 @@ TEST(se_abren_los_aiff) {
                 worst = std::max(worst, std::fabs(double(back->channels[size_t(ch)][size_t(i)]) - double(b->channels[size_t(ch)][size_t(i)])));
         CHECK(worst < (c.bits == 24 ? 1e-6 : 1e-4));
     }
+}
+
+TEST(archivo_cortado_se_abre_y_se_dice) {
+    // Una descarga a medias: la cabecera promete 3 s y solo esta el primero.
+    const auto dir = tempDir("cortado");
+    std::string err;
+    const auto b = sine(2, 44100 * 3, 44100, 440, 0.5f);
+    CHECK(writeWav(dir / "x.wav", *b, {WavFormat::Pcm16, false, 1}, err));
+    CHECK(writeWav(dir / "y.wav", *b, {WavFormat::Float32, false, 1}, err));
+    CHECK(writeFlac(dir / "x.flac", *b, {WavFormat::Pcm16, false, 1}, err));
+    writeAiff(dir / "x.aiff", *b, 24, false);
+    for (const char* name : {"x.wav", "y.wav", "x.aiff", "x.flac"}) {
+        std::string all;
+        MediaInfo info;
+        CHECK(decodeMedia(dir / name, 0, err, nullptr, &info) && info.cutSeconds == 0);  // entero: ni una palabra
+        readFileToString(dir / name, all, err);
+        CHECK(writeFileAtomic(dir / (std::string("medio ") + name), all.substr(0, all.size() / 3), err));
+        const auto part = decodeMedia(dir / (std::string("medio ") + name), 48000, err, nullptr, &info);
+        CHECK(part != nullptr);
+        if (part) CHECK_NEAR(part->durationSeconds() + info.cutSeconds, 3.0, 0.02);
+        CHECK_NEAR(info.cutSeconds, 2.0, 0.15);
+    }
+    // Grabado sobre la marcha por otro programa, que no sabia cuanto iba a durar: no le falta nada.
+    std::string all;
+    readFileToString(dir / "x.wav", all, err);
+    const size_t at = all.find("data") + 4;
+    for (size_t i = 0; i < 4; ++i) all[at + i] = char(0xFF);
+    CHECK(writeFileAtomic(dir / "directo.wav", all, err));
+    MediaInfo info;
+    const auto live = decodeMedia(dir / "directo.wav", 0, err, nullptr, &info);
+    CHECK(live && live->frames == b->frames && info.cutSeconds == 0);
 }
 
 TEST(exportar_a_otra_frecuencia) {

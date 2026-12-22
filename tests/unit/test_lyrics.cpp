@@ -34,6 +34,13 @@ TEST(letras_lee_lrc_con_varias_marcas_y_datos) {
     CHECK(off.size() == 1 && off[0].time == int64_t(9.5 * sr));
 }
 
+TEST(letras_con_marcas_imposibles_no_rompen_nada) {
+    const std::string big(400, '9');
+    const auto a = lyrics::parse("[" + big + ":10.00]hola\n[00:12.00]adios\n", 48000);
+    CHECK((a.size()) == (size_t(2)));
+    for (const char* t : {"[offset:]\n[00:01.00]a", "[offset:hola]\n[00:01.00]a", "[:]\n[00:]b", "[00:61.00]c", "[", "[]", "[00:00.0000]d"}) lyrics::parse(t, 48000);
+}
+
 TEST(letras_texto_plano_y_linea_actual) {
     const int sr = 44100;
     auto l = lyrics::parse("\n\nUno\nDos\n\nTres\n\n", sr);

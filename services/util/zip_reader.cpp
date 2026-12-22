@@ -4,25 +4,12 @@
 #include <array>
 #include <fstream>
 
+#include "services/util/crc32.h"
 #include "services/util/inflate.h"
 
 namespace surge {
 
 namespace {
-
-uint32_t crcUpdate(uint32_t crc, const uint8_t* p, size_t n) {
-    static const auto table = [] {
-        std::array<uint32_t, 256> t{};
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            t[i] = c;
-        }
-        return t;
-    }();
-    for (size_t i = 0; i < n; ++i) crc = table[(crc ^ p[i]) & 255] ^ (crc >> 8);
-    return crc;
-}
 
 uint64_t le(const uint8_t* p, int bytes) {
     uint64_t v = 0;

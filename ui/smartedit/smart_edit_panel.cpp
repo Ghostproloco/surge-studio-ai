@@ -284,7 +284,7 @@ bool App::smartBreaths(float db, bool remove, std::string& error, const std::vec
             if (fromCmd) producerSay(b, kGreen);
             if (!smart_.previewClip.empty()) smartPreview(smart_.previewClip);
         };
-    });
+    }, [this](const std::string&) { smart_.running = false; });
     return true;
 }
 
@@ -512,7 +512,7 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
             say(*this, msg, kGreen);
             if (fromCmd) producerSay(msg, kGreen);
         };
-    });
+    }, [this](const std::string&) { smart_.running = false; });
     return true;
 }
 

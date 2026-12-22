@@ -1,169 +1,319 @@
 #include "services/export/exporter.h"
 
-#include "services/export/flac_writer.h"
-
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 
 #include "dsp/util/resampler.h"
 #include "engine/audio/media_decoder.h"
 #include "engine/rendering/renderer.h"
+#include "services/export/flac_writer.h"
+#include "services/util/sysinfo.h"
 
 namespace surge {
 
-std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t start, int64_t end,
-                                           ExportProgress* progress) {
+namespace {
+
+// La mezcla de [start, end), de principio a fin y por trozos.
+class MixSource {
+public:
+    MixSource(const RenderGraph& g, int64_t start, int64_t end) : g_(g), start_(start), end_(end), pos_(start) {
+        renderer_.setSampleRate(g.sampleRate);
+        rewind();
+    }
+
+    void rewind() {
+        renderer_.reset();
+        pos_ = start_;
+        // Las cadenas con latencia de buses y master las ceba el propio renderizador, igual que en directo. Solo si piden
+        // mas de un bloque (un complemento con mucha latencia en un bus) se renderiza antes lo que falta y se descarta.
+        if (g_.prerollFrames <= Renderer::kMaxBlock) return;
+        std::vector<float> junk[2] = {std::vector<float>(Renderer::kMaxBlock), std::vector<float>(Renderer::kMaxBlock)};
+        for (int64_t p = start_ - g_.prerollFrames; p < start_;) {
+            const int n = int(std::min<int64_t>(Renderer::kMaxBlock, start_ - p));
+            renderer_.render(g_, p, n, junk[0].data(), junk[1].data(), nullptr);
+            p += n;
+        }
+    }
+
+    // Como mucho un bloque. Devuelve los fotogramas que da; 0 = no hay mas.
+    int read(float* l, float* r) {
+        const int n = int(std::min<int64_t>(Renderer::kMaxBlock, end_ - pos_));
+        if (n > 0) renderer_.render(g_, pos_, n, l, r, nullptr);
+        pos_ += std::max(0, n);
+        return std::max(0, n);
+    }
+
+private:
+    const RenderGraph& g_;
+    int64_t start_, end_, pos_;
+    Renderer renderer_;
+};
+
+}  // namespace
+
+std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t start, int64_t end, ExportProgress* progress) {
     if (end <= start) return nullptr;
     auto out = std::make_shared<AudioBuffer>();
     out->allocate(2, end - start, graph.sampleRate);
-    auto renderer = std::make_unique<Renderer>();  // ~20 KB: mejor en el montón
-    renderer->setSampleRate(graph.sampleRate);
-    renderer->reset();
-    // Las cadenas con latencia de buses y master las ceba el propio renderizador, igual que en directo. Solo si piden
-    // mas de un bloque (un complemento con mucha latencia en un bus) se renderiza antes lo que falta y se descarta.
-    if (graph.prerollFrames > Renderer::kMaxBlock) {
-        std::vector<float> junkL(Renderer::kMaxBlock), junkR(Renderer::kMaxBlock);
-        int64_t pre = graph.prerollFrames;
-        int64_t pos = start - pre;
-        while (pre > 0) {
-            const int n = int(std::min<int64_t>(Renderer::kMaxBlock, pre));
-            renderer->render(graph, pos, n, junkL.data(), junkR.data(), nullptr);
-            pos += n;
-            pre -= n;
-        }
-    }
-    const int64_t total = end - start;
-    int64_t done = 0;
-    while (done < total) {
+    const auto mix = std::make_unique<MixSource>(graph, start, end);  // ~20 KB: mejor en el montón
+    for (int64_t done = 0; done < end - start;) {
         if (progress && progress->cancel.load()) return nullptr;
-        const int n = int(std::min<int64_t>(Renderer::kMaxBlock, total - done));
-        renderer->render(graph, start + done, n, out->channels[0].data() + done, out->channels[1].data() + done,
-                         nullptr);
-        done += n;
-        if (progress) progress->fraction.store(0.8 * double(done) / double(total));
+        done += mix->read(out->channels[0].data() + done, out->channels[1].data() + done);
+        if (progress) progress->fraction.store(0.8 * double(done) / double(end - start));
     }
     return out;
 }
 
-ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendered, WavFormat fmt) {
-    ExportVerification v;
-    v.framesWritten = rendered.frames;
-    v.seconds = rendered.sampleRate > 0 ? double(rendered.frames) / rendered.sampleRate : 0;
-    v.peakRenderedDb = linToDb(std::min(1.0f, rendered.peakAbs()));
-    std::string err;
-    MediaInfo info;
-    auto back = decodeMedia(path, 0, err, nullptr, &info);
-    if (!back) {
-        v.detail = "No se pudo volver a abrir: " + err;
-        return v;
+// ---------------------------------------------------------------------------
+// MixExport
+// ---------------------------------------------------------------------------
+
+// Una pasada: mezcla -> frecuencia pedida -> ganancia -> medidas y archivo. Para normalizar, o para que cambiar de frecuencia no
+// suba los picos, la ganancia depende de la cancion entera: antes hace falta otra pasada que solo mida.
+struct MixExport::State {
+    static constexpr size_t kReadBack = 16384;
+    enum class Phase { Begin, Survey, Write, Verify, Done };
+
+    State(const RenderGraph& g, const ExportRequest& r) : graph(g), req(r), out(r.mp3 ? mp3OutputRate(asked(g, r)) : asked(g, r)), t0(std::chrono::steady_clock::now()) {
+        result.path = r.path;
+        total = r.end - r.start;
+        expected = (total * out + g.sampleRate / 2) / std::max(1, g.sampleRate);  // los que da el conversor
     }
-    v.reopened = true;
-    v.framesRead = back->frames;
-    v.durationOk = back->frames == rendered.frames;
-    v.channelsOk = info.channels == rendered.numChannels();
-    v.sampleRateOk = info.sampleRate == rendered.sampleRate;
-    v.peakReadDb = linToDb(back->peakAbs());
-    v.notEmpty = v.peakReadDb > -120.0;
-    // Tolerancia: cuantizacion + dither (16 bits: ~1e-4 lineal).
-    const double tolLin = fmt == WavFormat::Float32 ? 1e-6 : (fmt == WavFormat::Pcm24 ? 2e-6 : 1.5e-4);
-    const double pr = fmt == WavFormat::Float32 ? double(rendered.peakAbs())
-                                                : std::min(1.0, double(rendered.peakAbs()));
-    const double pb = back->peakAbs();
-    v.peakOk = std::fabs(pr - pb) <= tolLin + 1e-7;
-    if (!v.durationOk) v.detail += "Duración distinta. ";
-    if (!v.channelsOk) v.detail += "Canales distintos. ";
-    if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
-    if (!v.peakOk) v.detail += "El pico leído no es el de la mezcla. ";
-    if (!v.notEmpty) v.detail += "El archivo está en silencio. ";
-    return v;
-}
+    static int asked(const RenderGraph& g, const ExportRequest& r) { return r.sampleRate > 0 ? r.sampleRate : g.sampleRate; }
 
-ExportVerification verifyMp3(const fs::path& path, const AudioBuffer& rendered) {
-    ExportVerification v;
-    v.framesWritten = rendered.frames;
-    v.seconds = rendered.sampleRate > 0 ? double(rendered.frames) / rendered.sampleRate : 0;
-    v.peakRenderedDb = linToDb(std::min(1.0f, rendered.peakAbs()));
-    std::string err;
-    MediaInfo info;
-    // Se decodifica a la frecuencia del MP3 (si se remuestreo al codificar, se compara la duracion en segundos).
-    const int rate = mp3OutputRate(rendered.sampleRate);
-    auto back = decodeMedia(path, rate, err, nullptr, &info);
-    if (!back) {
-        v.detail = "No se pudo volver a abrir: " + err;
-        return v;
+    const RenderGraph& graph;
+    const ExportRequest req;
+    const int out;  // frecuencia del archivo
+    const std::chrono::steady_clock::time_point t0;
+    int64_t total = 0, expected = 0, done = 0;
+    Phase phase = Phase::Begin;
+    ExportResult result;
+
+    std::unique_ptr<MixSource> mix;
+    std::shared_ptr<AudioBuffer> kept;  // la mezcla de la primera pasada, si cabe: asi no se calcula dos veces
+    bool keeping = false;
+    std::vector<dsp::Resampler> conv;
+    std::vector<float> in[2], wet[2];
+    float gain = 1.0f;
+
+    std::unique_ptr<TruePeakMeter> tpBefore, tpAfter;  // solo al medir
+    float peak = 0;
+    std::unique_ptr<LevelMeter> meter;
+    std::unique_ptr<AudioSink> sink;
+
+    MediaReader back;
+    MediaInfo backInfo;
+    std::vector<float> chunk;
+    float backPeak = 0;
+
+    bool converts() const { return out != graph.sampleRate; }
+
+    bool fail(const std::string& why) {
+        result.error = why;
+        sink.reset();
+        phase = Phase::Done;
+        return false;
     }
-    v.reopened = true;
-    v.framesRead = back->frames;
-    const double want = double(rendered.frames) / rendered.sampleRate, got = double(back->frames) / rate;
-    v.durationOk = std::fabs(want - got) <= 1152.0 / rate + 1e-6;  // como mucho un fotograma de diferencia
-    v.channelsOk = info.channels == rendered.numChannels();
-    v.sampleRateOk = info.sampleRate == rate;
-    v.peakReadDb = linToDb(back->peakAbs());
-    v.notEmpty = v.peakReadDb > -120.0;
-    v.peakOk = v.notEmpty == (v.peakRenderedDb > -120.0) && std::fabs(v.peakReadDb - v.peakRenderedDb) <= 1.5;
-    if (!v.durationOk) v.detail += "Duración distinta. ";
-    if (!v.channelsOk) v.detail += "Canales distintos. ";
-    if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
-    if (!v.peakOk) v.detail += "El nivel leído es muy distinto del de la mezcla. ";
-    if (!v.notEmpty) v.detail += "El archivo está en silencio. ";
-    return v;
+
+    void startPass() {
+        done = 0;
+        conv.assign(2, dsp::Resampler(graph.sampleRate, out));
+        if (kept && !keeping) return;  // se lee de ahi
+        if (mix) mix->rewind();
+        else mix = std::make_unique<MixSource>(graph, req.start, req.end);
+    }
+
+    // El siguiente trozo de la mezcla, ya a la frecuencia del archivo, en 'wet'. False = no hay mas (y 'wet' trae lo ultimo).
+    bool next() {
+        for (auto& w : wet) w.clear();
+        const int64_t want = std::min<int64_t>(Renderer::kMaxBlock, total - done);
+        for (auto& x : in) x.resize(size_t(Renderer::kMaxBlock));
+        if (kept && !keeping) {
+            for (size_t c = 0; c < 2; ++c) std::memcpy(in[c].data(), kept->channel(int(c)) + done, size_t(want) * sizeof(float));
+        } else if (want > 0) {
+            mix->read(in[0].data(), in[1].data());
+            if (keeping)
+                for (size_t c = 0; c < 2; ++c) std::memcpy(kept->channels[c].data() + done, in[c].data(), size_t(want) * sizeof(float));
+        }
+        if (tpBefore) {
+            const float* ch[2] = {in[0].data(), in[1].data()};
+            tpBefore->process(ch, want);
+        }
+        done += want;
+        for (size_t c = 0; c < 2; ++c) {
+            conv[c].process(in[c].data(), size_t(want), wet[c]);
+            if (done >= total) conv[c].finish(wet[c]);
+        }
+        return done < total;
+    }
+
+    bool begin() {
+        if (req.end <= req.start) return fail("El rango de exportación está vacío");
+        if (req.normalize || converts()) {
+            // Con la mezcla guardada no hay que calcularla otra vez. Si no cabe, se calcula dos veces y ya está.
+            if (req.keepMix && memoryShortage(uint64_t(total) * 2 * sizeof(float)).empty()) {
+                kept = std::make_shared<AudioBuffer>();
+                kept->allocate(2, total, graph.sampleRate);
+                keeping = true;
+            }
+            if (converts()) {
+                tpBefore = std::make_unique<TruePeakMeter>(2);
+                tpAfter = std::make_unique<TruePeakMeter>(2);
+            }
+            startPass();
+            phase = Phase::Survey;
+            return true;
+        }
+        return openFile();
+    }
+
+    bool survey() {
+        const bool more = next();
+        const float* ch[2] = {wet[0].data(), wet[1].data()};
+        const int64_t n = int64_t(wet[0].size());
+        if (tpAfter) tpAfter->process(ch, n);
+        for (const auto& w : wet)
+            for (float x : w) peak = std::max(peak, std::fabs(x));  // un NaN no cuenta
+        if (more) return true;
+        // Al quitar lo que pasa de 20 kHz algun pico puede subir: se baja lo justo para que el pico real no supere al de antes, y
+        // asi el techo del mastering se mantiene.
+        if (tpAfter) gain = float(std::pow(10.0, std::min(0.0, tpBefore->finish() - tpAfter->finish()) / 20));
+        tpBefore.reset();
+        tpAfter.reset();
+        if (req.normalize && peak > 1e-9f) gain = std::pow(10.0f, req.normalizeTargetDb / 20.0f) / peak;
+        keeping = false;
+        return openFile();
+    }
+
+    bool openFile() {
+        const AudioShape shape{2, out, expected};
+        std::string err;
+        sink = req.mp3 ? openMp3(req.path, shape, req.mp3opt, err) : req.flac ? openFlac(req.path, shape, req.wav, err) : openWav(req.path, shape, req.wav, err);
+        if (!sink) return fail(err);
+        meter = std::make_unique<LevelMeter>(out, 2);
+        startPass();
+        phase = Phase::Write;
+        return true;
+    }
+
+    bool write() {
+        const bool more = next();
+        if (gain != 1.0f)
+            for (auto& w : wet)
+                for (float& x : w) x *= gain;
+        const float* ch[2] = {wet[0].data(), wet[1].data()};
+        const int64_t n = int64_t(wet[0].size());
+        meter->process(ch, n);
+        result.verify.framesWritten += n;
+        std::string err;
+        if (!sink->write(ch, n, err)) return fail(err);
+        if (more) return true;
+        if (!sink->finish(err)) return fail(err);
+        sink.reset();
+        mix.reset();
+        kept.reset();
+        result.levels = meter->finish();
+        backInfo = probeMedia(req.path);
+        chunk.resize(kReadBack * 2);
+        phase = Phase::Verify;
+        ExportVerification& v = result.verify;
+        v.seconds = double(v.framesWritten) / out;
+        v.peakRenderedDb = std::min(0.0, result.levels.samplePeakDb);
+        if (!back.open(req.path, backInfo, err)) {
+            v.detail = "No se pudo volver a abrir: " + err;
+            return finish();
+        }
+        v.reopened = true;
+        return true;
+    }
+
+    // Vuelve a leer lo escrito, por trozos.
+    bool verify() {
+        const size_t got = back.read(chunk.data(), kReadBack);
+        for (size_t i = 0; i < got * (backInfo.channels == 1 ? 1 : 2); ++i) backPeak = std::max(backPeak, std::fabs(chunk[i]));
+        result.verify.framesRead += int64_t(got);
+        return got > 0 || finish();
+    }
+
+    bool finish() {
+        ExportVerification& v = result.verify;
+        if (v.reopened) {
+            v.channelsOk = backInfo.channels == 2;
+            v.sampleRateOk = backInfo.sampleRate == out;
+            v.peakReadDb = linToDb(backPeak);
+            v.notEmpty = v.peakReadDb > -120.0;
+            if (req.mp3) {
+                // Con perdida: como mucho un fotograma de diferencia y 1,5 dB de pico.
+                v.durationOk = std::fabs(v.seconds - double(v.framesRead) / std::max(1, backInfo.sampleRate)) <= 1152.0 / out + 1e-6;
+                v.peakOk = v.notEmpty == (v.peakRenderedDb > -120.0) && std::fabs(v.peakReadDb - v.peakRenderedDb) <= 1.5;
+            } else {
+                v.durationOk = v.framesRead == v.framesWritten;
+                // Tolerancia: cuantizacion + dither (16 bits: ~1e-4 lineal).
+                const WavFormat fmt = req.wav.format;
+                const double tol = fmt == WavFormat::Float32 ? 1e-6 : (fmt == WavFormat::Pcm24 ? 2e-6 : 1.5e-4), mixed = std::pow(10.0, result.levels.samplePeakDb / 20);
+                v.peakOk = std::fabs((fmt == WavFormat::Float32 ? mixed : std::min(1.0, mixed)) - double(backPeak)) <= tol * std::max(1.0, mixed) + 1e-7;
+            }
+            if (!v.durationOk) v.detail += "Duración distinta. ";
+            if (!v.channelsOk) v.detail += "Canales distintos. ";
+            if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
+            if (!v.peakOk) v.detail += req.mp3 ? "El nivel leído es muy distinto del de la mezcla. " : "El pico leído no es el de la mezcla. ";
+            if (!v.notEmpty) v.detail += "El archivo está en silencio. ";
+        }
+        result.ok = true;
+        result.renderSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        phase = Phase::Done;
+        return false;
+    }
+
+    double fraction() const {
+        const double part = total > 0 ? double(done) / double(total) : 0;
+        const bool two = req.normalize || converts();
+        // Lo que cuesta es calcular la mezcla. Si la segunda pasada la tiene guardada, va mucho mas deprisa.
+        const double survey = !two ? 0 : (kept || keeping) ? 0.65 : 0.48;
+        switch (phase) {
+            case Phase::Begin: return 0;
+            case Phase::Survey: return survey * part;
+            case Phase::Write: return survey + (0.95 - survey) * part;
+            case Phase::Verify: return 0.95 + 0.05 * std::min(1.0, double(result.verify.framesRead) / double(std::max<int64_t>(1, result.verify.framesWritten)));
+            case Phase::Done: return 1;
+        }
+        return 0;
+    }
+};
+
+MixExport::MixExport(const RenderGraph& graph, const ExportRequest& req) : s_(std::make_unique<State>(graph, req)) {}
+MixExport::~MixExport() = default;
+
+bool MixExport::step() {
+    switch (s_->phase) {
+        case State::Phase::Begin: return s_->begin();
+        case State::Phase::Survey: return s_->survey();
+        case State::Phase::Write: return s_->write();
+        case State::Phase::Verify: return s_->verify();
+        case State::Phase::Done: break;
+    }
+    return false;
 }
 
-namespace {
-
-// Al quitar lo que pasa de 20 kHz algun pico puede subir: se baja lo justo para que el pico real no supere al de antes, y asi
-// el techo del mastering se mantiene.
-void convertRate(AudioBuffer& b, int rate) {
-    const double before = truePeak4x(b);  // dBTP
-    for (auto& ch : b.channels) ch = dsp::resample(ch, b.sampleRate, rate);
-    b.sampleRate = rate;
-    b.frames = int64_t(b.channels[0].size());
-    const double after = truePeak4x(b);
-    if (after <= before) return;
-    const float g = float(std::pow(10.0, (before - after) / 20));
-    for (auto& ch : b.channels)
-        for (float& x : ch) x *= g;
-}
-
-}  // namespace
+double MixExport::fraction() const { return s_->fraction(); }
+const ExportResult& MixExport::result() const { return s_->result; }
 
 ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, ExportProgress* progress) {
-    ExportResult r;
-    r.path = req.path;
-    const auto t0 = std::chrono::steady_clock::now();
-    if (req.end <= req.start) {
-        r.error = "El rango de exportacion esta vacio";
-        return r;
-    }
-    auto buf = renderOffline(graph, req.start, req.end, progress);
-    if (!buf) {
-        r.error = progress && progress->cancel.load() ? "Exportacion cancelada" : "No se pudo renderizar";
-        return r;
-    }
-    // El MP3 tambien se convierte aqui: el conversor de LAME es peor.
-    const int asked = req.sampleRate > 0 ? req.sampleRate : buf->sampleRate, rate = req.mp3 ? mp3OutputRate(asked) : asked;
-    if (rate != buf->sampleRate) convertRate(*buf, rate);
-    if (req.normalize) {
-        float peak = buf->peakAbs();
-        if (peak > 1e-9f) {
-            float g = std::pow(10.0f, req.normalizeTargetDb / 20.0f) / peak;
-            for (auto& ch : buf->channels)
-                for (float& x : ch) x *= g;
+    MixExport x(graph, req);
+    while (x.step()) {
+        if (!progress) continue;
+        progress->fraction.store(x.fraction());
+        if (progress->cancel.load()) {
+            ExportResult r;
+            r.path = req.path;
+            r.error = "Exportación cancelada";
+            return r;
         }
     }
-    r.levels = measureLevels(*buf);
-    if (progress) progress->fraction.store(0.85);
-    if (req.mp3) {
-        if (!writeMp3(req.path, *buf, req.mp3opt, r.error)) return r;
-    } else if (req.flac ? !writeFlac(req.path, *buf, req.wav, r.error) : !writeWav(req.path, *buf, req.wav, r.error)) {
-        return r;
-    }
-    if (progress) progress->fraction.store(0.92);
-    r.verify = req.mp3 ? verifyMp3(req.path, *buf) : verifyExport(req.path, *buf, req.wav.format);
     if (progress) progress->fraction.store(1.0);
-    r.renderSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    r.ok = true;
-    return r;
+    return x.result();
 }
 
 }  // namespace surge

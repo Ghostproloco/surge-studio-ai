@@ -76,8 +76,8 @@ double allowed(const App& app, const std::vector<std::string>& ids, double facto
     return std::clamp(factor, lo, std::max(lo, hi));
 }
 
-std::vector<float> monoOf(const AudioBuffer& b) {
-    std::vector<float> m(size_t(b.frames), 0.0f);
+std::vector<float> monoOf(const AudioBuffer& b) {  // solo lo que mira detectTempo
+    std::vector<float> m(size_t(std::min<int64_t>(b.frames, int64_t(b.sampleRate) * 151)), 0.0f);
     const float k = 1.0f / float(std::max(1, b.numChannels()));
     for (const auto& ch : b.channels)
         for (size_t i = 0; i < m.size(); ++i) m[i] += ch[i] * k;
@@ -172,6 +172,8 @@ void measureTempo(App& app, const std::vector<std::string>& ids, std::function<v
             }
             if (!cancelled) then();
         };
+    }, [todo](const std::string&) {
+        for (const auto& [id, b] : todo) g_measuring.erase(id);
     });
 }
 
@@ -300,7 +302,7 @@ void adoptTempo(App& app, const std::string& id, const std::string& key, bool al
             app.toast("No se oye un ritmo claro en \"" + c->name + "\": escribe tú el tempo de la canción", kYellow, 7);
             return;
         }
-        // El clip se queda como esta (si estaba estirado, cuenta su velocidad de ahora); lo demas se mueve con el tempo.
+        // El clip suena como esta (si estaba estirado, cuenta su velocidad de ahora) y sigue en su compas; lo demas se mueve con el tempo.
         double bpm = it->second.bpm / edit::stretchSettings(*c).ratio;
         while (bpm > 200) bpm /= 2;
         while (bpm < 50) bpm *= 2;
@@ -310,7 +312,9 @@ void adoptTempo(App& app, const std::string& id, const std::string& key, bool al
         edit::scaleTempo(app.project_, bpm);
         app.project_.bpm = bpm;
         if (Clip* now = app.project_.findClip(id)) {
+            const int64_t start = now->start;
             *now = keep;
+            now->start = start;
             align(*now, it->second, app.project_);
         }
         if (!key.empty()) app.project_.key = key;
@@ -484,6 +488,7 @@ Shown shown(const App& app, const Clip& c) {
     v.media = ready(edit::stretchSource(c));
     if (!v.media) v.media = ready(c.restore.sourceMediaId);
     if (!v.media) v.media = app.pool_.get(edit::stretchSource(c));
+    if (v.media && v.media->missing) v.progress = -1;  // sin el original no hay nada que calcular
     return v;
 }
 
@@ -612,7 +617,7 @@ void inspector(App& app, const Clip& c) {
         ImGui::TextDisabled("midiendo...");
     } else {
         float v = g_bpm > 0 ? g_bpm : it != g_tempo.end() && it->second.ok ? float(it->second.bpm) : 0.0f;
-        if (ImGui::InputFloat("##bpm", &v, 0, 0, v > 0 ? "%.1f BPM" : "escribe los BPM", ImGuiInputTextFlags_EnterReturnsTrue) && v >= 20 && v <= 400) {
+        if (ImGui::InputFloat("##bpm", &v, 0, 0, v > 0 ? "%.1f BPM" : "¿BPM?", ImGuiInputTextFlags_EnterReturnsTrue) && v >= 20 && v <= 400) {
             g_bpm = v;
             fitTempo(app, v);
         }

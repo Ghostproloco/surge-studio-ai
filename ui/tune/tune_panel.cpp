@@ -147,6 +147,8 @@ void App::tuneAnalyze() {
                          tune_.draft = d;
                          if (an->notes.empty()) tune_.error = "No se han encontrado notas con tono en este clip.";
                      };
+                 }, [this, session](const std::string& why) {
+                     if (session == tune_.session) tune_.analyzing = false, tune_.error = why;
                  });
 }
 

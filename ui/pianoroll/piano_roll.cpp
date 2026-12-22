@@ -471,11 +471,9 @@ void drawPianoRoll(App& app) {
     }
     if (!clip || !clip->midi || !owner) {
         g = DragState();
-        ImGui::TextDisabled("Ningun clip MIDI abierto.");
-        ImGui::TextWrapped(
-            "Crea una pista de instrumento (menu Pista o boton + de la Playlist), haz doble clic en su carril para "
-            "crear un clip MIDI y doble clic en el clip para editarlo aqui. Tambien puedes importar un archivo .mid "
-            "(Archivo > Importar MIDI).");
+        ImGui::TextDisabled("No hay ningún clip de notas abierto.");
+        ImGui::TextWrapped("Haz doble clic en el carril de una pista de instrumento para crear uno, y otro doble clic en el clip para escribir aquí. "
+                           "También puedes importar un archivo .mid.");
         if (app.hasProject_) {
             if (ImGui::Button("Nueva pista de instrumento...")) ImGui::OpenPopup("##instrumentos");
             if (ImGui::BeginPopup("##instrumentos")) {
@@ -520,11 +518,6 @@ void drawPianoRoll(App& app) {
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Exportar .mid")) app.exportMidi(cid);
-    // Sigue en la misma linea solo si cabe lo que viene (ventanas estrechas: salta de linea).
-    auto sameLineIfFits = [&](float w) {
-        ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine();
-    };
     auto textW = [&](const char* t) { return ImGui::CalcTextSize(t).x + ImGui::GetStyle().FramePadding.x * 2 + 30 * s; };
     ImGui::SetNextItemWidth(120 * s);
     if (ui::beginCombo("Rejilla", kGrids[U.grid].name)) {

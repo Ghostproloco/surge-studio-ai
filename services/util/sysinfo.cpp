@@ -10,6 +10,7 @@
 #include <psapi.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten/heap.h>
+#include <malloc.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #else
@@ -66,6 +67,39 @@ uint64_t processMemoryBytes() {
 #endif
 }
 
+uint64_t freeMemoryBytes() {
+#ifdef __EMSCRIPTEN__
+    // Lo que aun puede crecer la memoria del modulo mas los huecos que ya tiene.
+    const uint64_t most = emscripten_get_heap_max(), now = emscripten_get_heap_size();
+    return (most > now ? most - now : 0) + uint64_t(mallinfo().fordblks);
+#elif defined(_WIN32)
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    return GlobalMemoryStatusEx(&ms) ? ms.ullAvailPageFile : 0;
+#else
+    std::ifstream f("/proc/meminfo");
+    std::string key, unit;
+    uint64_t kb = 0, sum = 0;
+    while (f >> key >> kb) {
+        if (key == "MemAvailable:" || key == "SwapFree:") sum += kb * 1024;
+        std::getline(f, unit);
+    }
+    return sum;
+#endif
+}
+
+std::string memoryShortage(uint64_t bytes) {
+    constexpr uint64_t kRoom = uint64_t(48) << 20;  // para el resto del programa
+    const uint64_t left = freeMemoryBytes();
+    if (left == 0 || bytes + kRoom <= left) return {};
+    return "No cabe en la memoria: hacen falta " + formatBytes(bytes) + " y quedan " + formatBytes(left > kRoom ? left - kRoom : 0) +
+#ifdef __EMSCRIPTEN__
+           ". En el navegador el tope es de 2 GB; la app de PC no lo tiene.";
+#else
+           ". Cierra otros programas y vuelve a probar.";
+#endif
+}
+
 uint64_t freeDiskBytes(const fs::path& path) {
     std::error_code ec;
     auto sp = fs::space(path, ec);
@@ -80,6 +114,8 @@ std::string formatBytes(uint64_t b) {
         std::snprintf(buf, sizeof buf, "%.0f MB", double(b) / double(1ull << 20));
     else
         std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
+    for (char* c = buf; *c; ++c)
+        if (*c == '.') *c = ',';
     return buf;
 }
 

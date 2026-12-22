@@ -1,4 +1,6 @@
 // Pruebas del formato de proyecto, rutas e historial.
+#include <chrono>
+
 #include "engine/audio/media_decoder.h"
 #include "engine/timeline/history.h"
 #include "services/export/wav_writer.h"
@@ -143,7 +145,36 @@ TEST(proyecto_danado_da_error_comprensible) {
     writeFileAtomic(base / "z.surge", "{\"format\":\"surge-project\",\"version\":999}", err);
     err.clear();
     CHECK(!loadProjectFile(base / "z.surge", q, media, err));
-    CHECK(err.find("Version") != std::string::npos);
+    CHECK(err.find("más nueva") != std::string::npos);
+    for (const char* f : {"x.surge", "y.surge", "z.surge"}) {  // nada de jerga ni en ingles
+        err.clear();
+        loadProjectFile(base / f, q, media, err);
+        CHECK(!err.empty() && err.find("json") == std::string::npos && err.find("exception") == std::string::npos);
+    }
+}
+
+TEST(proyecto_danado_se_recupera_de_su_copia) {
+    const auto dir = tempDir("danado_copia");
+    const fs::path file = dir / pathFromUtf8("Mi canción.surge");
+    MediaPool pool;
+    Project p;
+    std::string err;
+    CHECK(lastGoodBackup(file).empty());
+    for (const char* name : {"uno", "dos", "tres"}) {
+        p.name = name;
+        CHECK(saveProjectFile(file, p, pool, err));
+        std::error_code ec;
+        for (const auto& e : fs::directory_iterator(dir / "Backups", ec)) fs::last_write_time(e.path(), e.last_write_time() - std::chrono::seconds(60));
+    }
+    writeFileAtomic(file, "{ roto", err);
+    // La mas reciente tampoco se puede leer: vale la anterior. Y las de otra cancion no cuentan.
+    writeFileAtomic(dir / "Backups" / pathFromUtf8("Mi canción_9999.surge"), "", err);
+    writeFileAtomic(dir / "Backups" / "Otra_9999.surge", serializeProject(p, pool, dir), err);
+    const fs::path copy = lastGoodBackup(file);
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(!copy.empty() && loadProjectFile(copy, q, media, err));
+    CHECK((q.name) == (std::string("dos")));
 }
 
 TEST(guardar_crea_copia_de_seguridad_y_rota) {

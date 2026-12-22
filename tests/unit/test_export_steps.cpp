@@ -1,0 +1,196 @@
+// Exportar por trozos: lo mismo que de una vez, sin guardar la mezcla, y sin dejar restos si se para a medias.
+#include <cmath>
+#include <cstring>
+
+#include "dsp/analysis/loudness.h"
+#include "engine/rendering/render_graph.h"
+#include "services/export/exporter.h"
+#include "services/export/flac_writer.h"
+#include "test_framework.h"
+#include "test_helpers.h"
+
+using namespace surge;
+using namespace surgetest;
+
+namespace {
+
+std::shared_ptr<AudioBuffer> noise(int channels, int64_t frames, int sr, uint32_t r, float amp = 0.8f) {
+    auto b = std::make_shared<AudioBuffer>();
+    b->allocate(channels, frames, sr);
+    for (auto& ch : b->channels)
+        for (float& x : ch) x = amp * (float((r = r * 1664525u + 1013904223u) >> 16) / 32768.0f - 1.0f);
+    return b;
+}
+
+std::string bytesOf(const fs::path& f) {
+    std::string s, err;
+    readFileToString(f, s, err);
+    return s;
+}
+
+// Una pista con reverberación y compresor (los dos tienen memoria) y una batería sintetizada.
+struct Song {
+    Project p;
+    MediaPool pool;
+    Song() {
+        const auto m = mediaFrom(noise(2, 48000 * 2, 48000, 5), "ruido.wav");
+        pool.add(m);
+        Track& t = edit::addTrack(p, "voz", TrackRole::LeadVocal);
+        edit::addClip(p, t.id, *m, 0);
+        for (FxType type : {FxType::Compressor, FxType::Reverb}) edit::addEffect(p.tracks[0].inserts, type);
+        edit::addEffect(p.masterInserts, FxType::Limiter);
+    }
+    std::unique_ptr<RenderGraph> graph() const {
+        TrackSlots slots;
+        return buildRenderGraph(p, pool, slots);
+    }
+};
+
+}  // namespace
+
+TEST(true_peak_por_tramos_es_el_mismo) {
+    const auto b = noise(2, 9001, 48000, 3);
+    // Referencia: cada punto intermedio calculado a mano.
+    double c[3][2 * kTpHalf];
+    truePeakCoeffs(c);
+    double want = 0;
+    for (const auto& ch : b->channels)
+        for (int64_t i = 0; i < b->frames; ++i) {
+            want = std::max(want, double(std::fabs(ch[size_t(i)])));
+            for (auto& row : c) {
+                double s = 0;
+                for (int k = 0; k < 2 * kTpHalf; ++k) {
+                    const int64_t at = i + k - (kTpHalf - 1);
+                    if (at >= 0 && at < b->frames) s += row[k] * double(ch[size_t(at)]);
+                }
+                want = std::max(want, std::fabs(s));
+            }
+        }
+    const double once = truePeak4x(*b);
+    CHECK_NEAR(once, linToDb(want), 1e-4);
+    for (int64_t step : {int64_t(1), int64_t(7), int64_t(256), int64_t(4097)}) {
+        TruePeakMeter m(2);
+        for (int64_t pos = 0; pos < b->frames; pos += step) {
+            const float* ch[2] = {b->channel(0) + pos, b->channel(1) + pos};
+            m.process(ch, std::min(step, b->frames - pos));
+        }
+        CHECK((m.finish()) == (once));
+    }
+}
+
+TEST(medidas_por_tramos_son_las_mismas) {
+    const auto b = noise(2, 48000 * 3 + 17, 48000, 11, 0.3f);
+    const LevelReport once = measureLevels(*b);
+    LevelMeter m(48000, 2);
+    for (int64_t pos = 0; pos < b->frames; pos += 1000) {
+        const float* ch[2] = {b->channel(0) + pos, b->channel(1) + pos};
+        m.process(ch, std::min<int64_t>(1000, b->frames - pos));
+    }
+    const LevelReport parts = m.finish();
+    CHECK((parts.samplePeakDb) == (once.samplePeakDb));
+    CHECK((parts.truePeakDb) == (once.truePeakDb));
+    CHECK_NEAR(parts.rmsDb, once.rmsDb, 1e-9);
+    CHECK_NEAR(parts.integratedLufs, once.integratedLufs, 1e-9);
+    CHECK(once.integratedLufs > -30 && once.integratedLufs < -5);
+    // Un valor imposible se cuenta y no estropea lo demás.
+    b->channels[1][500] = NAN;
+    const LevelReport bad = measureLevels(*b);
+    CHECK(bad.hasNonFinite && bad.samplePeakDb > -12 && bad.truePeakDb < -199);
+    CHECK(measureLevels(AudioBuffer{}).silent);
+}
+
+TEST(la_misma_mezcla_dos_veces_sale_igual) {
+    // Con el mismo grafo: la segunda no puede empezar con la reverberación de la primera.
+    const Song s;
+    const auto g = s.graph();
+    const auto a = renderOffline(*g, 0, 48000), b = renderOffline(*g, 0, 48000);
+    CHECK(a && b);
+    if (!a || !b) return;
+    float diff = 0;
+    for (size_t c = 0; c < 2; ++c)
+        for (size_t i = 0; i < 48000; ++i) diff = std::max(diff, std::fabs(a->channels[c][i] - b->channels[c][i]));
+    CHECK((diff) == (0.0f));
+}
+
+TEST(exportar_a_pasos_escribe_lo_mismo) {
+    const Song s;
+    const fs::path dir = tempDir("export_pasos");
+    for (int kind = 0; kind < 4; ++kind) {
+        ExportRequest req;
+        req.end = s.p.contentEnd();
+        req.flac = kind == 1;
+        req.normalize = kind >= 2;
+        req.normalizeTargetDb = -2;
+        if (kind == 3) req.sampleRate = 44100;
+        req.wav.format = kind == 0 ? WavFormat::Pcm16 : WavFormat::Pcm24;
+        const std::string ext = req.flac ? ".flac" : ".wav", n = std::to_string(kind);
+        req.path = dir / ("una" + n + ext);
+        const auto g1 = s.graph();
+        const ExportResult once = exportMix(*g1, req);
+        CHECK(once.ok && once.verify.allOk());
+        if (!once.verify.allOk()) std::printf("    %d: %s %s\n", kind, once.error.c_str(), once.verify.detail.c_str());
+        if (req.normalize) CHECK_NEAR(once.levels.samplePeakDb, -2, 0.02);
+        // Sin guardar la mezcla entre pasada y pasada: se calcula otra vez y sale exactamente la misma.
+        req.path = dir / ("pasos" + n + ext);
+        req.keepMix = false;
+        const auto g2 = s.graph();
+        MixExport x(*g2, req);
+        double last = 0;
+        int steps = 0;
+        bool back = false;
+        while (x.step()) {
+            back = back || x.fraction() < last;
+            last = x.fraction();
+            ++steps;
+        }
+        CHECK(!back && steps > 40 && x.fraction() == 1);
+        CHECK(x.result().ok && x.result().verify.allOk());
+        const std::string a = bytesOf(dir / ("una" + n + ext)), b = bytesOf(req.path);
+        CHECK(!a.empty() && a == b);
+    }
+}
+
+TEST(exportar_y_parar_a_medias_no_deja_nada) {
+    const Song s;
+    const auto g = s.graph();
+    const fs::path dir = tempDir("export_parar");
+    for (int kind = 0; kind < 3; ++kind) {
+        ExportRequest req;
+        req.end = s.p.contentEnd();
+        req.flac = kind == 1;
+        req.normalize = kind == 2;
+        req.path = dir / "x.wav";
+        {
+            MixExport x(*g, req);
+            for (int i = 0; i < 30; ++i) CHECK(x.step());
+        }
+        CHECK(fs::is_empty(dir));
+    }
+    // Lo que había con ese nombre sigue intacto.
+    std::string err;
+    writeFileAtomic(dir / "x.wav", "lo de antes", err);
+    ExportRequest req;
+    req.end = s.p.contentEnd();
+    req.path = dir / "x.wav";
+    ExportProgress p;
+    p.cancel = true;
+    const ExportResult r = exportMix(*g, req, &p);
+    CHECK(!r.ok && !r.error.empty());
+    CHECK((bytesOf(dir / "x.wav")) == (std::string("lo de antes")));
+    // Una carpeta que no existe: se dice antes de calcular nada.
+    req.path = dir / "no" / "existe" / "x.wav";
+    CHECK(!exportMix(*g, req).ok);
+}
+
+TEST(wav_con_menos_audio_del_prometido) {
+    const fs::path f = tempDir("wav_corto") / "x.wav";
+    std::string err;
+    auto s = openWav(f, {2, 48000, 5000}, {}, err);
+    CHECK(s != nullptr);
+    const auto b = sine(2, 3000, 48000, 440, 0.5f);
+    const float* ch[2] = {b->channel(0), b->channel(1)};
+    CHECK(s && s->write(ch, 1000, err) && s->write(ch, 2000, err) && s->finish(err));
+    MediaInfo info = probeMedia(f);
+    CHECK((info.frames) == (int64_t(3000)));
+    CHECK(!openFlac(f, {2, 48000, 5}, {WavFormat::Float32, false, 1}, err) && !err.empty());
+}

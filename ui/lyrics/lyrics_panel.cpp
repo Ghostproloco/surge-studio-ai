@@ -11,6 +11,7 @@
 #include "services/lyrics/lyrics.h"
 #include "services/projects/project_io.h"
 #include "services/settings/settings.h"
+#include "services/song/song.h"
 #include "services/util/paths.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
@@ -56,7 +57,7 @@ void App::lyricsImportFile(const std::string& pathUtf8) {
     }
     std::ostringstream ss;
     ss << f.rdbuf();
-    const std::string text = ss.str();
+    const std::string text = song::decodeLyricsFile(ss.str());  // tambien las del Bloc de notas antiguo
     if (text.size() > 2 * 1024 * 1024) {
         toast("El archivo de letra es demasiado grande", kRed, 6);
         return;
@@ -148,14 +149,15 @@ void drawLyrics(App& app) {
     const int cur = lyrics::lineAt(P.lyrics, pos);
 
     if (ImGui::Button("Importar .lrc / .txt")) app.lyricsImport();
-    ImGui::SameLine();
     ImGui::BeginDisabled(P.lyrics.empty());
+    sameLineIfFits(buttonWidth("Exportar .lrc"));
     if (ImGui::Button("Exportar .lrc")) app.lyricsExport(true);
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Exportar .txt"));
     if (ImGui::Button("Exportar .txt")) app.lyricsExport(false);
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (chipButton("Apuntador", app.showPrompter_, kCyan, ImVec2(ImGui::CalcTextSize("Apuntador").x + 16 * s, ImGui::GetFrameHeight()),
+    const float prompterW = ImGui::CalcTextSize("Apuntador").x + 16 * s;
+    sameLineIfFits(prompterW);
+    if (chipButton("Apuntador", app.showPrompter_, kCyan, ImVec2(prompterW, ImGui::GetFrameHeight()),
                    "Letra grande que sigue la cancion (para grabar)"))
         app.showPrompter_ = !app.showPrompter_;
 
@@ -169,7 +171,9 @@ void drawLyrics(App& app) {
                 L.buf = fromProject;
                 L.bufFrom = fromProject;
             }
-            ImGui::TextDisabled("Una linea por verso. Los tiempos van delante: [m:ss.cc] (puedes dejarlos sin poner).");
+            ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+            ImGui::TextWrapped("Una línea por verso. Si quieres tiempos, van delante: [m:ss.cc]");
+            ImGui::PopStyleColor();
             const float h = std::max(120 * s, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing());
             inputMultiline("##lytext", L.buf, ImVec2(-1, h));
             L.editing = ImGui::IsItemActive();
@@ -182,7 +186,7 @@ void drawLyrics(App& app) {
                 }
                 L.bufFrom.clear();  // vuelve a leerse (normalizado) del proyecto
             }
-            if (P.lyrics.empty()) ImGui::TextDisabled("Escribe o pega aqui la letra.");
+            if (P.lyrics.empty()) ImGui::TextDisabled("Escribe o pega aquí la letra.");
             ImGui::EndTabItem();
         }
         // ---- Sincronizar ----
@@ -198,7 +202,7 @@ void drawLyrics(App& app) {
                 ImGui::BeginDisabled(next < 0);
                 char lbl[64];
                 std::snprintf(lbl, sizeof lbl, "Marcar verso %d", next + 1);
-                bool mark = ImGui::Button(next >= 0 ? lbl : "Todo marcado", ImVec2(200 * s, 34 * s));
+                bool mark = ImGui::Button(next >= 0 ? lbl : "Todo marcado", ImVec2(std::min(200 * s, ImGui::GetContentRegionAvail().x), 34 * s));
                 ImGui::EndDisabled();
                 if (next >= 0 && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                     !ImGui::GetIO().WantTextInput &&
@@ -210,9 +214,9 @@ void drawLyrics(App& app) {
                     app.endEdit();
                     L.markIdx = next + 1;
                 }
-                ImGui::SameLine();
+                sameLineIfFits(buttonWidth("Desde el principio"));
                 if (ImGui::Button("Desde el principio")) L.markIdx = 0;
-                ImGui::SameLine();
+                sameLineIfFits(buttonWidth("Quitar tiempos"));
                 if (ImGui::Button("Quitar tiempos")) {
                     app.beginEdit("Quitar tiempos de la letra");
                     for (auto& l : P.lyrics) l.time = -1;

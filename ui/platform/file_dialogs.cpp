@@ -13,6 +13,8 @@
 #include <shobjidl.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten.h>
+
+#include "imgui.h"
 #else
 #include <fcntl.h>
 #include <poll.h>
@@ -361,8 +363,36 @@ void webDownloadFile(const std::string& path, const std::string& name) {
         path.c_str(), name.c_str());
 }
 
-void persistStorage() {
-    EM_ASM({ if (window.surgeWeb && window.surgeWeb.persist) window.surgeWeb.persist(); });
+void webPickProject() {
+    EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickProject) window.surgeWeb.pickProject(); });
+}
+
+int persistStorage(bool again) {
+    return EM_ASM_INT({ return window.surgeWeb && window.surgeWeb.persist ? window.surgeWeb.persist($0) : 0; }, int(again));
+}
+
+void webStorageSpace(uint64_t& used, uint64_t& quota) {
+    used = uint64_t(EM_ASM_DOUBLE({ return window.surgeWeb && window.surgeWeb.space ? window.surgeWeb.space(0) : 0; }));
+    quota = uint64_t(EM_ASM_DOUBLE({ return window.surgeWeb && window.surgeWeb.space ? window.surgeWeb.space(1) : 0; }));
+}
+
+bool webStorageAtRisk() {
+    return EM_ASM_INT({ return window.surgeWeb && window.surgeWeb.space ? window.surgeWeb.space(2) : 0; }) != 0;
+}
+
+static std::string g_clip;
+
+void webSetClipboard(const std::string& text) { g_clip = text; }
+
+void webShareClipboard() {
+    ImGuiPlatformIO& io = ImGui::GetPlatformIO();
+    io.Platform_GetClipboardTextFn = [](ImGuiContext*) { return g_clip.c_str(); };
+    io.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
+        g_clip = text ? text : "";
+        EM_ASM({ if (window.surgeWeb && window.surgeWeb.copied) window.surgeWeb.copied(UTF8ToString($0)); }, g_clip.c_str());
+    };
+    // En un Mac los atajos van con Cmd.
+    ImGui::GetIO().ConfigMacOSXBehaviors = EM_ASM_INT({ return /Mac|iPhone|iPad/.test(navigator.platform) ? 1 : 0; }) != 0;
 }
 
 void openUrl(const std::string& url) {
@@ -571,12 +601,21 @@ void openUrl(const std::string& url) { revealInFileManager(url); }
 
 #endif
 
+static Storage g_storage;
+const Storage& storage() { return g_storage; }
+void storageDone(int ticket, int code, const std::string& what) { g_storage = {ticket, code, what}; }
+
 #ifndef __EMSCRIPTEN__
 void webPickAudioFiles() {}
 void webPickLyricsFile() {}
 void webPickMidiFile() {}
+void webPickProject() {}
 void webDownloadFile(const std::string&, const std::string&) {}
-void persistStorage() {}
+int persistStorage(bool) { return 0; }
+void webStorageSpace(uint64_t& used, uint64_t& quota) { used = quota = 0; }
+bool webStorageAtRisk() { return false; }
+void webShareClipboard() {}
+void webSetClipboard(const std::string&) {}
 #endif
 
 }  // namespace surge::platform

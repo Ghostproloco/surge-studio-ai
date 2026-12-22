@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 #include <memory>
 #include <set>
 #include <thread>
@@ -18,6 +20,7 @@
 #include "services/media/links.h"
 #include "services/midi/smf.h"
 #include "services/projects/project_io.h"
+#include "services/util/failure.h"
 #include "services/util/zip_reader.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
@@ -107,6 +110,41 @@ std::string bpmText(double v) {
 
 // ---------------------------------------------------------------- Archivos
 
+// Lo ha traido la pagina y nadie mas lo usa: o pasa al proyecto o se quita.
+bool arrived(const std::string& path) { return platform::kIsWeb && path.rfind(platform::kArrivals, 0) == 0; }
+
+void dropArrival(const std::string& path) {
+    if (!arrived(path)) return;
+    std::error_code ec;
+    fs::remove(pathFromUtf8(path), ec);
+    fs::remove(pathFromUtf8(path).parent_path(), ec);  // cada uno llega en su carpeta
+}
+
+bool sameContent(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (!fs::exists(b, ec) || fs::file_size(a, ec) != fs::file_size(b, ec) || ec) return false;
+    std::ifstream x(a, std::ios::binary), y(b, std::ios::binary);
+    std::vector<char> p(1 << 18), q(1 << 18);
+    while (x && y) {
+        x.read(p.data(), std::streamsize(p.size()));
+        y.read(q.data(), std::streamsize(q.size()));
+        if (x.gcount() != y.gcount() || std::memcmp(p.data(), q.data(), size_t(x.gcount())) != 0) return false;
+    }
+    return x.eof() && y.eof();
+}
+
+// La carpeta de un proyecto soltada en la pagina: pasa entera a los proyectos, con sus audios. Un .surge suelto se queda como esta.
+std::string adopt(const App& app, const std::string& file) {
+    const fs::path dir = pathFromUtf8(file).parent_path();
+    if (!arrived(file) || pathToUtf8(dir.parent_path()) + "/" == platform::kArrivals) return file;
+    std::error_code ec;
+    const fs::path home = pathFromUtf8(app.settings_.projectsDir);
+    fs::create_directories(home, ec);
+    const fs::path to = uniquePath(home / dir.filename());
+    fs::rename(dir, to, ec);
+    return ec ? file : pathToUtf8(to / pathFromUtf8(file).filename());
+}
+
 // Donde se quedan los audios que salen de un ZIP o se han convertido.
 fs::path folder(const App& app) {
     if (!app.projectDir().empty()) return pathFromUtf8(app.projectDir()) / "Audio" / "Importados";
@@ -161,6 +199,8 @@ struct Opener {
             const fs::path out = work / pathFromUtf8(safe);
             if (!zipExtract(src, f.entry, out, o.error, &prog.cancel)) return o;
             src = out;
+            o.made = true;
+        } else if (arrived(f.path)) {
             o.made = true;
         }
         if (f.kind == Kind::Midi) {
@@ -233,16 +273,28 @@ void keep(const App& app, Row& r) {
     if (!r.made || !r.item) return;
     std::error_code ec;
     fs::create_directories(folder(app), ec);
-    const fs::path from = pathFromUtf8(r.path), to = uniquePath(folder(app) / from.filename());
-    fs::rename(from, to, ec);
-    if (ec) {  // el proyecto ha cambiado de disco
-        ec.clear();
-        fs::copy_file(from, to, ec);
-        if (ec) return;  // se queda donde esta, que tambien vale
+    const fs::path from = pathFromUtf8(r.path);
+    fs::path to = folder(app) / from.filename();
+    r.made = false;
+    if (sameContent(from, to)) {  // otra vez el mismo audio: vale el que ya esta
+        fs::remove(from, ec);
+        r.path = pathToUtf8(to);
+        if (const auto had = app.pool_.findByPath(r.path); had && had->buffer && !had->missing) {
+            r.item = had;
+            return;
+        }
+    } else {
+        to = uniquePath(to);
+        fs::rename(from, to, ec);
+        if (ec) {  // el proyecto ha cambiado de disco
+            ec.clear();
+            fs::copy_file(from, to, ec);
+            if (ec) return;  // se queda donde esta, que tambien vale
+        }
     }
     r.path = r.item->path = pathToUtf8(to);
     r.item->name = pathToUtf8(to.filename());
-    r.made = false;
+    r.item->stamp = fileStamp(to);
 }
 
 void discard(Box& b) {
@@ -253,8 +305,9 @@ void discard(Box& b) {
 
 // ---------------------------------------------------------------- Tempo y tono
 
+// Solo el principio: ni el tempo ni el tono miran mas alla de los tres primeros minutos.
 std::vector<float> monoOf(const AudioBuffer& b) {
-    std::vector<float> m(size_t(b.frames), 0.0f);
+    std::vector<float> m(size_t(std::min<int64_t>(b.frames, int64_t(b.sampleRate) * 181)), 0.0f);
     const float k = 1.0f / float(std::max(1, b.numChannels()));
     for (const auto& ch : b.channels)
         for (size_t i = 0; i < m.size(); ++i) m[i] += ch[i] * k;
@@ -354,6 +407,14 @@ int nextToMeasure(const Box& b) {
 
 // ---------------------------------------------------------------- Colocar
 
+std::string cutText(double seconds) {
+    char b[64];
+    std::snprintf(b, sizeof b, seconds < 10 ? "le faltan %.1f s del final" : "le faltan %.0f s del final", seconds);
+    std::string t = b;
+    std::replace(t.begin(), t.end(), '.', ',');
+    return t;
+}
+
 int64_t barStart(const App& app, int64_t at) {
     const double bar = app.project_.samplesPerBar();
     return int64_t(std::llround(std::floor(double(at) / bar + 1e-6) * bar));
@@ -366,8 +427,8 @@ void lookAtTempo(App& app, const std::string& clipId, const Row& r, bool first) 
     if (voice && import::tempoInName(r.file.name) <= 0) return;  // a una voz sola no se le oye un tempo de fiar
     const std::string session = app.project_.id;
     app.jobs_.submit("Midiendo el tempo de " + r.file.name, [&app, item, row = r, clipId, first, session](Job& job) mutable -> std::function<void()> {
-        const Measured m = measure(*item->buffer, row.role != TrackRole::Drums, job);
-        if (job.cancel.load()) return {};
+        Measured m;  // si no se puede medir, el clip se queda como esta: ya ha entrado
+        if (!attempt([&] { m = measure(*item->buffer, row.role != TrackRole::Drums, job); }).empty() || job.cancel.load()) return {};
         note(row, m);
         return [&app, row, clipId, first, session] {
             if (app.project_.id != session || !row.tempo.ok) return;
@@ -433,7 +494,8 @@ void placeOne(App& app, Box& b) {
     app.selectedTrack_ = tid;
     app.selectClip(cid, false);
     app.endEdit();
-    app.toast("Importado: " + r.file.name + " (" + formatTime(r.item->buffer->durationSeconds()) + ")", kGreen, 3);
+    if (const double cut = r.item->info.cutSeconds; cut > 0) app.toast("Importado: " + r.file.name + ". El archivo está cortado: " + cutText(cut) + ".", kYellow, 10);
+    else app.toast("Importado: " + r.file.name + " (" + formatTime(r.item->buffer->durationSeconds()) + ")", kGreen, 3);
     lookAtTempo(app, cid, r, first);
 }
 
@@ -452,6 +514,7 @@ void placeAll(App& app, Box& b) {
     if (plan.tempo == Follow::SongToAudio && app.project_.key.empty() && import::groupKey(items, key, minor)) plan.songKey = analysis::projectKeyName(key, minor);
 
     size_t n = items.size();
+    const double was = app.project_.bpm;
     for (Row& r : b.rows) {
         if (r.use && r.midi) ++n;
         if (!r.use || !r.item) continue;
@@ -460,11 +523,12 @@ void placeAll(App& app, Box& b) {
     }
     app.beginEdit("Importar " + count(n, "archivo", "archivos"));
     if (items.empty() && plan.tempo == Follow::SongToAudio) app.project_.bpm = plan.bpm;  // solo MIDI
-    const auto placed = import::place(app.project_, items, plan);
+    const auto placed = import::place(app.project_, ready(b), plan);
     std::vector<std::string> tracks = placed.tracks;
+    const int64_t bar = barStart(app, int64_t(std::llround(double(plan.at) * was / app.project_.bpm)));  // el mismo compas, si cambia el tempo
     for (Row& r : b.rows)
         if (r.use && r.midi)
-            for (const std::string& id : smf::importToProject(*r.midi, app.project_, barStart(app, plan.at), r.name)) tracks.push_back(id);
+            for (const std::string& id : smf::importToProject(*r.midi, app.project_, bar, r.name)) tracks.push_back(id);
     if (!tracks.empty()) app.selectedTrack_ = tracks.front();
     if (!placed.clips.empty()) app.setClipSelection(placed.clips);
     app.endEdit();
@@ -543,7 +607,8 @@ void launch(App& app, const BoxPtr& b, size_t i) {
                 job.progress.store(prog->fraction.load() * 0.95);
                 if (job.cancel.load()) prog->cancel.store(true);
             });
-            *o = open(file, *prog);
+            // Lo que falle aqui se cuenta como cualquier otro archivo que no se deja abrir.
+            if (std::string why = attempt([&] { *o = open(file, *prog); }); !why.empty()) *o = Opened(), o->error = std::move(why);
         }
         return [&app, b, i, o] {
             --b->running;
@@ -560,7 +625,8 @@ void measureNext(App& app, const BoxPtr& b) {
     ++b->running;
     const Row& r = b->rows[size_t(i)];
     app.jobs_.submit("Midiendo el tempo de " + r.file.name, [b, i, item = r.item, key = r.role != TrackRole::Drums](Job& job) -> std::function<void()> {
-        const Measured m = measure(*item->buffer, key, job);
+        Measured m;
+        attempt([&] { m = measure(*item->buffer, key, job); });  // sin medida se importa igual
         return [b, i, m] {
             --b->running;
             b->measuring = false;
@@ -621,6 +687,7 @@ void lyrics(App& app, import::Scan& scan) {
     for (auto it = scan.files.begin(); it != scan.files.end();) {
         if (it->kind == Kind::Lyrics) {
             app.lyricsImportFile(it->path);
+            dropArrival(it->path);
             it = scan.files.erase(it);
         } else {
             ++it;
@@ -631,8 +698,9 @@ void lyrics(App& app, import::Scan& scan) {
 // Lo encontrado pasa a la cancion o a la ventana.
 void take(App& app, import::Scan scan, const std::string& trackId, int64_t at, bool dropped) {
     if (!scan.project.empty()) {
-        if (app.dirty_) app.toast("Guarda el proyecto actual antes de abrir otro", kYellow, 6);
-        else app.openProject(scan.project);
+        if (import::kindOf(scan.project) == Kind::Zip) app.openProjectZip(scan.project);
+        else if (app.readableProject(scan.project)) app.leaveProject([&app, file = scan.project] { app.openProject(adopt(app, file)); });
+        else dropArrival(scan.project);
         return;
     }
     if (!app.hasProject_ && !scan.files.empty()) app.newUntitledProject();
@@ -757,6 +825,7 @@ std::string detail(const Row& r) {
         std::string k = khz;
         std::replace(k.begin(), k.end(), '.', ',');
         t += " · " + links::mmss(r.item->buffer->durationSeconds()) + " · " + k + (i.channels == 1 ? " mono" : i.channels == 2 ? " estéreo" : " " + std::to_string(i.channels) + " canales");
+        if (i.cutSeconds > 0) t = "Está cortado: " + cutText(i.cutSeconds) + " · " + t;
     } else if (r.midi) {
         size_t n = 0, k = 0;
         for (const auto& m : r.midi->tracks) n += m.notes.size(), k += !m.notes.empty();
@@ -821,7 +890,8 @@ void rowUi(App& app, Box& b, size_t i, const analysis::TempoResult& group, bool 
         dl->AddText(ImVec2(x, a.y + 6 * s), col(on ? kText : kText2), fitText(bad ? r.file.name.c_str() : r.name.c_str(), tw).c_str());
         ImGui::PopFont();
         const std::string line = detail(r);
-        dl->AddText(ImVec2(x, a.y + 8 * s + lh), col(bad ? kYellow : kText2), fitText(line.c_str(), tw).c_str());
+        const bool warn = bad || (r.item && r.item->info.cutSeconds > 0);
+        dl->AddText(ImVec2(x, a.y + 8 * s + lh), col(warn ? kYellow : kText2), fitText(line.c_str(), tw).c_str());
         ImGui::SetCursorScreenPos(ImVec2(x, a.y));
         ImGui::Dummy(ImVec2(tw, h));  // sin identificador: no se ilumina, porque no se pulsa
         if (ImGui::BeginItemTooltip()) {
@@ -976,7 +1046,8 @@ void options(App& app, Box& b, const analysis::TempoResult& t) {
 bool settled(const Box& b) {
     for (const Row& r : b.rows)
         if (r.use && r.busy()) return false;
-    return b.tempo == 2 || (!b.measuring && nextToMeasure(b) < 0);
+    if (b.tempo == 2 && b.touchedTempo) return true;  // ha dicho que no lo quiere
+    return !b.measuring && nextToMeasure(b) < 0;
 }
 
 void windowUi(App& app, Box& b) {
@@ -1024,7 +1095,7 @@ void windowUi(App& app, Box& b) {
     if (bytes > (platform::kIsWeb ? 0.6e9 : 3e9)) {
         ImGui::AlignTextToFramePadding();
         char gb[96];
-        std::snprintf(gb, sizeof gb, "Ocuparán %.1f GB de memoria.", bytes / 1e9);
+        std::snprintf(gb, sizeof gb, platform::kIsWeb ? "Ocupan %.1f GB de los 2 que deja el navegador." : "Ocupan %.1f GB de memoria.", bytes / 1e9);
         std::string m = gb;
         std::replace(m.begin(), m.end() - 1, '.', ',');
         ImGui::TextColored(vec(kYellow), "%s", m.c_str());
@@ -1051,9 +1122,8 @@ void windowUi(App& app, Box& b) {
 
 }  // namespace
 
-void start(App& app, const std::vector<std::string>& paths, const std::string& trackId, int64_t at) {
+void start(App& app, const std::vector<std::string>& paths, const std::string& trackId, int64_t at, bool dropped) {
     if (paths.empty()) return;
-    const bool dropped = at >= 0 && at == app.dropPos_;
     // Una carpeta o un ZIP pueden tardar en recorrerse; los archivos sueltos, no.
     bool slow = false;
     for (const std::string& p : paths) {
@@ -1088,7 +1158,8 @@ void tick(App& app) {
             if (!b->work.empty()) fs::remove_all(b->work, ec);
             // En el navegador el ZIP es una copia nuestra: ya no hace falta y ocupa sitio.
             if (platform::kIsWeb) {
-                for (const std::string& z : b->zips) fs::remove(pathFromUtf8(z), ec);
+                for (const std::string& z : b->zips) dropArrival(z);
+                for (const Row& r : b->rows) dropArrival(r.file.path);
                 platform::persistStorage();
             }
             g_boxes.erase(g_boxes.begin() + std::ptrdiff_t(k));

@@ -10,11 +10,17 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
+#include <utility>
 
 #include "imgui_internal.h"
 #include "engine/timeline/edit_time.h"
 #include "services/projects/project_io.h"
+#include "services/projects/project_zip.h"
+#include "services/util/failure.h"
 #include "services/util/paths.h"
+#include "services/util/sysinfo.h"
+#include "services/util/zip_writer.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
@@ -116,6 +122,11 @@ void App::init() {
     startTime_ = lastAutosave_ = std::chrono::steady_clock::now();
     std::string err;
     if (!loadSettings(settings_, err)) toast(err, kYellow);
+    // El navegador solo conserva lo que hay en la carpeta de la persona: en cualquier otra, los proyectos se pierden al salir.
+    if (platform::kIsWeb && !settings_.projectsDir.empty()) {
+        const std::string rel = relativeGeneric(pathFromUtf8(settings_.projectsDir), defaultDocumentsDirectory().parent_path());
+        if (rel.empty() || rel.rfind("..", 0) == 0) settings_.projectsDir.clear();
+    }
     if (settings_.projectsDir.empty()) settings_.projectsDir = pathToUtf8(defaultDocumentsDirectory() / "Proyectos");
 
     std::error_code ec;
@@ -132,21 +143,19 @@ void App::init() {
     fx::install();
     systemReducedMotion_ = fx::systemReducedMotion();
 
-    // Recuperacion: si existe el candado de sesion, la anterior no se cerro bien.
+    // Si existe el candado de sesion, la anterior no se cerro bien (en el navegador no hay cierre: existe siempre).
     fs::path lock = cfg / "session.lock";
-    fs::path autosave = cfg / "Recovery" / "autosave.surge";
-    if (fs::exists(lock, ec) && fs::exists(autosave, ec)) {
-        recoveryCandidate_ = pathToUtf8(autosave);
-        std::string text;
-        if (readFileToString(cfg / "Recovery" / "recovery.json", text, err)) {
-            try {
-                auto j = nlohmann::json::parse(text);
-                recoveryOriginal_ = j.value("projectFile", "");
-            } catch (...) {
-            }
-        }
+    if (fs::exists(lock, ec)) {
+        recovery_ = recovery::find(cfg / "Recovery");
+        lostTake_ = recovery::findTake(cfg / "Recovery");
     }
     writeFileAtomic(lock, timestampIso(), err);
+    jobs_.onFailure = [this](const std::string& label, const std::string& why) {
+        editGroup_ = 0;
+        keepSpareMemory();
+        republish();
+        toast("«" + label + "» se ha quedado sin terminar. " + why, kRed, 12);
+    };
 
     browseDir_ = settings_.lastBrowseDir;
     if (browseDir_.empty() || !fs::is_directory(pathFromUtf8(browseDir_), ec)) {
@@ -199,15 +208,62 @@ void App::shutdown() {
     platform::persistStorage();
     std::error_code ec;
     fs::remove(configDirectory() / "session.lock", ec);
-    // Cierre limpio: el autoguardado ya no hace falta.
-    fs::remove(configDirectory() / "Recovery" / "autosave.surge", ec);
+    recovery::clear(configDirectory() / "Recovery");  // cierre limpio: la copia automatica ya no hace falta
+}
+
+// ---------------------------------------------------------------------------
+// Fallos inesperados
+// ---------------------------------------------------------------------------
+
+void App::closeWindows() {
+    for (auto& [key, open] : panels())
+        if (std::strcmp(key, "playlist") != 0) *open = false;
+    for (bool* open : {&showLinks_, &showBeat_, &showSong_, &showPrompter_, &showFxEditor_, &showMaster_, &showVocal_, &showProducer_, &showCompose_,
+                       &showSmartEdit_, &showAppearance_, &showAudioSettings_, &showExport_, &showNewProject_, &showCommandPalette_, &showAbout_,
+                       &showFirstRun_, &showSaveWorkspace_, &showPathPrompt_, &showProjectList_})
+        *open = false;
+    importui::reset();
+    if (!ImGui::GetCurrentContext()->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, false);
+}
+
+bool App::frameFailed(const std::string& why) {
+    keepSpareMemory();
+    // Lo que se quedo a medias: el paso de deshacer abierto y el sonido, que sigue con lo que hay en la cancion.
+    editGroup_ = 0;
+    submenuInline_.clear();
+    attempt([this] { republish(); });
+    // Con fotogramas buenos de por medio no es lo mismo fallando sin parar: es un boton que falla cada vez que se pulsa.
+    if (goodFrames_ >= 3) failLevel_ = failures_ = 0;
+    goodFrames_ = 0;
+    animating_ = true;
+    if (++failures_ >= 3) {
+        failures_ = 0;
+        if (++failLevel_ > 1) return false;
+        closeWindows();
+    }
+    dropToasts("fallo");
+    const std::string text = failLevel_ ? "Algo falla una y otra vez. " + why + " He cerrado las ventanas para que puedas seguir: guarda ahora."
+                                        : "Algo ha fallado y se ha quedado a medias. " + why + " Lo demás sigue; guarda, por si acaso.";
+    if (hasProject_ && dirty_) offer(text, {{"Guardar", [this] { saveProject(); }}}, kRed, 25);
+    else toast(text, kRed, 12);
+    toasts_.back().tag = "fallo";
+    return true;
+}
+
+void App::drawLateToasts() {
+    if (!toastsDrawn_) drawToasts();
 }
 
 bool App::requestQuit() {
+    if (rec_.active) {  // lo grabado entra antes en la cancion
+        stopTransport();
+        finishRecording();
+    }
     if (!dirty_ || !hasProject_) {
         quitConfirmed_ = true;
         return true;
     }
+    leaveThen_ = {};
     quitRequested_ = true;
     return false;
 }
@@ -222,6 +278,10 @@ void App::offer(const std::string& text, std::vector<std::pair<std::string, std:
     toasts_.back().actions = std::move(actions);
 }
 
+void App::dropToasts(const std::string& tag) {
+    std::erase_if(toasts_, [&](const Toast& t) { return t.tag == tag; });
+}
+
 void App::toast(const std::string& text, unsigned color, double seconds) {
     toasts_.push_back({text, color, ImGui::GetTime() + seconds});
     while (toasts_.size() > 5) toasts_.pop_front();
@@ -231,6 +291,12 @@ void App::toast(const std::string& text, unsigned color, double seconds) {
 // ---------------------------------------------------------------------------
 // Audio
 // ---------------------------------------------------------------------------
+
+// Lo que se puede pedir. El navegador no baja de 256.
+const std::vector<int>& App::bufferSizes() {
+    static const std::vector<int> all = platform::kIsWeb ? std::vector<int>{256, 512, 1024, 2048, 4096} : std::vector<int>{32, 64, 128, 256, 512, 1024, 2048, 4096};
+    return all;
+}
 
 void App::startAudio() {
     AudioDeviceConfig cfg;
@@ -666,6 +732,14 @@ static void resetSession(App& a) {
     a.restoreReset();
     a.stretch_.reset();
     importui::reset();
+    a.aim_ = App::DropAim();
+    a.export_.fileName[0] = 0;  // el de la cancion que se abra
+    a.export_.results.clear();
+    a.export_.range = 0;
+    a.masterMeter_ = MeterState();
+    a.loud_ = App::LiveLoud();
+    a.engine_.meters().loudnessReset.store(true);
+    a.micWait_ = 0;
 }
 
 void App::openVoiceLab(const char* tab) {
@@ -717,10 +791,37 @@ void App::newProject(const std::string& name, const std::string& parentDir, int 
         settings_.addRecent(projectFile_);
         saveSettings(settings_, err);
         platform::persistStorage();
-        toast("Proyecto creado en " + pathToUtf8(file.parent_path()), kGreen, 5);
+        toast(platform::kIsWeb ? std::string("Proyecto creado") : "Proyecto creado en " + pathToUtf8(file.parent_path()), kGreen, 5);
     } else {
         toast("No se pudo guardar: " + err, kRed, 8);
     }
+}
+
+void App::switchProject(const std::string& file) {
+    if (readableProject(file)) leaveProject([this, file] { openProject(file); });
+}
+
+bool App::readableProject(const std::string& file) {
+    Project p;
+    std::vector<MediaRef> refs;
+    std::string err;
+    const fs::path path = pathFromUtf8(file);
+    if (loadProjectFile(path, p, refs, err)) return true;
+    const std::string text = "No se ha podido abrir «" + pathToUtf8(path.stem()) + "». " + err + ".";
+    const fs::path copy = lastGoodBackup(path);
+    if (copy.empty()) {
+        toast(text, kRed, 12);
+        return false;
+    }
+    // El archivo danado se queda como esta: la copia se abre a su lado, con sus mismos audios.
+    offer(text + " Queda su copia de seguridad anterior: " + recovery::when(recovery::dateOf(copy)) + ".", {{"Abrir la copia", [this, path, copy] {
+        const fs::path to = uniquePath(path.parent_path() / pathFromUtf8(pathToUtf8(path.stem()) + " (recuperada).surge"));
+        std::error_code ec;
+        fs::copy_file(copy, to, ec);
+        if (ec) toast("No se ha podido abrir la copia: " + ec.message(), kRed, 10);
+        else switchProject(pathToUtf8(to));
+    }}}, kRed, 60);
+    return false;
 }
 
 bool App::openProject(std::string file) {
@@ -728,7 +829,7 @@ bool App::openProject(std::string file) {
     std::vector<MediaRef> refs;
     std::string err;
     if (!loadProjectFile(pathFromUtf8(file), p, refs, err)) {
-        toast("No se pudo abrir el proyecto: " + err, kRed, 10);
+        readableProject(file);  // lo explica y ofrece su copia
         return false;
     }
     resetSession(*this);
@@ -736,9 +837,17 @@ bool App::openProject(std::string file) {
     projectFile_ = file;
     hasProject_ = true;
     playlistFirst_ = 6;
+    // En el navegador, un .surge que no esta en su carpeta es una copia de paso: se guarda como un proyecto nuevo.
+    const bool loose = platform::kIsWeb && file.rfind(settings_.projectsDir, 0) != 0 && file.rfind(pathToUtf8(configDirectory()), 0) != 0;
+    if (loose) {
+        projectFile_.clear();
+        dirty_ = true;
+        std::error_code ec;
+        fs::remove(pathFromUtf8(file), ec);
+    }
     fitPending_ = std::any_of(project_.tracks.begin(), project_.tracks.end(), [](const Track& t) { return !t.clips.empty(); });   // se abre viendo la cancion entera
     if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
-    settings_.addRecent(file);
+    if (!loose) settings_.addRecent(file);
     saveSettings(settings_, err);
     platform::persistStorage();
 
@@ -788,10 +897,12 @@ bool App::openProject(std::string file) {
                 }
                 republish();
             };
-        });
+        }, [item](const std::string& why) { item->missing = true, item->error = why; });
     }
     republish();
-    if (missing) toast(std::to_string(missing) + " archivo(s) de audio no encontrados. Los clips se conservan.", kYellow, 10);
+    if (missing) toast((missing == 1 ? std::string("Falta un archivo de audio de esta canción.") : "Faltan " + std::to_string(missing) + " archivos de audio de esta canción.") +
+                           (loose ? " Un .surge suelto no los lleva dentro: en el otro sitio usa «Descargar el proyecto» o «Guardar una copia en ZIP»."
+                                  : " Su sitio se conserva."), kYellow, loose ? 20 : 10);
     else toast("Proyecto abierto: " + project_.name, kGreen, 3);
     return true;
 }
@@ -813,11 +924,42 @@ bool App::saveProject() {
         return false;
     }
     dirty_ = false;
+    dropToasts("fallo");
+    recovery::clear(configDirectory() / "Recovery");  // la copia automatica se queda vieja: el proyecto lo tiene todo
+    rec_.noted = false;                               // si se esta grabando, esa toma aun no esta: se apunta otra vez
     settings_.addRecent(projectFile_);
     saveSettings(settings_, err);  // la lista de recientes no debe depender de cerrar bien (web: no hay cierre)
-    platform::persistStorage();
-    toast(platform::kIsWeb ? "Guardado en este navegador" : "Guardado", kGreen, 2);
+    saveTicket_ = platform::persistStorage(true);  // en la web lo dice storageTick() cuando el navegador lo confirma
+    if (!platform::kIsWeb) toast("Guardado", kGreen, 2);
     return true;
+}
+
+void App::storageTick() {
+    const platform::Storage& st = platform::storage();
+    if (st.done == storageSeen_) return;
+    storageSeen_ = st.done;
+    const bool mine = saveTicket_ != 0 && st.done >= saveTicket_;
+    if (mine) saveTicket_ = 0;
+    if (st.code == 0) {
+        storageBad_ = false;
+        dropToasts("guardar");
+        if (mine) toast("Guardado en este navegador", kGreen, 2);
+        return;
+    }
+    if (mine) dirty_ = hasProject_;
+    if (storageBad_ && !mine) return;  // ya esta dicho
+    storageBad_ = true;
+    dropToasts("guardar");
+    std::vector<std::pair<std::string, std::function<void()>>> what;
+    if (hasProject_) {
+        what.push_back({"Descargar el proyecto", [this] { downloadProject(); }});
+        what.push_back({"Volver a intentarlo", [this] { saveProject(); }});
+    }
+    if (st.code == 1) what.push_back({"Hacer sitio", [this] { showProjectList_ = true; }});
+    offer(st.code == 1 ? "No queda sitio en este navegador. No se ha podido guardar " + st.what + "."
+                       : "El navegador no ha podido guardar " + st.what + ".",
+          std::move(what), kRed, 3600);
+    toasts_.back().tag = "guardar";
 }
 
 bool App::saveProjectAs(const std::string& parentDir, const std::string& name) {
@@ -831,7 +973,18 @@ bool App::saveProjectAs(const std::string& parentDir, const std::string& name) {
     return saveProject();
 }
 
+void App::leaveProject(std::function<void()> then) {
+    if (rec_.active) {  // lo grabado entra antes en la cancion
+        stopTransport();
+        finishRecording();
+    }
+    if (!hasProject_ || !dirty_) return then();
+    leaveThen_ = std::move(then);
+    quitRequested_ = true;
+}
+
 void App::closeProject() {
+    recovery::clear(configDirectory() / "Recovery");
     resetSession(*this);
     project_ = Project();
     projectFile_.clear();
@@ -839,23 +992,79 @@ void App::closeProject() {
     republish();
 }
 
-void App::autosaveTick() {
-    if (!hasProject_ || !dirty_ || settings_.autosaveMinutes <= 0) return;
-    auto now = std::chrono::steady_clock::now();
-    if (now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes)) return;
+bool App::autosaveTick(bool force) {
+    if (!hasProject_ || !dirty_) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (!force && (settings_.autosaveMinutes <= 0 || now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes))) return true;
     lastAutosave_ = now;
-    fs::path dir = configDirectory() / "Recovery";
+    const fs::path dir = configDirectory() / "Recovery";
     std::string err;
-    // El autoguardado nunca sobrescribe el proyecto: va a la carpeta de recuperacion.
-    std::string text = serializeProject(project_, pool_, projectFile_.empty() ? dir : pathFromUtf8(projectDir()));
-    if (writeFileAtomic(dir / "autosave.surge", text, err)) {
-        nlohmann::json j;
-        j["projectFile"] = projectFile_;
-        j["time"] = timestampIso();
-        writeFileAtomic(dir / "recovery.json", j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), err);
-        statusLine_ = "Autoguardado de recuperacion " + timestampIso().substr(11);
-        platform::persistStorage();
+    const bool ok = recovery::write(dir, serializeProject(project_, pool_, projectFile_.empty() ? dir : pathFromUtf8(projectDir())), projectFile_, project_.name, err);
+    dropToasts("copia");
+    if (ok) {
+        statusLine_ = "Copia automática hecha a las " + timestampIso().substr(11, 5);
+    } else {
+        toast("No se ha podido hacer la copia automática: " + err + ". Guarda la canción.", kYellow, 12);
+        toasts_.back().tag = "copia";
     }
+    platform::persistStorage();
+    return ok;
+}
+
+// ---- El proyecto entero en un archivo ----
+
+void App::downloadProject() {
+    if (!hasProject_ || zipping_) return;
+    const std::string name = sanitizeFileName(project_.name) + ".zip";
+    fs::path zip;
+    std::error_code ec;
+    if (platform::kIsWeb) {
+        fs::create_directories("/tmp/surge-exports", ec);
+        zip = fs::path("/tmp/surge-exports") / pathFromUtf8(name);
+    } else {
+        const auto r = platform::saveFile("Guardar una copia del proyecto con sus audios", name, "Proyecto en ZIP", "zip");
+        if (r.available && (!r.accepted || r.paths.empty())) return;
+        fs::create_directories(pathFromUtf8(settings_.projectsDir), ec);
+        zip = r.available ? pathFromUtf8(r.paths[0]) : uniquePath(pathFromUtf8(settings_.projectsDir) / pathFromUtf8(name));
+    }
+    syncPluginStates(*this);
+    // El trabajo va aparte: se lleva una foto de la cancion y de la lista de audios.
+    auto song = std::make_shared<Project>(project_);
+    auto media = std::make_shared<MediaPool>();
+    for (const auto& [id, m] : pool_.items()) media->add(std::make_shared<MediaItem>(*m));
+    zipping_ = true;
+    jobs_.submit("Preparando el ZIP de la canción", [this, song, media, zip](Job& job) -> std::function<void()> {
+        auto r = std::make_shared<Packed>(packProject(*song, *media, zip, &job.cancel, &job.progress));
+        return [this, r, zip] {
+            zipping_ = false;
+            if (!r->ok) {
+                toast("No se ha podido hacer el ZIP: " + r->error, kRed, 10);
+                return;
+            }
+            std::string text = (platform::kIsWeb ? "Proyecto descargado (" : "Copia guardada en " + pathToUtf8(zip) + " (") + formatBytes(r->bytes) + ").";
+            text += platform::kIsWeb ? " Para abrirlo en otro sitio, arrástralo al estudio." : "";
+            if (!r->missing.empty()) text += r->missing.size() == 1 ? " Falta dentro un audio que no se encuentra: " + r->missing[0] + "."
+                                                                   : " Faltan dentro " + std::to_string(r->missing.size()) + " audios que no se encuentran.";
+            if (platform::kIsWeb) platform::webDownloadFile(pathToUtf8(zip), pathToUtf8(zip.filename()));
+            toast(text, r->missing.empty() ? kGreen : kYellow, 9);
+        };
+    }, [this](const std::string&) { zipping_ = false; });
+}
+
+void App::openProjectZip(const std::string& zip) {
+    const std::string name = pathToUtf8(pathFromUtf8(zip).filename());
+    const fs::path dir = pathFromUtf8(settings_.projectsDir);
+    jobs_.submit("Abriendo " + name, [this, zip, name, dir](Job& job) -> std::function<void()> {
+        auto err = std::make_shared<std::string>();
+        const fs::path file = unpackProject(pathFromUtf8(zip), dir, *err, &job.cancel, &job.progress);
+        std::error_code ec;
+        if (platform::kIsWeb) fs::remove(pathFromUtf8(zip), ec);  // es una copia nuestra
+        return [this, file, name, err, cancelled = job.cancel.load()] {
+            if (!file.empty()) switchProject(pathToUtf8(file));
+            else if (!cancelled) toast("No se ha podido abrir " + name + ". " + *err + ".", kRed, 10);
+            platform::persistStorage();
+        };
+    });
 }
 
 // ---- Revisiones ----
@@ -917,8 +1126,8 @@ bool App::restoreRevision(const std::string& file, std::string& error) {
 // Importacion
 // ---------------------------------------------------------------------------
 
-void App::importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at) {
-    importui::start(*this, files, trackId, at);
+void App::importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at, bool dropped) {
+    importui::start(*this, files, trackId, at, dropped);
 }
 
 void App::requestOpenProject() {
@@ -928,12 +1137,12 @@ void App::requestOpenProject() {
         showProjectList_ = true;
         return;
     }
-    if (r.accepted && !r.paths.empty()) openProject(r.paths[0]);
+    if (r.accepted && !r.paths.empty()) switchProject(r.paths[0]);
 }
 
 void App::requestImportDialog(const std::string& trackId) {
     if (platform::kIsWeb) {
-        // Selector del navegador; los archivos llegan despues por onDropFiles.
+        // Selector del navegador; los archivos llegan despues por onPickedFiles.
         pendingSampleTrack_ = trackId;
         platform::webPickAudioFiles();
         return;
@@ -949,22 +1158,30 @@ void App::requestImportDialog(const std::string& trackId) {
     if (r.accepted) importFiles(r.paths, trackId, at);
 }
 
+void App::aimDrop(float x, float y) {
+    ImGui::GetIO().AddMousePosEvent(x, y);
+    aim_ = DropAim();
+    aim_.frames = 2;
+}
+
 void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
-    if (showVoiceLab_ && !va_.manual && va_.hoverAt >= 0 && ImGui::GetTime() - va_.hoverAt < 0.5 && va_.run == VoiceAuto::Run::None) {
-        voiceAutoDrop(utf8Paths);
+    if (aim_.frames > 0) {
+        aim_.files.insert(aim_.files.end(), utf8Paths.begin(), utf8Paths.end());
         return;
     }
-    // Con el raton sobre la Playlist, a esa pista y en ese punto. En la web, a la pista desde la que se abrio el selector.
-    std::string track;
-    int64_t at = -1;
-    if (hasProject_ && !pendingSampleTrack_.empty() && project_.findTrack(pendingSampleTrack_)) {
-        track = pendingSampleTrack_;
-    } else if (hasProject_ && dropPos_ >= 0 && ImGui::GetTime() - dropTime_ < 0.5) {
-        track = dropTrack_;
-        at = dropPos_;
-    }
+    const DropAim aim = std::move(aim_);
+    aim_ = DropAim();
+    if (aim.voice && showVoiceLab_ && va_.run == VoiceAuto::Run::None) return voiceAutoDrop(utf8Paths);
+    // Sobre la Playlist, a esa pista y en ese punto.
+    const bool there = aim.known && hasProject_ && aim.at >= 0;
+    importFiles(utf8Paths, there ? aim.track : std::string(), there ? aim.at : -1, there);
+}
+
+void App::onPickedFiles(const std::vector<std::string>& utf8Paths) {
+    // A la pista desde la que se abrio el selector (la muestra de un Sampler); si no, donde esta el cursor.
+    const std::string track = hasProject_ && project_.findTrack(pendingSampleTrack_) ? pendingSampleTrack_ : std::string();
     pendingSampleTrack_.clear();
-    importFiles(utf8Paths, track, at);
+    importFiles(utf8Paths, track, -1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1104,40 +1321,70 @@ void App::startExport() {
     export_.running = true;
     export_.results.clear();
     export_.progress = std::make_shared<ExportProgress>();
-    auto progress = export_.progress;
-    jobs_.submit("Exportando", [this, items, req, progress](Job& job) -> std::function<void()> {
-        auto results = std::make_shared<std::vector<ExportResult>>();
-        for (size_t i = 0; i < items->size(); ++i) {
-            if (job.cancel.load()) progress->cancel.store(true);
-            ExportRequest r = req;
-            r.path = (*items)[i].path;
-            ExportProgress sub;
-            {
-                ProgressMirror mirror([&] {
-                    double f = (double(i) + sub.fraction.load()) / double(items->size());
-                    progress->fraction.store(f);
-                    job.progress.store(f);
-                    if (progress->cancel.load()) sub.cancel.store(true);
-                });
-                results->push_back(exportMix(*(*items)[i].graph, r, &sub));
-            }
-            if (!results->back().ok) break;
+
+    struct Work {
+        std::vector<Item> items;
+        std::unique_ptr<MixExport> now;
+        std::vector<ExportResult> results;
+        bool cancelled = false;
+        // En la web, varias pistas se bajan juntas: un navegador no deja bajar diez archivos seguidos sin preguntar.
+        std::unique_ptr<ZipWriter> zip;
+        fs::path zipFile;
+    };
+    auto w = std::make_shared<Work>();
+    w->items = std::move(*items);
+    if (platform::kIsWeb && export_.stems) {
+        w->zipFile = uniquePath(dir / pathFromUtf8(base + " - pistas.zip"));
+        const double seconds = double(end - start) / project_.sampleRate, rate = req.sampleRate > 0 ? req.sampleRate : project_.sampleRate;
+        const double bytes = req.wav.format == WavFormat::Pcm16 ? 2 : req.wav.format == WavFormat::Pcm24 ? 3 : 4;
+        w->zip = std::make_unique<ZipWriter>(w->zipFile, uint64_t((seconds * rate * 2 * bytes + 4096) * double(w->items.size())));
+    }
+    jobs_.submitSteps("Exportando", [w, req, progress = export_.progress](Job& job) {
+        if (job.cancel.load() || progress->cancel.load()) {
+            w->cancelled = true;
+            w->now.reset();
+            return false;
         }
-        return [this, results]() {
-            export_.running = false;
-            export_.results = *results;
-            if (platform::kIsWeb)
-                for (const ExportResult& r : *results)
-                    if (r.ok) platform::webDownloadFile(pathToUtf8(r.path), pathToUtf8(r.path.filename()));
-            bool allOk = !results->empty() && std::all_of(results->begin(), results->end(), [](const ExportResult& r) {
-                return r.ok && r.verify.allOk();
-            });
-            if (allOk)
-                toast("Exportación terminada y verificada", kGreen, 5);
-            else
-                toast("La exportacion tuvo problemas: revisa el informe", kRed, 8);
-        };
-    });
+        Item& it = w->items[w->results.size()];
+        if (!w->now) {
+            ExportRequest r = req;
+            r.path = it.path;
+            w->now = std::make_unique<MixExport>(*it.graph, r);
+        }
+        const bool more = w->now->step();
+        const double f = (double(w->results.size()) + w->now->fraction()) / double(w->items.size());
+        progress->fraction.store(f);
+        job.progress.store(f);
+        if (more) return true;
+        w->results.push_back(w->now->result());
+        w->now.reset();
+        it.graph.reset();
+        ExportResult& r = w->results.back();
+        if (w->zip && r.ok) {
+            if (!w->zip->addFile(pathToUtf8(r.path.filename()), r.path)) r.ok = false, r.error = w->zip->error();
+            std::error_code gone;
+            fs::remove(r.path, gone);
+        }
+        return r.ok && w->results.size() < w->items.size();
+    }, [this, w] {
+        export_.running = false;
+        if (w->cancelled) {
+            toast("Exportación cancelada", kYellow, 4);
+            return;
+        }
+        export_.results = w->results;
+        const bool some = std::any_of(w->results.begin(), w->results.end(), [](const ExportResult& r) { return r.ok; });
+        if (w->zip && some) {
+            if (w->zip->finish()) platform::webDownloadFile(pathToUtf8(w->zipFile), pathToUtf8(w->zipFile.filename()));
+            else toast("No se ha podido juntar las pistas en un ZIP: " + w->zip->error(), kRed, 10);
+        } else if (platform::kIsWeb && some) {
+            platform::webDownloadFile(pathToUtf8(w->results[0].path), pathToUtf8(w->results[0].path.filename()));
+        }
+        if (std::all_of(w->results.begin(), w->results.end(), [](const ExportResult& r) { return r.ok && r.verify.allOk(); }))
+            toast("Exportación terminada y verificada", kGreen, 5);
+        else
+            toast("La exportación no ha salido bien. En la ventana «Exportar» pone por qué", kRed, 8);
+    }, [this](const std::string&) { export_.running = false; });
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,7 +1555,7 @@ void App::checkUpdates(bool manual) {
             upd_.status = d.message;
             if (d.newer || manual) toast(d.message, d.newer ? kViolet : kGreen, 10);
         };
-    });
+    }, [this](const std::string& why) { upd_.running = false, upd_.status = why; });
 }
 
 void App::drawUpdateMenu() {
@@ -1339,8 +1586,23 @@ void App::drawUpdateMenu() {
 }
 
 void App::frame() {
-    animating_ = false;
-    jobs_.poll();
+    animating_ = toastsDrawn_ = false;
+    drawFrame();
+    ++goodFrames_;
+    // Lo que se ha soltado ya tiene debajo lo que toca: la Playlist y el Voice Lab acaban de decir si estaban ahi.
+    if (aim_.frames > 0) {
+        animating_ = true;
+        if (--aim_.frames == 0) {
+            aim_.known = true;
+            aim_.voice = showVoiceLab_ && !va_.manual && va_.hoverAt >= 0 && ImGui::GetTime() - va_.hoverAt < 0.1;
+            if (dropPos_ >= 0 && ImGui::GetTime() - dropTime_ < 0.1) aim_.track = dropTrack_, aim_.at = dropPos_;
+            if (!aim_.files.empty()) onDropFiles(std::exchange(aim_.files, {}));
+        }
+    }
+}
+
+void App::drawFrame() {
+    jobs_.poll(jobSlice_);
     if (styleRebuild_) {
         settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
         applyStyle(uiScale());
@@ -1372,6 +1634,7 @@ void App::frame() {
     stretchEnsureRendered();
     tuneEnsureRendered();
     autosaveTick();
+    storageTick();
     handleShortcuts();
 
     // Titulo de la ventana con estado de guardado.
@@ -1384,6 +1647,13 @@ void App::frame() {
 
     drawTopBar();
     drawStatusBar();
+    if (!testFail_.empty()) {
+        ImGui::Begin("prueba");
+        ImGui::BeginChild("dentro", ImVec2(100, 100));
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
+        if (testFail_.back() != '*') throw std::runtime_error(std::exchange(testFail_, {}));
+        throw std::runtime_error(testFail_);  // en todos los fotogramas
+    }
     if (hasProject_)
         drawDockspace();
     else
@@ -1424,6 +1694,7 @@ void App::beginLights() {
 }
 
 void App::drawToasts() {
+    toastsDrawn_ = true;
     const double now = ImGui::GetTime();
     // Cada aviso caduca por su cuenta (uno largo no retiene a los demas).
     toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(), [&](const Toast& t) { return t.until < now; }),
@@ -1448,7 +1719,7 @@ void App::drawToasts() {
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking |
                          (buttons ? 0 : ImGuiWindowFlags_NoInputs));
-        if (buttons && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         {
             const ImVec2 a = ImGui::GetWindowPos(), z = ImGui::GetWindowSize();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 6 * uiScale(), a.y + 9 * uiScale()), ImVec2(a.x + 9 * uiScale(), a.y + z.y - 9 * uiScale()), col(it->color), 2.0f);
@@ -1460,13 +1731,13 @@ void App::drawToasts() {
             ImGui::Spacing();
             for (size_t k = 0; k < it->actions.size(); ++k) {
                 if (k) ImGui::SameLine(0, 8 * uiScale());
-                if (k == 0 ? ui::primaryButton(it->actions[k].first.c_str()) : ImGui::Button(it->actions[k].first.c_str())) {
+                if (k == 0 ? ui::primaryButton(it->actions[k].first.c_str()) : ui::sideButton(it->actions[k].first.c_str())) {
                     chosen = it->actions[k].second;
                     it->until = 0;
                 }
             }
             ImGui::SameLine(0, 8 * uiScale());
-            if (ui::iconButton("cerrar", ui::Icon::Cross, ImGui::GetFrameHeight(), false, false, "Dejarlo como esta")) it->until = 0;
+            if (ui::iconButton("cerrar", ui::Icon::Cross, 32 * uiScale(), false, false, "Dejarlo como está")) it->until = 0;
             if (it->until > 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_ChildWindows)) it->until = std::max(it->until, now + 3);
         }
         y -= ImGui::GetWindowHeight() + 6 * uiScale();

@@ -156,6 +156,7 @@ TEST(importar_nombres_de_pista_limpios) {
     CHECK(im::trackNames({"Mi tema final.wav"}) == V({"Mi tema final"}));
     CHECK(im::trackNames({"100 BPM.wav"}) == V({"100 BPM"}));  // no se queda sin nombre
     CHECK(im::trackNames({"Tema_01_Kick.wav", "Tema_02_Snare.wav"}) == V({"Kick", "Snare"}));
+    CHECK(im::trackNames({"Tema largo 1.wav", "Tema largo 2.wav"}) == V({"Tema largo 1", "Tema largo 2"}));
 }
 
 TEST(importar_reconoce_el_tipo_de_pista) {

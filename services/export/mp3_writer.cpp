@@ -179,109 +179,123 @@ int mp3OutputRate(int r) {
     return r % 11025 == 0 ? 44100 : 48000;  // familia de 44,1 kHz (22050, 88200...) a 44,1; el resto a 48
 }
 
-bool writeMp3(const fs::path& path, const AudioBuffer& buf, const Mp3Options& opt, std::string& error) {
+namespace {
+
+class Mp3Sink : public AudioSink {
+public:
+    ~Mp3Sink() override {
+        if (lame_) g_api.close(lame_);
+    }
+
+    bool open(const fs::path& path, const AudioShape& shape, const Mp3Options& opt, std::string& error) {
+        const LameApi& L = g_api;
+        if (shape.frames <= 0 || shape.channels <= 0) {
+            error = "No hay audio que codificar";
+            return false;
+        }
+        if (lame_ = L.init(); !lame_) {
+            error = "No se pudo iniciar el codificador MP3";
+            return false;
+        }
+        channels_ = shape.channels >= 2 ? 2 : 1;
+        L.set_in_samplerate(lame_, shape.sampleRate);
+        L.set_out_samplerate(lame_, mp3OutputRate(shape.sampleRate));
+        L.set_num_channels(lame_, channels_);
+        L.set_mode(lame_, channels_ == 2 ? 1 /* JOINT_STEREO */ : 3 /* MONO */);
+        L.set_quality(lame_, 2);  // alta calidad
+        L.set_bWriteVbrTag(lame_, 1);  // cabecera Xing/LAME: duracion exacta y reproduccion sin huecos
+        if (opt.vbr) {
+            L.set_VBR(lame_, 4 /* vbr_mtrh */);
+            L.set_VBR_quality(lame_, float(std::max(0, std::min(9, opt.vbrQuality))));
+        } else {
+            L.set_VBR(lame_, 0 /* vbr_off */);
+            L.set_brate(lame_, opt.bitrateKbps);
+        }
+        L.id3_init(lame_);
+        L.id3_v2_only(lame_);
+        if (!opt.title.empty()) L.id3_title(lame_, utf8ToLatin1(opt.title).c_str());
+        L.id3_comment(lame_, "SURGE STUDIO AI");
+        if (L.init_params(lame_) < 0) {
+            error = "Parámetros de MP3 no válidos";
+            return false;
+        }
+        return file_.open(path, 0, error);
+    }
+
+    bool write(const float* const* ch, int64_t frames, std::string& error) override {
+        for (int64_t pos = 0; pos < frames; pos += kChunk) {
+            const int n = int(std::min<int64_t>(kChunk, frames - pos));
+            for (int c = 0; c < channels_; ++c)
+                for (int i = 0; i < n; ++i) in_[c][size_t(i)] = std::clamp(ch[c][pos + i], -1.0f, 1.0f);  // LAME espera [-1, 1]
+            const int w = g_api.encode_float(lame_, in_[0].data(), in_[channels_ - 1].data(), n, out_.data(), int(out_.size()));
+            if (w < 0) {
+                error = "Error del codificador MP3 (" + std::to_string(w) + ")";
+                return false;
+            }
+            put(w);
+        }
+        if (file_.out()) return true;
+        error = "No se ha podido escribir el audio: el disco está lleno o no deja escribir";
+        return false;
+    }
+
+    bool finish(std::string& error) override {
+        const int w = g_api.encode_flush(lame_, out_.data(), int(out_.size()));
+        if (w < 0) {
+            error = "Error al terminar el MP3";
+            return false;
+        }
+        put(w);
+        // Cabecera LAME: sustituye al primer fotograma (reservado), justo despues de la etiqueta ID3v2.
+        std::vector<unsigned char> tag(4096);
+        const size_t tagLen = g_api.get_lametag_frame(lame_, tag.data(), tag.size());
+        if (tagLen > 0 && tagLen <= tag.size()) {
+            std::fstream& f = file_.out();
+            f.flush();
+            f.seekg(0);
+            unsigned char hdr[10] = {};
+            f.read(reinterpret_cast<char*>(hdr), 10);
+            std::streamoff off = 0;
+            if (f && std::memcmp(hdr, "ID3", 3) == 0) {
+                off = 10 + ((std::streamoff(hdr[6] & 0x7f) << 21) | (std::streamoff(hdr[7] & 0x7f) << 14) |
+                            (std::streamoff(hdr[8] & 0x7f) << 7) | std::streamoff(hdr[9] & 0x7f));
+                if (hdr[5] & 0x10) off += 10;  // pie de pagina
+            }
+            f.clear();
+            f.seekp(off);
+            f.write(reinterpret_cast<const char*>(tag.data()), std::streamsize(tagLen));
+        }
+        return file_.commit(error);
+    }
+
+private:
+    static constexpr int kChunk = 8192;
+    void put(int bytes) { file_.out().write(reinterpret_cast<const char*>(out_.data()), bytes); }
+
+    lame_t lame_ = nullptr;
+    int channels_ = 2;
+    PartFile file_;
+    std::vector<float> in_[2] = {std::vector<float>(kChunk), std::vector<float>(kChunk)};
+    std::vector<unsigned char> out_ = std::vector<unsigned char>(size_t(1.25 * kChunk + 7200));
+};
+
+}  // namespace
+
+std::unique_ptr<AudioSink> openMp3(const fs::path& path, const AudioShape& shape, const Mp3Options& opt, std::string& error) {
     {
         std::lock_guard<std::mutex> lock(g_mu);
         if (!load()) {
             error = g_why;
-            return false;
+            return nullptr;
         }
     }
-    const LameApi& L = g_api;
-    if (buf.frames <= 0 || buf.numChannels() == 0) {
-        error = "No hay audio que codificar";
-        return false;
-    }
-    lame_t lame = L.init();
-    if (!lame) {
-        error = "No se pudo iniciar el codificador MP3";
-        return false;
-    }
-    struct Closer {
-        const LameApi& L;
-        lame_t l;
-        ~Closer() { L.close(l); }
-    } closer{L, lame};
-    const int ch = buf.numChannels() >= 2 ? 2 : 1;
-    L.set_in_samplerate(lame, buf.sampleRate);
-    L.set_out_samplerate(lame, mp3OutputRate(buf.sampleRate));
-    L.set_num_channels(lame, ch);
-    L.set_mode(lame, ch == 2 ? 1 /* JOINT_STEREO */ : 3 /* MONO */);
-    L.set_quality(lame, 2);  // alta calidad
-    L.set_bWriteVbrTag(lame, 1);  // cabecera Xing/LAME: duracion exacta y reproduccion sin huecos
-    if (opt.vbr) {
-        L.set_VBR(lame, 4 /* vbr_mtrh */);
-        L.set_VBR_quality(lame, float(std::max(0, std::min(9, opt.vbrQuality))));
-    } else {
-        L.set_VBR(lame, 0 /* vbr_off */);
-        L.set_brate(lame, opt.bitrateKbps);
-    }
-    L.id3_init(lame);
-    L.id3_v2_only(lame);
-    if (!opt.title.empty()) L.id3_title(lame, utf8ToLatin1(opt.title).c_str());
-    L.id3_comment(lame, "SURGE STUDIO AI");
-    if (L.init_params(lame) < 0) {
-        error = "Parametros de MP3 no validos";
-        return false;
-    }
-    const fs::path tmp = path.string() + ".part";
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        error = "No se pudo crear el archivo";
-        return false;
-    }
-    constexpr int kChunk = 8192;
-    std::vector<unsigned char> out(size_t(1.25 * kChunk + 7200));
-    std::vector<float> lb(kChunk), rb(kChunk);
-    const float* srcL = buf.channel(0);
-    const float* srcR = ch == 2 ? buf.channel(1) : nullptr;
-    for (int64_t pos = 0; pos < buf.frames; pos += kChunk) {
-        const int n = int(std::min<int64_t>(kChunk, buf.frames - pos));
-        for (int i = 0; i < n; ++i) {
-            // LAME espera [-1, 1]; lo que pase se recorta (como en un WAV entero).
-            lb[size_t(i)] = std::max(-1.0f, std::min(1.0f, srcL[pos + i]));
-            if (srcR) rb[size_t(i)] = std::max(-1.0f, std::min(1.0f, srcR[pos + i]));
-        }
-        const int w = L.encode_float(lame, lb.data(), srcR ? rb.data() : lb.data(), n, out.data(), int(out.size()));
-        if (w < 0) {
-            error = "Error del codificador MP3 (" + std::to_string(w) + ")";
-            return false;
-        }
-        f.write(reinterpret_cast<const char*>(out.data()), w);
-    }
-    const int w = L.encode_flush(lame, out.data(), int(out.size()));
-    if (w < 0) {
-        error = "Error al terminar el MP3";
-        return false;
-    }
-    f.write(reinterpret_cast<const char*>(out.data()), w);
-    f.close();
-    if (!f) {
-        error = "No se pudo escribir el archivo (disco lleno?)";
-        return false;
-    }
-    // Cabecera LAME: sustituye al primer fotograma (reservado), justo despues de la etiqueta ID3v2.
-    std::vector<unsigned char> tag(4096);
-    const size_t tagLen = L.get_lametag_frame(lame, tag.data(), tag.size());
-    if (tagLen > 0 && tagLen <= tag.size()) {
-        std::fstream rw(tmp, std::ios::binary | std::ios::in | std::ios::out);
-        unsigned char hdr[10] = {};
-        rw.read(reinterpret_cast<char*>(hdr), 10);
-        std::streamoff off = 0;
-        if (rw && std::memcmp(hdr, "ID3", 3) == 0) {
-            off = 10 + ((std::streamoff(hdr[6] & 0x7f) << 21) | (std::streamoff(hdr[7] & 0x7f) << 14) |
-                        (std::streamoff(hdr[8] & 0x7f) << 7) | std::streamoff(hdr[9] & 0x7f));
-            if (hdr[5] & 0x10) off += 10;  // pie de pagina
-        }
-        rw.clear();
-        rw.seekp(off);
-        rw.write(reinterpret_cast<const char*>(tag.data()), std::streamsize(tagLen));
-        if (!rw) {
-            error = "No se pudo escribir la cabecera del MP3";
-            return false;
-        }
-    }
-    return replaceFileAtomic(tmp, path, error);
+    auto s = std::make_unique<Mp3Sink>();
+    if (!s->open(path, shape, opt, error)) return nullptr;
+    return s;
+}
+
+bool writeMp3(const fs::path& path, const AudioBuffer& buf, const Mp3Options& opt, std::string& error) {
+    return writeAll(openMp3(path, {buf.numChannels(), buf.sampleRate, buf.frames}, opt, error), buf, error);
 }
 
 }  // namespace surge

@@ -30,14 +30,27 @@ struct AudioEngine::Impl {
 // Cola SPSC
 // ---------------------------------------------------------------------------
 
-SpscFloatRing::SpscFloatRing(size_t capacityPow2) : buf_(capacityPow2, 0.0f), mask_(capacityPow2 - 1) {}
+SpscFloatRing::SpscFloatRing(size_t capacityPow2, size_t growTo) : buf_(capacityPow2, 0.0f), mask_(capacityPow2 - 1), growTo_(growTo) {}
+
+size_t SpscFloatRing::room(size_t wanted) {
+    const uint64_t w = w_.load(std::memory_order_relaxed), r = r_.load(std::memory_order_acquire);
+    while (buf_.size() - size_t(w - r) < wanted && buf_.size() < growTo_) {
+        try {
+            std::vector<float> more(buf_.size() * 2);
+            for (uint64_t i = r; i < w; ++i) more[size_t(i) & (more.size() - 1)] = buf_[size_t(i) & mask_];
+            buf_.swap(more);
+            mask_ = buf_.size() - 1;
+        } catch (const std::exception&) {  // sin memoria: como si no pudiera crecer
+            growTo_ = 0;
+        }
+    }
+    return buf_.size() - size_t(w - r);
+}
 
 size_t SpscFloatRing::write(const float* data, size_t n) {
+    n = std::min(n, room(n));
     const uint64_t w = w_.load(std::memory_order_relaxed);
-    const uint64_t r = r_.load(std::memory_order_acquire);
-    const size_t free = buf_.size() - size_t(w - r);
-    n = std::min(n, free);
-    for (size_t i = 0; i < n; ++i) buf_[size_t(w + i) & mask_] = data[i];
+    for (size_t i = 0; i < n; ++i) buf_[size_t(w + i) & mask_] = data ? data[i] : 0.0f;
     w_.store(w + n, std::memory_order_release);
     return n;
 }
@@ -59,7 +72,13 @@ void SpscFloatRing::reset() { r_.store(w_.load()); }
 
 // ---------------------------------------------------------------------------
 
-AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()), ring_(size_t(1) << 22) {
+#ifdef SURGE_NO_THREADS
+static constexpr size_t kRingLimit = size_t(1) << 27;  // 46 minutos en mono: 512 MB
+#else
+static constexpr size_t kRingLimit = 0;
+#endif
+
+AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()), ring_(size_t(1) << 22, kRingLimit) {
     std::memset(tmpL_, 0, sizeof tmpL_);
     std::memset(tmpR_, 0, sizeof tmpR_);
     renderer_.setSampleRate(48000);
@@ -274,8 +293,24 @@ void AudioEngine::setRecording(bool on) {
     if (on && !recArmed_.load()) {
         recStart_.store(-1);
         captureDropped_.store(0);
+        captureOwed_ = 0;
     }
     recArmed_.store(on, std::memory_order_release);
+}
+
+// Lo que no cabe se pierde, pero en cuanto hay sitio entra en su lugar el mismo rato de silencio: lo que viene detras no se
+// adelanta. Solo cuadros enteros, para no cruzar los canales.
+void AudioEngine::capture(const float* in, size_t frames, size_t ch) {
+    const size_t room = ring_.room((size_t(captureOwed_) + frames) * ch) / ch;
+    const size_t owed = std::min(size_t(captureOwed_), room);
+    ring_.write(nullptr, owed * ch);
+    captureOwed_ -= owed;
+    const size_t fits = captureOwed_ ? 0 : std::min(frames, room - owed);
+    ring_.write(in, fits * ch);
+    if (fits < frames) {
+        captureOwed_ += frames - fits;
+        captureDropped_.fetch_add(frames - fits, std::memory_order_relaxed);
+    }
 }
 
 void AudioEngine::setInputChannels(int n) {
@@ -303,6 +338,7 @@ size_t AudioEngine::drainCapture(std::vector<float>& out) {
 
 void AudioEngine::startLatencyTest(const AudioBuffer* signal, int64_t tailFrames) {
     testTail_.store(tailFrames);
+    captureOwed_ = 0;
     testRestart_.store(true, std::memory_order_release);
     testBuf_.store(signal, std::memory_order_release);
 }
@@ -508,9 +544,7 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
         if (in && recArmed_.load(std::memory_order_acquire)) {
             int64_t expected = -1;
             recStart_.compare_exchange_strong(expected, pos_, std::memory_order_acq_rel);
-            const size_t want = size_t(n) * size_t(inCh);
-            const size_t wrote = ring_.write(in + size_t(done) * size_t(inCh), want);
-            if (wrote < want) captureDropped_.fetch_add((want - wrote) / size_t(inCh), std::memory_order_relaxed);
+            capture(in + size_t(done) * size_t(inCh), size_t(n), size_t(inCh));
         }
 
         // Render con loop.
@@ -663,9 +697,7 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
         }
         if (in) {
             const int64_t keep = std::min<int64_t>(frames, std::max<int64_t>(0, total - testPos_));
-            const size_t want = size_t(keep) * size_t(inCh);
-            const size_t wrote = ring_.write(in, want);
-            if (wrote < want) captureDropped_.fetch_add((want - wrote) / size_t(inCh), std::memory_order_relaxed);
+            capture(in, size_t(keep), size_t(inCh));
         }
         testPos_ += frames;
         if (testPos_ >= total) {

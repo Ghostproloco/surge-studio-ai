@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <set>
 
 #include "json.hpp"
 
@@ -158,6 +160,22 @@ static std::vector<Effect> effectsFromJson(const json& arr) {
     return out;
 }
 
+std::vector<std::string> mediaInUse(const Project& p) {
+    std::vector<std::string> used;
+    std::set<std::string> seen;
+    auto add = [&](const std::string& id) {
+        if (!id.empty() && seen.insert(id).second) used.push_back(id);
+    };
+    for (auto& t : p.tracks)
+        if (t.isInstrument()) add(t.instrument.sampleMediaId);
+    for (auto& t : p.tracks)
+        for (auto& c : t.clips)
+            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId, &c.restore.sourceMediaId,
+                                          &c.restore.restoredMediaId, &c.stretch.sourceMediaId, &c.stretch.stretchedMediaId})
+                add(*id);
+    return used;
+}
+
 std::string serializeProject(const Project& p, const MediaPool& pool, const fs::path& projectDir) {
     json j;
     j["format"] = "surge-project";
@@ -214,19 +232,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     if (p.punchOut > p.punchIn) j["punch"] = {{"enabled", p.punchEnabled}, {"in", p.punchIn}, {"out", p.punchOut}};
     j["autoCrossfades"] = p.autoCrossfades;
 
-    // Solo se guardan los medios usados por algun clip.
-    std::vector<std::string> used;
-    for (auto& t : p.tracks)
-        if (t.isInstrument() && !t.instrument.sampleMediaId.empty() &&
-            std::find(used.begin(), used.end(), t.instrument.sampleMediaId) == used.end())
-            used.push_back(t.instrument.sampleMediaId);
-    for (auto& t : p.tracks)
-        for (auto& c : t.clips)
-            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId, &c.restore.sourceMediaId,
-                                          &c.restore.restoredMediaId, &c.stretch.sourceMediaId, &c.stretch.stretchedMediaId})
-                if (!id->empty() && std::find(used.begin(), used.end(), *id) == used.end()) used.push_back(*id);
     json media = json::array();
-    for (auto& id : used) {
+    for (auto& id : mediaInUse(p)) {  // solo se guardan los que usa la cancion
         auto m = pool.get(id);
         if (!m) continue;
         json jm;
@@ -400,7 +407,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
     try {
         j = json::parse(text);
     } catch (const std::exception& e) {
-        error = std::string("El archivo de proyecto esta danado (JSON no valido): ") + e.what();
+        std::fprintf(stderr, "Proyecto: %s\n", e.what());
+        error = "El archivo está dañado o a medias";
         return false;
     }
     try {
@@ -410,7 +418,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
         }
         int version = j.value("version", 0);
         if (version < 1 || version > Project::kFormatVersion) {
-            error = "Version de proyecto no compatible (" + std::to_string(version) + ")";
+            error = version < 1 ? "El archivo está dañado" : "Está hecho con una versión más nueva de SURGE STUDIO AI: actualiza el programa";
             return false;
         }
         Project p;
@@ -419,7 +427,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
         p.createdAt = j.value("createdAt", "");
         p.sampleRate = j.value("sampleRate", 48000);
         if (p.sampleRate < 8000 || p.sampleRate > 384000) {
-            error = "Frecuencia de muestreo no valida en el proyecto";
+            error = "El archivo está dañado";
             return false;
         }
         p.bpm = std::clamp(j.value("bpm", 120.0), 20.0, 999.0);
@@ -738,7 +746,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
         out = std::move(p);
         return true;
     } catch (const std::exception& e) {
-        error = std::string("Datos de proyecto no validos: ") + e.what();
+        std::fprintf(stderr, "Proyecto: %s\n", e.what());
+        error = "El archivo está dañado";
         return false;
     }
 }
@@ -811,6 +820,22 @@ bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& 
     std::string text;
     if (!readFileToString(file, text, error)) return false;
     return deserializeProject(text, file.parent_path(), out, media, error);
+}
+
+fs::path lastGoodBackup(const fs::path& file) {
+    std::error_code ec;
+    const std::string mine = pathToUtf8(file.stem()) + "_";
+    std::vector<std::pair<fs::file_time_type, fs::path>> all;
+    for (const auto& e : fs::directory_iterator(file.parent_path() / "Backups", ec))
+        if (e.path().extension() == ".surge" && pathToUtf8(e.path().filename()).rfind(mine, 0) == 0) all.emplace_back(e.last_write_time(ec), e.path());
+    std::sort(all.rbegin(), all.rend());
+    for (const auto& [when, path] : all) {
+        Project p;
+        std::vector<MediaRef> media;
+        std::string text, error;
+        if (readFileToString(path, text, error) && deserializeProject(text, file.parent_path(), p, media, error)) return path;
+    }
+    return {};
 }
 
 }  // namespace surge

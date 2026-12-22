@@ -7,7 +7,8 @@
 //
 // Sin hilos (version web, SURGE_NO_THREADS): el trabajo se ejecuta en el
 // hilo principal un fotograma despues de pedirlo, para que la interfaz
-// llegue a mostrar que esta ocupada. No hay progreso intermedio en ese caso.
+// llegue a mostrar que esta ocupada. Solo hay progreso intermedio, y solo se
+// puede cancelar a medias, en los que van a pasos (submitSteps).
 
 #include <atomic>
 #include <functional>
@@ -26,10 +27,13 @@ struct Job {
     std::atomic<bool> cancel{false};
     std::atomic<bool> finished{false};
     std::function<void()> onUi;  // lo rellena el trabajo antes de terminar
+    std::function<void(const std::string& why)> onFail;
+    std::string why;             // por que no ha podido terminar ("" = ha terminado)
 #ifndef SURGE_NO_THREADS
     std::thread thread;
 #else
     std::function<std::function<void()>(Job&)> pending;
+    std::function<bool(Job&)> step;
     int framesWaited = 0;
 #endif
 };
@@ -53,10 +57,19 @@ private:
 class JobManager {
 public:
     using Work = std::function<std::function<void()>(Job&)>;
+    using Failed = std::function<void(const std::string& why)>;
     ~JobManager();
-    int submit(const std::string& label, Work work);
-    // Ejecuta las continuaciones de los trabajos terminados (hilo de interfaz).
-    void poll();
+    // 'failed' se llama en el hilo de interfaz, en vez de la continuacion, si el trabajo se rompe a medias (sin memoria, un
+    // archivo imposible): es donde se quitan las marcas de "en marcha".
+    int submit(const std::string& label, Work work, Failed failed = nullptr);
+    // Un trabajo largo a pasos cortos: 'step' hace un trozo y devuelve false cuando no queda nada (si ve 'cancel', tambien).
+    using Step = std::function<bool(Job&)>;
+    int submitSteps(const std::string& label, Step step, std::function<void()> done, Failed failed = nullptr);
+    // Un trabajo roto se cuenta siempre: que se ha quedado sin hacer y por que.
+    std::function<void(const std::string& label, const std::string& why)> onFailure;
+    // Ejecuta las continuaciones de los trabajos terminados (hilo de interfaz). Sin hilos, tambien trabaja: los que van a pasos
+    // avanzan 'slice' segundos.
+    void poll(double slice = 0.03);
     void cancelAll();
     void waitAll();
     // Instantanea para dibujar: etiqueta y progreso.

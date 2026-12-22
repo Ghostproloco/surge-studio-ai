@@ -13,6 +13,7 @@ STAMP="${VER}-$(date -u +%Y%m%d%H%M)"
 OUT="dist/web/app"
 rm -rf dist/web && mkdir -p "$OUT"
 cp build/web/surge.js build/web/surge.wasm build/web/surge.data "$OUT/"
-sed "s/__SURGE_VERSION__/${STAMP}/" web/app.html > "$OUT/index.html"
+peso() { stat -c %s "$OUT/$1" 2>/dev/null || stat -f %z "$OUT/$1"; }
+sed "s/__SURGE_VERSION__/${STAMP}/; s/__WASM_BYTES__/$(peso surge.wasm)/; s/__DATA_BYTES__/$(peso surge.data)/" web/app.html > "$OUT/index.html"
 echo "Version web ${STAMP} en $OUT:"
 ls -la "$OUT"

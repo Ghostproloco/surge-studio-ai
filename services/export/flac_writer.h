@@ -7,7 +7,6 @@
 // Escritura atomica como el WAV: el archivo solo aparece cuando esta completo.
 
 #include <cstdint>
-#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -18,6 +17,8 @@ namespace surge {
 // Escribe el bufer cuantizado a 16 o 24 bits (con el mismo dither que el WAV).
 // Float32 no existe en FLAC: devuelve error.
 bool writeFlac(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error);
+// Lo mismo por trozos. nullptr si no se puede.
+std::unique_ptr<AudioSink> openFlac(const fs::path& path, const AudioShape& shape, const WavWriteOptions& opt, std::string& error);
 
 // Codifica muestras enteras ya cuantizadas (intercaladas). Para pruebas y para
 // quien ya tenga enteros. bitsPerSample: 16 o 24.

@@ -214,6 +214,7 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
         else
             ImGui::SetItemTooltip("%s: %s\nClic: editar. Clic derecho o pulsacion larga: mas opciones.", fi.name,
                                   fi.description);
+        const MenuStyle roomy;
         if (ImGui::BeginPopupContextItem("ctx")) {
             if (ImGui::MenuItem("Editar")) {
                 app.selectedFx_ = e.id;
@@ -277,6 +278,7 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::SetItemTooltip("Anadir un efecto SURGE al final de la cadena");
+        const MenuStyle roomy;
         if (ImGui::BeginPopup("add")) {
             for (int t = 0; t < int(FxType::Count); ++t) {
                 const FxInfo& fi = fxInfo(FxType(t));
@@ -288,7 +290,7 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
                     app.focusFxEditor_ = true;
                     app.endEdit();
                 }
-                ImGui::SetItemTooltip("%s", fi.description);
+                menuTooltip(fi.description);
             }
             ImGui::Separator();
             drawPluginMenu(app, chain);
@@ -403,6 +405,7 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         }
         ImGui::SetItemTooltip("Envio al bus \"%s\" (%s del fader). Clic derecho o pulsacion larga: opciones.", b->name.c_str(),
                               sd.preFader ? "antes" : "despues");
+        const MenuStyle roomy;
         if (ImGui::BeginPopupContextItem("sendctx")) {
             if (ImGui::MenuItem("Antes del fader", nullptr, sd.preFader)) {
                 app.beginEdit("Envio antes/despues del fader");
@@ -434,6 +437,7 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         ImGui::SetItemTooltip("Enviar una parte de la pista a un bus (reverb, delay...)");
+        const MenuStyle roomy;
         if (ImGui::BeginPopup("addsend")) {
             bool any = false;
             for (const Bus& b : P.buses) {

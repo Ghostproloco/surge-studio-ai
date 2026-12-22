@@ -35,7 +35,7 @@ struct Found {
 
 struct Scan {
     std::vector<Found> files;           // en orden natural dentro de cada carpeta ("2" antes que "10"), sin repetir
-    std::string project;                // se ha soltado un proyecto de SURGE (o su carpeta): se abre y nada mas
+    std::string project;                // se ha soltado un proyecto de SURGE (o su carpeta, o su ZIP): se abre y nada mas
     int skipped = 0;                    // archivos de otro tipo
     std::vector<std::string> problems;  // lo que no se ha podido leer, en frases
 };

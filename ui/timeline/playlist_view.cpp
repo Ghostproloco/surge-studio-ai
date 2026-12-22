@@ -324,7 +324,9 @@ void drawPlaylist(App& app) {
 
     // Seguimiento del cursor de reproduccion.
     const int64_t playPos = app.engine_.position();
-    if (app.followPlayhead_ && app.engine_.isPlaying() && g_drag.kind == DragKind::None) {
+    static double lastPlaying = -10;  // al parar vuelve al principio de lo que sonaba, y la vista con el
+    if (app.engine_.isPlaying()) lastPlaying = ImGui::GetTime();
+    if (app.followPlayhead_ && ImGui::GetTime() - lastPlaying < 0.4 && g_drag.kind == DragKind::None) {
         float px = xOf(double(playPos));
         if (px > laneX0 + laneW * 0.92f || px < laneX0) app.viewStart_ = double(playPos) - laneW * 0.08 * app.spp_;
     }
@@ -699,14 +701,20 @@ void drawPlaylist(App& app) {
             const int64_t rs = app.engine_.recordStartPosition();
             const int64_t cur = app.engine_.position();
             if (rs >= 0) {
-                int64_t from = (app.rec_.loop && cur < rs) ? app.rec_.loopStart : rs;
-                if (app.rec_.punch) from = std::max(from, app.rec_.punchIn);
-                const int64_t to = app.rec_.punch ? std::min(cur, app.rec_.punchOut) : cur;
+                int64_t from = (app.rec_.take.loop && cur < rs) ? app.rec_.take.loopStart : rs;
+                if (app.rec_.take.punch) from = std::max(from, app.rec_.take.punchIn);
+                const int64_t to = app.rec_.take.punch ? std::min(cur, app.rec_.take.punchOut) : cur;
                 const float rx0 = std::max(laneX0, xOf(double(from))), rx1 = std::min(laneX1, xOf(double(to)));
                 if (rx1 > rx0) {
                     dl->AddRectFilled(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx1, ry1 - 3 * s), col(kRed, 0.22f), 3.0f);
                     dl->AddRect(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx1, ry1 - 3 * s), col(kRed, 0.8f), 3.0f);
-                    dl->AddText(ImVec2(rx0 + 5 * s, ry0 + 3 * s), col(kText), "Grabando...");
+                    // Encima puede haber otro clip con su nombre: el rotulo lleva fondo, y espera a caber.
+                    const char* now = "Grabando...";
+                    const ImVec2 ts = ImGui::CalcTextSize(now);
+                    if (rx1 - rx0 > ts.x + 12 * s) {
+                        dl->AddRectFilled(ImVec2(rx0, ry0 + 2 * s), ImVec2(rx0 + ts.x + 12 * s, ry0 + 5 * s + ts.y), col(kRed), 3.0f);
+                        dl->AddText(ImVec2(rx0 + 6 * s, ry0 + 3 * s), col(textOnAccent()), now);
+                    }
                 }
             }
         }
@@ -1551,7 +1559,7 @@ afterTrackCtx:
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("SURGE_FILE")) {
             std::string path(static_cast<const char*>(pl->Data), size_t(pl->DataSize));
             int64_t at = app.snapPosition(int64_t(std::max(0.0, smpAt(std::max(mouse.x, laneX0)))));
-            app.importFiles({path}, hoverTrack, at);
+            app.importFiles({path}, hoverTrack, at, true);
         }
         ImGui::EndDragDropTarget();
     }

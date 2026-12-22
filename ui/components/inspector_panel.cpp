@@ -111,7 +111,7 @@ static void clipInspector(App& app, Clip& c) {
     const auto alts = edit::takeAlternatives(app.project_, c.id);
     if (alts.size() > 1) {
         ImGui::Separator();
-        ImGui::TextDisabled("Tomas en este tramo (suena la marcada)");
+        dimText("Tomas en este tramo (suena la marcada)");
         std::string choose;
         for (const auto& id : alts) {
             const Clip* o = app.project_.findClip(id);
@@ -357,7 +357,7 @@ void drawInspector(App& app) {
         const size_t nSel = app.selectedClipIds().size();
         if (nSel > 1) {
             ImGui::TextColored(vec(kVioletHi), "%zu clips seleccionados", nSel);
-            ImGui::TextDisabled("Los cambios de abajo afectan solo al clip activo.");
+            dimText("Los cambios de abajo afectan solo al clip activo.");
             ImGui::Spacing();
         }
         clipInspector(app, *c);

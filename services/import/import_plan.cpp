@@ -8,6 +8,8 @@
 #include <set>
 #include <utility>
 
+#include "services/projects/project_zip.h"
+
 namespace surge::import {
 
 namespace {
@@ -137,12 +139,16 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
         }
         out.files.push_back(std::move(f));
     };
-    auto addZip = [&](const fs::path& p) {
+    auto addZip = [&](const fs::path& p, bool alone) {
         const std::string zip = pathToUtf8(p), label = pathToUtf8(p.filename());
         std::vector<ZipEntry> entries;
         std::string error;
         if (!zipList(p, entries, error)) {
             out.problems.push_back(label + ": " + error);
+            return;
+        }
+        if (const ZipEntry* e = alone ? projectInZip(entries) : nullptr; e && !e->encrypted) {
+            out.project = zip;
             return;
         }
         std::sort(entries.begin(), entries.end(), [](const ZipEntry& a, const ZipEntry& b) { return naturalLess(a.name, b.name); });
@@ -185,7 +191,8 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
                 return out;
             }
             if (k == Kind::Zip) {
-                addZip(p);
+                addZip(p, true);
+                if (!out.project.empty()) return out;
                 continue;
             }
             if (k == Kind::Unknown) {
@@ -226,7 +233,7 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
             const std::string n = pathToUtf8(file.filename());
             const Kind k = kindOf(n);
             if (k == Kind::Zip) {
-                addZip(file);
+                addZip(file, false);
                 ++any;
                 continue;
             }
@@ -296,6 +303,7 @@ std::vector<std::string> trackNames(const std::vector<std::string>& fileNames) {
                 if (plain(fromEnd ? w[w.size() - 1 - n] : w[n]) != plain(fromEnd ? first[first.size() - 1 - n] : first[n])) return n;
             }
     };
+    const auto whole = all;
     if (const size_t n = common(false))
         for (auto& w : all) w.erase(w.begin(), w.begin() + std::ptrdiff_t(n));
     if (const size_t n = common(true))
@@ -306,6 +314,8 @@ std::vector<std::string> trackNames(const std::vector<std::string>& fileNames) {
         auto& w = all[i];
         // Despues de quitar el nombre de la cancion puede asomar el numero de orden: "Cancion_01_Voz".
         if (w.size() > 1 && digits(w[0]) && w[0].size() <= 3) w.erase(w.begin());
+        // "Tema largo 1", "Tema largo 2": sin lo que se repite solo quedaria el numero. El 808 y sus hermanas si son un nombre.
+        if (std::all_of(w.begin(), w.end(), [](const std::string& x) { return digits(x) && x != "808" && x != "909" && x != "707"; })) w = whole[i];
         std::string name;
         for (const std::string& x : w) name += (name.empty() ? "" : " ") + x;
         if (name.empty()) name = stemOf(fileNames[i]);

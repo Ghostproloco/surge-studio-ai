@@ -260,7 +260,7 @@ void App::drawHome() {
                     dl->AddRectFilled(ImVec2(a.x + (b.x - a.x) * r.x0, a.y + rh * float(r.row) + 0.5f),
                                       ImVec2(std::max(a.x + (b.x - a.x) * r.x0 + 1.5f, a.x + (b.x - a.x) * r.x1 - 1), a.y + rh * float(r.row + 1) - 0.5f * s), col(r.color, 0.9f), std::min(2.0f * s, rh * 0.4f));
                 char info[96];
-                std::snprintf(info, sizeof info, "%d pistas   %d:%02d   %.0f BPM", gl.rows, int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
+                std::snprintf(info, sizeof info, "%d %s   %d:%02d   %.0f BPM", gl.rows, gl.rows == 1 ? "pista" : "pistas", int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
                 dl->AddText(ImVec2(b.x - ImGui::CalcTextSize(info).x, b.y + 7 * s), col(kText2), info);
             }
             ImGui::Dummy(ImVec2(0, 2 * s));
@@ -337,7 +337,7 @@ void App::drawHome() {
     };
     const Card cards[] = {
         {"new", Icon::Plus, "Nuevo proyecto", "Con su carpeta, listo para producir", kViolet, false, [this] { showNewProject_ = true; }},
-        {"open", Icon::Folder, "Abrir proyecto", "Abre un archivo .surge", kBlue, false, [this] { requestOpenProject(); }},
+        {"open", Icon::Folder, "Abrir proyecto", platform::kIsWeb ? "Los guardados en este navegador" : "Abre un archivo .surge", kBlue, false, [this] { requestOpenProject(); }},
         {"import", Icon::Wave, "Importar audio", "Canciones, bucles, carpetas o ZIP", kGreen, false,
          [this] {
              newUntitledProject();
@@ -582,14 +582,19 @@ void App::drawNewProjectDialog() {
         ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::InputText("##name", newProjName_, sizeof newProjName_);
-        ImGui::TextUnformatted("Carpeta donde se creará");
-        ImGui::SetNextItemWidth(-90 * s);
-        ImGui::InputText("##dir", newProjDir_, sizeof newProjDir_);
-        ImGui::SameLine();
-        if (ImGui::Button("Elegir...", ImVec2(-1, 0))) {
-            auto r = platform::pickFolder("Carpeta de proyectos", newProjDir_);
-            if (r.accepted && !r.paths.empty()) std::snprintf(newProjDir_, sizeof newProjDir_, "%s", r.paths[0].c_str());
-            if (!r.available) toast("No hay diálogo de carpetas en este sistema: escribe la ruta", kText2);
+        // En el navegador no hay carpetas que elegir: fuera de la suya no se guarda nada.
+        if (platform::kIsWeb) {
+            std::snprintf(newProjDir_, sizeof newProjDir_, "%s", settings_.projectsDir.c_str());
+        } else {
+            ImGui::TextUnformatted("Carpeta donde se creará");
+            ImGui::SetNextItemWidth(-90 * s);
+            ImGui::InputText("##dir", newProjDir_, sizeof newProjDir_);
+            ImGui::SameLine();
+            if (ImGui::Button("Elegir...", ImVec2(-1, 0))) {
+                auto r = platform::pickFolder("Carpeta de proyectos", newProjDir_);
+                if (r.accepted && !r.paths.empty()) std::snprintf(newProjDir_, sizeof newProjDir_, "%s", r.paths[0].c_str());
+                if (!r.available) toast("No hay diálogo de carpetas en este sistema: escribe la ruta", kText2);
+            }
         }
         ImGui::Spacing();
         ImGui::TextUnformatted("Frecuencia de muestreo");
@@ -611,10 +616,14 @@ void App::drawNewProjectDialog() {
         ImGui::Spacing();
         std::string safe = sanitizeFileName(newProjName_);
         const std::string made = std::string(newProjDir_) + "/" + safe + "/" + safe + ".surge";
-        ImGui::TextDisabled("Se creará:");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", fitPath(made, ImGui::GetContentRegionAvail().x).c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", made.c_str());
+        if (platform::kIsWeb) {
+            ImGui::TextDisabled("Se guarda en este navegador.");
+        } else {
+            ImGui::TextDisabled("Se creará:");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", fitPath(made, ImGui::GetContentRegionAvail().x).c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", made.c_str());
+        }
         ImGui::Separator();
         bool ok = newProjName_[0] && newProjDir_[0];
         if (!ok) ImGui::BeginDisabled();
@@ -631,7 +640,7 @@ void App::drawNewProjectDialog() {
         }
         if (!ok) ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(110 * s, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (sideButton("Cancelar", 110 * s) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
@@ -683,10 +692,9 @@ void App::drawFirstRun() {
         if (!platform::kIsWeb) {
         ImGui::TextUnformatted("Bufer");
         labelGap(200);
-        static const int sizes[] = {64, 128, 256, 512, 1024};
         ImGui::SetNextItemWidth(140 * s);
         if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
-            for (int b : sizes)
+            for (int b : bufferSizes())
                 if (ImGui::Selectable((std::to_string(b) + " muestras").c_str(), b == settings_.bufferFrames))
                     settings_.bufferFrames = b;
             ImGui::EndCombo();

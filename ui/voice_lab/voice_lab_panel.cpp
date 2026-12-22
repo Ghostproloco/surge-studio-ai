@@ -68,6 +68,11 @@ void App::voiceDetectHw() {
             vl_.hwChecked = true;
             vl_.hwChecking = false;
         };
+    }, [this](const std::string& why) {
+        vl_.hw = {};
+        vl_.hw.error = why;
+        vl_.hwChecked = true;
+        vl_.hwChecking = false;
     });
 }
 
@@ -82,7 +87,7 @@ void App::voiceCheckPython() {
             vl_.pythonChecked = true;
             vl_.pythonChecking = false;
         };
-    });
+    }, [this](const std::string&) { vl_.pythonChecked = true, vl_.pythonChecking = false; });
 }
 
 void App::voiceStartInstall() {
@@ -123,6 +128,10 @@ void App::voiceStartInstall() {
                 toast(err == "Cancelado" ? "Instalacion cancelada" : "No se pudo instalar el motor de voz", kYellow, 6);
             }
         };
+    }, [this](const std::string& why) {
+        vl_.installing = vl_.hwChecked = false;
+        voiceRefreshInstall();
+        vl_.installError = why;
     });
 }
 
@@ -150,7 +159,7 @@ void App::voiceInspect(const std::string& model) {
                 break;
             }
         };
-    });
+    }, [this, model](const std::string&) { vl_.inspecting.erase(model); });
 }
 
 using voiceui::note;
@@ -347,7 +356,7 @@ static void engineDialogs(App& app) {
     if (ImGui::BeginPopupModal("Desinstalar el motor de voz", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Se borra la carpeta del motor (Python propio y modelos base).");
         ImGui::TextUnformatted("Tus voces, proyectos y audios convertidos NO se tocan.");
-        if (ImGui::Button("Desinstalar", ImVec2(120 * s, 0))) {
+        if (sideButton("Desinstalar", 120 * s)) {
             std::string err;
             if (voice::uninstallEngine(vl.paths, err))
                 app.toast("Motor de voz desinstalado", kText2, 5);

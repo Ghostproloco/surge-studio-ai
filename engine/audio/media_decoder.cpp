@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <string>
 #include <vector>
 
 #include "dsp/util/resampler.h"
 #include "miniaudio.h"
+#include "services/util/sysinfo.h"
 
 namespace surge {
 
@@ -15,6 +18,38 @@ static ma_result initDecoder(ma_decoder* dec, const fs::path& file, const ma_dec
 #else
     return ma_decoder_init_file(file.c_str(), cfg, dec);
 #endif
+}
+
+// Cuanto falta de un WAV o AIFF cortado, en proporcion a lo que hay (0 = esta entero). El decodificador se queda con lo que hay y
+// no dice nada, asi que se lee lo que prometia la cabecera.
+static double missingPart(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    unsigned char h[24];
+    const auto get = [&](std::streamsize n) { return bool(in.read(reinterpret_cast<char*>(h), n)); };
+    const auto id = [&] { return std::string(reinterpret_cast<const char*>(h), 4); };
+    if (!get(12)) return 0;
+    const std::string kind = id();
+    const bool big = kind == "FORM" || kind == "RIFX", rf64 = kind == "RF64";
+    if (!big && !rf64 && kind != "RIFF") return 0;
+    std::error_code ec;
+    const uint64_t size = fs::file_size(file, ec);
+    uint64_t at = 12, long64 = 0;
+    for (int i = 0; i < 1000 && at + 8 <= size && in.seekg(std::streamoff(at)) && get(8); ++i) {
+        const std::string name = id();
+        uint64_t n = 0;
+        for (int k = 0; k < 4; ++k) n = n << 8 | h[big ? 4 + k : 7 - k];
+        at += 8;
+        if (name == "ds64" && get(16))
+            for (int k = 15; k >= 8; --k) long64 = long64 << 8 | h[k];
+        if (name == "data" || name == "SSND") {
+            if (rf64 && n == 0xFFFFFFFFu) n = long64;
+            else if (n >= 0x7FFFF000u) return 0;  // escrito sobre la marcha: no sabia cuanto iba a durar
+            const uint64_t there = size - at;
+            return n > there && there > 0 ? double(n - there) / double(there) : 0.0;
+        }
+        at += n + (n & 1);
+    }
+    return 0;
 }
 
 static std::string lowerExt(const fs::path& file) {
@@ -80,19 +115,27 @@ std::shared_ptr<AudioBuffer> decodeMedia(const fs::path& file, int targetRate, s
 
     ma_uint64 expected = 0;
     ma_decoder_get_length_in_pcm_frames(&dec, &expected);
+    const double outFrames = double(expected) * outRate / info.sampleRate;
+    if (error = memoryShortage(uint64_t(outFrames * outCh * double(sizeof(float)))); !error.empty()) {
+        ma_decoder_uninit(&dec);
+        return nullptr;
+    }
+    const struct Close {  // tambien si se acaba la memoria a mitad
+        ma_decoder& d;
+        ~Close() { ma_decoder_uninit(&d); }
+    } close{dec};
 
     auto buf = std::make_shared<AudioBuffer>();
     buf->sampleRate = outRate;
     buf->channels.assign(static_cast<size_t>(outCh), {});
     if (expected > 0)
-        for (auto& c : buf->channels) c.reserve(static_cast<size_t>(double(expected) * outRate / info.sampleRate) + 16);
+        for (auto& c : buf->channels) c.reserve(static_cast<size_t>(outFrames) + 16);
 
     constexpr ma_uint64 kChunk = 16384;
     std::vector<float> chunk(static_cast<size_t>(kChunk) * static_cast<size_t>(outCh)), one(static_cast<size_t>(kChunk));
     int64_t total = 0;
     for (;;) {
         if (progress && progress->cancel.load()) {
-            ma_decoder_uninit(&dec);
             error = "Cancelado";
             return nullptr;
         }
@@ -110,11 +153,15 @@ std::shared_ptr<AudioBuffer> decodeMedia(const fs::path& file, int targetRate, s
             progress->fraction.store(std::min(1.0, double(total) / double(expected)));
         if (got == 0 || r != MA_SUCCESS) break;
     }
-    ma_decoder_uninit(&dec);
 
     if (total == 0) {
         error = "El archivo no contiene audio decodificable";
         return nullptr;
+    }
+    // Una descarga a medias o una copia interrumpida: la cabecera promete mas de lo que hay. En MP3 la duracion es una cuenta.
+    if (infoOut && info.format != "mp3") {
+        const double cut = std::max(double(int64_t(expected) - total), double(total) * missingPart(file)) / info.sampleRate;
+        if (cut > 0.05) infoOut->cutSeconds = cut;
     }
     for (int c = 0; c < outCh; ++c) conv[size_t(c)].finish(buf->channels[size_t(c)]);
     buf->frames = int64_t(buf->channels[0].size());
@@ -122,29 +169,49 @@ std::shared_ptr<AudioBuffer> decodeMedia(const fs::path& file, int targetRate, s
     return buf;
 }
 
-bool streamMedia(const fs::path& file, const MediaInfo& info, const MediaSink& sink, std::string& error) {
+struct MediaReader::Decoder {
+    ma_decoder dec;
+    size_t channels = 0;  // 0 = sin abrir
+    ~Decoder() {
+        if (channels) ma_decoder_uninit(&dec);
+    }
+};
+
+MediaReader::MediaReader() = default;
+MediaReader::~MediaReader() = default;
+
+bool MediaReader::open(const fs::path& file, const MediaInfo& info, std::string& error) {
+    dec_ = std::make_unique<Decoder>();
     const ma_uint32 ch = info.channels == 1 ? 1 : 2;
     const ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, ch, static_cast<ma_uint32>(info.sampleRate));
-    ma_decoder dec;
-    if (!info.ok || initDecoder(&dec, file, &cfg) != MA_SUCCESS) {
+    if (!info.ok || initDecoder(&dec_->dec, file, &cfg) != MA_SUCCESS) {
         error = info.error.empty() ? "No se pudo abrir el archivo" : info.error;
         return false;
     }
-    std::vector<float> chunk(size_t(16384) * ch);
-    bool any = false, go = true;
-    while (go) {
-        ma_uint64 got = 0;
-        const ma_result r = ma_decoder_read_pcm_frames(&dec, chunk.data(), 16384, &got);
-        if (got == 0) break;
-        for (size_t i = 0; i < size_t(got) * ch; ++i)
-            if (!(chunk[i] == chunk[i]) || chunk[i] > 1e6f || chunk[i] < -1e6f) chunk[i] = 0.0f;
+    dec_->channels = ch;
+    return true;
+}
+
+size_t MediaReader::read(float* x, size_t frames) {
+    if (!dec_ || !dec_->channels) return 0;
+    ma_uint64 got = 0;
+    ma_decoder_read_pcm_frames(&dec_->dec, x, frames, &got);
+    for (size_t i = 0; i < size_t(got) * dec_->channels; ++i)
+        if (!(x[i] == x[i]) || x[i] > 1e6f || x[i] < -1e6f) x[i] = 0.0f;
+    return size_t(got);
+}
+
+bool streamMedia(const fs::path& file, const MediaInfo& info, const MediaSink& sink, std::string& error) {
+    MediaReader in;
+    if (!in.open(file, info, error)) return false;
+    std::vector<float> chunk(size_t(16384) * (info.channels == 1 ? 1 : 2));
+    bool any = false;
+    while (const size_t got = in.read(chunk.data(), 16384)) {
         any = true;
-        go = sink(chunk.data(), size_t(got));
-        if (r != MA_SUCCESS) break;
+        if (!sink(chunk.data(), got)) return false;
     }
-    ma_decoder_uninit(&dec);
     if (!any) error = "El archivo no contiene audio decodificable";
-    return any && go;
+    return any;
 }
 
 AudioBufferPtr atRate(const AudioBufferPtr& audio, int rate) {

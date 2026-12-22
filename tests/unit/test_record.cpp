@@ -51,6 +51,59 @@ TEST(cola_spsc_conserva_orden_al_dar_la_vuelta) {
     CHECK(ring.available() == 16);
 }
 
+TEST(cola_spsc_que_crece_no_pierde_nada) {
+    SpscFloatRing ring(16, 128);
+    std::vector<float> in, got(200);
+    for (int i = 0; i < 128; ++i) in.push_back(float(i));
+    float skip[5];
+    CHECK(ring.write(in.data(), 5) == 5 && ring.read(skip, 5) == 5);  // para que dé la vuelta
+    CHECK(ring.write(in.data(), 10) == 10);
+    CHECK(ring.write(in.data() + 10, 90) == 90);  // crece con lo que ya había dentro
+    CHECK(ring.write(nullptr, 3) == 3);           // silencio
+    CHECK(ring.write(in.data() + 103, 60) == 25);  // hasta su límite
+    CHECK((ring.read(got.data(), 200)) == (size_t(128)));
+    bool ok = true;
+    for (size_t i = 0; i < 128; ++i) ok = ok && got[i] == (i >= 100 && i < 103 ? 0.0f : float(i));
+    CHECK(ok);
+}
+
+TEST(grabacion_que_desborda_no_se_descoloca) {
+    // Nadie recoge lo grabado durante un rato (la ventana tapada, el equipo ahogado): se pierde un trozo, pero lo que viene
+    // después sigue en su sitio, con uno y con dos canales.
+    for (int ch : {1, 2}) {
+        AudioEngine e;
+        e.setInputChannels(ch);
+        e.setRecording(true);
+        e.play();
+        const int n = 48000;
+        const int64_t blocks = (int64_t(1) << 22) / (n * ch) + 3;
+        std::vector<float> out(size_t(n) * 2), in(size_t(n) * size_t(ch)), got;
+        for (int64_t b = 0; b < blocks; ++b) {
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < ch; ++c) in[size_t(i * ch + c)] = rampAt(b * n + i, c) + 2;  // nunca cero: el silencio se distingue
+            e.audioCallback(out.data(), in.data(), n);
+        }
+        e.drainCapture(got);
+        for (int64_t b = blocks; b < blocks + 2; ++b) {
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < ch; ++c) in[size_t(i * ch + c)] = rampAt(b * n + i, c) + 2;
+            e.audioCallback(out.data(), in.data(), n);
+        }
+        e.drainCapture(got);
+        CHECK(e.droppedCaptureFrames() > 0);
+        CHECK((int64_t(got.size())) == ((blocks + 2) * n * ch));
+        int64_t silent = 0, wrong = 0;
+        for (int64_t i = 0; i < int64_t(got.size()) / ch; ++i)
+            for (int c = 0; c < ch; ++c) {
+                const float v = got[size_t(i * ch + c)];
+                if (v == 0) ++silent;
+                else if (std::fabs(v - rampAt(i, c) - 2) > 1e-6f) ++wrong;
+            }
+        CHECK((wrong) == (int64_t(0)));
+        CHECK((silent) == (int64_t(e.droppedCaptureFrames()) * ch));
+    }
+}
+
 TEST(grabacion_captura_todo_desde_la_posicion_de_inicio) {
     AudioEngine e;
     e.seek(4800);

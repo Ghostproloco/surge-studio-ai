@@ -166,16 +166,20 @@ void drawRestore(App& app) {
     ImGui::Separator();
     ImGui::BeginDisabled(tuned);
     const int sr = src->buffer->sampleRate;
-    const float labelW = 150 * s;
+    // Lo que ocupa el nombre de cada mando, que va a su derecha.
+    const auto slider = [&](const char* label) {
+        const float room = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label, nullptr, true).x - ImGui::GetStyle().ItemInnerSpacing.x;
+        ImGui::SetNextItemWidth(std::clamp(room, 60 * s, 150 * s));
+    };
 
     // ---- Ruido ----
     ImGui::Checkbox("Reducir ruido de fondo", &D.noise);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Soplido, aire acondicionado, ventilador... (ruido constante)");
     if (D.noise) {
         ImGui::Indent();
-        ImGui::SetNextItemWidth(labelW);
-        ImGui::SliderFloat("Reduccion maxima", &D.noiseDb, 3.0f, 30.0f, "%.0f dB");
-        ImGui::SetNextItemWidth(labelW);
+        slider("Reducción máxima");
+        ImGui::SliderFloat("Reducción máxima", &D.noiseDb, 3.0f, 30.0f, "%.0f dB");
+        slider("Sensibilidad##ns");
         ImGui::SliderFloat("Sensibilidad##ns", &D.noiseSensitivity, 0.5f, 3.0f, "%.1f");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Mas alta quita mas ruido, pero puede apagar la voz o dejar ruido \"musical\".");
@@ -183,9 +187,10 @@ void drawRestore(App& app) {
         const int64_t loopA = std::max(P.loopStart, c->start), loopB = std::min(P.loopEnd, c->end());
         const bool loopOk = P.loopEnd > P.loopStart && loopB - loopA >= int64_t(sr / 5);
         bool fromLoop = D.profileLength > 0;
-        if (ImGui::RadioButton("Perfil automatico (las partes mas silenciosas)", !fromLoop)) {
+        if (ImGui::RadioButton("Perfil automático", !fromLoop)) {
             D.profileStart = D.profileLength = 0;
         }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aprende el ruido de las partes más silenciosas");
         ImGui::BeginDisabled(!loopOk);
         if (ImGui::RadioButton("Perfil del tramo en bucle", fromLoop && loopOk) && loopOk) {
             const edit::SourceRange r = edit::sourceRange(*c, loopA, loopB);
@@ -207,7 +212,7 @@ void drawRestore(App& app) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Chasquidos de boca, clics digitales, crujidos de vinilo (de hasta 2 ms)");
     if (D.clicks) {
         ImGui::Indent();
-        ImGui::SetNextItemWidth(labelW);
+        slider("Sensibilidad##cs");
         ImGui::SliderFloat("Sensibilidad##cs", &D.clickSensitivity, 0.5f, 3.0f, "%.1f");
         ImGui::Unindent();
     }
@@ -216,9 +221,9 @@ void drawRestore(App& app) {
     {
         const char* items[] = {"No quitar zumbido", "Zumbido de 50 Hz (Europa)", "Zumbido de 60 Hz (America)"};
         int cur = D.humHz == 50 ? 1 : D.humHz == 60 ? 2 : 0;
-        ImGui::SetNextItemWidth(230 * s);
+        ImGui::SetNextItemWidth(std::min(230 * s, ImGui::GetContentRegionAvail().x));
         if (ui::combo("##hum", &cur, items, 3)) D.humHz = cur == 1 ? 50 : cur == 2 ? 60 : 0;
-        ImGui::SameLine();
+        ui::sameLineIfFits(ui::buttonWidth("Detectando..."));
         ImGui::BeginDisabled(R.detecting);
         if (ImGui::Button(R.detecting ? "Detectando..." : "Detectar")) {
             R.detecting = true;
@@ -235,20 +240,20 @@ void drawRestore(App& app) {
                                  : std::string("No se oye zumbido de red en este clip"),
                               hz ? kCyan : kText2, 6);
                 };
-            });
+            }, [&app](const std::string&) { app.restore_.detecting = false; });
         }
         ImGui::EndDisabled();
         if (D.humHz > 0) {
             ImGui::Indent();
-            ImGui::SetNextItemWidth(labelW);
-            ImGui::SliderInt("Armonicos", &D.humHarmonics, 1, 16);
+            slider("Armónicos");
+            ImGui::SliderInt("Armónicos", &D.humHarmonics, 1, 16);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuantos multiplos de %d Hz se quitan (filtros muy estrechos)", D.humHz);
             ImGui::Unindent();
         }
     }
 
     // ---- Saturacion ----
-    ImGui::Checkbox("Reparar saturacion (picos recortados)", &D.declip);
+    ImGui::Checkbox("Reparar picos recortados", &D.declip);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Reconstruye los picos cortados de una grabacion saturada. Funciona mejor con recortes leves "
                           "o moderados; escucha el resultado con A/B.");

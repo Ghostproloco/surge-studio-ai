@@ -56,16 +56,19 @@ struct AudioEngineStats {
 // Cola de un productor (hilo de audio) y un consumidor (interfaz), sin bloqueos ni reservas.
 class SpscFloatRing {
 public:
-    explicit SpscFloatRing(size_t capacityPow2);
-    // Devuelve cuantas muestras cupieron (el resto se pierde y se cuenta aparte).
+    // 'growTo': si se llena, crece hasta ahi en vez de perder nada. Solo donde los dos son el mismo hilo (el navegador, que
+    // deja de dibujar al esconder la pestana mientras el sonido sigue llegando).
+    explicit SpscFloatRing(size_t capacityPow2, size_t growTo = 0);
+    // Devuelve cuantas muestras cupieron (el resto se pierde y se cuenta aparte). Sin datos, silencio.
     size_t write(const float* data, size_t n);
+    size_t room(size_t wanted);  // hueco libre; crece antes si no llega a 'wanted' y puede
     size_t read(float* out, size_t maxN);
     size_t available() const;
     void reset();  // solo con el productor parado
 
 private:
     std::vector<float> buf_;
-    size_t mask_;
+    size_t mask_, growTo_;
     std::atomic<uint64_t> w_{0}, r_{0};
 };
 
@@ -200,6 +203,8 @@ private:
     std::atomic<float> monitorGain_{1.0f};
     SpscFloatRing ring_;
     std::atomic<uint64_t> captureDropped_{0};
+    uint64_t captureOwed_ = 0;  // cuadros perdidos que aun hay que poner en silencio (hilo de audio)
+    void capture(const float* in, size_t frames, size_t ch);
     std::atomic<bool> recArmed_{false};
     std::atomic<int64_t> recStart_{-1};
 

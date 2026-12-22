@@ -33,33 +33,42 @@ void kWeighting(double fs, KBiquad& shelf, KBiquad& hp) {
 }
 
 
-double integratedLoudness(const AudioBuffer& buf) {
-    const int nch = buf.numChannels();
-    if (nch == 0 || buf.frames == 0) return -200.0;
-    const double fs = buf.sampleRate;
-    // Energia ponderada por muestra (suma de canales, G = 1 para L/R).
-    std::vector<double> weighted(size_t(buf.frames), 0.0);
-    for (int c = 0; c < nch; ++c) {
-        KBiquad s, h;
-        kWeighting(fs, s, h);
-        const float* x = buf.channel(c);
-        for (int64_t i = 0; i < buf.frames; ++i) {
-            double y = h.process(s.process(x[i]));
-            weighted[size_t(i)] += y * y;
+LoudnessIntegrator::LoudnessIntegrator(int sampleRate, int channels)
+    : hop_(std::max<int64_t>(1, int64_t(std::llround(0.1 * sampleRate)))), shelf_(size_t(channels)), hp_(size_t(channels)) {
+    for (int c = 0; c < channels; ++c) kWeighting(sampleRate, shelf_[size_t(c)], hp_[size_t(c)]);
+}
+
+void LoudnessIntegrator::process(const float* const* ch, int64_t frames) {
+    for (int64_t pos = 0; pos < frames;) {
+        const int64_t n = std::min(frames - pos, hop_ - filled_);
+        for (size_t c = 0; c < shelf_.size(); ++c) {
+            KBiquad s = shelf_[c], h = hp_[c];  // copias locales: el compilador las deja en registros
+            const float* x = ch[c] + pos;
+            double sum = 0;
+            for (int64_t i = 0; i < n; ++i) {
+                const double y = h.process(s.process(x[i]));
+                sum += y * y;
+            }
+            shelf_[c] = s;
+            hp_[c] = h;
+            acc_ += sum;
+        }
+        pos += n;
+        filled_ += n;
+        if (filled_ == hop_) {
+            hops_.push_back(acc_);
+            acc_ = 0;
+            filled_ = 0;
         }
     }
-    // Un archivo mono se reproduce en ambos canales: BS.1770 lo trata como un
-    // solo canal; se mantiene esa convencion.
-    const int64_t block = int64_t(std::llround(0.4 * fs));
-    const int64_t hop = int64_t(std::llround(0.1 * fs));
-    if (buf.frames < block) return -200.0;
-    std::vector<double> z;  // media cuadratica por bloque
-    // Suma prefijada para calcular bloques en O(1).
-    std::vector<double> prefix(size_t(buf.frames) + 1, 0.0);
-    for (int64_t i = 0; i < buf.frames; ++i) prefix[size_t(i) + 1] = prefix[size_t(i)] + weighted[size_t(i)];
-    for (int64_t s = 0; s + block <= buf.frames; s += hop)
-        z.push_back((prefix[size_t(s + block)] - prefix[size_t(s)]) / double(block));
+}
+
+double LoudnessIntegrator::integrated() const {
+    // Bloques de 400 ms (4 tramos) cada 100 ms.
     auto loud = [](double ms) { return ms > 0 ? -0.691 + 10.0 * std::log10(ms) : -200.0; };
+    std::vector<double> z;
+    for (size_t i = 0; i + 4 <= hops_.size(); ++i)
+        z.push_back((hops_[i] + hops_[i + 1] + hops_[i + 2] + hops_[i + 3]) / double(4 * hop_));
     double sum = 0;
     size_t n = 0;
     for (double v : z)
@@ -68,7 +77,7 @@ double integratedLoudness(const AudioBuffer& buf) {
             ++n;
         }
     if (n == 0) return -200.0;
-    double relGate = loud(sum / double(n)) - 10.0;
+    const double relGate = loud(sum / double(n)) - 10.0;
     sum = 0;
     n = 0;
     for (double v : z)
@@ -76,8 +85,19 @@ double integratedLoudness(const AudioBuffer& buf) {
             sum += v;
             ++n;
         }
-    if (n == 0) return -200.0;
-    return loud(sum / double(n));
+    return n ? loud(sum / double(n)) : -200.0;
+}
+
+double integratedLoudness(const AudioBuffer& buf) {
+    // Un archivo mono se reproduce en ambos canales: BS.1770 lo trata como un solo canal; se mantiene
+    // esa convencion.
+    const int nch = buf.numChannels();
+    if (nch == 0 || buf.frames == 0) return -200.0;
+    std::vector<const float*> ch;
+    for (int c = 0; c < nch; ++c) ch.push_back(buf.channel(c));
+    LoudnessIntegrator li(buf.sampleRate, nch);
+    li.process(ch.data(), buf.frames);
+    return li.integrated();
 }
 
 void truePeakCoeffs(double c[3][2 * kTpHalf]) {
@@ -96,51 +116,99 @@ void truePeakCoeffs(double c[3][2 * kTpHalf]) {
     }
 }
 
-double truePeak4x(const AudioBuffer& buf) {
-    constexpr int kOver = 4, kHalf = kTpHalf;
-    double coeff[kOver][2 * kHalf];
-    truePeakCoeffs(&coeff[1]);
-    double peak = 0;
-    for (int c = 0; c < buf.numChannels(); ++c) {
-        const float* x = buf.channel(c);
-        const int64_t n = buf.frames;
-        for (int64_t i = 0; i < n; ++i) {
-            peak = std::max(peak, double(std::fabs(x[i])));
-            for (int p = 1; p < kOver; ++p) {
-                double acc = 0;
-                for (int k = 0; k < 2 * kHalf; ++k) {
-                    int64_t idx = i + k - kHalf + 1;
-                    if (idx >= 0 && idx < n) acc += coeff[p][k] * x[idx];
-                }
-                peak = std::max(peak, std::fabs(acc));
+TruePeakMeter::TruePeakMeter(int channels) : x_(size_t(channels), std::vector<float>(size_t(kTpHalf - 1), 0.0f)) {  // antes del audio, ceros
+    double c[3][2 * kTpHalf];
+    truePeakCoeffs(c);
+    for (int p = 0; p < 3; ++p)
+        for (int k = 0; k < 2 * kTpHalf; ++k) c_[p][k] = float(c[p][k]);
+}
+
+void TruePeakMeter::run(std::vector<float>& x) {
+    // Por coeficiente, acumulando sobre 256 muestras, para que el compilador lo haga de 4 en 4 (SSE en el PC, SIMD de
+    // WebAssembly en el navegador) sin instrucciones especiales.
+    constexpr size_t kTaps = 2 * kTpHalf, kRun = 256;
+    size_t i = 0;
+    while (x.size() >= i + kTaps) {
+        const size_t n = std::min(kRun, x.size() - i - (kTaps - 1));
+        const float* at = x.data() + i;
+        for (size_t k = 0; k < n; ++k) peak_ = std::max(peak_, std::fabs(at[k + kTpHalf - 1]));
+        for (int p = 0; p < 3; ++p) {
+            float acc[kRun] = {};
+            for (size_t k = 0; k < kTaps; ++k) {
+                const float co = c_[p][k];
+                const float* xs = at + k;
+                for (size_t j = 0; j < n; ++j) acc[j] += co * xs[j];
             }
+            for (size_t j = 0; j < n; ++j) peak_ = std::max(peak_, std::fabs(acc[j]));
+        }
+        i += n;
+    }
+    x.erase(x.begin(), x.begin() + std::ptrdiff_t(i));
+}
+
+void TruePeakMeter::process(const float* const* channels, int64_t frames) {
+    constexpr int64_t kChunk = 4096;
+    for (size_t c = 0; c < x_.size(); ++c)
+        for (int64_t pos = 0; pos < frames; pos += kChunk) {
+            x_[c].insert(x_[c].end(), channels[c] + pos, channels[c] + std::min(frames, pos + kChunk));
+            run(x_[c]);
+        }
+}
+
+double TruePeakMeter::finish() {
+    for (auto& x : x_) {
+        x.insert(x.end(), size_t(kTpHalf), 0.0f);  // despues del audio, ceros
+        run(x);
+    }
+    return linToDb(double(peak_));
+}
+
+double truePeak4x(const AudioBuffer& buf) {
+    std::vector<const float*> ch;
+    for (int c = 0; c < buf.numChannels(); ++c) ch.push_back(buf.channel(c));
+    TruePeakMeter m(buf.numChannels());
+    m.process(ch.data(), buf.frames);
+    return m.finish();
+}
+
+LevelMeter::LevelMeter(int sampleRate, int channels) : loud_(sampleRate, channels), tp_(channels), channels_(channels) {}
+
+void LevelMeter::process(const float* const* channels, int64_t frames) {
+    for (int c = 0; c < channels_; ++c) {
+        const float* x = channels[c];
+        for (int64_t i = 0; i < frames; ++i) {
+            const bool ok = std::isfinite(x[i]);
+            const double v = ok ? double(x[i]) : 0.0;
+            nonFinite_ |= !ok;
+            peak_ = std::max(peak_, std::fabs(v));
+            sum_ += v * v;
         }
     }
-    return linToDb(peak);
+    count_ += frames * channels_;
+    if (nonFinite_) return;  // con valores imposibles, ni sonoridad ni pico real
+    tp_.process(channels, frames);
+    loud_.process(channels, frames);
+}
+
+LevelReport LevelMeter::finish() {
+    LevelReport r;
+    r.hasNonFinite = nonFinite_;
+    r.samplePeakDb = linToDb(peak_);
+    r.rmsDb = count_ ? linToDb(std::sqrt(sum_ / double(count_))) : -200.0;
+    r.silent = r.samplePeakDb < -120.0;
+    if (!nonFinite_) {
+        r.truePeakDb = tp_.finish();
+        r.integratedLufs = channels_ ? loud_.integrated() : -200.0;
+    }
+    return r;
 }
 
 LevelReport measureLevels(const AudioBuffer& buf) {
-    LevelReport r;
-    r.hasNonFinite = buf.hasNonFinite();
-    double peak = 0, sumSq = 0;
-    int64_t count = 0;
-    for (int c = 0; c < buf.numChannels(); ++c) {
-        const float* x = buf.channel(c);
-        for (int64_t i = 0; i < buf.frames; ++i) {
-            double v = std::isfinite(x[i]) ? x[i] : 0.0;
-            peak = std::max(peak, std::fabs(v));
-            sumSq += v * v;
-            ++count;
-        }
-    }
-    r.samplePeakDb = linToDb(peak);
-    r.rmsDb = count ? linToDb(std::sqrt(sumSq / double(count))) : -200.0;
-    r.silent = r.samplePeakDb < -120.0;
-    if (!r.hasNonFinite) {
-        r.truePeakDb = truePeak4x(buf);
-        r.integratedLufs = integratedLoudness(buf);
-    }
-    return r;
+    std::vector<const float*> ch;
+    for (int c = 0; c < buf.numChannels(); ++c) ch.push_back(buf.channel(c));
+    LevelMeter m(buf.sampleRate, buf.numChannels());
+    m.process(ch.data(), buf.frames);
+    return m.finish();
 }
 
 }  // namespace surge

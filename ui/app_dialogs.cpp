@@ -3,12 +3,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
+#include <set>
+#include <stdexcept>
+#include <utility>
 
 #include "services/projects/fx_presets.h"
 #include "dsp/analysis/loudness.h"
 #include "engine/timeline/edit_time.h"
 #include "services/projects/project_io.h"
+#include "services/projects/project_shelf.h"
 #include "services/util/sysinfo.h"
 #include "services/projects/templates.h"
 #include "ui/app.h"
@@ -39,34 +45,72 @@ void App::drawDialogs() {
     drawProjectList();
     drawSaveWorkspace();
 
-    // Recuperacion tras cierre inesperado.
-    if (!recoveryCandidate_.empty() && !showFirstRun_) ImGui::OpenPopup("Recuperar trabajo");
-    if (ImGui::BeginPopupModal("Recuperar trabajo", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("La sesion anterior no se cerro correctamente.");
-        ImGui::TextUnformatted("Hay un autoguardado de recuperacion disponible.");
-        if (!recoveryOriginal_.empty()) ImGui::TextDisabled("Proyecto original: %s", recoveryOriginal_.c_str());
-        ImGui::TextDisabled("El archivo original no se ha modificado.");
+    // Quedo algo sin guardar la vez anterior.
+    if ((recovery_.ok || !lostTake_.lanes.empty()) && !showFirstRun_ && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) ImGui::OpenPopup("Quedó algo sin guardar");
+    const float s = uiScale();
+    centreNext(520);
+    if (ImGui::BeginPopupModal("Quedó algo sin guardar", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        const std::string song = recovery_.ok ? recovery_.name : lostTake_.song;
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextWrapped("%s", (song.empty() ? std::string("Una canción sin nombre") : "«" + song + "»").c_str());
+        ImGui::PopFont();
+        if (!lostTake_.lanes.empty()) {
+            const auto& lanes = lostTake_.lanes;
+            double longest = 0;
+            for (const auto& l : lanes) longest = std::max(longest, l.seconds);
+            const std::string what = lanes.size() == 1 ? "la pista «" + lanes[0].name + "»" : std::to_string(lanes.size()) + " pistas";
+            const std::string end = recovery::when(lostTake_.made);
+            ImGui::TextWrapped("Se cerró mientras grababas en %s. Hay %d:%02d grabados (%s) y vuelven a su sitio.", what.c_str(), int(longest) / 60, int(longest) % 60, end.c_str());
+        }
+        if (recovery_.ok) ImGui::TextWrapped("Última copia automática: %s.", recovery::when(recovery_.made).c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+        if (recovery_.saved) ImGui::TextWrapped("Guardaste la canción por última vez %s. Ese archivo no cambia hasta que guardes.", recovery::when(recovery_.saved).c_str());
+        else if (recovery_.ok ? recovery_.project.empty() : lostTake_.project.empty()) ImGui::TextWrapped("Esta canción no llegó a guardarse. Al recuperarla, guárdala.");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
         ImGui::Separator();
-        if (ImGui::Button("Recuperar")) {
-            std::string orig = recoveryOriginal_;
-            if (openProject(recoveryCandidate_)) {
-                projectFile_ = orig;  // al guardar se escribe en el proyecto original
-                dirty_ = true;
-                toast("Trabajo recuperado. Revisa y guarda (Ctrl+S).", kGreen, 8);
+        ImGui::Spacing();
+        if (primaryButton("Recuperarla", ImVec2(180 * s, 0))) {
+            const recovery::Copy copy = std::exchange(recovery_, {});
+            const recovery::Take take = std::exchange(lostTake_, {});
+            bool open = false;
+            if (copy.ok) {
+                open = openProject(copy.file);
+                if (open) {
+                    projectFile_ = copy.project;  // al guardar se escribe en su proyecto
+                    dirty_ = true;
+                    if (take.lanes.empty()) toast("Recuperada. Guárdala para que quede a salvo.", kGreen, 8);
+                } else {
+                    recovery::discard(configDirectory() / "Recovery");  // no se puede leer: se aparta y no se vuelve a ofrecer
+                    platform::persistStorage();
+                }
             }
-            recoveryCandidate_.clear();
+            if (!open && !take.project.empty()) open = openProject(take.project);
+            if (!take.lanes.empty()) {
+                if (!open) {
+                    newUntitledProject();
+                    if (!take.song.empty()) project_.name = take.song;
+                }
+                rescueTake(take);
+            }
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Descartar")) {
-            std::error_code ec;
-            fs::rename(pathFromUtf8(recoveryCandidate_),
-                       configDirectory() / "Recovery" / pathFromUtf8("descartado_" + timestampForFilename() + ".surge"), ec);
-            recoveryCandidate_.clear();
+        if (sideButton("No la quiero", 140 * s)) {
+            recovery::discard(configDirectory() / "Recovery");
+            platform::persistStorage();
+            recovery_ = {};
+            lostTake_ = {};
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
+}
+
+// Ventana de pregunta: ancho fijo y siempre en el centro, aunque cambie de alto o el movil gire.
+void App::centreNext(float w) {
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(w), 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -104,10 +148,9 @@ void App::drawAudioSettings() {
         }
         ImGui::TextUnformatted("Bufer");
         labelGap(170);
-        static const int sizes[] = {32, 64, 128, 256, 512, 1024};
         ImGui::SetNextItemWidth(160 * s);
         if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
-            for (int b : sizes)
+            for (int b : bufferSizes())
                 if (ImGui::Selectable((std::to_string(b) + " muestras").c_str(), b == settings_.bufferFrames))
                     settings_.bufferFrames = b;
             ImGui::EndCombo();
@@ -140,7 +183,7 @@ void App::drawAudioSettings() {
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("%s", k);
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(v.c_str());
+                ImGui::TextWrapped("%s", v.c_str());
             };
             char b[128];
             row("Sistema de audio", st.running ? st.backend : "detenido");
@@ -148,10 +191,10 @@ void App::drawAudioSettings() {
             row("Frecuencia", st.running ? std::to_string(st.sampleRate) + " Hz" : "-");
             std::snprintf(b, sizeof b, "%d muestras x %d periodos", st.bufferFrames, std::max(1, st.periods));
             row("Bufer concedido", st.running ? b : "-");
-            std::snprintf(b, sizeof b, "%.2f ms (estimacion por bufer, no medicion fisica)", st.reportedOutputLatencyMs);
+            std::snprintf(b, sizeof b, "%.2f ms (calculada por el búfer, no medida)", st.reportedOutputLatencyMs);
             row("Latencia de salida", st.running ? b : "-");
             row("Entrada", st.inputRunning ? st.inputDeviceName : (settings_.inputEnabled ? "no disponible" : "desactivada"));
-            row("Latencia de efectos", "0 muestras (los efectos SURGE no anaden retardo)");
+            row("Latencia de efectos", "0 muestras: los efectos SURGE no añaden retardo");
             std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
             row("Carga del callback", b);
             row("Sobrecargas (>90 %)", std::to_string(st.overloads));
@@ -162,8 +205,8 @@ void App::drawAudioSettings() {
         ImGui::Separator();
         drawRecordingSection();
         ImGui::Spacing();
-        pendingBadge(platform::kIsWeb ? "Elegir microfono: en la web, el del sistema."
-                                      : "ASIO: pendiente (se usa WASAPI en Windows).");
+        if (platform::kIsWeb) dimText("El micrófono lo elige el navegador: se cambia en los permisos de la página.");
+        else pendingBadge("ASIO: pendiente (se usa WASAPI en Windows).");
         if (st.nullBackend)
             ImGui::TextColored(vec(kYellow), "No se encontro ningun dispositivo de salida. El reloj del motor avanza, "
                                              "pero no suena nada.");
@@ -192,8 +235,8 @@ void App::drawExportDialog() {
             ImGui::End();
             return;
         }
-        if (ImGui::IsWindowAppearing() && !export_.fileName[0])
-            std::snprintf(export_.fileName, sizeof export_.fileName, "%s", project_.name.c_str());
+        static bool typing = false;  // el nombre se puede dejar vacio mientras se escribe otro
+        if (!export_.fileName[0] && !typing) std::snprintf(export_.fileName, sizeof export_.fileName, "%s", project_.name.c_str());
         ImGui::BeginDisabled(export_.running);
         auto label = [&](const char* text) {
             ImGui::AlignTextToFramePadding();
@@ -248,7 +291,7 @@ void App::drawExportDialog() {
         if (platform::kIsWeb) {
             ImGui::Dummy(ImVec2(1, 0));
             labelGap(160);
-            pendingBadge("MP3: solo en la app de PC.");
+            ImGui::TextDisabled("MP3: solo en la app de PC.");
         } else if (isMp3) {
             std::string why;
             ImGui::Dummy(ImVec2(1, 0));
@@ -300,9 +343,10 @@ void App::drawExportDialog() {
         label("Nombre");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
+        typing = ImGui::IsItemActive();
         std::string dir = projectFile_.empty() ? settings_.projectsDir + "/Exports" : projectDir() + "/Exports";
         if (platform::kIsWeb)
-            ImGui::TextDisabled("Destino: se descarga en tu dispositivo (carpeta de descargas del navegador).");
+            dimText(export_.stems ? "Se descargan juntas en un ZIP, en la carpeta de descargas del navegador." : "Se descarga en la carpeta de descargas del navegador.");
         else {
             ImGui::TextDisabled("Destino: %s", fitPath(dir, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Destino: ").x).c_str());
             ImGui::SetItemTooltip("%s", dir.c_str());
@@ -327,16 +371,18 @@ void App::drawExportDialog() {
             ImGui::PushID(int(i));
             ImGui::Separator();
             if (!r.ok) {
-                ImGui::TextColored(vec(kRed), "Error: %s", r.error.c_str());
+                ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
+                ImGui::TextWrapped("%s: %s", pathToUtf8(r.path.filename()).c_str(), r.error.c_str());
+                ImGui::PopStyleColor();
                 ImGui::PopID();
                 continue;
             }
             ImGui::TextColored(vec(r.verify.allOk() ? kGreen : kRed), "%s  %s",
                                r.verify.allOk() ? "Verificado" : "Problemas en la verificación",
                                pathToUtf8(r.path.filename()).c_str());
-            ImGui::TextDisabled("Mezcla: pico %.2f dBFS  |  True Peak %.2f dBTP (4x)  |  %.1f LUFS integrados  |  RMS %.1f dBFS",
-                                r.levels.samplePeakDb, r.levels.truePeakDb, r.levels.integratedLufs, r.levels.rmsDb);
-            ImGui::TextDisabled("Archivo leído de nuevo: pico %.2f dBFS", r.verify.peakReadDb);
+            dimText("Mezcla: pico %.2f dBFS  |  True Peak %.2f dBTP (4x)  |  %.1f LUFS integrados  |  RMS %.1f dBFS",
+                    r.levels.samplePeakDb, r.levels.truePeakDb, r.levels.integratedLufs, r.levels.rmsDb);
+            dimText("Archivo leído de nuevo: pico %.2f dBFS", r.verify.peakReadDb);
             auto chk = [&](bool ok, const char* label) {
                 drawIcon(ImGui::GetWindowDrawList(), ok ? Icon::Check : Icon::Cross,
                          ImVec2(ImGui::GetCursorScreenPos().x + 7 * s, ImGui::GetCursorScreenPos().y + ImGui::GetTextLineHeight() / 2),
@@ -355,7 +401,11 @@ void App::drawExportDialog() {
             ImGui::NewLine();
             ImGui::TextDisabled("%s  |  calculado en %.2f s", formatTime(r.verify.seconds).c_str(),
                                 r.renderSeconds);
-            if (!r.verify.detail.empty()) ImGui::TextColored(vec(kYellow), "%s", r.verify.detail.c_str());
+            if (!r.verify.detail.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, vec(kYellow));
+                ImGui::TextWrapped("%s", r.verify.detail.c_str());
+                ImGui::PopStyleColor();
+            }
             if (r.levels.samplePeakDb > 0.0 && r.verify.peakReadDb < r.levels.samplePeakDb - 0.1)
                 ImGui::TextColored(vec(kRed),
                                    "La mezcla supera 0 dBFS en %.2f dB y el archivo PCM queda recortado (saturación digital).\n"
@@ -424,11 +474,15 @@ void App::drawMonitor() {
                           {"cpuLoad", st.cpuLoad}, {"overloads", st.overloads}, {"nullBackend", st.nullBackend}};
             j["note"] = "Sin rutas personales, audio ni claves.";
             std::string err;
-            fs::path f = configDirectory() / pathFromUtf8("diagnostico_" + timestampForFilename() + ".json");
-            if (writeFileAtomic(f, j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), err))
-                toast("Diagnostico guardado en la carpeta de configuracion", kGreen);
-            else
+            const fs::path f = (platform::kIsWeb ? fs::path("/tmp") : configDirectory()) / pathFromUtf8("diagnostico_" + timestampForFilename() + ".json");
+            if (!writeFileAtomic(f, j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), err)) {
                 toast(err, kRed);
+            } else if (platform::kIsWeb) {
+                platform::webDownloadFile(pathToUtf8(f), pathToUtf8(f.filename()));
+                toast("Diagnóstico descargado", kGreen);
+            } else {
+                toast("Diagnóstico guardado en " + pathToUtf8(f), kGreen, 8);
+            }
         }
     }
     ImGui::End();
@@ -439,13 +493,9 @@ void App::drawMonitor() {
 // ---------------------------------------------------------------------------
 
 static bool parseFloat(const std::string& s, float& out) {
-    try {
-        size_t idx = 0;
-        out = std::stof(s, &idx);
-        return idx > 0 && std::isfinite(out);
-    } catch (...) {
-        return false;
-    }
+    char* end = nullptr;
+    out = std::strtof(s.c_str(), &end);
+    return end != s.c_str() && std::isfinite(out);
 }
 
 void App::registerCommands() {
@@ -471,6 +521,34 @@ void App::registerCommands() {
              bool ok = saveProject();
              r = ok ? "Guardado en " + projectFile_ : "No se pudo guardar";
              return ok;
+         }},
+        {"project.new", "Nuevo proyecto", "", [this](const std::string&, std::string& r) {
+             showNewProject_ = true;
+             r = "Nuevo proyecto";
+             return true;
+         }},
+        {"project.open", "Abrir un proyecto", "", [this](const std::string&, std::string& r) {
+             requestOpenProject();
+             r = "Abrir un proyecto";
+             return true;
+         }},
+        {"project.close", "Cerrar el proyecto", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             leaveProject([this] { closeProject(); });
+             r = "Cerrar el proyecto";
+             return true;
+         }},
+        {"project.download", platform::kIsWeb ? "Descargar el proyecto con sus audios (.zip)" : "Guardar una copia del proyecto en ZIP, con sus audios", "",
+         [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             downloadProject();
+             r = "Preparando el ZIP";
+             return true;
+         }},
+        {"audio.devices", "Audio y dispositivos: salida, búfer y micrófono", "", [this](const std::string&, std::string& r) {
+             showAudioSettings_ = true;
+             r = "Audio y dispositivos";
+             return true;
          }},
         {"project.create_snapshot", "Guardar revision (REVnn)", "descripcion",
          [this, needProject](const std::string& a, std::string& r) {
@@ -1589,7 +1667,7 @@ void App::registerCommands() {
              r = can ? "Rehecho" : "Nada que rehacer";
              return can;
          }},
-        {"render.export", "Abrir exportacion", "[wav|flac|mp3|mp3v0|mp3192]", [this](const std::string& a, std::string& r) {
+        {"render.export", "Exportar la canción (WAV, FLAC, MP3)", "[wav|flac|mp3|mp3v0|mp3192]", [this](const std::string& a, std::string& r) {
              static const std::pair<const char*, int> fm[] = {{"wav", 1}, {"wav16", 0}, {"wav32", 2}, {"flac", 4},
                                                               {"flac16", 3}, {"mp3", 5}, {"mp3v0", 6}, {"mp3192", 7}};
              if (!a.empty()) {
@@ -1755,6 +1833,25 @@ void App::registerCommands() {
              return true;
          }},
     };
+    // Para comprobar que un fallo no se lleva el trabajo por delante. Solo si se pide al arrancar.
+    if (std::getenv("SURGE_UI_CHECK")) {
+        const auto add = [this](const char* name, std::function<void()> run) {
+            commands_.push_back({name, name, "", [run = std::move(run)](const std::string&, std::string& r) {
+                r = "Prueba";
+                run();
+                return true;
+            }});
+        };
+        add("test.fail", [this] { testFail_ = "Fallo de prueba"; });
+        add("test.fail_always", [this] { testFail_ = "Fallo de prueba*"; });
+        add("test.job", [this] { jobs_.submit("Trabajo de prueba", [](Job&) -> std::function<void()> { throw std::runtime_error("Trabajo roto"); }); });
+        add("test.memory", [] {
+            std::vector<std::vector<char>> all;
+            if (platform::kIsWeb)
+                for (;;) all.emplace_back(size_t(32) << 20, 1);  // de verdad: el navegador deja 2 GB
+            throw std::bad_alloc();
+        });
+    }
 }
 
 bool App::runCommand(const std::string& line, std::string& result) {
@@ -2049,22 +2146,39 @@ void App::drawQuitConfirm() {
         ImGui::OpenPopup("Cambios sin guardar");
         quitRequested_ = false;
     }
-    if (ImGui::BeginPopupModal("Cambios sin guardar", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("El proyecto \"%s\" tiene cambios sin guardar.", project_.name.c_str());
-        if (voiceTrainingNow()) ImGui::TextDisabled("El entrenamiento de voz en curso se pausará y se guardará.");
+    const float s = uiScale();
+    bool go = false;
+    centreNext(520);
+    if (ImGui::BeginPopupModal("Cambios sin guardar", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        const bool quit = !leaveThen_;  // cerrar el programa, y no solo esta cancion
+        ImGui::TextWrapped("«%s» tiene cambios sin guardar.", project_.name.c_str());
+        if (quit && voiceTrainingNow()) ImGui::TextDisabled("El entrenamiento de voz en curso se pausará y se guardará.");
+        ImGui::Spacing();
         ImGui::Separator();
-        if (primaryButton("Guardar y salir")) {
-            if (saveProject()) quitConfirmed_ = true;
+        ImGui::Spacing();
+        if (primaryButton(quit ? "Guardar y salir" : "Guardar y seguir", ImVec2(170 * s, 0))) {
+            go = saveProject();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Salir sin guardar")) {
-            quitConfirmed_ = true;
+        if (sideButton(quit ? "Salir sin guardar" : "Seguir sin guardar", 170 * s)) {
+            recovery::clear(configDirectory() / "Recovery");  // ha dicho que no lo quiere: que no se le ofrezca luego
+            go = true;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
+        if (sideButton("Cancelar", 110 * s)) {
+            leaveThen_ = {};
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
+    }
+    if (!go) return;
+    if (const auto then = std::exchange(leaveThen_, {})) {
+        dirty_ = false;
+        then();
+    } else {
+        quitConfirmed_ = true;
     }
 }
 
@@ -2076,7 +2190,7 @@ void App::drawPathPrompt() {
     ImGui::SetNextWindowSize(ImVec2(dialogWidth(640), 0));
     if (ImGui::BeginPopupModal("Ruta", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("%s", pathPromptTitle_.c_str());
-        ImGui::TextDisabled("No hay dialogo de archivos del sistema disponible. Tambien puedes usar el Navegador.");
+        if (!pathPromptName_) ImGui::TextDisabled("No hay diálogo de archivos del sistema disponible. También puedes usar el Navegador.");
         ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool enter = ImGui::InputText("##p", pathPromptBuf_, sizeof pathPromptBuf_, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -2086,6 +2200,7 @@ void App::drawPathPrompt() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
+        if (!ImGui::IsPopupOpen("Ruta")) pathPromptName_ = false;
         ImGui::EndPopup();
     }
 }
@@ -2103,10 +2218,12 @@ void App::drawSaveWorkspace() {
             const char* ini = ImGui::SaveIniSettingsToMemory(&n);
             std::string err;
             if (writeFileAtomic(configDirectory() / "workspaces" / pathFromUtf8(sanitizeFileName(workspaceName_) + ".ini"),
-                                std::string(ini, n), err))
+                                std::string(ini, n), err)) {
+                platform::persistStorage();
                 toast("Espacio de trabajo guardado", kGreen);
-            else
+            } else {
                 toast(err, kRed);
+            }
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -2119,49 +2236,144 @@ void App::drawSaveWorkspace() {
 
 namespace surge {
 
-// Lista de proyectos de la carpeta de proyectos (web, o escritorio sin dialogo nativo).
+// Los proyectos de su carpeta (en la web, y en el escritorio si no hay dialogo del sistema). En la web tambien se borran desde
+// aqui: el sitio del navegador es limitado y no hay otra forma de recuperarlo.
 void App::drawProjectList() {
+    static ProjectShelf shelf;
+    static int asking = -1;       // el que se quiere borrar
+    static bool loose = false;    // borrar los audios sueltos
+    const auto read = [this] {
+        const fs::path docs = defaultDocumentsDirectory(), dir = pathFromUtf8(settings_.projectsDir);
+        shelf.read(dir, platform::kIsWeb ? std::vector<fs::path>{docs / "Importados", dir / "Grabaciones"} : std::vector<fs::path>{});
+        asking = -1;
+        loose = false;
+    };
     if (showProjectList_) {
         ImGui::OpenPopup("Mis proyectos");
         showProjectList_ = false;
+        read();
     }
     const float s = uiScale();
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(560 * s, vp->WorkSize.x - 16), 0), ImGuiCond_Appearing);
-    if (!ImGui::BeginPopupModal("Mis proyectos", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
-    ImGui::TextDisabled("%s", platform::kIsWeb ? "Proyectos guardados en este navegador" : settings_.projectsDir.c_str());
-    struct Entry {
-        std::string name, file;
-        fs::file_time_type time;
-    };
-    std::vector<Entry> list;
-    std::error_code ec;
-    for (auto& d : fs::directory_iterator(pathFromUtf8(settings_.projectsDir), ec)) {
-        if (!d.is_directory(ec)) continue;
-        for (auto& f : fs::directory_iterator(d.path(), ec))
-            if (f.path().extension() == ".surge") {
-                std::error_code e2;
-                list.push_back({pathToUtf8(f.path().stem()), pathToUtf8(f.path()), fs::last_write_time(f.path(), e2)});
-            }
-    }
-    std::sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) { return a.time > b.time; });
-    ImGui::BeginChild("##plist", ImVec2(0, std::min(320 * s, 40 * s + 34 * s * float(list.size()))));
-    if (list.empty()) ImGui::TextDisabled("Todavia no hay proyectos guardados.");
-    for (auto& e : list) {
-        ImGui::PushID(e.file.c_str());
-        if (ImGui::Selectable(e.name.c_str(), false, 0, ImVec2(0, 28 * s))) {
-            if (dirty_) {
-                toast("Guarda el proyecto actual antes de abrir otro", kYellow, 6);
-            } else {
-                openProject(e.file);
-                ImGui::CloseCurrentPopup();
-            }
+    centreNext(640);
+    if (!ImGui::BeginPopupModal("Mis proyectos", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize)) return;
+    if (shelf.measureNext()) animating_ = true;
+    if (platform::kIsWeb) {
+        uint64_t used = 0, quota = 0;
+        platform::webStorageSpace(used, quota);
+        std::string text = "Guardados en este navegador.";
+        if (quota > used) text += " Ocupan " + formatBytes(used) + " y quedan unos " + formatBytes(quota - used) + ".";
+        ImGui::TextDisabled("%s", text.c_str());
+        if (!shelf.items().empty() && platform::webStorageAtRisk()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, vec(kYellow));
+            ImGui::TextWrapped("Safari borra lo guardado si pasas una semana sin entrar. Para que no ocurra, en el botón de compartir elige «Añadir a pantalla de inicio» y entra desde ahí, o descarga los proyectos.");
+            ImGui::PopStyleColor();
         }
-        ImGui::PopID();
+    } else {
+        ImGui::TextDisabled("%s", fitPath(settings_.projectsDir, ImGui::GetContentRegionAvail().x).c_str());
     }
+    // Los audios de la cancion abierta no se tocan, aunque ya no se vean: puede haber pasos que deshacer.
+    std::set<std::string> keep;
+    for (const auto& [id, m] : pool_.items()) keep.insert(m->path);
+
+    std::string open;
+    const auto& list = shelf.items();
+    const float rowH = 50 * s, small = 28 * s;
+    const float most = std::max(rowH * 2, ImGui::GetMainViewport()->WorkSize.y - 250 * s);
+    ImGui::BeginChild("##plist", ImVec2(0, std::clamp(rowH * float(list.size()), 34 * s, std::min(400 * s, most))));
+    if (list.empty()) ImGui::TextDisabled("Todavía no hay proyectos guardados.");
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (size_t i = 0; i < list.size(); ++i) {
+        const ProjectShelf::Item& it = list[i];
+        ImGui::PushID(it.file.c_str());
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x, lh = ImGui::GetTextLineHeight();
+        const bool here = hasProject_ && it.file == projectFile_;
+        if (asking == int(i)) {
+            const float bw = 92 * s, left = w - bw * 2 - 26 * s;
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 4 * s), col(kRed, 0.12f), 8 * s);
+            ImFont* f = ImGui::GetFont();
+            dl->AddText(f, ImGui::GetFontSize(), ImVec2(p.x + 10 * s, p.y + 6 * s), col(kText), fitText(("¿Borrar «" + it.name + "»?").c_str(), left).c_str());
+            dl->AddText(f, ImGui::GetFontSize() * 0.9f, ImVec2(p.x + 10 * s, p.y + 8 * s + lh), col(kText2),
+                        fitText(("Se liberan " + formatBytes(shelf.frees(i, keep)) + ". No se puede deshacer.").c_str(), left).c_str());
+            ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw * 2 - 14 * s, p.y + (rowH - 4 * s - ImGui::GetFrameHeight()) / 2));
+            ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
+            const bool yes = ImGui::Button("Borrar", ImVec2(bw, 0));
+            ImGui::PopStyleColor();
+            ImGui::SameLine(0, 6 * s);
+            const bool no = ImGui::Button("Dejarlo", ImVec2(bw, 0));
+            if (yes) {
+                std::string error, file = it.file;
+                if (shelf.remove(i, keep, error)) {
+                    std::erase(settings_.recentProjects, file);
+                    saveSettings(settings_, error);
+                    platform::persistStorage(true);
+                } else {
+                    toast(error, kRed, 8);
+                }
+            }
+            if (yes || no) asking = -1;
+            ImGui::PopID();
+            if (yes) break;  // la lista ya no es la misma
+        } else {
+            ImGui::SetNextItemAllowOverlap();
+            if (ImGui::Selectable("##abrir", here, 0, ImVec2(w, rowH - 4 * s)) && !here) open = it.file;
+            const float room = w - (platform::kIsWeb ? small + 26 * s : 20 * s);
+            std::string under = here ? "Es la que tienes abierta" : "Guardado " + recovery::when(it.saved);
+            if (it.measured) under += "  ·  " + formatBytes(it.bytes);
+            dl->AddText(fonts().semibold, ImGui::GetFontSize(), ImVec2(p.x + 10 * s, p.y + 5 * s), col(kText), fitText(it.name.c_str(), room).c_str());
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.9f, ImVec2(p.x + 10 * s, p.y + 7 * s + lh), col(kText2), fitText(under.c_str(), room).c_str());
+            if (platform::kIsWeb) {
+                ImGui::SetCursorScreenPos(ImVec2(p.x + w - small - 8 * s, p.y + (rowH - 4 * s - small) / 2));
+                if (iconButton("borrar", Icon::Trash, small, false, here || !shelf.ready(), here ? "Ciérrala antes de borrarla" : "Borrar este proyecto y sus audios")) asking = int(i);
+            }
+            ImGui::PopID();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rowH));
+    }
+    ImGui::Dummy(ImVec2(0, 0));
     ImGui::EndChild();
-    if (ImGui::Button("Cerrar", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+
+    size_t n = 0;
+    const uint64_t bytes = platform::kIsWeb ? shelf.looseBytes(keep, &n) : 0;
+    if (n > 0) {
+        ImGui::Spacing();
+        const std::string what = n == 1 ? "un audio importado que no está en ningún proyecto (" : std::to_string(n) + " audios importados que no están en ningún proyecto (";
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+        ImGui::TextWrapped("%s", ((loose ? "Se borrarán " : "Hay ") + what + formatBytes(bytes) + ")." + (loose ? " No se puede deshacer." : "")).c_str());
+        ImGui::PopStyleColor();
+        if (!loose) {
+            if (ImGui::Button("Borrarlos...")) loose = true;
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
+            const bool yes = ImGui::Button("Sí, borrarlos");
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            const bool no = ImGui::Button("No");
+            if (yes) {
+                shelf.removeLoose(keep);
+                platform::persistStorage(true);
+            }
+            if (yes || no) loose = false;
+        }
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    bool close = false;
+    if (platform::kIsWeb) {
+        if (primaryButton("Abrir un archivo...", ImVec2(190 * s, 0))) {
+            platform::webPickProject();
+            close = true;
+        }
+        ImGui::SetItemTooltip("Un proyecto descargado (.zip) o un .surge");
+        ImGui::SameLine();
+    }
+    if (sideButton("Cerrar", 120 * s) || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) close = true;
+    if (!open.empty()) {
+        switchProject(open);
+        close = true;
+    }
+    if (close) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 

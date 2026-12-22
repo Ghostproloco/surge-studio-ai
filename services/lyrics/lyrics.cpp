@@ -20,7 +20,7 @@ std::string trim(const std::string& s) {
 // "mm:ss", "mm:ss.x", "mm:ss.xx", "mm:ss.xxx" o "mm:ss:xx" -> segundos. false si no es un tiempo.
 bool parseStamp(const std::string& t, double& secs) {
     size_t colon = t.find(':');
-    if (colon == std::string::npos || colon == 0) return false;
+    if (colon == std::string::npos || colon == 0 || colon > 4) return false;  // mas de 9999 minutos: es otra cosa
     for (size_t i = 0; i < colon; ++i)
         if (!std::isdigit(static_cast<unsigned char>(t[i]))) return false;
     std::string rest = t.substr(colon + 1);

@@ -142,7 +142,7 @@ void App::producerAskModel(const std::string& request) {
             // Se valida contra el proyecto tal como esta AHORA (pudo cambiar mientras pensaba).
             producerShowPlan(planFromModelText(reply, producerContext()), request, true);
         };
-    });
+    }, [this](const std::string&) { producer_.thinking = false; });
 }
 
 void App::producerTestModel() {
@@ -173,6 +173,10 @@ void App::producerTestModel() {
                 saveSettings(settings_, e);
             }
         };
+    }, [this](const std::string& why) {
+        producer_.testing = false;
+        producer_.llmStatus = why;
+        producer_.llmStatusColor = kRed;
     });
 }
 
@@ -334,7 +338,7 @@ bool App::producerAutoStart(const std::string& preset, std::string& error) {
                 }
             }
         };
-    });
+    }, [this](const std::string&) { producer_.autoRunning = false; });
     return true;
 }
 
@@ -453,7 +457,7 @@ void drawProducer(App& app) {
         ImGui::TextDisabled("Prueba con una de estas:");
         ImGui::Dummy(ImVec2(0, 2 * s));
         static const char* ex[] = {"produce la cancion", "masteriza para Spotify", "sube la voz 2 dB y ponle reverb",
-                                   "crea una pista de voz llamada Coro", "exporta en mp3", "haz una bateria de reggaeton", "que puedes hacer"};
+                                   "crea una pista de voz llamada Coro", platform::kIsWeb ? "exporta en wav" : "exporta en mp3", "haz una bateria de reggaeton", "que puedes hacer"};
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;

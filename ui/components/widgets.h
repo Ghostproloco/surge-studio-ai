@@ -24,6 +24,19 @@ bool iconButton(const char* id, Icon icon, float size, bool active = false, bool
 
 // Accion principal de una ventana o un dialogo (una por ventana). size.x < 0: todo el ancho.
 bool primaryButton(const char* label, ImVec2 size = ImVec2(0, 0));
+bool sideButton(const char* label, float width = 0);  // uno normal, del alto del principal, para ponerlos juntos
+// Las medidas normales de un menu, aunque se abra desde un sitio apretado (una tira del mezclador). Vale hasta que acaba el bloque.
+struct MenuStyle {
+    MenuStyle();
+    ~MenuStyle();
+    MenuStyle(const MenuStyle&) = delete;
+    MenuStyle& operator=(const MenuStyle&) = delete;
+};
+void dimText(const char* fmt, ...) IM_FMTARGS(1);  // en gris y bajando de linea si no cabe
+void menuTooltip(const char* text);  // lo que hace una opcion de un menu, al lado: encima taparia las demas
+// Sigue en la misma linea si cabe algo de ese ancho; si no, en la siguiente.
+void sameLineIfFits(float width);
+float buttonWidth(const char* label);
 
 // Ventana de herramienta: la primera vez se abre centrada en la zona de trabajo y en cascada; titulo centrado,
 // icono a la izquierda y barra de titulo mas alta. Sustituye a SetNextWindowSize + Begin.

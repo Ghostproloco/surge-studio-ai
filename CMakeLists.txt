@@ -19,6 +19,12 @@ option(SURGE_BUILD_TESTS "Compilar las pruebas automatizadas" ON)
 
 set(SURGE_TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
+if(EMSCRIPTEN)
+    # Sin excepciones, cualquier fallo (tambien quedarse sin memoria) deja la pagina congelada. Chrome 95, Firefox 100, Safari 15.2.
+    add_compile_options(-fwasm-exceptions)
+    add_link_options(-fwasm-exceptions)
+endif()
+
 # ---------------------------------------------------------------------------
 # Avisos del compilador
 # ---------------------------------------------------------------------------
@@ -89,6 +95,10 @@ add_library(surge_core STATIC
     services/plugins/vst3_host.cpp
     services/plugins/plugin_fx.cpp
     services/projects/project_io.cpp
+    services/projects/project_zip.cpp
+    services/projects/project_shelf.cpp
+    services/projects/recovery.cpp
+    services/export/audio_sink.cpp
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
     services/export/exporter.cpp
@@ -134,9 +144,11 @@ add_library(surge_core STATIC
     services/settings/settings.cpp
     services/library/file_index.cpp
     services/util/paths.cpp
+    services/util/failure.cpp
     services/util/sha256.cpp
     services/util/inflate.cpp
     services/util/zip_reader.cpp
+    services/util/zip_writer.cpp
     services/import/convert_media.cpp
     services/import/import_place.cpp
     services/import/import_plan.cpp
@@ -393,6 +405,10 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_edit_time.cpp
         tests/unit/test_stretch.cpp
         tests/unit/test_tempo_key.cpp
+        tests/unit/test_export_steps.cpp
+        tests/unit/test_jobs.cpp
+        tests/unit/test_recovery.cpp
+        tests/unit/test_project_zip.cpp
         ui/command_search.cpp
         ui/fx/light.cpp
         ui/theme/theme.cpp)

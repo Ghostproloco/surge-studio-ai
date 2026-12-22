@@ -484,6 +484,41 @@ bool primaryButton(const char* label, ImVec2 size) {
     return hit;
 }
 
+bool sideButton(const char* label, float width) { return ImGui::Button(label, ImVec2(width, 32 * ImGui::GetFontSize() / 15.0f)); }
+
+float buttonWidth(const char* label) { return ImGui::CalcTextSize(label, nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x; }
+
+MenuStyle::MenuStyle() {
+    const float s = ImGui::GetFontSize() / 15.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * s, 8 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6 * s, 5 * s));
+}
+MenuStyle::~MenuStyle() { ImGui::PopStyleVar(2); }
+
+void dimText(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+    ImGui::TextWrappedV(fmt, args);
+    ImGui::PopStyleColor();
+    va_end(args);
+}
+
+void menuTooltip(const char* text) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+    const float s = ImGui::GetFontSize() / 15.0f, gap = 6 * s, w = ImGui::CalcTextSize(text).x + 16 * s;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float left = ImGui::GetWindowPos().x, right = left + ImGui::GetWindowSize().x;
+    const bool fits = right + gap + w < vp->WorkPos.x + vp->WorkSize.x;
+    ImGui::SetNextWindowPos(ImVec2(fits ? right + gap : left - gap, ImGui::GetItemRectMin().y - 4 * s), ImGuiCond_Always, ImVec2(fits ? 0 : 1, 0));
+    ImGui::SetTooltip("%s", text);
+}
+
+void sameLineIfFits(float width) {
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
+}
+
 // Una ventana recordada de un monitor o de una ventana del programa más grandes vuelve a caber entera: al abrirla y cuando
 // cambia el tamaño del programa. El resto del tiempo se puede dejar medio fuera arrastrándola.
 static void keepInside(const char* name, const ImGuiWindow* w, bool appearing, float s) {

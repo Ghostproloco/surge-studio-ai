@@ -180,7 +180,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
                 }
             }
         };
-    });
+    }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why; });
     return true;
 }
 
@@ -326,7 +326,7 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
             toast(msg, kGreen, 6);
             if (fromCmd) producerSay(msg + ":", kGreen, vocal_.partsNotes);
         };
-    });
+    }, [this](const std::string& why) { vocal_.partsRunning = false, vocal_.partsError = why; });
     return true;
 }
 
@@ -357,7 +357,7 @@ bool App::vocalReplan(std::string& error) {
             vocal_.running = false;
             if (!cancel->load()) vocal_.plan = plan;
         };
-    });
+    }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why; });
     return true;
 }
 

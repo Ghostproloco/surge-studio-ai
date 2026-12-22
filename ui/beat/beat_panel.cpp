@@ -234,6 +234,9 @@ void start(App& app, BeatIdea& d) {
             }
             next(app);
         };
+    }, [&app, id](const std::string& why) {
+        if (BeatIdea* const x = app.bt_->find(id)) x->state = State::Failed, x->error = why;
+        next(app);
     });
 }
 
@@ -982,6 +985,9 @@ void App::createBeat(const std::string& text) {
             if (!playing && !has) fitPending_ = true;
             if (tell) producerSay("«" + b->plan.title + "» ya está en tu canción: " + std::to_string(b->plan.parts.size()) + " instrumentos, cada uno en su pista. " + b->plan.describe(), kGreen);
         };
+    }, [this, tell](const std::string& why) {
+        bt_->changing = false;
+        if (tell) producerSay("La instrumental se ha quedado sin hacer. " + why, kRed);
     });
 }
 

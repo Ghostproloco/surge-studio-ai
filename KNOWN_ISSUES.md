@@ -202,3 +202,15 @@
 152. El tempo de un audio se detecta bien si hay golpes claros. Con voz sola o ambientes puede no salir: entonces lo pregunta.
 153. Estirar mucho (más del doble o menos de la mitad) se nota. Para ritmos usa «Ritmo»; para voces, «Voz».
 154. Una voz terminada se mejora volviendo a entrenar desde el principio, no desde la anterior. La anterior se guarda, pero no se aprovecha para ir más rápido.
+
+## Instrumentales, canciones cantadas y web (1.11.0-alpha.1)
+155. Nadie ha escuchado todavía las instrumentales ni las canciones cantadas: están medidas (volumen, choques, acentos, afinación, palabras que entiende un reconocedor), no oídas. Corrido y balada son las instrumentales
+     más flojas; boom bap, las canciones más flojas (75 % de los acentos en parte fuerte, frente al 94 % de media).
+156. La voz entrenada se entiende un poco peor que la voz guía: pierde de 2 a 5 palabras más de cada cien, casi siempre por una «r». Se avisa si la canción queda muy fuera de lo que practicó esa voz.
+157. Cantar en la CPU tarda alrededor de 1,1 s por segundo de voz, o más si el ordenador está ocupado. Sin probar en Windows ni con tarjeta gráfica.
+158. La letra la pone la persona: SURGE no escribe letras. Está pensado para español; una letra entera en inglés no se canta bien.
+159. Mover, meter o quitar compases con las herramientas de tiempo después de crear la canción: suena bien, pero esos versos ya no se pueden volver a cantar sin deshacerlo (avisa). Los puntos de automatización de volumen de las voces no se mueven con ellas.
+160. Cambiar el tempo del proyecto con las voces ya cantadas obliga a cantarlas otra vez. No hay cambios de tempo ni de tono a mitad de canción.
+161. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay MP3, plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
+162. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.
+163. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.

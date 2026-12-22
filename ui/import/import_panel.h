@@ -13,8 +13,8 @@ class App;
 
 namespace importui {
 
-// 'trackId' vacio = pistas nuevas; 'at' < 0 = donde esta el cursor.
-void start(App& app, const std::vector<std::string>& paths, const std::string& trackId, int64_t at);
+// 'trackId' vacio = pistas nuevas; 'at' < 0 = donde esta el cursor; 'dropped' = 'at' es donde se han soltado.
+void start(App& app, const std::vector<std::string>& paths, const std::string& trackId, int64_t at, bool dropped = false);
 void tick(App& app);    // cada fotograma: abre los que esperan y mide
 void window(App& app);  // cada fotograma, con proyecto o sin el
 void reset();           // se cierra el proyecto: lo que este a medias se descarta

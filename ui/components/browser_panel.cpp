@@ -71,9 +71,11 @@ static void filesTab(App& app) {
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || true) navigateTo = e.path;
             } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 app.stopPreview();
-                std::string tid = app.selectedTrack_;
-                // Doble clic: a la pista seleccionada en el cursor; sin seleccion, pista nueva.
-                app.importFiles({e.path}, tid, app.snapPosition(app.engine_.position()));
+                // Doble clic: a la pista seleccionada, si desde el cursor esta libre; si no, a una nueva (y no encima de lo que hay).
+                const int64_t at = app.snapPosition(app.engine_.position());
+                const Track* t = app.project_.findTrack(app.selectedTrack_);
+                const bool free = t && std::none_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) { return c.end() > at; });
+                app.importFiles({e.path}, free ? app.selectedTrack_ : std::string(), at);
             } else {
                 if (previewing)
                     app.stopPreview();
@@ -100,7 +102,6 @@ static void filesTab(App& app) {
                     ImGui::TextColored(vec(kRed), "%s", mi.error.c_str());
                 }
                 ImGui::TextDisabled("Clic: preescuchar  |  Doble clic: importar  |  Arrastrar: colocar");
-                ImGui::TextDisabled("BPM y tonalidad estimados: pendientes (analisis de audio).");
                 ImGui::EndTooltip();
             }
         }
@@ -168,15 +169,10 @@ void drawBrowser(App& app) {
         if (ImGui::BeginTabItem("Recientes")) {
             std::string open;
             for (auto& r : app.settings_.recentProjects) {
-                if (ImGui::Selectable(pathToUtf8(pathFromUtf8(r).stem()).c_str())) {
-                    if (app.dirty_)
-                        app.toast("Guarda el proyecto actual antes de abrir otro", kYellow);
-                    else
-                        open = r;
-                }
+                if (ImGui::Selectable(pathToUtf8(pathFromUtf8(r).stem()).c_str())) open = r;
                 ImGui::SetItemTooltip("%s", r.c_str());
             }
-            if (!open.empty()) app.openProject(open);
+            if (!open.empty()) app.switchProject(open);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

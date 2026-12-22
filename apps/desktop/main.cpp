@@ -16,7 +16,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -24,8 +26,10 @@
 #include "imgui_internal.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
+#include "services/util/failure.h"
 #include "ui/app.h"
 #include "ui/fx/fx.h"
+#include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 
 #ifdef _WIN32
@@ -213,6 +217,38 @@ struct MainLoop {
     int busyFrames = 3;
     double lastInput = 0;  // ms del ultimo evento
     bool running = true;
+    bool broken = false;   // ha fallado tantas veces que no se puede seguir: ya se ha guardado y se ha dicho
+    bool glLost = false;   // el navegador ha retirado la tarjeta grafica (le pasa a los moviles al cambiar de app)
+    const char* glsl = "";
+
+    // Un fallo a mitad de cualquier cosa (sin memoria, un archivo imposible) no cierra ni congela el programa: se dice y se
+    // sigue. Si falla una y otra vez, se guarda lo que haya y se para con una explicacion.
+    void guard(const std::function<void()>& work) {
+        if (broken) return;
+        if (const std::string why = surge::attempt(work); !why.empty()) failed(why);
+    }
+    void failed(const std::string& why) {
+        bool go = false;
+        surge::attempt([&] { go = app->frameFailed(why); });
+        busyFrames = 10;
+        if (!go) giveUp(why);
+    }
+    void giveUp(const std::string& why) {
+        broken = true;
+        running = false;
+        bool saved = false;
+        surge::attempt([&] { saved = app->autosaveTick(true); });
+#ifdef __EMSCRIPTEN__
+        emscripten_cancel_main_loop();
+        EM_ASM({ if (window.surgeWeb && window.surgeWeb.stopped) window.surgeWeb.stopped(UTF8ToString($0), $1); }, why.c_str(), int(saved));
+#else
+        const std::string text = "SURGE STUDIO AI ha fallado varias veces seguidas y no puede seguir.\n" + why + "\n\n" +
+                                 (saved ? "Lo que tenías sin guardar está en la copia automática: al abrirlo otra vez te la ofrecerá."
+                                        : "No se ha podido guardar una última copia. Al abrirlo otra vez te ofrecerá la anterior, si la hay.");
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SURGE STUDIO AI", text.c_str(), window);
+        std::_Exit(1);  // sin cierre limpio, a proposito: asi la proxima vez se ofrece la copia
+#endif
+    }
 
     bool idle() const {
         return !app->engine_.isPlaying() && !app->engine_.playRequested() &&
@@ -272,9 +308,24 @@ struct MainLoop {
             SDL_free(ev.drop.file);
         }
         if (ev.type == SDL_DROPCOMPLETE && !droppedFiles.empty()) {
+            // Mientras se arrastra desde otra ventana, el sistema no dice por donde va el raton.
+            int gx = 0, gy = 0, wx = 0, wy = 0;
+            SDL_GetGlobalMouseState(&gx, &gy);
+            SDL_GetWindowPosition(window, &wx, &wy);
+            app->aimDrop(float(gx - wx), float(gy - wy));
             app->onDropFiles(droppedFiles);
             droppedFiles.clear();
         }
+    }
+
+    // Un fotograma que se corta a medias deja ventanas y colores abiertos: se cierran para poder terminarlo.
+    static void closeHalfDrawn() {
+        ImGuiIO& io = ImGui::GetIO();
+        const bool check = io.ConfigErrorRecoveryEnableAssert, tip = io.ConfigErrorRecoveryEnableTooltip;
+        io.ConfigErrorRecoveryEnableAssert = io.ConfigErrorRecoveryEnableTooltip = false;
+        ImGui::ErrorRecoveryTryToRecoverState(&ImGui::GetCurrentContext()->StackSizesInNewFrame);
+        io.ConfigErrorRecoveryEnableAssert = check;
+        io.ConfigErrorRecoveryEnableTooltip = tip;
     }
 
     void render() {
@@ -288,7 +339,12 @@ struct MainLoop {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        app->frame();
+        if (const std::string why = surge::attempt([this] { app->frame(); }); !why.empty()) {
+            closeHalfDrawn();
+            failed(why);
+            if (broken) return;
+            surge::attempt([this] { app->drawLateToasts(); });
+        }
         ImGui::Render();
         surge::fx::decorate(ImGui::GetDrawData());
         int dw, dh;
@@ -311,6 +367,7 @@ struct MainLoop {
     int lastW = 0, lastH = 0;
     void webStep() {
         // La pagina cambia de tamano (girar el movil, redimensionar): se ajusta la ventana.
+        if (glLost) return;
         double cw = 0, ch = 0;
         emscripten_get_element_css_size("#canvas", &cw, &ch);
         if (int(cw) != lastW || int(ch) != lastH) {
@@ -342,7 +399,8 @@ struct MainLoop {
 static MainLoop* g_loop = nullptr;
 extern "C" {
 // Funciones que llama la pagina (window.surgeWeb).
-EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8) {
+// 'dropped': soltados en la pantalla (y no elegidos en el selector).
+EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8, int dropped) {
     if (!g_loop || !listUtf8) return;
     std::vector<std::string> files;
     std::string cur;
@@ -355,11 +413,62 @@ EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8) {
             cur += *p;
         }
     }
-    if (!files.empty()) g_loop->app->onDropFiles(files);
-    g_loop->busyFrames = 3;
+    if (files.empty()) return;
+    g_loop->guard([&] { dropped ? g_loop->app->onDropFiles(files) : g_loop->app->onPickedFiles(files); });
+    g_loop->busyFrames = 10;
 }
+// Donde se han soltado. Los archivos llegan despues, con surge_web_import: el navegador los copia antes.
+EMSCRIPTEN_KEEPALIVE void surge_web_drop_at(float x, float y) {
+    if (!g_loop) return;
+    g_loop->guard([&] { g_loop->app->aimDrop(x, y); });
+    g_loop->busyFrames = 10;
+}
+// Avisos de la pagina ("x.docx no es un audio..."): nivel 0 normal, 1 amarillo, 2 rojo.
+EMSCRIPTEN_KEEPALIVE void surge_web_notice(const char* textUtf8, int level) {
+    if (!g_loop || !textUtf8) return;
+    g_loop->guard([&] { g_loop->app->toast(textUtf8, level == 2 ? surge::theme::kRed : level == 1 ? surge::theme::kYellow : surge::theme::kViolet, 8); });
+    g_loop->busyFrames = 10;
+}
+// Hay algo que se perderia al cerrar.
 EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() {
-    return g_loop && (g_loop->app->isDirty() || g_loop->app->rec_.active) ? 1 : 0;
+    return g_loop && !g_loop->broken && (g_loop->app->isDirty() || g_loop->app->rec_.active || g_loop->app->storagePending()) ? 1 : 0;
+}
+// Se esta grabando: la toma crece todo el rato, y no hay que mandarla entera al navegador cada minuto.
+EMSCRIPTEN_KEEPALIVE int surge_web_recording() { return g_loop && !g_loop->broken && g_loop->app->rec_.active ? 1 : 0; }
+// La pagina se esconde o se cierra: la copia automatica, ya. Dice si la hay.
+EMSCRIPTEN_KEEPALIVE int surge_web_autosave() {
+    bool ok = false;
+    if (g_loop) g_loop->guard([&] { ok = g_loop->app->settings_.autosaveMinutes > 0 && g_loop->app->autosaveTick(true); });
+    return ok ? 1 : 0;
+}
+// Escondida no hay fotogramas, pero la grabacion, los trabajos y la copia automatica siguen: la pagina llama aqui cada segundo.
+EMSCRIPTEN_KEEPALIVE void surge_web_tick() {
+    if (!g_loop || g_loop->broken) return;
+    g_loop->busyFrames = 2;
+    // Tapada, no hay a quien atender y el navegador solo despierta la pagina una vez por segundo: un trabajo largo usa casi todo.
+    g_loop->app->jobSlice_ = 0.8;
+    g_loop->guard([] { g_loop->webStep(); });
+    g_loop->app->jobSlice_ = 0.03;
+}
+// El navegador ha terminado de guardar todo lo pedido hasta 'ticket' (0 bien, 1 no queda sitio, 2 otro fallo).
+EMSCRIPTEN_KEEPALIVE void surge_web_saved(int ticket, int code, const char* what) {
+    surge::platform::storageDone(ticket, code, what ? what : "");
+    if (g_loop) g_loop->busyFrames = std::max(g_loop->busyFrames, 3);
+}
+// El navegador retira la grafica (0) o la devuelve (1): todo lo que habia en ella hay que mandarlo otra vez.
+EMSCRIPTEN_KEEPALIVE void surge_web_gl(int back) {
+    if (!g_loop || g_loop->broken) return;
+    g_loop->glLost = !back;
+    if (!back) return;
+    g_loop->guard([] {
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplOpenGL3_Init(g_loop->glsl);
+    });
+    g_loop->busyFrames = 10;
+}
+// Texto que llega del portapapeles del sistema. Lo pega el estudio en el campo que tenga el cursor.
+EMSCRIPTEN_KEEPALIVE void surge_web_clipboard(const char* textUtf8) {
+    if (textUtf8) surge::platform::webSetClipboard(textUtf8);
 }
 EMSCRIPTEN_KEEPALIVE int surge_web_wants_text() {
     return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput ? 1 : 0;
@@ -368,11 +477,15 @@ EMSCRIPTEN_KEEPALIVE void surge_web_wake() {
     if (g_loop) g_loop->busyFrames = 3;
 }
 }
-static void webStepThunk(void* p) { static_cast<MainLoop*>(p)->webStep(); }
+static void webStepThunk(void* p) {
+    MainLoop* const l = static_cast<MainLoop*>(p);
+    l->guard([l] { l->webStep(); });
+}
 #endif
 
 int main(int argc, char** argv) {
     static MainLoop loop;  // static: en el navegador sigue viva tras salir de main
+    surge::keepSpareMemory();
     // Archivos pasados al ejecutable ("Abrir con", arrastrar sobre el .exe).
     // SDL2main entrega argv en UTF-8 tambien en Windows.
     for (int i = 1; i < argc; ++i)
@@ -449,6 +562,8 @@ int main(int argc, char** argv) {
     SDL_GL_SetSwapInterval(1);
 
     IMGUI_CHECKVERSION();
+    // ImGui no mira si le han dado la memoria. Asi, si falta, salta como en el resto del programa y se puede seguir.
+    ImGui::SetAllocatorFunctions([](size_t n, void*) { return ::operator new(n); }, [](void* p, void*) { ::operator delete(p); });
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
@@ -459,6 +574,7 @@ int main(int argc, char** argv) {
 
     ImGui_ImplSDL2_InitForOpenGL(window, loop.gl);
     ImGui_ImplOpenGL3_Init(glslVersion);
+    loop.glsl = glslVersion;
 
     const std::string base = baseDirectory();
     static surge::App app(window, base + "assets", base);
@@ -476,6 +592,7 @@ int main(int argc, char** argv) {
     app.init();
 
 #ifdef __EMSCRIPTEN__
+    surge::platform::webShareClipboard();
     g_loop = &loop;
     EM_ASM({
         if (window.surgeWeb && window.surgeWeb.ready) window.surgeWeb.ready();
@@ -488,13 +605,13 @@ int main(int argc, char** argv) {
         // En reposo se espera a eventos (no gasta CPU). Pero ImGui reparte
         // las pulsaciones en varios fotogramas: mientras queden en su cola,
         // o justo despues de un evento, se siguen dibujando fotogramas.
-        loop.resume();
+        loop.guard([] { loop.resume(); });
         const int wait = loop.waitMs(double(SDL_GetTicks()));
         if (loop.busyFrames > 0) --loop.busyFrames;
         bool got = wait > 0 ? SDL_WaitEventTimeout(&ev, wait) : SDL_PollEvent(&ev);
         if (got) loop.busyFrames = 3, loop.lastInput = double(SDL_GetTicks());
         while (got) {
-            loop.feed(ev);
+            loop.guard([&] { loop.feed(ev); });
             got = SDL_PollEvent(&ev);
         }
         if (app.quitConfirmed()) loop.running = false;
@@ -502,7 +619,7 @@ int main(int argc, char** argv) {
             SDL_Delay(30);
             continue;
         }
-        loop.render();
+        loop.guard([] { loop.render(); });
     }
 
     app.shutdown();

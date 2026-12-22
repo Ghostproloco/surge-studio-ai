@@ -1,8 +1,8 @@
 #include "services/export/wav_writer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <vector>
 
 namespace surge {
@@ -59,98 +59,113 @@ int32_t SampleQuantizer::operator()(float x) {
     return int32_t(v);
 }
 
+namespace {
+
+class WavSink : public AudioSink {
+public:
+    WavSink(const AudioShape& shape, const WavWriteOptions& opt)
+        : shape_(shape), opt_(opt), bytes_(opt.format == WavFormat::Pcm16 ? 2 : (opt.format == WavFormat::Pcm24 ? 3 : 4)), quant_(opt.format, opt.dither, opt.ditherSeed) {}
+
+    bool open(const fs::path& path, std::string& error) {
+        if (shape_.channels < 1 || shape_.channels > 2) {
+            error = "Número de canales no soportado";
+            return false;
+        }
+        const uint64_t data = dataBytes(shape_.frames);
+        if (data > 0xFFFFFFFFull - 64) {
+            error = "El archivo supera el límite de 4 GB del formato WAV";
+            return false;
+        }
+        const std::vector<uint8_t> head = header(shape_.frames);
+        if (!file_.open(path, head.size() + data, error)) return false;
+        put(head);
+        return true;
+    }
+
+    bool write(const float* const* ch, int64_t frames, std::string& error) override {
+        constexpr int64_t kChunk = 8192;
+        for (int64_t pos = 0; pos < frames; pos += kChunk) {
+            chunk_.clear();
+            for (int64_t i = pos; i < std::min(frames, pos + kChunk); ++i)
+                for (int c = 0; c < shape_.channels; ++c) sample(ch[c][i]);
+            put(chunk_);
+        }
+        written_ += frames;
+        if (file_.out()) return true;
+        error = "No se ha podido escribir el audio: el disco está lleno o no deja escribir";
+        return false;
+    }
+
+    bool finish(std::string& error) override {
+        if (written_ != shape_.frames) {
+            file_.out().seekp(0);
+            put(header(written_));
+        }
+        return file_.commit(error);
+    }
+
+private:
+    uint64_t dataBytes(int64_t frames) const { return uint64_t(frames) * uint64_t(shape_.channels) * uint64_t(bytes_); }
+
+    std::vector<uint8_t> header(int64_t frames) const {
+        const bool isFloat = opt_.format == WavFormat::Float32;
+        const uint32_t fmtSize = isFloat ? 18 : 16, factSize = isFloat ? 12 : 0, data = uint32_t(dataBytes(frames));
+        std::vector<uint8_t> h;
+        putTag(h, "RIFF");
+        put32(h, 4 + 8 + fmtSize + factSize + 8 + data);
+        putTag(h, "WAVE");
+        putTag(h, "fmt ");
+        put32(h, fmtSize);
+        put16(h, isFloat ? 3 : 1);  // 3 = IEEE float
+        put16(h, uint16_t(shape_.channels));
+        put32(h, uint32_t(shape_.sampleRate));
+        put32(h, uint32_t(shape_.sampleRate * shape_.channels * bytes_));
+        put16(h, uint16_t(shape_.channels * bytes_));
+        put16(h, uint16_t(bytes_ * 8));
+        if (isFloat) {
+            put16(h, 0);  // cbSize
+            putTag(h, "fact");
+            put32(h, 4);
+            put32(h, uint32_t(frames));
+        }
+        putTag(h, "data");
+        put32(h, data);
+        return h;
+    }
+
+    void sample(float x) {
+        if (opt_.format == WavFormat::Float32) {
+            if (!std::isfinite(x)) x = 0.0f;
+            uint32_t bits;
+            std::memcpy(&bits, &x, 4);
+            put32(chunk_, bits);
+            return;
+        }
+        const uint32_t v = uint32_t(quant_(x));
+        for (int k = 0; k < bytes_; ++k) chunk_.push_back(uint8_t(v >> (8 * k) & 0xFF));
+    }
+
+    void put(const std::vector<uint8_t>& v) { file_.out().write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size())); }
+
+    AudioShape shape_;
+    WavWriteOptions opt_;
+    int bytes_;
+    SampleQuantizer quant_;
+    PartFile file_;
+    std::vector<uint8_t> chunk_;
+    int64_t written_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<AudioSink> openWav(const fs::path& path, const AudioShape& shape, const WavWriteOptions& opt, std::string& error) {
+    auto s = std::make_unique<WavSink>(shape, opt);
+    if (!s->open(path, error)) return nullptr;
+    return s;
+}
+
 bool writeWav(const fs::path& path, const AudioBuffer& buf, const WavWriteOptions& opt, std::string& error) {
-    const int nch = buf.numChannels();
-    if (nch < 1 || nch > 2) {
-        error = "Numero de canales no soportado";
-        return false;
-    }
-    const int bytesPerSample = opt.format == WavFormat::Pcm16 ? 2 : (opt.format == WavFormat::Pcm24 ? 3 : 4);
-    const uint16_t fmtTag = opt.format == WavFormat::Float32 ? 3 : 1;  // 3 = IEEE float
-    const uint64_t dataBytes = uint64_t(buf.frames) * uint64_t(nch) * uint64_t(bytesPerSample);
-    if (dataBytes > 0xFFFFFFFFull - 64) {
-        error = "El archivo supera el limite de 4 GB del formato WAV";
-        return false;
-    }
-
-    std::vector<uint8_t> header;
-    putTag(header, "RIFF");
-    const bool isFloat = fmtTag == 3;
-    const uint32_t fmtSize = isFloat ? 18 : 16;
-    const uint32_t factSize = isFloat ? 12 : 0;
-    put32(header, uint32_t(4 + 8 + fmtSize + factSize + 8 + dataBytes));
-    putTag(header, "WAVE");
-    putTag(header, "fmt ");
-    put32(header, fmtSize);
-    put16(header, fmtTag);
-    put16(header, uint16_t(nch));
-    put32(header, uint32_t(buf.sampleRate));
-    put32(header, uint32_t(buf.sampleRate * nch * bytesPerSample));
-    put16(header, uint16_t(nch * bytesPerSample));
-    put16(header, uint16_t(bytesPerSample * 8));
-    if (isFloat) {
-        put16(header, 0);  // cbSize
-        putTag(header, "fact");
-        put32(header, 4);
-        put32(header, uint32_t(buf.frames));
-    }
-    putTag(header, "data");
-    put32(header, uint32_t(dataBytes));
-
-    fs::path tmp = path;
-    tmp += ".part";
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        error = "No se puede crear el archivo de destino";
-        return false;
-    }
-    f.write(reinterpret_cast<const char*>(header.data()), std::streamsize(header.size()));
-
-    SampleQuantizer quant(opt.format, opt.dither, opt.ditherSeed);
-
-    std::vector<uint8_t> chunk;
-    chunk.reserve(size_t(8192) * size_t(nch) * size_t(bytesPerSample));
-    for (int64_t i = 0; i < buf.frames; ++i) {
-        for (int c = 0; c < nch; ++c) {
-            float x = buf.channel(c)[i];
-            if (opt.format == WavFormat::Float32) {
-                if (!std::isfinite(x)) x = 0.0f;
-                uint32_t bits;
-                std::memcpy(&bits, &x, 4);
-                put32(chunk, bits);
-            } else {
-                const int32_t s = quant(x);
-                if (opt.format == WavFormat::Pcm16) {
-                    put16(chunk, uint16_t(int16_t(s)));
-                } else {
-                    uint32_t u = uint32_t(s) & 0xFFFFFFu;
-                    chunk.push_back(uint8_t(u & 0xFF));
-                    chunk.push_back(uint8_t((u >> 8) & 0xFF));
-                    chunk.push_back(uint8_t((u >> 16) & 0xFF));
-                }
-            }
-        }
-        if (chunk.size() >= size_t(8192) * size_t(nch) * size_t(bytesPerSample)) {
-            f.write(reinterpret_cast<const char*>(chunk.data()), std::streamsize(chunk.size()));
-            chunk.clear();
-        }
-    }
-    if (!chunk.empty()) f.write(reinterpret_cast<const char*>(chunk.data()), std::streamsize(chunk.size()));
-    f.flush();
-    const bool ok = bool(f);
-    f.close();
-    if (!ok) {
-        std::error_code ec;
-        fs::remove(tmp, ec);
-        error = "Error al escribir el audio (disco lleno o sin permisos)";
-        return false;
-    }
-    if (!replaceFileAtomic(tmp, path, error)) {
-        std::error_code ec;
-        fs::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return writeAll(openWav(path, {buf.numChannels(), buf.sampleRate, buf.frames}, opt, error), buf, error);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,7 @@
 #include <chrono>
+
 #include "services/jobs/job_manager.h"
+#include "services/util/failure.h"
 
 namespace surge {
 
@@ -8,31 +10,43 @@ JobManager::~JobManager() {
     waitAll();
 }
 
-int JobManager::submit(const std::string& label, Work work) {
+static void run(Job& job, const JobManager::Work& work) {
+    job.why = attempt([&] { job.onUi = work(job); });
+    job.progress.store(1.0);
+    job.finished.store(true, std::memory_order_release);
+}
+
+int JobManager::submit(const std::string& label, Work work, Failed failed) {
     auto job = std::make_unique<Job>();
     Job* raw = job.get();
     raw->label = label;
+    raw->onFail = std::move(failed);
     {
         std::lock_guard<std::mutex> lk(mutex_);
         raw->id = nextId_++;
         jobs_.push_back(std::move(job));
     }
 #ifndef SURGE_NO_THREADS
-    raw->thread = std::thread([raw, work = std::move(work)] {
-        std::function<void()> cont;
-        try {
-            cont = work(*raw);
-        } catch (...) {
-            cont = nullptr;
-        }
-        raw->onUi = std::move(cont);
-        raw->progress.store(1.0);
-        raw->finished.store(true, std::memory_order_release);
-    });
+    raw->thread = std::thread([raw, work = std::move(work)] { run(*raw, work); });
 #else
     raw->pending = std::move(work);
 #endif
     return raw->id;
+}
+
+int JobManager::submitSteps(const std::string& label, Step step, std::function<void()> done, Failed failed) {
+#ifndef SURGE_NO_THREADS
+    return submit(label, [step = std::move(step), done = std::move(done)](Job& job) {
+        while (step(job)) {}
+        return done;
+    }, std::move(failed));
+#else
+    const int id = submit(label, nullptr, std::move(failed));
+    std::lock_guard<std::mutex> lk(mutex_);
+    jobs_.back()->step = std::move(step);
+    jobs_.back()->onUi = std::move(done);
+    return id;
+#endif
 }
 
 ProgressMirror::ProgressMirror(std::function<void()> tick) {
@@ -56,31 +70,37 @@ ProgressMirror::~ProgressMirror() {
 #endif
 }
 
-void JobManager::poll() {
+void JobManager::poll([[maybe_unused]] double slice) {
 #ifdef SURGE_NO_THREADS
-    // Ejecuta como mucho un trabajo pendiente por fotograma.
+    // Como mucho un trabajo entero por fotograma; si no hay ninguno esperando, un rato del que va a pasos.
     {
         Job* next = nullptr;
         {
             std::lock_guard<std::mutex> lk(mutex_);
             for (auto& j : jobs_)
-                if (j->pending) {
-                    if (j->framesWaited++ >= 1) next = j.get();
-                    break;
+                if (j->pending || (j->step && !next)) {
+                    next = j.get();
+                    if (j->pending) break;
                 }
+            if (next && next->framesWaited++ < 1) next = nullptr;
         }
-        if (next) {
-            auto work = std::move(next->pending);
+        if (next && next->pending) {
+            const Work work = std::move(next->pending);
             next->pending = nullptr;
-            std::function<void()> cont;
-            try {
-                cont = work(*next);
-            } catch (...) {
-                cont = nullptr;
+            run(*next, work);
+        } else if (next) {
+            using Clock = std::chrono::steady_clock;
+            const auto from = Clock::now();
+            bool more = false;
+            next->why = attempt([&] {
+                do more = next->step(*next);
+                while (more && std::chrono::duration<double>(Clock::now() - from).count() < slice);
+            });
+            if (!more || !next->why.empty()) {
+                next->step = nullptr;
+                next->progress.store(1.0);
+                next->finished.store(true, std::memory_order_release);
             }
-            next->onUi = std::move(cont);
-            next->progress.store(1.0);
-            next->finished.store(true, std::memory_order_release);
         }
     }
 #endif
@@ -100,7 +120,12 @@ void JobManager::poll() {
 #ifndef SURGE_NO_THREADS
         if (j->thread.joinable()) j->thread.join();
 #endif
-        if (j->onUi) j->onUi();
+        // Si falla lo de uno, lo de los demas se hace igual.
+        std::string why = j->why;
+        if (why.empty() && j->onUi) why = attempt(j->onUi);
+        if (why.empty()) continue;
+        if (j->onFail) attempt([&] { j->onFail(why); });
+        if (onFailure && !j->cancel.load()) onFailure(j->label, why);  // lo cancelado ya no le importa a nadie
     }
 }
 
@@ -121,7 +146,7 @@ void JobManager::waitAll() {
     poll();
 #else
     // Sin hilos: se ejecuta todo lo pendiente ahora mismo.
-    for (size_t guard = 0; guard < list.size() * 2 + 2 && busy(); ++guard) poll();
+    for (size_t guard = 0; guard < list.size() * 2 + 2 && busy(); ++guard) poll(1e9);
 #endif
 }
 

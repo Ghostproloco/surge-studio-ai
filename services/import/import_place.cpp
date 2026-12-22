@@ -102,7 +102,9 @@ Placed place(Project& p, const std::vector<Ready>& items, const Plan& plan) {
         if (r.media && r.media->buffer && r.media->buffer->frames > 0) list.push_back(&r);
     if (list.empty()) return out;
 
+    int64_t at = plan.at;
     if (plan.tempo == Follow::SongToAudio && plan.bpm > 0) {
+        at = int64_t(std::llround(double(at) * p.bpm / plan.bpm));  // soltado en el compas 5: con el tempo nuevo, tambien
         if (p.contentEnd() > 0) edit::scaleTempo(p, plan.bpm);
         p.bpm = plan.bpm;
     }
@@ -122,12 +124,12 @@ Placed place(Project& p, const std::vector<Ready>& items, const Plan& plan) {
         if (!t || t->isInstrument()) row = edit::addTrack(p, list[0]->name, list[0]->role).id;
         out.tracks.push_back(row);
     }
-    int64_t next = plan.at, shift = 0;
+    int64_t next = at, shift = 0;
     bool shifted = false;
     for (const Ready* r : list) {
         const std::string tid = plan.layout == Layout::Tracks ? edit::addTrack(p, r->name, r->role).id : row;
         if (plan.layout == Layout::Tracks) out.tracks.push_back(tid);
-        const std::string cid = edit::addClip(p, tid, *r->media, plan.layout == Layout::Tracks ? plan.at : next);
+        const std::string cid = edit::addClip(p, tid, *r->media, plan.layout == Layout::Tracks ? at : next);
         Clip* c = p.findClip(cid);
         if (!c) continue;
         out.clips.push_back(cid);

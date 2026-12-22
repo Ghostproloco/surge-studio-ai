@@ -40,13 +40,18 @@ Renderer::Renderer()
     std::memset(preR_, 0, sizeof preR_);
     std::memset(dryL_, 0, sizeof dryL_);
     std::memset(dryR_, 0, sizeof dryR_);
+    reset();
 }
 
 void Renderer::reset() {
     for (auto& s : slots_) s.init = s.primed = false;
     masterInit_ = false;
     cold_ = true;
-    if (++epoch_ == 0) epoch_ = 1;
+    // Un número que no ha usado ningún otro renderizador: si se calcula dos veces la misma mezcla, la segunda tampoco empieza
+    // con las colas de la primera.
+    static std::atomic<uint32_t> last{0};
+    do epoch_ = last.fetch_add(1, std::memory_order_relaxed) + 1;
+    while (epoch_ == 0);
 }
 
 void Renderer::setSampleRate(int sr) {

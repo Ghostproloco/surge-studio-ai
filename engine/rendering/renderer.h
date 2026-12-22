@@ -93,7 +93,7 @@ private:
     bool cold_ = true;  // tras un reset(): faltan por cebar los buses y el master con latencia
     float smoothK_ = 0.004f;
     int sampleRate_ = 48000;
-    uint32_t epoch_ = 1;  // reset() lo incrementa: los efectos vacian su estado al verlo cambiar
+    uint32_t epoch_ = 0;  // reset() lo cambia: los efectos vacian su estado al verlo distinto
 };
 
 }  // namespace surge

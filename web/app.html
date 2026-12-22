@@ -16,319 +16,825 @@
     touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #kbd { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
     font-size: 16px; /* evita el zoom automatico de iOS */ }
-  #loader { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 18px; background: radial-gradient(ellipse at top, #15112a, #0b0d12 60%); z-index: 5; padding: 24px; text-align: center; }
+  #suelta { position: fixed; inset: 6px; z-index: 4; border: 2px solid #8965ff; border-radius: 14px; pointer-events: none; opacity: 0;
+    box-shadow: 0 0 34px #8965ff88, inset 0 0 34px #39d5ff33; transition: opacity .12s; }
+  #suelta.on { opacity: 1; }
+  .tapa { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    padding: 24px; text-align: center; overflow: auto; }
+  .tapa p { margin: 0; color: #b4bccc; max-width: 460px; line-height: 1.5; font-size: 15px; }
+  #loader { z-index: 5; background: radial-gradient(ellipse at top, #15112a, #0b0d12 60%); }
   #loader h1 { margin: 0; font-size: 26px; letter-spacing: .06em; }
-  #loader p { margin: 0; color: #9ca5b8; max-width: 460px; line-height: 1.45; font-size: 15px; }
-  .bar { width: min(320px, 80vw); height: 6px; border-radius: 3px; background: #1c2130; overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; background: #8965ff; transition: width .15s; }
-  #status { font-size: 13px; color: #9ca5b8; min-height: 1.2em; }
-  #err { display: none; color: #ff8a8a; max-width: 460px; }
-  #sigue { display: none; min-height: 48px; padding: 0 24px; border: 0; border-radius: 12px; background: #7a4dff; color: #fff; font: 600 16px system-ui, -apple-system, sans-serif; cursor: pointer; }
+  #status { font-size: 14px; color: #b4bccc; min-height: 1.2em; }
+  #err { display: none; color: #ff9c9c !important; }
+  .boton { min-height: 48px; padding: 0 24px; border: 0; border-radius: 12px; background: #7a4dff; color: #fff; font: 600 16px system-ui, -apple-system, sans-serif; cursor: pointer; }
+  .boton.flojo { background: #2a3042; }
+  .boton:focus-visible, a:focus-visible { outline: 3px solid #39d5ff; outline-offset: 3px; }
+  .boton[hidden] { display: none; }
+  #parada { z-index: 9; display: none; background: rgba(11, 13, 18, .94); }
+  #parada.on { display: flex; }
+  #parada h2 { margin: 0; font-size: 22px; }
+  #parada p { color: #dfe4ee; }
+  .fila { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
   a { color: #b9a3ff; }
-  .logo { width: 56px; height: 56px; }
+  /* El aro se va cerrando con lo descargado */
+  #aro { --p: 0; width: 128px; height: 128px; border-radius: 50%; display: grid; place-items: center; position: relative;
+    background: conic-gradient(#ff4d6d, #ffb84d, #3ddc84, #39d5ff, #8965ff, #ff4dd8, #ff4d6d); animation: gira 7s linear infinite; }
+  #aro::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(transparent calc(var(--p) * 1%), #1c2130 0); }
+  #aro::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: #0e0d18; }
+  #aro svg { position: relative; z-index: 1; width: 62px; height: 62px; animation: gira 7s linear infinite reverse; }
+  @keyframes gira { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #aro, #aro svg { animation: none; } #suelta { transition: none; } }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 <textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
-<input id="files" type="file" accept="audio/*,video/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg,.opus,.mp4,.mov,.mid,.midi,.zip" multiple hidden>
+<input id="files" type="file" accept="audio/*,video/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg,.opus,.mp4,.mov,.mid,.midi,.txt,.lrc,.zip,.surge" multiple hidden>
 <input id="lyricsfile" type="file" accept=".lrc,.txt,text/plain" hidden>
 <input id="midifile" type="file" accept=".mid,.midi,audio/midi" hidden>
+<input id="projectfile" type="file" accept=".zip,.surge,application/zip" hidden>
+<div id="suelta" aria-hidden="true"></div>
 
-<div id="loader">
-  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 31 16 16 31 1 16Z" fill="#8965ff"/><path d="M8 17l5-6 4 10 4-7 3 3" stroke="#fff" stroke-width="2.4" fill="none"/></svg>
+<div id="parada" class="tapa" role="alertdialog" aria-labelledby="paTitulo" aria-describedby="paTexto">
+  <h2 id="paTitulo">El estudio se ha parado</h2>
+  <p id="paTexto"></p>
+  <div class="fila"><button class="boton" id="paRecarga" type="button" hidden>Recargar</button><button class="boton flojo" id="paBaja" type="button" hidden>Descargar una copia</button></div>
+</div>
+
+<div id="loader" class="tapa">
+  <div id="aro"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 31 16 16 31 1 16Z" fill="#8965ff"/><path d="M8 17l5-6 4 10 4-7 3 3" stroke="#fff" stroke-width="2.4" fill="none"/></svg></div>
   <h1>SURGE STUDIO AI</h1>
-  <div class="bar"><i id="prog"></i></div>
-  <div id="status">Cargando el estudio...</div>
+  <div id="status" role="status">Cargando el estudio...</div>
   <p>Todo se queda en tu dispositivo: tus audios y proyectos se guardan solo en este navegador.</p>
-  <p id="err" role="alert"></p><button id="sigue" type="button"></button>
-  <p><a href="../">Volver</a> · <a href="../#descargar">Version completa para Windows</a></p>
+  <p id="err" role="alert"></p><button id="sigue" class="boton" type="button" hidden></button>
+  <p><a href="../">Volver</a> · <a href="../#descargar">Versión completa para Windows</a></p>
 </div>
 
 <script>
+// Lo minimo, escrito para que lo entienda tambien un navegador antiguo y pueda decir que no llega.
 (function () {
+  var gl = false;
+  try { gl = !!document.createElement('canvas').getContext('webgl2'); } catch (e) {}
+  if (typeof WebAssembly === 'object' && typeof WebAssembly.Tag === 'function' && gl) return;
+  window.surgeNo = true;
+  var err = document.getElementById('err');
+  err.style.display = 'block';
+  err.textContent = 'Este navegador no tiene lo que necesita el estudio (WebAssembly y WebGL 2). Actualízalo, o usa Chrome, Edge, Firefox o Safari de iOS 15.2 en adelante.';
+  document.getElementById('status').textContent = 'No se puede abrir aquí.';
+})();
+</script>
+<script>
+(() => {
   'use strict';
-  var V = '__SURGE_VERSION__';
-  var HOME = '/home/web_user';
-  var IMPORT_DIR = HOME + '/SURGE STUDIO AI/Importados';
-  var statusEl = document.getElementById('status');
-  var progEl = document.getElementById('prog');
-  var errEl = document.getElementById('err');
-  var canvas = document.getElementById('canvas');
-  var kbd = document.getElementById('kbd');
-  var filesInput = document.getElementById('files');
-  var started = false;
+  if (window.surgeNo) return;
+  const V = '__SURGE_VERSION__', HOME = '/home/web_user', LLEGADA = HOME + '/.llegada', CONFIG = HOME + '/.config/surge-studio-ai';
+  const PESO = { wasm: +'__WASM_BYTES__' || 0, data: +'__DATA_BYTES__' || 0 };
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('canvas'), kbd = $('kbd'), estado = $('status');
+  const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform), IOS = APPLE && navigator.maxTouchPoints > 1;
+  const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const base = (ruta) => ruta.slice(ruta.lastIndexOf('/') + 1);
+  let abierto = false;  // el estudio ya funciona
+  let parado = false;   // se ha roto: no se le vuelve a llamar
 
-  function showError(msg) {
-    errEl.style.display = 'block';
-    errEl.textContent = msg;
-    statusEl.textContent = 'No se pudo iniciar.';
+  // Todo lo que la pagina le pide al estudio pasa por aqui. Si se rompe dentro, se cuenta y se guarda lo que haya.
+  function estudio(que, ...datos) {
+    if (!abierto || parado) return 0;
+    try {
+      const textos = [];
+      const r = Module['_surge_web_' + que](...datos.map((d) => { if (typeof d !== 'string') return d; const p = Module.stringToNewUTF8(d); textos.push(p); return p; }));
+      textos.forEach((p) => Module._free(p));
+      return r;
+    } catch (e) { parada((e && e.message) || String(e), false); return 0; }
   }
+  const avisa = (texto, nivel) => estudio('notice', texto, nivel || 0);
 
-  // Requisitos minimos: WebAssembly y WebGL2.
-  var okGL = false;
-  try { okGL = !!document.createElement('canvas').getContext('webgl2'); } catch (e) {}
-  if (typeof WebAssembly !== 'object' || !okGL) {
-    showError('Tu navegador no ofrece WebAssembly y WebGL2. Prueba con una version reciente de Chrome, Edge, Firefox o Safari (iOS 15 o superior).');
-    return;
+  function noArranca(texto, reintenta) {
+    $('err').style.display = 'block';
+    $('err').textContent = texto;
+    estado.textContent = 'No se ha podido abrir.';
+    if (reintenta) boton('Volver a intentarlo', () => location.reload());
   }
-
-  // ---- Persistencia: IndexedDB montado en la carpeta del usuario ----
-  // Guardar copia la carpeta ENTERA y quita del navegador lo que aqui no esta. Por eso no se guarda nada hasta haber leido todo lo que habia:
-  // cambiar de app mientras el estudio carga dejaba el navegador sin proyectos.
-  var leido = false, syncing = false, syncAgain = false;
-  function persist() {
-    if (!window.FS || !leido) return;
-    if (syncing) { syncAgain = true; return; }
-    syncing = true;
-    FS.syncfs(false, function (err) {
-      syncing = false;
-      if (err) console.warn('No se pudo guardar en el navegador:', err);
-      if (syncAgain) { syncAgain = false; persist(); }
-    });
-  }
-
-  // Leer lo guardado. Un archivo que no se pueda abrir no estropea el resto ni se pierde: se aparta, se deja como esta en el navegador y no se vuelve a tocar.
-  function leer(listo) {
-    var malos = new Set(), trae = IDBFS.loadRemoteEntry, pone = IDBFS.storeLocalEntry, lista = IDBFS.getRemoteSet;
-    function aparta(ruta, err) { malos.add(ruta); console.warn('No se pudo abrir ' + ruta + ':', err); }
-    IDBFS.loadRemoteEntry = function (almacen, ruta, fin) { trae(almacen, ruta, function (err, e) { if (err || !e) aparta(ruta, err); fin(null, err ? null : e); }); };
-    IDBFS.storeLocalEntry = function (ruta, e, fin) { if (!e) return fin(null); pone(ruta, e, function (err) { if (err) aparta(ruta, err); fin(null); }); };
-    IDBFS.getRemoteSet = function (montaje, fin) { lista(montaje, function (err, r) { if (!err) malos.forEach(function (ruta) { r.entries.delete(ruta); }); fin(err, r); }); };
-    FS.syncfs(true, function (err) {
-      if (err) {
-        console.warn('No se pudo leer el almacenamiento del navegador:', err);
-        return pausa('No he podido leer lo que hay guardado en este navegador, así que no abro el estudio: así no se borra nada. Recarga la página. Si se repite, cierra el navegador del todo y prueba otra vez; en una ventana privada puede que nunca funcione.', 'Recargar', function () { location.reload(); });
-      }
-      leido = true;
-      if (!malos.size) return listo();
-      var primero = Array.from(malos)[0].split('/').pop();
-      pausa((malos.size === 1 ? 'Un archivo guardado en este navegador no se puede abrir (' + primero + '). Sigue guardado: no lo he borrado.' : malos.size + ' archivos guardados en este navegador no se pueden abrir (' + primero + '…). Siguen guardados: no los he borrado.') + ' Lo demás está bien.', 'Seguir', listo);
-    });
+  function boton(texto, hace) {
+    const b = $('sigue');
+    b.hidden = false;
+    b.textContent = texto;
+    b.onclick = () => { b.hidden = true; $('err').style.display = 'none'; estado.textContent = 'Preparando...'; hace(); };
   }
   // Detiene la carga con una explicacion y un boton
-  function pausa(msg, boton, sigue) {
-    var b = document.getElementById('sigue'); errEl.style.display = 'block'; errEl.textContent = msg; statusEl.textContent = 'Un momento'; b.style.display = 'inline-block'; b.textContent = boton;
-    b.onclick = function () { b.style.display = errEl.style.display = 'none'; statusEl.textContent = 'Preparando...'; sigue(); };
+  function pausa(texto, letrero, sigue) {
+    noArranca(texto);
+    estado.textContent = 'Un momento';
+    boton(letrero, sigue);
   }
 
-  function mkdirs(path) {
-    var parts = path.split('/'), cur = '';
-    for (var i = 1; i < parts.length; i++) {
-      cur += '/' + parts[i];
-      try { FS.mkdir(cur); } catch (e) {}
+  // ================================================================ Guardar en el navegador (IndexedDB)
+  // Al abrir se lee todo. Despues se manda solo lo que cambia: primero los audios, por tandas, y al final los proyectos y los ajustes,
+  // todos de una vez. Asi nunca queda guardado un proyecto que nombra un audio que aun no ha llegado. Los borrados, lo ultimo.
+  // Nada se escribe ni se borra hasta haber leido todo lo que habia: cambiar de app mientras el estudio cargaba dejaba el navegador vacio.
+  const TANDA = 16 << 20, AUDIO = /\.(wav|wave|flac|aiff?|aifc|mp3|m4a|ogg|opus|zip|midi?)$/i;
+  const visto = new Map();     // ruta -> sello de lo que tiene el navegador
+  const fallidos = new Map();  // ruta -> {sello, sitio}: no ha entrado, y no se repite hasta que haya sitio o se pida
+  let leido = false, conocida = null;
+  let pedido = 0, agendado = false, guardando = null, otraVez = false, entera = false;
+
+  // Lo que hay ahora en la carpeta del usuario.
+  function mira() {
+    const hay = new Map(), pila = [HOME];
+    while (pila.length) {
+      const dir = pila.pop();
+      for (const n of FS.readdir(dir)) {
+        const ruta = dir + '/' + n;
+        if (n === '.' || n === '..' || ruta === LLEGADA) continue;
+        const st = FS.lstat(ruta);
+        if (FS.isDir(st.mode)) { hay.set(ruta, { sello: 'carpeta', tam: 0 }); pila.push(ruta); }
+        else if (FS.isFile(st.mode)) hay.set(ruta, { sello: st.mtime.getTime() + ':' + st.size, tam: st.size });
+      }
     }
+    return hay;
   }
 
-  // ---- Importar audio: selector del navegador -> sistema de archivos -> estudio ----
-  function safeName(n) { return n.replace(/[\\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'audio'; }
-  filesInput.addEventListener('change', function () {
-    var list = Array.prototype.slice.call(filesInput.files || []);
-    filesInput.value = '';
-    importFiles(list);
-  });
-  var lyricsInput = document.getElementById('lyricsfile');
-  lyricsInput.addEventListener('change', function () {
-    var list = Array.prototype.slice.call(lyricsInput.files || []);
-    lyricsInput.value = '';
-    importFiles(list);
-  });
-  var midiInput = document.getElementById('midifile');
-  midiInput.addEventListener('change', function () {
-    var list = Array.prototype.slice.call(midiInput.files || []);
-    midiInput.value = '';
-    importFiles(list);
-  });
-  // Arrastrar archivos y carpetas sobre la pagina (ordenador).
-  window.addEventListener('dragover', function (e) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
-  window.addEventListener('drop', function (e) {
+  function almacen() {
+    return new Promise((ok, no) => IDBFS.getDB(HOME, (e, db) => {
+      if (e) return no(e);
+      if (db === conocida) return ok(db);
+      // Conexion nueva: se comprueba que sigue estando lo que se dio por guardado (se pueden borrar los datos del sitio con el estudio abierto).
+      db.onclose = db.onversionchange = () => { suelta(db); };
+      const r = db.transaction(['FILE_DATA'], 'readonly').objectStore('FILE_DATA').getAllKeys();
+      r.onerror = () => no(r.error);
+      r.onsuccess = () => {
+        const tiene = new Set(r.result);
+        for (const ruta of visto.keys()) if (!tiene.has(ruta)) visto.delete(ruta);
+        conocida = db;
+        ok(db);
+      };
+    }));
+  }
+  function suelta(db) {
+    try { db.close(); } catch (e) {}
+    if (IDBFS.dbs.get(HOME) === db) IDBFS.dbs.delete(HOME);
+    if (conocida === db) conocida = null;
+  }
+
+  // Una transaccion: o entra todo o no entra nada. El contenido se lee aqui mismo, sin dejar pasar ningun fotograma en medio.
+  function apunta(db, poner, quitar, firme) {
+    return new Promise((ok, no) => {
+      const t = db.transaction(['FILE_DATA'], 'readwrite', firme ? { durability: 'strict' } : {}), caja = t.objectStore('FILE_DATA'), hecho = [];
+      const reloj = setTimeout(() => no(new DOMException('El navegador no contesta', 'TimeoutError')), 60000);
+      t.oncomplete = () => {
+        clearTimeout(reloj);
+        for (const [ruta, sello] of hecho) { visto.set(ruta, sello); fallidos.delete(ruta); }
+        for (const ruta of quitar) visto.delete(ruta);
+        ok();
+      };
+      t.onabort = () => { clearTimeout(reloj); no(t.error || new DOMException('Se ha interrumpido', 'AbortError')); };
+      try {
+        for (const ruta of poner) {
+          let st;
+          try { st = FS.lstat(ruta); } catch (e) { continue; }  // lo acaban de quitar
+          const ficha = { timestamp: st.mtime, mode: st.mode };
+          if (FS.isDir(st.mode)) hecho.push([ruta, 'carpeta']);
+          else {
+            const nodo = FS.lookupPath(ruta).node;
+            let datos = nodo.contents.subarray(0, nodo.usedBytes);
+            // El navegador guarda el bloque entero, tambien lo que sobra detras.
+            if (datos.buffer.byteLength > datos.byteLength * 1.02 + 4096) {
+              datos = datos.slice();
+              if (Date.now() - st.mtime > 5000) nodo.contents = datos;  // y de paso ocupa menos aqui
+            }
+            ficha.contents = datos;
+            // Escrito en este mismo instante: podria cambiar otra vez sin que cambie el sello. Se mirara de nuevo.
+            hecho.push([ruta, !AUDIO.test(ruta) && Date.now() - st.mtime < 3 ? '' : st.mtime.getTime() + ':' + st.size]);
+          }
+          caja.put(ficha, ruta);
+        }
+        for (const ruta of quitar) caja.delete(ruta);
+        if (t.commit) t.commit();
+      } catch (e) {
+        try { t.abort(); } catch (x) {}
+        clearTimeout(reloj);
+        no(e);
+      }
+    });
+  }
+  const sinSitio = (e) => /quota|disk|space|full/i.test(e.name + ' ' + e.message);
+
+  async function guardaTodo() {
+    const hechos = new Set(), grabando = !parado && !entera && estudio('recording');
+    entera = false;
+    let deUna = false, otra = false, repetido = 0, papelMal = null, que = null;
+    for (;;) {
+      let db;
+      try { db = await almacen(); }
+      catch (e) {
+        if (repetido++ < 2) { await espera(250); continue; }
+        return { codigo: 2, que: 'nada: no deja abrir su almacén' };
+      }
+      const hay = mira(), audio = [], papel = [], fuera = [];
+      for (const [ruta, f] of hay) {
+        if (visto.get(ruta) === f.sello) continue;
+        if (f.sello === 'carpeta' || !AUDIO.test(ruta)) { papel.push(ruta); continue; }
+        if (hechos.has(ruta) || (fallidos.has(ruta) && fallidos.get(ruta).sello === f.sello)) continue;
+        // La toma que se esta grabando crece todo el rato y se guarda siempre entera: a menudo mientras pese poco; luego, cuando crece la mitad.
+        const antes = visto.get(ruta);
+        if (grabando && antes) {
+          const [cuando, tam] = antes.split(':').map(Number);
+          const espera = f.tam < 64 << 20 ? 15000 : f.tam < 256 << 20 ? 60000 : Infinity;
+          if (f.tam < 1.5 * tam && +f.sello.split(':')[0] - cuando < espera) continue;
+        }
+        audio.push(ruta);
+      }
+      for (const ruta of visto.keys()) if (!hay.has(ruta)) fuera.push(ruta);
+      for (const ruta of fallidos.keys()) if (!hay.has(ruta)) fallidos.delete(ruta);
+
+      if (audio.length) {
+        const tanda = [];
+        let suma = 0;
+        for (const ruta of audio) {
+          suma += hay.get(ruta).tam;
+          if (tanda.length && (deUna || suma > TANDA)) break;
+          tanda.push(ruta);
+        }
+        try {
+          await apunta(db, tanda, [], false);
+          tanda.forEach((r) => hechos.add(r));
+        } catch (e) {
+          console.warn('No se ha podido guardar', tanda.map(base), e);
+          if (!sinSitio(e) && repetido++ < 2) { suelta(db); await espera(200); }  // Safari pierde la conexion a veces
+          else if (tanda.length > 1) deUna = true;
+          else { hechos.add(tanda[0]); fallidos.set(tanda[0], { sello: hay.get(tanda[0]).sello, sitio: sinSitio(e) }); }
+        }
+        continue;
+      }
+
+      const sobra = fuera.filter((r) => AUDIO.test(r)), fueraPapel = fuera.filter((r) => !AUDIO.test(r));
+      if (papel.length || fueraPapel.length) {
+        try { await apunta(db, papel, fueraPapel, true); papelMal = null; }
+        catch (e) {
+          console.warn('No se ha podido guardar el proyecto:', e);
+          if (!sinSitio(e) && repetido++ < 3) { suelta(db); await espera(200); continue; }
+          papelMal = e;
+        }
+      }
+      if (sobra.length) {
+        try {
+          await apunta(db, [], sobra, false);
+          if ((fallidos.size || papelMal) && !otra) { otra = true; fallidos.clear(); hechos.clear(); continue; }  // ahora puede que quepa
+        } catch (e) {
+          if (repetido++ < 3) { suelta(db); await espera(200); continue; }
+          console.warn('No se ha podido borrar del navegador:', e);  // ocupa, pero no se pierde nada
+        }
+      }
+      break;
+    }
+    const sitio = (papelMal && sinSitio(papelMal)) || [...fallidos.values()].some((f) => f.sitio);
+    if (papelMal) que = 'la canción';
+    else if (fallidos.size) que = '«' + base([...fallidos.keys()][0]) + '»' + (fallidos.size > 1 ? ' y ' + (fallidos.size - 1) + ' más' : '');
+    mideSitio();
+    return { codigo: que ? (sitio ? 1 : 2) : 0, que: que || '' };
+  }
+
+  // Pide guardar y devuelve el numero de la peticion: el estudio sabra que esta guardado cuando se le conteste con ese numero o uno mayor.
+  // 'insiste': vuelve a probar tambien con lo que antes no cupo.
+  function persist(insiste) {
+    ++pedido;
+    if (insiste) fallidos.clear();
+    if (!leido) return pedido;
+    if (guardando) otraVez = true;
+    else if (!agendado) { agendado = true; Promise.resolve().then(vuelca); }
+    return pedido;
+  }
+  function vuelca() {
+    agendado = false;
+    const hasta = pedido;
+    guardando = guardaTodo().catch((e) => { console.warn(e); return { codigo: 2, que: 'los cambios' }; }).then((r) => {
+      guardando = null;
+      estudio('saved', hasta, r.codigo, r.que);
+      if (otraVez) { otraVez = false; if (!agendado) { agendado = true; Promise.resolve().then(vuelca); } }
+      return r;
+    });
+    return guardando;
+  }
+
+  // Leer lo guardado. Un archivo que no se pueda abrir no estropea el resto ni se pierde: se deja como esta en el navegador y no se vuelve a tocar.
+  function leer(listo) {
+    const malos = new Set(), trae = IDBFS.loadRemoteEntry, pone = IDBFS.storeLocalEntry;
+    const aparta = (ruta, e) => { malos.add(ruta); console.warn('No se ha podido abrir ' + ruta + ':', e); };
+    IDBFS.loadRemoteEntry = (caja, ruta, fin) => trae(caja, ruta, (err, e) => { if (err || !e) aparta(ruta, err); fin(null, err ? null : e); });
+    IDBFS.storeLocalEntry = (ruta, e, fin) => { if (!e) return fin(null); pone(ruta, e, (err) => { if (err) aparta(ruta, err); fin(null); }); };
+    FS.syncfs(true, (err) => {
+      if (err) {
+        console.warn('No se ha podido leer el almacén del navegador:', err);
+        return pausa('No he podido leer lo que hay guardado en este navegador, así que no abro el estudio: así no se borra nada. Recarga la página. Si se repite, cierra el navegador del todo y prueba otra vez; en una ventana privada puede que nunca funcione.', 'Recargar', () => location.reload());
+      }
+      for (const [ruta, f] of mira()) if (!malos.has(ruta)) visto.set(ruta, f.sello);
+      leido = true;
+      if (!malos.size) return listo();
+      const primero = base([...malos][0]);
+      pausa((malos.size === 1 ? 'Un archivo guardado en este navegador no se puede abrir (' + primero + '). Sigue guardado: no lo he borrado.'
+        : malos.size + ' archivos guardados en este navegador no se pueden abrir (' + primero + '…). Siguen guardados: no los he borrado.') + ' Lo demás está bien.', 'Seguir', listo);
+    });
+  }
+
+  // Cuanto ocupa y cuanto deja el navegador. Safari borra lo guardado tras una semana sin entrar, salvo que este en la pantalla de inicio.
+  let sitio = { usage: 0, quota: 0 }, medido = 0, fijo = false;
+  const SAFARI = APPLE && /Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Firefox|FxiOS|CriOS|EdgiOS/.test(navigator.userAgent);
+  const instalada = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  function mideSitio() {
+    medido = Date.now();
+    if (!navigator.storage) return;
+    if (navigator.storage.estimate) navigator.storage.estimate().then((e) => { sitio = e; }, () => {});
+    if (navigator.storage.persisted) navigator.storage.persisted().then((si) => { fijo = si; }, () => {});
+  }
+  function space(cual) {
+    if (Date.now() - medido > 3000) mideSitio();
+    return cual === 2 ? (SAFARI && !instalada() && !fijo ? 1 : 0) : (cual ? sitio.quota : sitio.usage) || 0;
+  }
+
+  // ================================================================ Si el estudio se para
+  let sucio = 0;  // habia algo sin guardar la ultima vez que se pregunto
+  function parada(motivo, copiado) {
+    if (parado) return;
+    parado = true;
+    console.warn('El estudio se ha parado:', motivo);
+    clearInterval(latido);
+    try { for (const d of (window.miniaudio && window.miniaudio.devices) || []) if (d) { if (d.scriptNode) d.scriptNode.onaudioprocess = null; if (d.webaudio) d.webaudio.close(); } } catch (e) {}
+    const memoria = /memor|alloc|OOM|out of bounds/i.test(motivo);
+    const inicio = memoria ? 'Este navegador se ha quedado sin memoria. ' : 'Ha fallado por dentro y no puede seguir. ';
+    $('paTexto').textContent = inicio + 'Guardando lo que hay...';
+    $('parada').classList.add('on');
+    let dicho = false;
+    const cuenta = (r) => {
+      if (dicho) return;
+      dicho = true;
+      let copia = 0;
+      try { copia = FS.stat(CONFIG + '/Recovery/autosave.surge').mtime.getTime(); } catch (e) {}
+      const hace = Math.round((Date.now() - copia) / 1000);
+      let t = inicio;
+      if (r.codigo) t += 'Y no se ha podido guardar en el navegador' + (r.codigo === 1 ? ': no queda sitio' : '') + '. Antes de recargar, descarga una copia.';
+      else if (!sucio) t += 'Todo lo que tenías estaba guardado.';
+      else if (copia && (copiado || hace < 5)) t += 'Lo que tenías sin guardar está a salvo: al recargar te lo ofrecerá.';
+      else if (copia) t += 'Al recargar te ofrecerá la copia automática de hace ' + (hace < 90 ? hace + ' segundos' : Math.round(hace / 60) + ' minutos') + '. Lo que hiciste después se ha perdido.';
+      else t += 'Lo que no habías guardado se ha perdido.';
+      if (memoria) t += ' Para que quepa: menos pistas o más cortas, cierra otras pestañas, o trabájala en la app de PC.';
+      $('paTexto').textContent = t;
+      $('paBaja').hidden = !r.codigo;
+      $('paRecarga').hidden = false;
+      (r.codigo ? $('paBaja') : $('paRecarga')).focus();
+    };
+    // Lo ultimo que se guarda es lo que hay en la carpeta: los audios importados, las tomas y la copia automatica.
+    const ya = guardando || Promise.resolve();
+    ya.then(() => { fallidos.clear(); return leido ? guardaTodo() : { codigo: 2 }; }).then(cuenta, () => cuenta({ codigo: 2 }));
+    setTimeout(() => cuenta({ codigo: 2 }), 90000);
+  }
+  $('paRecarga').onclick = () => location.reload();
+  $('paBaja').onclick = () => {
+    try { const z = rescate(); if (z) baja(z.blob, z.nombre); else $('paTexto').textContent = 'No hay ninguna canción que descargar.'; }
+    catch (e) { console.warn(e); $('paTexto').textContent = 'No se ha podido hacer la copia: ' + (e.message || e); }
+  };
+
+  // La ultima cancion con sus audios, en un ZIP como los de «Descargar el proyecto»: el estudio lo vuelve a abrir.
+  function rescate() {
+    const esta = (r) => { try { return FS.isFile(FS.stat(r).mode); } catch (e) { return false; } };
+    let de = CONFIG + '/Recovery/autosave.surge';
+    if (!esta(de)) {
+      let nueva = 0;
+      de = '';
+      for (const [ruta, f] of mira()) if (/\/Proyectos\/[^/]+\/[^/]+\.surge$/.test(ruta) && parseInt(f.sello, 10) > nueva) { nueva = parseInt(f.sello, 10); de = ruta; }
+      if (!de) return null;
+    }
+    const cancion = JSON.parse(FS.readFile(de, { encoding: 'utf8' })), nombre = limpio(cancion.name || 'Cancion'), partes = [], usados = new Set();
+    for (const m of cancion.media || []) {
+      const ruta = [m.absolutePath, de.slice(0, de.lastIndexOf('/') + 1) + m.path].find((r) => r && esta(r));
+      m.absolutePath = '';
+      if (!ruta) { m.path = ''; continue; }
+      let n = base(ruta);
+      for (let i = 2; usados.has(n); i++) n = i + ' ' + base(ruta);
+      usados.add(n);
+      m.path = 'Audio/Originals/' + n;
+      const nodo = FS.lookupPath(ruta).node;
+      partes.push([nombre + '/' + m.path, nodo.contents.subarray(0, nodo.usedBytes)]);
+    }
+    partes.unshift([nombre + '/' + nombre + '.surge', new TextEncoder().encode(JSON.stringify(cancion))]);
+    return { blob: enZip(partes), nombre: nombre + '.zip' };
+  }
+  function enZip(partes) {
+    const tabla = new Int32Array(256).map((_, i) => { for (let k = 0; k < 8; k++) i = i & 1 ? (i >>> 1) ^ 0xedb88320 : i >>> 1; return i; });
+    const cuerpo = [], indice = [];
+    let donde = 0, largo = 0;
+    for (const [ruta, datos] of partes) {
+      let crc = -1;
+      for (let i = 0; i < datos.length; i++) crc = tabla[(crc ^ datos[i]) & 255] ^ (crc >>> 8);
+      const n = new TextEncoder().encode(ruta), cab = new DataView(new ArrayBuffer(30)), fin = new DataView(new ArrayBuffer(46));
+      const comun = (v, o) => { v.setUint16(o, 20, true); v.setUint16(o + 2, 0x800, true); v.setUint16(o + 8, 0x21, true); v.setUint32(o + 10, ~crc, true); v.setUint32(o + 14, datos.length, true); v.setUint32(o + 18, datos.length, true); v.setUint16(o + 22, n.length, true); };
+      cab.setUint32(0, 0x04034b50, true); comun(cab, 4);
+      fin.setUint32(0, 0x02014b50, true); fin.setUint16(4, 20, true); comun(fin, 6); fin.setUint32(42, donde, true);
+      cuerpo.push(cab, n, datos);
+      indice.push(fin, n);
+      donde += 30 + n.length + datos.length;
+      largo += 46 + n.length;
+    }
+    const pie = new DataView(new ArrayBuffer(22));
+    pie.setUint32(0, 0x06054b50, true); pie.setUint16(8, partes.length, true); pie.setUint16(10, partes.length, true); pie.setUint32(12, largo, true); pie.setUint32(16, donde, true);
+    return new Blob([...cuerpo, ...indice, pie], { type: 'application/zip' });
+  }
+
+  // ================================================================ Archivos que entran
+  // Cada uno llega a una carpeta de paso (no se guarda en el navegador). El estudio se queda con lo que use y quita lo demas.
+  const PROPIO = /\.(wav|wave|aif|aiff|aifc|flac|mp3|mid|midi|lrc|txt|surge|zip)$/i;                      // los abre el estudio
+  const AJENO = /\.(m4a|aac|m4b|ogg|oga|opus|mp4|m4v|mov|webm|3gp|caf|mka|mkv|wma|amr|weba)$/i;           // los abre el navegador y llegan en WAV
+  const deAudio = (f) => AJENO.test(f.name) || (!PROPIO.test(f.name) && /^(audio|video)\//.test(f.type));
+  let llegadas = 0;
+  function limpio(n) {
+    n = n.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '_').trim();
+    const punto = n.lastIndexOf('.'), cola = punto > 0 && n.length - punto <= 8 ? n.slice(punto) : '';
+    return [...n.slice(0, n.length - cola.length)].slice(0, 110).join('').trim() + cola || 'audio';
+  }
+
+  // 'lista': [{ruta: ['Carpeta', 'Voz.wav'], f: File}]. De una carpeta soltada se pasa la carpeta entera, como en el ordenador.
+  let cola = Promise.resolve();
+  function importa(lista, soltado) {
+    if (!lista.length || !abierto) return;
+    cola = cola.then(() => importaYa(lista, soltado)).catch((e) => { console.warn(e); avisa('No se han podido leer los archivos: ' + (e.message || e), 2); });
+  }
+  async function importaYa(lista, soltado) {
+    const raices = new Map(), mal = [];
+    let hechos = 0;
+    const reloj = setInterval(() => avisa('Leyendo ' + (lista.length === 1 ? '«' + base(lista[0].f.name) + '»' : 'los archivos (' + hechos + ' de ' + lista.length + ')') + '...', 0), 6000);
+    const pronto = setTimeout(() => avisa(lista.length === 1 ? 'Leyendo «' + lista[0].f.name + '»...' : 'Leyendo ' + lista.length + ' archivos...', 0), 700);
+    try {
+      for (const { ruta, f } of lista) {
+        const raiz = ruta.length > 1 ? ruta[0] : ruta[0] + '/' + hechos;
+        if (!raices.has(raiz)) raices.set(raiz, { dir: LLEGADA + '/' + ++llegadas, nombre: limpio(ruta[0]), suelto: ruta.length === 1 });
+        const r = raices.get(raiz);
+        let nombre = limpio(ruta[ruta.length - 1]), datos = new Uint8Array(0);
+        const dentro = ruta.length > 1 ? r.dir + '/' + ruta.slice(0, -1).map(limpio).join('/') : r.dir;
+        try {
+          if (deAudio(f)) {
+            const wav = await enWav(f);
+            if (wav) { datos = wav; nombre = nombre.replace(/\.[^.]*$/, '') + '.wav'; }
+          } else if (PROPIO.test(f.name)) {
+            datos = new Uint8Array(await f.arrayBuffer());
+          }  // lo demas llega vacio: el estudio dice que eso no lo abre
+          if (r.suelto) r.nombre = nombre;
+          carpeta(dentro);
+          FS.writeFile(dentro + '/' + nombre, datos, { canOwn: true });
+        } catch (e) {
+          console.warn('No se ha podido leer', f.name, e);
+          mal.push(e.dicho ? '«' + f.name + '»: ' + e.dicho : f.size > 2e9 ? '«' + f.name + '» ocupa más de lo que deja el navegador (2 GB)' : 'No se ha podido leer «' + f.name + '»: mira que esté descargado en este aparato');
+          if (r.suelto) raices.delete(raiz);
+        }
+        ++hechos;
+      }
+    } finally { clearInterval(reloj); clearTimeout(pronto); }
+    mal.slice(0, 3).forEach((t) => avisa(t + '.', 1));
+    if (mal.length > 3) avisa('Y ' + (mal.length - 3) + ' archivos más que no se han podido leer.', 1);
+    const rutas = [...raices.values()].map((r) => r.dir + '/' + r.nombre).filter((r) => { try { FS.stat(r); return true; } catch (e) { return false; } });
+    if (rutas.length) estudio('import', rutas.join('\n'), soltado ? 1 : 0);
+  }
+  function carpeta(ruta) {
+    let d = '';
+    for (const p of ruta.split('/').slice(1)) { d += '/' + p; try { FS.mkdir(d); } catch (e) {} }
+  }
+
+  // Las notas de voz del iPhone son M4A; los videos, MP4 o MOV. Lo que tampoco abra el navegador se queda como esta y el estudio lo dice.
+  const falla = (dicho) => Object.assign(new Error(dicho), { dicho });
+  function dura(f) {
+    return new Promise((ok) => {
+      const a = document.createElement(/^video\//.test(f.type) ? 'video' : 'audio'), u = URL.createObjectURL(f);
+      const fin = (s) => { clearTimeout(reloj); URL.revokeObjectURL(u); a.removeAttribute('src'); ok(isFinite(s) ? s : 0); };
+      const reloj = setTimeout(() => fin(0), 4000);
+      a.preload = 'metadata';
+      a.onloadedmetadata = () => fin(a.duration);
+      a.onerror = () => fin(0);
+      a.src = u;
+    });
+  }
+  async function enWav(f) {
+    const segundos = await dura(f), tope = IOS || /Android/.test(navigator.userAgent) ? 15 * 60 : 40 * 60;
+    if (segundos > tope) throw falla('dura ' + Math.round(segundos / 60) + ' minutos y aquí caben ' + tope / 60 + '. Pásalo a WAV por trozos o ábrelo en la app de PC');
+    let b;
+    try {
+      const datos = await f.arrayBuffer(), Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      b = await new Promise((ok, no) => { const r = new Ctx(2, 1, 48000).decodeAudioData(datos, ok, no); if (r && r.catch) r.catch(no); });
+    } catch (e) {
+      console.warn('El navegador no abre', f.name, e);
+      return null;
+    }
+    const canales = Math.min(2, b.numberOfChannels), n = b.length, x = [];
+    let alto = 0;
+    for (let c = 0; c < canales; c++) {
+      const d = b.getChannelData(c);
+      x.push(d);
+      for (let i = 0; i < n; i++) { const a = d[i] < 0 ? -d[i] : d[i]; if (a > alto) alto = a; }
+    }
+    // 24 bits bastan; si el original se pasa de 0 dB, en coma flotante para no recortarlo.
+    const flota = alto > 1, by = flota ? 4 : 3, marco = canales * by, sale = new Uint8Array(44 + n * marco), v = new DataView(sale.buffer);
+    const pon = (o, s) => { for (let k = 0; k < s.length; k++) sale[o + k] = s.charCodeAt(k); };
+    pon(0, 'RIFF'); v.setUint32(4, 36 + n * marco, true); pon(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, flota ? 3 : 1, true); v.setUint16(22, canales, true);
+    v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * marco, true); v.setUint16(32, marco, true); v.setUint16(34, by * 8, true); pon(36, 'data'); v.setUint32(40, n * marco, true);
+    for (let desde = 0; desde < n; desde += 1 << 21) {  // a trozos: mientras, el estudio sigue
+      const hasta = Math.min(n, desde + (1 << 21));
+      for (let c = 0; c < canales; c++) {
+        const d = x[c];
+        for (let i = desde, p = 44 + desde * marco + c * by; i < hasta; i++, p += marco) {
+          if (flota) { v.setFloat32(p, d[i], true); continue; }
+          const y = Math.round(d[i] * 8388607);
+          sale[p] = y; sale[p + 1] = y >> 8; sale[p + 2] = y >> 16;
+        }
+      }
+      await espera(0);
+    }
+    return sale;
+  }
+
+  for (const id of ['files', 'lyricsfile', 'midifile', 'projectfile']) {
+    if (IOS) $(id).removeAttribute('accept');  // en el iPhone, lo que no conoce sale en gris y no se puede elegir
+    $(id).addEventListener('change', () => {
+      const lista = [...$(id).files].map((f) => ({ ruta: [f.name], f }));
+      $(id).value = '';
+      canvas.focus();
+      importa(lista, false);
+    });
+  }
+
+  // Soltar archivos y carpetas (ordenador). El estudio mira donde han caido; los archivos llegan despues, cuando el navegador los lee.
+  const conArchivos = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  let quita = 0;
+  window.addEventListener('dragover', (e) => {
     e.preventDefault();
-    if (!started || !e.dataTransfer) return;
-    var entradas = Array.prototype.map.call(e.dataTransfer.items || [], function (it) { return it.webkitGetAsEntry ? it.webkitGetAsEntry() : null; }).filter(Boolean);
-    if (!entradas.some(function (x) { return x.isDirectory; })) return importFiles(Array.prototype.slice.call(e.dataTransfer.files || []));
-    Promise.all(entradas.map(recorre)).then(function (r) { importFiles([].concat.apply([], r)); });
+    if (!e.dataTransfer) return;
+    e.dataTransfer.dropEffect = abierto && conArchivos(e) ? 'copy' : 'none';
+    if (!abierto || !conArchivos(e)) return;
+    $('suelta').classList.add('on');
+    clearTimeout(quita);
+    quita = setTimeout(() => $('suelta').classList.remove('on'), 500);
   });
-  // Todos los archivos de una carpeta soltada. El navegador los da de cien en cien.
-  function recorre(x) {
-    return new Promise(function (fin) {
-      if (x.isFile) return x.file(function (f) { fin([f]); }, function () { fin([]); });
-      var lee = x.createReader(), dentro = [];
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('suelta').classList.remove('on');
+    if (!abierto || !e.dataTransfer) return;
+    // Hay que pedirlo todo ahora mismo: al salir de aqui el navegador lo quita.
+    const cosas = [...(e.dataTransfer.items || [])].map((it) => (it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+    const sueltos = [...e.dataTransfer.files].map((f) => ({ ruta: [f.name], f }));
+    if (!cosas.length && !sueltos.length) return;
+    estudio('drop_at', e.clientX, e.clientY);
+    canvas.focus();
+    if (!cosas.some((x) => x.isDirectory)) return importa(sueltos, true);
+    Promise.all(cosas.map((x) => recorre(x, []))).then((r) => {
+      const lista = r.flat();
+      if (lista.length) importa(lista, true);
+      else avisa('Esa carpeta está vacía.', 1);
+    });
+  });
+  // Todos los archivos de una carpeta. El navegador los da de cien en cien.
+  function recorre(x, encima) {
+    const ruta = [...encima, x.name];
+    return new Promise((fin) => {
+      if (x.isFile) return x.file((f) => fin([{ ruta, f }]), () => fin([]));
+      const lee = x.createReader(), dentro = [];
       (function mas() {
-        lee.readEntries(function (r) {
-          if (r.length) { dentro = dentro.concat(Array.prototype.slice.call(r)); return mas(); }
-          Promise.all(dentro.map(recorre)).then(function (t) { fin([].concat.apply([], t)); });
-        }, function () { fin([]); });
+        lee.readEntries((r) => {
+          if (r.length) { dentro.push(...r); return mas(); }
+          Promise.all(dentro.map((y) => recorre(y, ruta))).then((t) => fin(t.flat()));
+        }, () => fin([]));
       })();
     });
   }
-  // Lo que el estudio no abre solo (las notas de voz del iPhone son M4A, y los videos) lo abre el navegador y llega en WAV.
-  var SOLO = /\.(wav|wave|aif|aiff|aifc|flac|mp3|mid|midi|lrc|txt|surge|zip)$/i, OTROS = /\.(m4a|aac|m4b|ogg|oga|opus|mp4|m4v|mov|webm|3gp|caf|mka|wma|amr)$/i;
-  function aWav(b) {
-    var ch = Math.min(2, b.numberOfChannels), n = b.length, d = [], alto = 0, c, i;
-    for (c = 0; c < ch; c++) { d.push(b.getChannelData(c)); for (i = 0; i < n; i++) alto = Math.max(alto, Math.abs(d[c][i])); }
-    // 24 bits bastan; si el original se pasa de 0 dB, en coma flotante para no recortarlo.
-    var fl = alto > 1, by = fl ? 4 : 3, v = new DataView(new ArrayBuffer(44 + n * ch * by)), p = 44;
-    function pon(o, s) { for (var k = 0; k < s.length; k++) v.setUint8(o + k, s.charCodeAt(k)); }
-    pon(0, 'RIFF'); v.setUint32(4, 36 + n * ch * by, true); pon(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, fl ? 3 : 1, true); v.setUint16(22, ch, true);
-    v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * ch * by, true); v.setUint16(32, ch * by, true); v.setUint16(34, by * 8, true); pon(36, 'data'); v.setUint32(40, n * ch * by, true);
-    for (i = 0; i < n; i++) for (c = 0; c < ch; c++, p += by) {
-      if (fl) v.setFloat32(p, d[c][i], true);
-      else { var x = Math.round(d[c][i] * 8388607); v.setUint8(p, x & 255); v.setUint8(p + 1, (x >> 8) & 255); v.setUint8(p + 2, (x >> 16) & 255); }
+
+  // ================================================================ Archivos que salen
+  function baja(blob, nombre) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nombre;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+  }
+  function download(ruta, nombre) {
+    try {
+      const nodo = FS.lookupPath(ruta).node, tipo = { wav: 'audio/wav', flac: 'audio/flac', zip: 'application/zip', json: 'application/json', txt: 'text/plain' }[nombre.split('.').pop().toLowerCase()];
+      const blob = new Blob([nodo.contents.subarray(0, nodo.usedBytes)], { type: tipo || 'application/octet-stream' });
+      FS.unlink(ruta);  // el navegador ya tiene su copia
+      baja(blob, nombre);
+    } catch (e) {
+      console.warn('No se ha podido descargar', ruta, e);
+      Promise.resolve().then(() => avisa('No se ha podido descargar «' + nombre + '»: ' + (e.message || e), 2));
     }
-    return v.buffer;
   }
-  function abre(f, bytes) {
-    if (SOLO.test(f.name) || !(OTROS.test(f.name) || /^(audio|video)\//.test(f.type))) return Promise.resolve({ name: f.name, bytes: bytes });
-    var Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    return new Promise(function (ok, no) {
-      var r = new Ctx(2, 1, 48000).decodeAudioData(bytes.slice(0), ok, no);
-      if (r && r.catch) r.catch(no);
-    }).then(function (b) { return { name: f.name.replace(/\.[^.]*$/, '') + '.wav', bytes: aWav(b) }; })
-      .catch(function (e) { console.warn('El navegador no abre', f.name, e); return { name: f.name, bytes: bytes }; });  // el estudio dira que no puede
+
+  // ================================================================ Portapapeles
+  // Ctrl+V no puede llegar al estudio sin el texto: se espera a que el navegador lo entregue y entonces se le da la tecla.
+  let pegando = null, propio = false;  // 'propio': lo ultimo que copio el estudio no ha llegado al sistema, asi que manda lo suyo
+  const tecla = (tipo, code, key, que) => canvas.dispatchEvent(new KeyboardEvent(tipo, { code, key, keyCode: que.n, which: que.n, ctrlKey: !!que.ctrl, metaKey: !!que.meta, shiftKey: !!que.shift, bubbles: true, cancelable: true }));
+  function pega(texto) {
+    if (texto && !propio) estudio('clipboard', texto.replace(/\r\n?/g, '\n'));
+    const con = pegando, meta = con ? con.meta : APPLE, que = { n: 86, ctrl: !meta, meta };
+    if (con) clearTimeout(con.reloj);
+    pegando = null;
+    // Sin teclado de verdad (el del movil) hay que pulsar tambien Ctrl o Cmd.
+    const mando = meta ? ['MetaLeft', 'Meta', 91] : ['ControlLeft', 'Control', 17];
+    if (!con) tecla('keydown', mando[0], mando[1], { ...que, n: mando[2] });
+    tecla('keydown', 'KeyV', 'v', que);
+    tecla('keyup', 'KeyV', 'v', que);
+    if (!con) tecla('keyup', mando[0], mando[1], { n: mando[2] });
+    estudio('wake');
   }
-  // Uno detras de otro: abrir varios a la vez puede dejar sin memoria a un movil.
-  function importFiles(list) {
-    list = list.filter(function (f) { return SOLO.test(f.name) || OTROS.test(f.name) || /^(audio|video)\//.test(f.type); });
-    if (!list.length || !window.FS) return;
-    mkdirs(IMPORT_DIR);
-    var paths = [];
-    list.reduce(function (antes, f) {
-      return antes.then(function () {
-        return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; r.readAsArrayBuffer(f); })
-          .then(function (bytes) { return abre(f, bytes); })
-          .then(function (x) { paths.push(guarda(x.name, x.bytes)); })
-          .catch(function (e) { console.warn('No se pudo leer', f.name, e); });
-      });
-    }, Promise.resolve()).then(function () {
-      if (paths.length) Module.ccall('surge_web_import', null, ['string'], [paths.join('\n')]);
-      persist();
+  window.addEventListener('keydown', (e) => {
+    if (!abierto || parado || !e.isTrusted || e.target === kbd || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (/^v$/i.test(e.key)) {
+      e.stopImmediatePropagation();
+      if (pegando) return;
+      pegando = { meta: e.metaKey, reloj: setTimeout(() => pega(''), 150) };
+    } else if (e.metaKey && !/^[qwtnr]$/i.test(e.key) && e.key.length === 1) {
+      e.preventDefault();  // Cmd+S guarda la cancion, no la pagina
+    }
+  }, true);
+  window.addEventListener('paste', (e) => {
+    if (!abierto || parado || !e.clipboardData) return;
+    e.preventDefault();
+    const archivos = [...e.clipboardData.files].map((f) => ({ ruta: [f.name], f }));
+    if (!archivos.length) return pega(e.clipboardData.getData('text/plain'));
+    if (pegando) { clearTimeout(pegando.reloj); pegando = null; }
+    importa(archivos, false);
+  }, true);
+  window.addEventListener('blur', () => { propio = false; });
+  // Copiar: hay que hacerlo dentro de la pulsacion o el navegador no deja. Y en un Mac, con Cmd pulsado, nunca avisa de que se suelta la letra.
+  function trasSdl() {
+    window.addEventListener('keydown', (e) => {
+      if (parado || !e.isTrusted || e.target === kbd || !(e.ctrlKey || e.metaKey)) return;
+      if (e.metaKey && e.key.length === 1) tecla('keyup', e.code, e.key, { n: e.keyCode, meta: true });
+      if (/^[cx]$/i.test(e.key)) { estudio('tick'); estudio('tick'); }
     });
   }
-  function guarda(nombre, bytes) {
-    var name = safeName(nombre), p = IMPORT_DIR + '/' + name, n = 1;
-    while (true) {
-      try { FS.stat(p); } catch (e) { break; }
-      var dot = name.lastIndexOf('.');
-      p = IMPORT_DIR + '/' + (dot > 0 ? name.slice(0, dot) + ' (' + (++n) + ')' + name.slice(dot) : name + ' (' + (++n) + ')');
-    }
-    FS.writeFile(p, new Uint8Array(bytes));
-    return p;
+  function copied(texto) {
+    propio = true;
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(() => { propio = false; }, () => {});
   }
 
-  // ---- Descargar un archivo exportado ----
-  function download(path, name) {
-    try {
-      var data = FS.readFile(path);
-      var blob = new Blob([data], { type: /\.wav$/i.test(name) ? 'audio/wav' : (/\.flac$/i.test(name) ? 'audio/flac' : 'application/octet-stream') });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = url; a.download = name; a.rel = 'noopener';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); try { FS.unlink(path); } catch (e) {} }, 60000);
-    } catch (e) { console.warn('No se pudo descargar', path, e); }
+  // ================================================================ La tarjeta grafica
+  let sinGrafica = 0;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();  // sin esto no la devuelve
+    estudio('gl', 0);
+    clearInterval(sinGrafica);
+    let van = 0;
+    sinGrafica = setInterval(() => {
+      if (document.hidden || ++van < 8) return;
+      clearInterval(sinGrafica);
+      const copiado = sucio && estudio('autosave');
+      parada('El navegador ha retirado la gráfica y no la devuelve', !!copiado);
+    }, 1000);
+  });
+  canvas.addEventListener('webglcontextrestored', () => { clearInterval(sinGrafica); estudio('gl', 1); });
+
+  // ================================================================ Teclado en pantalla (movil): al tocar un campo de texto
+  let conTeclado = false;
+  const TACTIL = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  function teclado() {
+    if (!abierto || !TACTIL || parado) return;
+    const quiere = !!estudio('wants_text');
+    if (quiere && !conTeclado) { kbd.value = ''; kbd.focus(); conTeclado = true; }
+    else if (!quiere && conTeclado) { kbd.blur(); canvas.focus(); conTeclado = false; }
   }
+  // El foco debe darse dentro del gesto del usuario (iOS): se comprueba al levantar el dedo.
+  canvas.addEventListener('touchend', () => { setTimeout(teclado, 0); teclado(); }, { passive: true });
+  setInterval(() => { if (conTeclado) teclado(); }, 400);
+  // Lo escrito en el teclado del movil llega al estudio letra a letra; un texto largo de golpe, pegado.
+  kbd.addEventListener('input', () => {
+    const t = kbd.value;
+    kbd.value = '';
+    if (!t || !abierto) return;
+    if (t.length > 24) return pega(t);
+    for (const c of t) canvas.dispatchEvent(new KeyboardEvent('keypress', { key: c, charCode: c.codePointAt(0), bubbles: true }));
+    estudio('wake');
+  });
+  // Las teclas reales del campo oculto no llegan al estudio directamente (se duplicarian):
+  // el texto entra por 'input' y las teclas especiales se reenvian abajo.
+  for (const tipo of ['keypress', 'keyup']) kbd.addEventListener(tipo, (e) => e.stopPropagation());
+  kbd.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    const n = { Backspace: 8, Enter: 13, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[e.key];
+    if (!n) return;
+    for (const tipo of ['keydown', 'keyup']) tecla(tipo, e.code || e.key, e.key, { n });
+    e.preventDefault();
+  });
+
+  // ================================================================ Salir, esconderse y seguir
+  window.addEventListener('beforeunload', (e) => {
+    if (!parado && estudio('is_dirty')) { e.preventDefault(); e.returnValue = ''; }
+  });
+  // Al cambiar de app en el movil puede que la pagina no vuelva: se hace la copia y se guarda ya.
+  // Al esconderse, el movil puede cerrar la pagina sin avisar: lo que se este grabando se guarda entero ya.
+  function seVa() { estudio('autosave'); entera = true; if (abierto) persist(); }
+  // Escondida no hay fotogramas, pero lo que se graba, los trabajos y la copia automatica tienen que seguir.
+  let latido = setInterval(() => {
+    if (!abierto || parado) return;
+    if (document.hidden) estudio('tick');
+    sucio = estudio('is_dirty');
+  }, 1000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) seVa(); });
+  window.addEventListener('pagehide', seVa);
 
   window.surgeWeb = {
-    pickAudio: function () { filesInput.click(); },
-    pickLyrics: function () { lyricsInput.click(); },
-    pickMidi: function () { midiInput.click(); },
-    download: download,
-    persist: persist,
-    ready: function () {
-      document.getElementById('loader').style.display = 'none';
+    pickAudio: () => $('files').click(),
+    pickLyrics: () => $('lyricsfile').click(),
+    pickMidi: () => $('midifile').click(),
+    pickProject: () => $('projectfile').click(),
+    download, persist, space, copied,
+    stopped: (texto, copiado) => parada(texto, !!copiado),
+    ready: () => {
+      trasSdl();
+      mideSitio();
+      $('loader').style.display = 'none';
       canvas.focus();
     }
   };
 
-  // ---- Teclado en pantalla (movil): al tocar un campo de texto ----
-  var kbdOn = false;
-  function syncKeyboard() {
-    if (!started) return;
-    var want = Module._surge_web_wants_text && Module._surge_web_wants_text();
-    var touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    if (!touch) return;
-    if (want && !kbdOn) { kbd.value = ''; kbd.focus(); kbdOn = true; }
-    else if (!want && kbdOn) { kbd.blur(); canvas.focus(); kbdOn = false; }
+  // ================================================================ Arrancar
+  // Un fallo del estudio (no de una extension del navegador ni de otra cosa) lo para todo.
+  const suyo = (e, archivo) => e instanceof WebAssembly.RuntimeError || e instanceof WebAssembly.Exception || /surge\.(js|wasm)/.test(archivo || '');
+  window.addEventListener('error', (e) => {
+    if (e.target !== window || !suyo(e.error, e.filename)) return;
+    const texto = (e.error && e.error.message) || e.message || 'fallo';
+    abierto ? parada(texto, false) : noArranca('No se ha podido abrir: ' + texto, true);
+  });
+  window.addEventListener('unhandledrejection', (e) => { if (abierto && suyo(e.reason)) parada(e.reason.message || String(e.reason), false); });
+
+  // Los dos archivos grandes se piden a la vez y el aro cuenta lo que va llegando.
+  const llega = { wasm: 0, data: 0 };
+  async function pide(cual, tipo) {
+    const r = await fetch('surge.' + cual + '?v=' + V);
+    // Se ha cerrado la sesion: el servidor contesta con la pagina de entrada. Al recargar se llega a ella.
+    if (r.redirected || /text\/html/.test(r.headers.get('content-type') || '')) { location.reload(); return new Promise(() => {}); }
+    if (!r.ok) throw new Error('el servidor contesta ' + r.status);
+    const total = PESO[cual] || 1;
+    if (!r.body || !window.ReadableStream) { llega[cual] = total; return r; }
+    const lee = r.body.getReader();
+    return new Response(new ReadableStream({
+      async pull(c) {
+        const { done, value } = await lee.read();
+        if (done) { llega[cual] = total; c.close(); } else { llega[cual] += value.length; c.enqueue(value); }
+        const p = Math.min(100, 100 * (llega.wasm + llega.data) / ((PESO.wasm || 1) + (PESO.data || 1)));
+        $('aro').style.setProperty('--p', p.toFixed(1));
+        if (!abierto) estado.textContent = p < 100 ? 'Descargando el estudio: ' + Math.floor(p) + ' %' : 'Encendiendo el estudio...';
+      }
+    }), { headers: { 'Content-Type': tipo } });
   }
-  // El foco debe darse dentro del gesto del usuario (iOS): se comprueba al levantar el dedo.
-  canvas.addEventListener('touchend', function () { setTimeout(syncKeyboard, 0); syncKeyboard(); }, { passive: true });
-  setInterval(function () { if (kbdOn) syncKeyboard(); }, 400);
-  // Texto escrito en el teclado del movil -> eventos de teclado para el estudio.
-  kbd.addEventListener('input', function (e) {
-    var t = kbd.value;
-    kbd.value = '';
-    if (!t || !window.FS) return;
-    for (var i = 0; i < t.length; i++)
-      canvas.dispatchEvent(new KeyboardEvent('keypress', { key: t[i], charCode: t.charCodeAt(i), bubbles: true }));
-    Module._surge_web_wake && Module._surge_web_wake();
-  });
-  // Las teclas reales del campo oculto no llegan al estudio directamente (se duplicarian):
-  // el texto entra por 'input' y las teclas especiales se reenvian abajo.
-  kbd.addEventListener('keypress', function (e) { e.stopPropagation(); });
-  kbd.addEventListener('keyup', function (e) { e.stopPropagation(); });
-  kbd.addEventListener('keydown', function (e) {
-    e.stopPropagation();
-    if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape' || e.key.indexOf('Arrow') === 0) {
-      var codes = { Backspace: 8, Enter: 13, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
-      ['keydown', 'keyup'].forEach(function (type) {
-        canvas.dispatchEvent(new KeyboardEvent(type, { key: e.key, code: e.code || e.key, keyCode: codes[e.key], which: codes[e.key], bubbles: true }));
-      });
-      e.preventDefault();
-    }
-  });
+  const sinRed = (e) => { console.warn(e); noArranca('No se ha podido descargar el estudio (' + (e.message || e) + '). Mira tu conexión.', true); };
 
-  // Aviso al salir con cambios sin guardar.
-  window.addEventListener('beforeunload', function (e) {
-    if (started && Module._surge_web_is_dirty && Module._surge_web_is_dirty()) { e.preventDefault(); e.returnValue = ''; }
-  });
-  // Al ocultar la pagina (cambiar de app en el movil) se guarda en el navegador.
-  document.addEventListener('visibilitychange', function () { if (document.hidden) persist(); });
-
-  window.Module = {
-    canvas: canvas,
-    locateFile: function (p) { return p + '?v=' + V; },
-    preRun: [function () {
-      // La carpeta del usuario vive en IndexedDB: proyectos, audio importado y ajustes.
-      FS.mount(IDBFS, {}, HOME);
-      Module.addRunDependency('surge-idbfs');
-      leer(function () { Module.removeRunDependency('surge-idbfs'); });
-      // Pedir almacenamiento persistente (el navegador puede no borrarlo).
-      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
-    }],
-    onRuntimeInitialized: function () { started = true; },
-    setStatus: function (t) {
-      var m = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(t || '');
-      if (m) { progEl.style.width = (100 * m[1] / m[2]).toFixed(1) + '%'; statusEl.textContent = 'Descargando el estudio... ' + Math.round(100 * m[1] / m[2]) + ' %'; }
-      else if (t) statusEl.textContent = 'Preparando...';
-    },
-    printErr: function (t) { console.warn(t); },
-    onAbort: function (what) { showError('Se detuvo por un error interno: ' + what + '. Recarga la pagina; si se repite, usa la version para Windows.'); }
-  };
-  window.addEventListener('error', function (e) { if (!started) showError('Error al cargar: ' + (e.message || e)); });
-
-  function arrancar() {
-    var s = document.createElement('script');
+  async function arrancar() {
+    const wasm = pide('wasm', 'application/wasm');
+    wasm.catch(() => {});
+    let datos;
+    try { datos = await (await pide('data', 'application/octet-stream')).arrayBuffer(); await wasm; }
+    catch (e) { return sinRed(e); }
+    window.Module = {
+      canvas,
+      getPreloadedPackage: () => datos,
+      instantiateWasm: (imports, listo) => {
+        const lento = () => wasm.then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, imports));
+        (WebAssembly.instantiateStreaming ? WebAssembly.instantiateStreaming(wasm, imports) : lento()).then((x) => listo(x.instance, x.module), sinRed);
+        return {};
+      },
+      locateFile: (p) => p + '?v=' + V,
+      preRun: [() => {
+        // La carpeta del usuario vive en IndexedDB: proyectos, audio importado y ajustes.
+        FS.mount(IDBFS, {}, HOME);
+        Module.addRunDependency('surge-idbfs');
+        leer(() => Module.removeRunDependency('surge-idbfs'));
+        // Que el navegador no lo borre por su cuenta para hacer sitio (puede decir que no).
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      }],
+      onRuntimeInitialized: () => { abierto = true; },
+      print: (t) => console.log(t),
+      printErr: (t) => console.warn(t),
+      onAbort: (que) => { abierto ? parada(String(que), false) : noArranca('No se ha podido abrir: ' + que, true); }
+    };
+    const s = document.createElement('script');
     s.src = 'surge.js?v=' + V;
-    s.onerror = function () { showError('No se pudo descargar el estudio. Comprueba tu conexion y recarga.'); };
+    s.onerror = () => sinRed(new Error('falta surge.js'));
     document.body.appendChild(s);
   }
-  // Un solo estudio a la vez en cada navegador: cada pestaña guarda la carpeta ENTERA, asi que con dos abiertas la que guarda la ultima
-  // borraria los proyectos que hizo la otra. La segunda espera su turno y arranca sola en cuanto se cierra la primera.
-  window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+
+  // Un solo estudio a la vez en cada navegador: con dos, cada pestaña guardaria encima de la otra. La segunda espera su turno y arranca
+  // sola en cuanto se cierra la primera.
+  window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
   if (!navigator.locks) arrancar();
   else {
-    var aviso = setTimeout(function () {
-      errEl.style.display = 'block';
-      errEl.textContent = 'El estudio ya está abierto en otra pestaña de este navegador. Vuelve a ella; si la cierras, se abrirá aquí solo.';
-      statusEl.textContent = 'Esperando a la otra pestaña...';
+    const aviso = setTimeout(() => {
+      $('err').style.display = 'block';
+      $('err').textContent = 'El estudio ya está abierto en otra pestaña de este navegador. Vuelve a ella; si la cierras, se abrirá aquí solo.';
+      estado.textContent = 'Esperando a la otra pestaña...';
     }, 500);
-    navigator.locks.request('surge-editor', function () {
+    navigator.locks.request('surge-editor', () => {
       clearTimeout(aviso);
-      errEl.style.display = 'none';
-      statusEl.textContent = 'Cargando el estudio...';
+      $('err').style.display = 'none';
+      estado.textContent = 'Cargando el estudio...';
       arrancar();
-      return new Promise(function (suelta) { window.addEventListener('pagehide', suelta); });
+      return new Promise((deja) => window.addEventListener('pagehide', deja));
     });
   }
 })();

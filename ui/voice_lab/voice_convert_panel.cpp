@@ -147,7 +147,7 @@ void App::voiceReadPitch() {
             vl_.pitchBusy = false;
             vl_.pitch = rep;
         };
-    });
+    }, [this](const std::string&) { vl_.pitchBusy = false; });
 }
 
 void App::voiceTry() {
@@ -246,7 +246,7 @@ void App::voiceTry() {
             vl_.trials = trials;
             voiceTryListen(1);
         };
-    });
+    }, [this](const std::string& why) { vl_.trying = false, vl_.lastError = why; });
 }
 
 void App::voiceTryListen(int index) {
@@ -414,7 +414,7 @@ void App::voiceStartConvert() {
                 toast("La voz convertida pasa de 0 dBFS (pico " + formatDb(float(20 * std::log10(peak))) + "): baja la ganancia del clip o el fader.",
                       kYellow, 10);
         };
-    });
+    }, [this](const std::string& why) { vl_.converting = false, vl_.lastError = why; });
 }
 
 void App::voiceToggleAB() {

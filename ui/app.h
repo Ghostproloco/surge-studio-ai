@@ -32,6 +32,7 @@
 #include "services/producer/producer.h"
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
+#include "services/projects/recovery.h"
 #include "services/plugins/vst3_host.h"
 #include "services/library/file_index.h"
 #include "services/media/links.h"
@@ -78,6 +79,7 @@ struct Toast {
     double until;
     // Botones del aviso ("Ajustar a 120 BPM"). Al pulsar uno, el aviso se cierra.
     std::vector<std::pair<std::string, std::function<void()>>> actions = {};
+    std::string tag = {};  // de que va, para quitarlo cuando ya no toca
 };
 
 struct Command {
@@ -96,7 +98,15 @@ public:
     void beforeNewFrame();  // cambios de configuracion de ImGui entre fotogramas
     void frame();
     void shutdown();
+    // Un fallo inesperado a mitad de un fotograma o de un gesto: deja el programa en orden y lo dice. Falso si ya falla una y otra
+    // vez y no se puede seguir.
+    bool frameFailed(const std::string& why);
+    void drawLateToasts();  // los avisos, si el fotograma se corto antes de dibujarlos
+
+    // Archivos soltados. aimDrop() dice donde y puede llegar mucho antes (el navegador copia los archivos primero).
+    void aimDrop(float x, float y);
     void onDropFiles(const std::vector<std::string>& utf8Paths);
+    void onPickedFiles(const std::vector<std::string>& utf8Paths);  // elegidos en el selector del navegador
     // Pide cerrar; devuelve true si se puede cerrar ya (sin cambios pendientes).
     bool requestQuit();
     bool quitConfirmed() const { return quitConfirmed_; }
@@ -106,6 +116,8 @@ public:
     void labelGap(float x) const {
         if (!narrowScreen()) ImGui::SameLine(x * uiScale());
     }
+    void centreNext(float w);  // la ventana de pregunta que viene: ese ancho y en el centro
+    static const std::vector<int>& bufferSizes();
     float dialogWidth(float w) const {
         return std::min(w * uiScale(), ImGui::GetMainViewport()->WorkSize.x - 16 * uiScale());
     }
@@ -199,6 +211,7 @@ public:
                double seconds = 14.0);
     // Avisos desde hilos de trabajo (p. ej. "notice" del motor de voz): se muestran en el siguiente fotograma.
     void postNotice(const std::string& text);
+    void dropToasts(const std::string& tag);
     std::mutex noticeM_;
     std::vector<std::string> pendingNotices_;
     void republish();                      // reconstruye y publica el grafo
@@ -213,14 +226,28 @@ public:
     // Voice Lab por la pestaña que toca ("" = la que estuviera). Desde el inicio abre antes una canción nueva.
     void openVoiceLab(const char* tab);
     bool openProject(std::string file);  // por copia: suele venir de la lista de recientes, que cambia al abrir
+    // Cambia a otro proyecto, preguntando si hay cambios. Si no se puede leer, lo dice y no se toca el que hay abierto.
+    void switchProject(const std::string& file);
+    bool readableProject(const std::string& file);  // si no lo es, avisa y ofrece su ultima copia de seguridad
     bool saveProject();
     bool saveProjectAs(const std::string& parentDir, const std::string& name);
     void closeProject();
-    void autosaveTick();
+    // Hace 'then' (cerrar, abrir otra cancion). Con cambios sin guardar pregunta antes.
+    void leaveProject(std::function<void()> then);
+    // La copia automatica, si toca. 'force': ahora mismo. Falso si no se ha podido hacer.
+    bool autosaveTick(bool force = false);
+    // La cancion con sus audios en un ZIP: en la web se descarga; en el PC, donde se elija.
+    void downloadProject();
+    void openProjectZip(const std::string& zip);
+    // Web: lo guardado no lo esta hasta que el navegador lo confirma.
+    void storageTick();
+    bool storagePending() const { return saveTicket_ != 0 || storageBad_; }
+    int saveTicket_ = 0, storageSeen_ = 0;
+    bool storageBad_ = false, zipping_ = false;
 
     // Importa archivos en segundo plano (ui/import). Uno solo va directo a la pista 'trackId' (vacia = una nueva), en la
     // muestra 'at'; varios, una carpeta o un ZIP abren la ventana «Importar».
-    void importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at);
+    void importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at, bool dropped = false);
     void requestImportDialog(const std::string& trackId = {});
     void requestOpenProject();
     bool showProjectList_ = false;
@@ -273,12 +300,10 @@ public:
         bool active = false;
         std::vector<RecordLane> lanes;
         int inCh = 2;                // canales de la captura del motor al empezar
-        bool loop = false;
-        int64_t loopStart = 0, loopEnd = 0;
-        bool punch = false;          // pinchazo: solo cambia [punchIn, punchOut)
-        int64_t punchIn = 0, punchOut = 0;
+        recovery::Take take;         // donde va: inicio, loop, pinchazo y latencia
+        bool noted = false;          // 'take' ya esta apuntada en disco
+        std::chrono::steady_clock::time_point kept{};  // web: la ultima vez que se mando guardar lo grabado
         int64_t stopAt = -1;         // parada automatica tras el pinchazo (-1 = no)
-        int64_t latency = 0;         // compensacion aplicada (muestras)
         bool latencyMeasured = false;
         std::vector<float> scratch;  // captura intercalada (inCh canales) aun sin repartir
     } rec_;
@@ -307,6 +332,15 @@ public:
     bool startRecording();
     void recordTick();               // cada fotograma: vacia la captura, medidores, fin de toma
     void finishRecording();
+    void describeTake();             // apunta en rec_.take el proyecto y las pistas de ahora
+    // Pone en la cancion lo grabado: una pista de 'items' por cada una de 't.lanes' (nullptr = no hay).
+    struct Placed {
+        size_t tracks = 0, takes = 0;  // pistas con audio nuevo y tomas de la que mas tiene
+        bool missedPunch = false;
+    };
+    Placed placeTakes(const recovery::Take& t, const std::vector<std::shared_ptr<MediaItem>>& items, const std::string& label);
+    void rescueTake(recovery::Take t);  // una que se quedo a medias al cerrarse el programa
+    double micWait_ = 0;             // web: hasta cuando se espera el permiso del microfono para empezar a grabar
     bool ensureInput();              // abre la entrada si hace falta; false si no hay
     std::string latencyKey() const;  // configuracion actual (la latencia medida solo vale para ella)
     int64_t latencyCompensation(bool& measured) const;
@@ -322,6 +356,7 @@ public:
                engine_.inCountIn() || animating_;
     }
     bool animating_ = false;  // algo se ha movido en este fotograma y pide otro enseguida
+    double jobSlice_ = 0.03;  // sin hilos: segundos por fotograma para un trabajo largo que va a pasos
 
     // Comandos internos (paleta Ctrl+K y futura API del asistente).
     std::vector<Command> commands_;
@@ -355,10 +390,18 @@ public:
     std::string dropTrack_;
     int64_t dropPos_ = -1;
     double dropTime_ = -10;
+    // Donde se ha soltado algo: se mira que hay debajo dos fotogramas despues, con el raton ya en su sitio.
+    struct DropAim {
+        int frames = 0;
+        bool known = false, voice = false;
+        std::string track;
+        int64_t at = -1;
+        std::vector<std::string> files;  // los que esperan
+    } aim_;
 
-    // Recuperacion tras cierre inesperado.
-    std::string recoveryCandidate_;
-    std::string recoveryOriginal_;
+    // De la vez anterior, si quedo algo sin guardar: la copia automatica y la toma que se estaba grabando.
+    recovery::Copy recovery_;
+    recovery::Take lostTake_;
     std::string pendingIni_;
     std::string iniPath_;
 
@@ -378,6 +421,7 @@ public:
 
     // Entrada de ruta manual (cuando no hay dialogo nativo).
     std::function<void(const std::string&)> pathPromptCallback_;
+    bool pathPromptName_ = false;  // se pide un nombre y no una ruta
     std::string pathPromptTitle_;
     char pathPromptBuf_[1024] = "";
 
@@ -945,6 +989,12 @@ private:
     std::vector<std::string> listWorkspaces() const;
 
     bool quitRequested_ = false, quitConfirmed_ = false;
+    std::function<void()> leaveThen_;   // lo que espera a la respuesta de «Cambios sin guardar» (vacio: cerrar el programa)
+    void drawFrame();
+    void closeWindows();
+    bool toastsDrawn_ = false;
+    int failures_ = 0, failLevel_ = 0, goodFrames_ = 0;  // fallos seguidos y lo que se ha hecho ya por ellos
+    std::string testFail_;              // solo con SURGE_UI_CHECK: que fallo provocar en el fotograma siguiente
     bool fontRebuild_ = false;
     bool styleRebuild_ = false;  // tema/acento/contraste: solo colores (sin rehacer fuentes)
     std::chrono::steady_clock::time_point lastAutosave_;
