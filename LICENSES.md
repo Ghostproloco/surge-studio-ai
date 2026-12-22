@@ -83,6 +83,30 @@ Implementación propia, sin código ni modelos nuevos, a partir de la literatura
   variance-normalized delayed linear prediction", IEEE TASLP 2010).
 - Separar a las personas que hablan: tono y timbre medidos en la señal. No usa modelos de huella de voz.
 
+## Canciones cantadas (v1.11)
+Código propio en `ai_worker/surge_voice/guide.py`, `expression.py`, `singer.py` y `commands_sing.py`: lector de los pesos, reparto de los
+sonidos, tono, fuerza y respiraciones calculadas. No lleva grabaciones de nadie. Los paquetes y la voz guía **no van en el programa, el
+instalador ni el repositorio**: se bajan al equipo de la persona, solo si pulsa instalar, con su huella SHA-256 fijada en
+`ai_worker/requirements-guia.txt` y en `guide.py`.
+
+| Componente | Versión | Origen | Uso | Licencia |
+|---|---|---|---|---|
+| Scylla's Band v4 (red, voces y vocabularios) | revisión `cb0f338` | Hugging Face `spybyscript/scyllasband` | Cantar la letra antes de convertirla | Apache-2.0 |
+| Vocos, dentro de lo anterior | — | el mismo | De la red al sonido | MIT, © 2023 Charactr Inc. |
+| LiteRT (`ai-edge-litert`) | 2.2.0 | PyPI | Ejecutar los `.tflite` en la CPU | Apache-2.0 |
+| backports-strenum | 1.2.8 | PyPI | Lo pide LiteRT | MIT |
+| flatbuffers | 26.12.11 | PyPI | Leer los `.tflite` | Apache-2.0 |
+| ml-dtypes | 0.7.0 | PyPI | Tipos de números | Apache-2.0 |
+| protobuf | 7.37.1 | PyPI | Lo pide LiteRT | BSD-3-Clause |
+| tqdm | 4.70.2 | PyPI | Lo pide LiteRT; no se usa | MPL-2.0 y MIT |
+| colorama (solo Windows) | 0.4.6 | PyPI | Lo pide tqdm | BSD-3-Clause |
+| typing-extensions | 4.16.0 | PyPI | Lo pide LiteRT | PSF-2.0 |
+| NumPy | 2.5.5 | PyPI | La del motor de voz | BSD-3-Clause |
+
+Ninguna de esas licencias impide vender las canciones ni obliga a nombrar a nadie en ellas. Si algún día la voz guía se reparte dentro del
+instalador, van con ella su `LICENSE` y su `THIRD_PARTY_NOTICES.md`. Su autor dice que la entrenó «sobre todo con voz sintética»; no dice de quién
+es el canto del que aprendió a cantar.
+
 ## Separación de pistas (v0.8)
 - **Código de Demucs 4.0.1** (Meta Platforms, Inc.), incluido reducido en `ai_worker/surge_voice/demucs/`:
   MIT, texto en `licenses/Demucs-MIT.txt` (y `LICENSE` en esa carpeta).

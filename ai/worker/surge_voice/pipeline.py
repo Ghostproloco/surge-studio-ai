@@ -173,20 +173,22 @@ class Converter:
         out = synth.infer(feats, lengths, pitch, pitchf, sid, natural["noise"], step)[0, 0].float().cpu().numpy()
         return nat.steady(out, sway, synth.sr // 100) if sway.any() else out
 
-    def prepare(self, audio, sr_in, f0=True, natural=None, progress=None):
-        """Lo que solo depende de la toma (nivel, donde hay voz, tono): sirve para varias conversiones."""
+    def prepare(self, audio, sr_in, f0=True, natural=None, progress=None, pad=X_PAD):
+        """Lo que solo depende de la toma (nivel, donde hay voz, tono): sirve para varias conversiones. `pad`: segundos de
+        margen a cada lado; con menos se tarda menos, si la toma ya trae silencio en las puntas."""
         if audio.ndim == 2:
             audio = audio.mean(axis=1)
         x = resample(audio, sr_in, SR16)
         if len(x) < SR16 // 10:
             raise ValueError("El clip es demasiado corto (minimo 0,1 s).")
-        take = {"audio": audio, "sr": sr_in, "x16": x, "act": None, "pitch": None, "natural": natural is not None}
+        take = {"audio": audio, "sr": sr_in, "x16": x, "act": None, "pitch": None, "natural": natural is not None,
+                "margin": int(round(pad * 100))}  # tramas de 10 ms
         x = signal.filtfilt(_BH, _AH, x).astype(np.float32)
         if natural is not None:
             take["act"] = nat.activity(x)
             x = nat.level_ride(x)
         take["x"] = x
-        take["pad"] = np.pad(x, (SR16 * X_PAD, SR16 * X_PAD), mode="reflect")
+        take["pad"] = np.pad(x, (WINDOW * take["margin"],) * 2, mode="reflect")
         if f0:
             progress = progress or (lambda v: None)
             progress(0.0)  # que se vea en que esta desde el principio
@@ -196,7 +198,7 @@ class Converter:
     @staticmethod
     def sung(take):
         """Tono de la toma sin los margenes."""
-        return take["pitch"][X_PAD * 100 : len(take["pitch"]) - X_PAD * 100]
+        return take["pitch"][take["margin"] : len(take["pitch"]) - take["margin"]]
 
     def convert(self, audio, sr_in, synth, version, out_sr, transpose=0.0, index=None, index_rate=0.0, protect=0.33,
                 rms_mix=0.25, speaker=0, seed=0, progress=None, cancelled=None, natural=None, voice_range=None):
@@ -225,7 +227,7 @@ class Converter:
             natural = dict(NATURAL, **natural)
         x, audio_pad, sr_in, act = take["x"], take["pad"], take["sr"], take["act"]
         tgt = synth.sr
-        t_pad, t_pad_tgt = SR16 * X_PAD, tgt * X_PAD
+        t_pad, t_pad_tgt = WINDOW * take["margin"], tgt // 100 * take["margin"]
         t_pad2, t_query, t_center, t_max = t_pad * 2, SR16 * X_QUERY, SR16 * X_CENTER, SR16 * X_MAX
         cuts = []
         if x.shape[0] + WINDOW // 2 * 2 > t_max:
@@ -280,7 +282,7 @@ class Converter:
             if synth.f0 and natural["consonants"] > 0:
                 src = resample(take["audio"], sr_in, out_sr)
                 m = min(len(src), len(out))
-                f = pitchf[0].cpu().numpy()[X_PAD * 100 : p_len - X_PAD * 100]
+                f = pitchf[0].cpu().numpy()[take["margin"] : p_len - take["margin"]]
                 out[:m] = nat.real_consonants(out[:m], src[:m], out_sr, f, natural["consonants"], tgt, act)
             keep = 1.0 - rms_mix
             out = nat.follow_dynamics(out, out_sr, take["x16"], keep, keep * natural["syllables"], act)

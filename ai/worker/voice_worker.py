@@ -14,7 +14,9 @@ persona usuaria; y links-check, solo si se le pide buscar una version nueva en
 pypi.org. Nunca se envia audio a ningun sitio.
 Las ordenes de audio desde enlaces (links-check, links-info, links-get,
 links-clean y media-decode) estan en surge_voice/commands_links.py; auto y
-clean, que limpian la voz y la entrenan solas, en surge_voice/commands_auto.py.
+clean, que limpian la voz y la entrenan solas, en surge_voice/commands_auto.py;
+y sing, sing-check y sing-get, que cantan una letra con la voz entrenada, en
+surge_voice/commands_sing.py (sing-get baja la voz guia, tambien por huella).
 """
 import json
 import os
@@ -24,7 +26,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from surge_voice import commands_auto, commands_links  # noqa: E402  (solo biblioteca estandar: no retrasan el arranque)
+from surge_voice import commands_auto, commands_links, commands_sing  # noqa: E402  (solo biblioteca estandar: no retrasan el arranque)
 
 BASE_FILES = {
     "hubert_base.pt": {
@@ -766,9 +768,10 @@ COMMANDS = {"hw": cmd_hw, "check": cmd_check, "fetch-base": cmd_fetch_base, "ins
             "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export, "separate": cmd_separate}
 commands_links.register(COMMANDS, emit)
 commands_auto.register(sys.modules[__name__])
+commands_sing.register(sys.modules[__name__])
 
 
-LONG = ("auto", "dataset", "train")  # duran minutos u horas y se sigue trabajando mientras
+LONG = ("auto", "dataset", "sing", "train")  # duran minutos u horas y se sigue trabajando mientras
 
 
 def yield_cpu():

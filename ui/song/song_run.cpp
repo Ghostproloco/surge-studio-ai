@@ -73,10 +73,18 @@ uint64_t stampOf(App& app) {
 }
 
 fs::path newVoicesFolder(App& app, const std::string& title) {
-    const fs::path base = !app.projectDir().empty() ? pathFromUtf8(app.projectDir()) / "Audio"
-                          : app.settings_.projectsDir.empty() ? defaultDocumentsDirectory()
-                                                              : pathFromUtf8(app.settings_.projectsDir);
-    return base / "Voces cantadas" / pathFromUtf8(sanitizeFileName(title.empty() ? "Canción" : title) + " " + newId().substr(0, 6));
+    const fs::path base = (!app.projectDir().empty() ? pathFromUtf8(app.projectDir()) / "Audio"
+                           : app.settings_.projectsDir.empty() ? defaultDocumentsDirectory()
+                                                               : pathFromUtf8(app.settings_.projectsDir)) / "Voces cantadas";
+    // Restos de un cierre a medias. De hoy no: puede ser de otra ventana del programa.
+    std::vector<fs::path> old;
+    std::error_code ec, e;
+    for (fs::recursive_directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string ext = pathToUtf8(it->path().extension());
+        if ((ext == ".part" || ext == ".antes") && fs::file_time_type::clock::now() - it->last_write_time(e) > std::chrono::hours(24) && !e) old.push_back(it->path());
+    }
+    for (const fs::path& f : old) fs::remove(f, e);
+    return base / pathFromUtf8(sanitizeFileName(title.empty() ? "Canción" : title) + " " + newId().substr(0, 6));
 }
 
 // Quita lo que haya dejado a medias una tanda. Solo sus archivos, y la carpeta si se queda vacía.
@@ -233,7 +241,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
                 app.offer("«" + s.title + "» ya está en tu proyecto, con cada instrumento en su pista y la melodía de la voz con su letra.",
                           {{"Oírla", [&app] { app.seek(app.sg_->now.start), app.play(); }}}, kGreen);
         };
-    });
+    }, [&app](const std::string&) { app.sg_->stage = Stage::Idle; });
 }
 
 void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan);
@@ -273,6 +281,9 @@ void rehearse(App& app, const std::shared_ptr<Turn>& t) {
             // Cancelar aquí no tira lo cantado: entra tal cual, sin el máster nuevo.
             finish(app, t, plan->ok ? plan.get() : nullptr);
         };
+    }, [&app, t](const std::string&) {
+        app.sg_->stage = Stage::Idle;
+        finish(app, t, nullptr);  // lo cantado no se pierde: entra sin asentar la mezcla
     });
 }
 
@@ -320,7 +331,10 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
     for (const std::string& n : r.notes)
         if (n.find("a mano") != std::string::npos || n.find("buses") != std::string::npos) app.toast(n, kText2, 9);
     sg.warnings = t->result.warnings;
-    if (t->whole) sg.range = t->result.range;
+    if (t->whole) {
+        sg.range = t->result.range;
+        if (sg.range.suggest != 0 && !sg.warnings.empty()) sg.warnings.pop_back();  // el del registro es el último, y la ventana lo dice con su botón
+    }
     songui::look(app, true);
     const size_t left = sg.now.pending.size();
     if (!sg.queue.empty()) return nextAsked(app);
@@ -385,7 +399,7 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
                 sg.stage = Stage::Idle;
                 sg.queue.clear();
                 if (cancelled) app.toast("He dejado de cantar. No ha cambiado nada en tu canción.", kText2, 5);
-                else fail(app, "No ha podido cantar: " + why);
+                else fail(app, why);  // ya es una frase entera
             };
         };
         const auto r = voice::runWorker(paths, voiceui::processRunner(), "sing", t->job.request,
@@ -404,8 +418,9 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
             const std::lock_guard<std::mutex> lk(watch->m);
             failed = watch->sing.failed();
         }
-        if (!voice::parseSung(r.result, t->result)) return stop(t->result.warnings.empty() ? "no ha salido ninguna línea." : t->result.warnings.front());
-        if (!failed.empty() && !song::dropFailed(t->sent, t->job, failed)) return stop(t->result.warnings.empty() ? "no ha salido ninguna línea." : t->result.warnings.front());
+        const auto none = [&] { return stop(t->result.warnings.empty() ? "No ha salido ninguna línea." : t->result.warnings.front()); };
+        if (!voice::parseSung(r.result, t->result)) return none();
+        if (!failed.empty() && !song::dropFailed(t->sent, t->job, failed)) return none();
         std::string error;
         for (const voice::SungTrack& x : t->result.parts) {
             const fs::path f = pathFromUtf8(x.path);
@@ -414,7 +429,7 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
             m->path = x.path;
             m->name = pathToUtf8(f.filename());
             m->buffer = decodeMedia(f, sampleRate, error, nullptr, &m->info);
-            if (!m->buffer) return stop("no se pudo leer lo cantado (" + error + ").");
+            if (!m->buffer) return stop("No se ha podido abrir lo cantado. " + error + ".");
             m->peaks = std::make_shared<PeakCache>(m->buffer);
             t->files.push_back({x.part, std::move(m)});
         }
@@ -425,6 +440,10 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
             if (app.project_.id == t->projectId && !app.project_.song.empty() && (t->whole || fresh)) rehearse(app, t);
             else finish(app, t, nullptr);
         };
+    }, [&app, t](const std::string&) {
+        discard(*t);
+        app.sg_->stage = Stage::Idle;
+        app.sg_->queue.clear();
     });
 }
 
@@ -460,6 +479,9 @@ void install(App& app, std::function<void()> then) {
             if (cancel->load() || error == "Cancelado") app.toast("Descarga parada. La próxima vez sigue por donde iba.", kText2, 6);
             else fail(app, error);
         };
+    }, [&app](const std::string&) {
+        app.sg_->stage = Stage::Idle;
+        app.sg_->queue.clear();
     });
 }
 
@@ -567,6 +589,10 @@ void checkTools(App& app) {
             app.sg_->checking = false;
             app.sg_->tools = t;
         };
+    }, [&app](const std::string& why) {
+        app.sg_->checking = false;
+        app.sg_->tools.known = true;
+        app.sg_->tools.message = why;
     });
 }
 

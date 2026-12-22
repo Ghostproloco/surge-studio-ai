@@ -371,7 +371,7 @@ struct SingOutput {
 };
 struct SingJob {
     nlohmann::json request;                    // orden «sing» del trabajador
-    std::vector<SingOutput> outputs;
+    std::vector<SingOutput> outputs;           // cada petición necesita una carpeta suya (SingOptions::outDir): se escriben todas o ninguna
     std::vector<std::string> lines;            // líneas que canta
     std::string voice;                         // archivo de la voz que las canta
     double origin = 0;                         // segundo de la canción en el que empieza el WAV (0 si es entera)
