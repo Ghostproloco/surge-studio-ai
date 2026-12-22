@@ -5,10 +5,11 @@ baja una vez desde dl.fbaipublicfiles.com con huella SHA-256 fijada y se carga
 sin ejecutar nada del archivo (safe_load.load_pinned_demucs). El audio nunca
 sale del ordenador.
 """
-import math
 from fractions import Fraction
 
 import numpy as np
+
+from .resample import resample
 
 MODELS = {
     "htdemucs": {
@@ -39,16 +40,6 @@ def load_model(path, sha256):
     from surge_voice.safe_load import load_pinned_demucs
 
     return build_model(*load_pinned_demucs(path, sha256, _ALLOWED))
-
-
-def resample(x, sr_in, sr_out):
-    """x: [canales, muestras]."""
-    if sr_in == sr_out:
-        return x.astype(np.float32, copy=False)
-    from scipy.signal import resample_poly
-
-    g = math.gcd(int(sr_in), int(sr_out))
-    return resample_poly(x, sr_out // g, sr_in // g, axis=-1).astype(np.float32)
 
 
 def apply_model(model, mix, device="cpu", overlap=0.25, progress=None):

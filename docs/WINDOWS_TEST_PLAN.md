@@ -112,10 +112,38 @@ pero las pruebas deben hacerse sobre copias.
    clics; Ctrl+Z vuelve al clip entero.
 5. SURGE PRODUCER: "alinea los dobles con la voz y baja las respiraciones de la voz 10 dB" → Ejecutar.
 
+### Importar y editar (1.10)
+
+1. Suelta a la vez, desde el Explorador: un WAV, un MP3, un **M4A** (una nota de voz del iPhone), un **OGG o WMA** y un vídeo **MP4**. Debe salir la ventana con todos, su duración, tempo y tonalidad.
+   Los M4A, OGG, WMA y vídeos los abre Windows: si uno falla, anota el mensaje y de dónde viene el archivo.
+2. Suelta una carpeta con las pistas de una canción y después un ZIP. Cada archivo, en su pista, con su nombre.
+3. En una canción a 100 BPM importa un bucle a 128: debe ofrecer ajustarlo, y al reproducir ir a compás.
+4. Alt + borde de un clip lo estira sin cambiar el tono; Alt + arrastrar lo copia; la esquina de abajo lo repite. Escucha que no chasquea.
+5. Cambia el tempo con «Estirar los audios» puesto: la voz no cambia de tono.
+6. Exporta a **44,1 kHz** y ábrelo en otro reproductor.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.
 2. Comprobar entorno: debe decir "CPU". Convierte un clip corto con un modelo propio.
+3. **Lo que más importa de la 1.10: escúchalo.** Con una toma tuya, «Probar 8 s de cada estilo». Compara Natural y Clásico: en Natural no debe oírse el zumbido metálico, y las eses y las respiraciones
+   deben sonar a persona. Di cuál te gusta más y qué te sigue sonando raro.
+
+### Entrenar una voz (1.10)
+
+1. Entrenar > pon el nombre, «Es mi voz» y añade 5 o 10 minutos de grabaciones o vídeos tuyos. Calidad «Rápida». «Ver cuánto tarda en mi ordenador».
+2. Entrena. Comprueba que dice cuánto falta, pausa, cierra el programa, ábrelo y pulsa «Seguir entrenando».
+3. Al acabar, «Oír la voz» y convierte una toma. Anota cuánto dijo que tardaba y cuánto tardó.
+4. Un audio con música y otro con dos personas hablando: debe quitar la música y preguntar quién es.
+
+### Audio desde enlaces (1.10)
+
+Solo con vídeos tuyos o con permiso.
+
+1. Instala las herramientas (91 MB). Si el antivirus avisa por `deno.exe`, anótalo.
+2. Pega tres enlaces de vídeos tuyos, baja uno en WAV y otro en MP3, cancela el tercero a la mitad.
+3. Lleva uno a la canción y otro al entrenamiento.
+4. Si un enlace falla, copia el mensaje entero de su fila y di qué clase de vídeo era (público, oculto, un directo terminado, un Short).
 
 ## 5. Voice Lab en GPU NVIDIA
 
@@ -147,9 +175,9 @@ armonía va en la tonalidad de la canción y que los dobles no suenan a eco. Nun
 ## 7. Instalador (1.9: actualizar y desinstalar)
 
 1. Con la 1.0.0 instalada (o instala `SurgeStudioAI-1.0.0-Setup-x64.exe`), crea un proyecto y guarda.
-2. Ejecuta `SurgeStudioAI-1.9.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
+2. Ejecuta `SurgeStudioAI-1.10.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
    bienvenida debe decir "Se actualizara la version 1.0.0 que ya tienes instalada".
-3. Abre desde Inicio: Acerca de = 1.9.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
+3. Abre desde Inicio: Acerca de = 1.10.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
    siguen ahi. En "Aplicaciones instaladas" aparece una sola entrada, con la version nueva y su tamano.
 4. Prueba tambien con el programa abierto: debe pedir cerrarlo y no romper nada.
 5. Desinstala desde "Aplicaciones instaladas". La pantalla de confirmacion dice que tus datos no se borran.
@@ -162,7 +190,7 @@ se ha podido ejecutar. Wine tampoco sustituye a Windows.
 
 ## 8. Rendimiento (1.9)
 
-1. Descomprime `SurgeStudioAI-1.9.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
+1. Descomprime `SurgeStudioAI-1.10.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
    `surge_bench.exe > medidas.md` (unos minutos, con el resto de programas cerrados). Devuelve `medidas.md`.
 2. En la app, abre la plantilla "Voz sobre un beat" con audio, reproduce con bufer 256 y 128 en WASAPI exclusivo:
    anota si hay cortes y la latencia que muestra Audio y dispositivos.

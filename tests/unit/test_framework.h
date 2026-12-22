@@ -1,7 +1,9 @@
 #pragma once
 // Marco de pruebas minimo y sin dependencias.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <functional>
 #include <string>
 #include <vector>
@@ -19,6 +21,14 @@ extern const char* g_current;
 
 struct Registrar {
     Registrar(const char* n, std::function<void()> f) { registry().push_back({n, std::move(f)}); }
+};
+
+// Reloj para medir lo que cuesta un calculo: tiempo de procesador, para que no cuente lo ocupado que este el equipo.
+// (En Windows std::clock da tiempo de reloj normal.)
+struct CpuClock {
+    using duration = std::chrono::duration<double>;
+    using time_point = std::chrono::time_point<CpuClock, duration>;
+    static time_point now() { return time_point(duration(double(std::clock()) / CLOCKS_PER_SEC)); }
 };
 
 }  // namespace surgetest

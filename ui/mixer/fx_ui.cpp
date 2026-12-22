@@ -268,12 +268,14 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
         return;  // la cadena ha cambiado
     }
     if (int(chain.size()) < kMaxInserts) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));  // en 17 px el relleno normal corta el texto
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         if (ImGui::Button(compact ? "+ FX" : "+ Anadir efecto", ImVec2(width, rowH))) {
             refreshPresets();
             ImGui::OpenPopup("add");
         }
         ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
         ImGui::SetItemTooltip("Anadir un efecto SURGE al final de la cadena");
         if (ImGui::BeginPopup("add")) {
             for (int t = 0; t < int(FxType::Count); ++t) {
@@ -318,7 +320,7 @@ void drawBusRouting(App& app, Bus& b, bool compact) {
     const std::string outName = ob ? ob->name : "Master";
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
-    if (ImGui::BeginCombo("##bout", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (ui::beginCombo("##bout", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("Master", !ob)) {
             app.beginEdit("Salida de bus");
             edit::setBusOutput(P, b.id, "");
@@ -358,7 +360,7 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
     std::string outName = ob ? ob->name : "Master";
     ImGui::SetNextItemWidth(width);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
-    if (ImGui::BeginCombo("##out", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (ui::beginCombo("##out", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("Master", !ob)) {
             app.beginEdit("Salida de pista");
             edit::setTrackOutput(P, t.id, "");
@@ -426,9 +428,11 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         return;
     }
     if (int(t.sends.size()) < kMaxSends) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));  // en 17 px el relleno normal corta el texto
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         if (ImGui::Button(compact ? "+ Envio" : "+ Anadir envio", ImVec2(width, rowH))) ImGui::OpenPopup("addsend");
         ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
         ImGui::SetItemTooltip("Enviar una parte de la pista a un bus (reverb, delay...)");
         if (ImGui::BeginPopup("addsend")) {
             bool any = false;
@@ -507,7 +511,6 @@ static void eqCurve(App& app, const Effect& e, float height) {
 void drawFxEditor(App& app) {
     const float s = app.uiScale();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(ImVec2(380 * s, 560 * s), ImGuiCond_FirstUseEver);
     // Nunca mas grande que la pantalla (en movil la ventana se salia por la derecha).
     ImGui::SetNextWindowSizeConstraints(ImVec2(240 * s, 160 * s), vp->WorkSize);
     if (app.focusFxEditor_) {
@@ -520,7 +523,7 @@ void drawFxEditor(App& app) {
         }
         app.focusFxEditor_ = false;
     }
-    if (!ImGui::Begin("Efecto###fxeditor", &app.showFxEditor_)) {
+    if (!beginTool("Efecto###fxeditor", &app.showFxEditor_, ImVec2(400 * s, 580 * s), Icon::Mixer)) {
         ImGui::End();
         return;
     }
@@ -640,7 +643,7 @@ void drawFxEditor(App& app) {
         ImGui::TextUnformatted("Sidechain");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##sc", src ? src->name.c_str() : "Su propia senal")) {
+        if (ui::beginCombo("##sc", src ? src->name.c_str() : "Su propia senal")) {
             if (ImGui::Selectable("Su propia senal", !src)) {
                 app.beginEdit("Sidechain");
                 edit::setSidechain(app.project_, eid, "");
@@ -695,7 +698,7 @@ void drawFxEditor(App& app) {
         ImGui::BeginDisabled(inactive);
         if (pi.scale == FxScale::Choice) {
             int c = int(std::lround(v));
-            if (ImGui::BeginCombo("##c", fxFormatParam(e->type, k, v).c_str())) {
+            if (ui::beginCombo("##c", fxFormatParam(e->type, k, v).c_str())) {
                 for (int o = 0; o <= int(pi.max); ++o)
                     if (ImGui::Selectable(pi.choices[o], o == c)) {
                         app.beginEdit(label);

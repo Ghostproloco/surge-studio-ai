@@ -280,6 +280,9 @@ class SineSource(nn.Module):
         return torch.tanh(self.l_linear(sine))
 
 
+MARGIN = 16  # fotogramas que ve la red a cada lado (unos 11 en todas las configuraciones), con holgura
+
+
 class Generator(nn.Module):
     def __init__(self, cin, resblock, rks, rds, rates, up_c, uks, gin, sr=None, nsf=True):
         super().__init__()
@@ -311,7 +314,24 @@ class Generator(nn.Module):
             self.cond = nn.Conv1d(gin, up_c, 1)
 
     def forward(self, x, f0=None, g=None):
+        return self._net(x, self.m_source(f0, self.upp).transpose(1, 2) if self.nsf else None, g)
+
+    def by_parts(self, x, f0=None, g=None, size=500, step=None):
+        """Lo mismo que forward, por tramos de `size` fotogramas (10 ms cada uno): gasta la memoria de un tramo y no la
+        de toda la frase, y `step(0..1)` permite ensenar el avance o parar. Cada tramo se calcula con MARGIN fotogramas de
+        mas por cada lado, que es mas de lo que alcanza a ver la red: el resultado es el mismo que de una vez."""
         har = self.m_source(f0, self.upp).transpose(1, 2) if self.nsf else None
+        n, u, out = x.shape[-1], self.upp, []
+        for a in range(0, n, size):
+            b = min(n, a + size)
+            lo, hi = max(0, a - MARGIN), min(n, b + MARGIN)
+            y = self._net(x[..., lo:hi], har[..., lo * u : hi * u] if har is not None else None, g)
+            out.append(y[..., (a - lo) * u : (b - lo) * u])
+            if step:
+                step(b / n)
+        return torch.cat(out, dim=-1)
+
+    def _net(self, x, har, g):
         x = self.conv_pre(x) + self.cond(g)
         for i, up in enumerate(self.ups):
             x = up(F.leaky_relu(x, LRELU))
@@ -340,12 +360,13 @@ class Synthesizer(nn.Module):
         self.emb_g = nn.Embedding(n_spk, gin)
 
     @torch.no_grad()
-    def infer(self, phone, lengths, pitch, pitchf, sid):
+    def infer(self, phone, lengths, pitch, pitchf, sid, noise=0.66666, step=None):
         g = self.emb_g(sid).unsqueeze(-1)
         mu, logs, m = self.enc_p(phone, pitch if self.f0 else None, lengths)
-        z_p = (mu + torch.exp(logs) * torch.randn_like(mu) * 0.66666) * m
+        z_p = (mu + torch.exp(logs) * torch.randn_like(mu) * noise) * m
         z = self.flow.reverse(z_p, m, g)
-        return self.dec(z * m, pitchf if self.f0 else None, g=g)
+        size = 2000 if z.device.type == "cuda" else 500
+        return self.dec.by_parts(z * m, pitchf if self.f0 else None, g, size, step)
 
 
 def load_rvc_model(ckpt):

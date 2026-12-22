@@ -39,6 +39,13 @@ struct Settings {
     std::string theme = "midnight";
     std::string accent;
     float contrast = 0.0f;
+    // Luces y respuesta al clic (2.0).
+    int rgbMode = 2;             // 0 apagadas, 1 suaves, 2 espectro, 3 con la musica, 4 un color
+    float rgbIntensity = 0.65f;  // 0..1
+    unsigned rgbColor = 0;       // 0xRRGGBB de "un color"; 0 = el acento
+    int clickFx = 2;             // 0 nada, 1 discreto, 2 completo
+    int tempoMode = 1;           // al cambiar el tempo: 0 solo la cuadricula, 1 los clips se mueven con ella, 2 y el audio se estira
+    int reduceMotion = -1;       // menos movimiento y destellos: -1 lo que diga el sistema, 0 no, 1 si
     std::vector<std::string> recentProjects;
     std::string lastBrowseDir;
     std::vector<std::string> libraryFolders;
@@ -55,6 +62,10 @@ struct Settings {
     std::string voiceDevice = "auto";     // auto | cpu | cuda
     std::string voicePrecision = "auto";  // auto | fp32 | fp16 | bf16
     int voiceVramPercent = 90;            // maximo de VRAM para el motor (100 = sin limite)
+    // Audio desde enlaces.
+    std::string linksFolder;              // vacio = Documentos/SURGE STUDIO AI/Audio de enlaces
+    bool linksMp3 = false;
+    int linksMaxMinutes = 180;            // tope de cada video
     // SURGE PRODUCER 1.6: 0 = reglas (por defecto, sin modelo), 1 = modelo de lenguaje en ESTE ordenador
     // (Ollama, llama.cpp server, LM Studio...). Solo se conecta a 127.0.0.1 / localhost / [::1].
     int producerEngine = 0;
@@ -68,7 +79,7 @@ struct Settings {
     bool updateIncludeBeta = false;
     int64_t updateLastCheck = 0;  // segundos Unix de la ultima consulta
 
-    void addRecent(const std::string& path);
+    void addRecent(std::string path);  // por copia: suele venir de la propia lista
 };
 
 fs::path configDirectory();

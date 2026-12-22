@@ -1,5 +1,6 @@
 #include "ui/platform/file_dialogs.h"
 
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -73,7 +74,9 @@ static DialogResult openDialog(const std::wstring& title, const wchar_t* filter,
 
 DialogResult openAudioFiles(const std::string& title, bool multiple) {
     return openDialog(widen(title),
-                      L"Audio (WAV, FLAC, MP3)\0*.wav;*.wave;*.flac;*.mp3\0Todos los archivos\0*.*\0", multiple);
+                      L"Audio, vídeo, MIDI y ZIP\0*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.oga;*.opus;*.wma;*.mp4;*.m4v;"
+                      L"*.mov;*.webm;*.mkv;*.mid;*.midi;*.zip\0Todos los archivos\0*.*\0",
+                      multiple);
 }
 
 DialogResult openProjectFile() {
@@ -87,6 +90,23 @@ DialogResult openLyricsFile() {
 DialogResult openMidiFile() {
     return openDialog(L"Importar MIDI", L"Archivo MIDI (*.mid, *.midi)\0*.mid;*.midi\0Todos los archivos\0*.*\0", false);
 }
+
+DialogResult openAnyFile(const std::string& title, const std::string& filterName, const std::vector<std::string>& extensions, bool multiple) {
+    std::wstring filter;
+    if (!extensions.empty()) {
+        filter = widen(filterName);
+        filter.push_back(L'\0');
+        for (size_t i = 0; i < extensions.size(); ++i) filter += (i ? L";*." : L"*.") + widen(extensions[i]);
+        filter.push_back(L'\0');
+    }
+    filter += L"Todos los archivos";
+    filter.push_back(L'\0');
+    filter += L"*.*";
+    filter.push_back(L'\0');
+    return openDialog(widen(title), filter.c_str(), multiple);
+}
+
+void keepAwake(bool on) { SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED : ES_CONTINUOUS); }
 
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension) {
@@ -302,6 +322,7 @@ bool runProcessStreaming(const std::vector<std::string>& args, const std::functi
 DialogResult openAudioFiles(const std::string&, bool) { return {false, false, {}}; }
 DialogResult openLyricsFile() { return {false, false, {}}; }
 DialogResult openMidiFile() { return {false, false, {}}; }
+DialogResult openAnyFile(const std::string&, const std::string&, const std::vector<std::string>&, bool) { return {false, false, {}}; }
 DialogResult openProjectFile() { return {false, false, {}}; }
 DialogResult saveFile(const std::string&, const std::string&, const std::string&, const std::string&) {
     return {false, false, {}};
@@ -317,6 +338,8 @@ bool runProcessStreaming(const std::vector<std::string>&, const std::function<vo
     exitCode = -1;
     return false;
 }
+
+void keepAwake(bool) {}
 
 void webPickAudioFiles() {
     EM_ASM({ if (window.surgeWeb && window.surgeWeb.pickAudio) window.surgeWeb.pickAudio(); });
@@ -490,7 +513,9 @@ static DialogResult zenity(std::vector<std::string> args) {
 
 DialogResult openAudioFiles(const std::string& title, bool multiple) {
     std::vector<std::string> a = {"--file-selection", "--title=" + title,
-                                  "--file-filter=Audio | *.wav *.WAV *.flac *.FLAC *.mp3 *.MP3"};
+                                  "--file-filter=Audio, vídeo, MIDI y ZIP | *.wav *.WAV *.aif *.AIF *.aiff *.AIFF *.flac *.FLAC *.mp3 *.MP3 *.m4a *.M4A *.aac *.ogg *.OGG "
+                                  "*.opus *.wma *.mp4 *.MP4 *.mov *.MOV *.webm *.mkv *.mid *.MID *.midi *.zip *.ZIP",
+                                  "--file-filter=Todos los archivos | *"};
     if (multiple) a.push_back("--multiple");
     return zenity(a);
 }
@@ -506,6 +531,23 @@ DialogResult openLyricsFile() {
 DialogResult openMidiFile() {
     return zenity({"--file-selection", "--title=Importar MIDI", "--file-filter=Archivo MIDI | *.mid *.MID *.midi *.MIDI"});
 }
+
+DialogResult openAnyFile(const std::string& title, const std::string& filterName, const std::vector<std::string>& extensions, bool multiple) {
+    std::vector<std::string> a = {"--file-selection", "--title=" + title};
+    if (!extensions.empty()) {
+        std::string f = "--file-filter=" + filterName + " |";
+        for (std::string e : extensions) {
+            f += " *." + e;
+            for (char& c : e) c = char(std::toupper(static_cast<unsigned char>(c)));
+            f += " *." + e;
+        }
+        a.push_back(f);
+    }
+    if (multiple) a.push_back("--multiple");
+    return zenity(a);
+}
+
+void keepAwake(bool) {}
 
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension) {

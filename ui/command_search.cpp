@@ -1,0 +1,149 @@
+#include "ui/command_search.h"
+
+#include <algorithm>
+#include <cctype>
+#include <sstream>
+
+#include "services/producer/producer.h"
+
+namespace surge::ui {
+
+namespace {
+
+std::vector<std::string> words(const std::string& text) {
+    std::vector<std::string> w;
+    std::istringstream in(text);
+    for (std::string x; in >> x;) w.push_back(x);
+    return w;
+}
+
+// Palabras sin tildes ni signos: "Panorama de pista (-100..100)" -> panorama de pista 100 100.
+std::vector<std::string> foldedWords(const std::string& text) {
+    std::string s = producerNormalize(text);
+    for (char& c : s)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '#') c = ' ';
+    return words(s);
+}
+
+bool hasDigit(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
+// El valor es un numero (dB, bpm, tiempo, tramo) o un texto libre (nombre, estilo).
+bool numericHint(const std::string& hint) {
+    return hasDigit(hint) || hint == "dB" || hint == "bpm" || hint == "valor" || hint == "ms ms" || hint == "m:ss";
+}
+
+// Puntos de una palabra buscada en las palabras de la orden; 0 = no esta.
+int wordScore(const std::string& q, const std::vector<std::string>& label, const std::vector<std::string>& id) {
+    int best = 0;
+    for (size_t i = 0; i < label.size(); ++i) {
+        const std::string& w = label[i];
+        if (w == q)
+            best = std::max(best, i == 0 ? 12 : 9);
+        else if (w.compare(0, q.size(), q) == 0)
+            best = std::max(best, i == 0 ? 10 : 7);
+        else if (q.size() >= 3 && w.find(q) != std::string::npos)
+            best = std::max(best, 2);
+    }
+    for (const std::string& w : id) {
+        if (w == q)
+            best = std::max(best, 6);
+        else if (w.compare(0, q.size(), q) == 0)
+            best = std::max(best, 4);
+    }
+    return best;
+}
+
+bool filler(const std::string& w) {
+    static const char* const k[] = {"a", "al", "de", "del", "el", "en", "la", "las", "lo", "los", "un", "una", "y", "con", "por"};
+    return std::any_of(std::begin(k), std::end(k), [&](const char* x) { return w == x; });
+}
+
+}  // namespace
+
+std::vector<CommandHit> searchCommands(const std::string& query, const std::vector<CommandText>& all,
+                                       const std::vector<std::string>& recent) {
+    std::vector<CommandHit> out;
+    const std::vector<std::string> raw = words(query);
+    if (raw.empty()) {
+        for (const std::string& r : recent)
+            for (size_t i = 0; i < all.size(); ++i)
+                if (all[i].name == r) out.push_back({int(i), "", 1});
+        for (size_t i = 0; i < all.size(); ++i)
+            if (std::find(recent.begin(), recent.end(), all[i].name) == recent.end()) out.push_back({int(i), "", 0});
+        return out;
+    }
+    std::string head = raw.front();
+    std::transform(head.begin(), head.end(), head.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    for (size_t i = 0; i < all.size(); ++i) {
+        const CommandText& c = all[i];
+        if (c.name == head) {  // identificador exacto: el resto es el valor, tal como se ha escrito
+            const size_t at = query.find(raw.front()) + raw.front().size();
+            const size_t v = query.find_first_not_of(' ', at);
+            std::string value = v == std::string::npos ? "" : query.substr(v);
+            while (!value.empty() && value.back() == ' ') value.pop_back();
+            out.push_back({int(i), value, 100000});
+            continue;
+        }
+        if (raw.size() == 1 && head.find('.') != std::string::npos) {
+            if (c.name.compare(0, head.size(), head) == 0) out.push_back({int(i), "", 5000 - int(c.name.size())});
+            continue;
+        }
+        const std::vector<std::string> label = foldedWords(c.label), id = foldedWords(c.name);
+        // Se quita lo minimo del final para que sea el valor: primero nada, luego una palabra, luego dos...
+        const size_t most = c.argHint.empty() ? 0 : raw.size() - 1;
+        for (size_t k = 0; k <= most; ++k) {
+            int sum = 0, used = 0;
+            bool ok = true;
+            for (size_t j = 0; j + k < raw.size() && ok; ++j)
+                for (const std::string& q : foldedWords(raw[j])) {
+                    if (filler(q) && raw.size() > 1) continue;
+                    const int p = wordScore(q, label, id);
+                    ok = ok && p > 0;
+                    sum += p;
+                    ++used;
+                }
+            if (!ok || used == 0) continue;
+            std::string value;
+            bool number = true;
+            for (size_t j = raw.size() - k; j < raw.size(); ++j) {
+                value += (value.empty() ? "" : " ") + raw[j];
+                number = number && hasDigit(raw[j]);
+            }
+            if (k > 0 && numericHint(c.argHint) && !number) break;  // "volumen hola": no es un valor
+            // A igualdad, antes la frase corta y el que no necesita inventar un valor.
+            out.push_back({int(i), value, 100 * sum / used + 20 * used - 15 * int(k) - int(std::min<size_t>(label.size(), 14))});
+            break;
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const CommandHit& a, const CommandHit& b) { return a.score > b.score; });
+    return out;
+}
+
+std::vector<std::string> commandOptions(const std::string& argHint) {
+    std::string s = argHint;
+    if (s.size() > 2 && s.front() == '[' && s.back() == ']') s = s.substr(1, s.size() - 2);
+    if (s.find('|') == std::string::npos) return {};
+    for (unsigned char c : s)
+        if (!(std::islower(c) || std::isdigit(c) || c == '|' || c == '_' || c == '-')) return {};
+    std::vector<std::string> out;
+    std::istringstream in(s);
+    for (std::string x; std::getline(in, x, '|');)
+        if (!x.empty()) out.push_back(x);
+    return out;
+}
+
+const char* commandShortcut(const std::string& name) {
+    // Los mismos que App::handleShortcuts.
+    static const struct { const char *name, *keys; } k[] = {
+        {"project.save", "Ctrl+S"},  {"transport.play", "Espacio"}, {"transport.loop", "L"},  {"clip.split", "S"},
+        {"clip.duplicate", "Ctrl+D"}, {"clip.import", "Ctrl+I"},    {"render.export", "Ctrl+E"}, {"record.toggle", "Ctrl+R"},
+        {"history.undo", "Ctrl+Z"},  {"history.redo", "Ctrl+Y"},    {"track.mute", "M"},
+    };
+    for (const auto& x : k)
+        if (name == x.name) return x.keys;
+    return "";
+}
+
+}  // namespace surge::ui

@@ -7,6 +7,7 @@
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
+#include "ui/timeline/clip_tools.h"
 
 namespace surge {
 
@@ -31,10 +32,16 @@ bool editFloat(App& app, const char* label, float* v, float speed, float mn, flo
     return changed;
 }
 
-void infoRow(App& app, const char* k, const std::string& v) {
+// 'more' = detalle que sale al pasar el raton; si el valor no cabe, tambien sale entero ahi.
+void infoRow(App& app, const char* k, const std::string& v, const std::string& more = "") {
     ImGui::TextDisabled("%s", k);
     ImGui::SameLine(130 * app.uiScale());
-    ImGui::TextUnformatted(v.c_str());
+    const std::string shown = fitText(v.c_str(), ImGui::GetContentRegionAvail().x);
+    ImGui::TextUnformatted(shown.c_str());
+    if (!more.empty())
+        ImGui::SetItemTooltip("%s", more.c_str());
+    else if (shown != v)
+        ImGui::SetItemTooltip("%s", v.c_str());
 }
 }  // namespace
 
@@ -54,6 +61,8 @@ static void midiClipInspector(App& app, Clip& c) {
     infoRow(app, "Notas", std::to_string(midi::audibleNotes(c).size()) + " suenan de " + std::to_string(c.notes.size()));
     editFloat(app, "Ganancia (dB)", &c.gainDb, 0.05f, -60.0f, 0.0f, "%+.2f dB", "Ganancia de clip");
     ImGui::SetItemTooltip("Escala la velocidad de todas las notas del clip");
+    clips::inspector(app, c);
+    ImGui::Spacing();
     const std::string id = c.id;
     if (ImGui::Button("Abrir piano roll")) app.pianoOpen(id);
     ImGui::SameLine();
@@ -78,7 +87,7 @@ static void clipInspector(App& app, Clip& c) {
     if (editFloat(app, "Posicion (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
         c.start = std::max<int64_t>(0, int64_t(std::llround(startSec * sr)));
     infoRow(app, "Musical", app.formatBarsBeats(c.start));
-    infoRow(app, "Duracion", formatTime(double(c.length) / sr) + "  (" + std::to_string(c.length) + " muestras)");
+    infoRow(app, "Duracion", formatTime(double(c.length) / sr), std::to_string(c.length) + " muestras");
     infoRow(app, "Desplaz. origen", formatTime(double(c.offset) / sr));
     editFloat(app, "Ganancia (dB)", &c.gainDb, 0.05f, -60.0f, 24.0f, "%+.2f dB", "Ganancia de clip");
     float fi = float(double(c.fadeIn) / sr * 1000.0), fo = float(double(c.fadeOut) / sr * 1000.0);
@@ -95,6 +104,9 @@ static void clipInspector(App& app, Clip& c) {
         c.muted = muted;
         app.endEdit();
     }
+    const std::string id = c.id;
+    clips::inspector(app, c);
+    if (!app.project_.findClip(id)) return;
     // Tomas grabadas sobre este mismo tramo.
     const auto alts = edit::takeAlternatives(app.project_, c.id);
     if (alts.size() > 1) {
@@ -133,25 +145,28 @@ static void clipInspector(App& app, Clip& c) {
         }
     }
     ImGui::Separator();
-    // Clip afinado: el archivo que se muestra es el original, no la version calculada.
-    if (!c.tune.empty()) {
-        if (auto src = app.pool_.get(c.tune.sourceMediaId)) media = src;
-    }
-    if (!c.restore.empty()) {
-        if (auto src = app.pool_.get(c.restore.sourceMediaId)) media = src;
-    }
+    // El archivo que se muestra es el original, no una version calculada (restaurada, estirada o afinada).
+    media = app.pool_.get(c.restore.empty() ? edit::stretchSource(c) : c.restore.sourceMediaId);
     ImGui::TextDisabled("Archivo original (nunca se modifica)");
     if (media) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(media->path.c_str());
         ImGui::PopTextWrapPos();
         if (media->info.ok) {
-            infoRow(app, "Formato", media->info.format + ", " + std::to_string(media->info.sampleRate) + " Hz, " +
-                                        (media->info.channels == 1 ? "mono" : std::to_string(media->info.channels) + " canales"));
-            if (media->info.sampleRate != int(sr))
-                ImGui::TextColored(vec(kYellow), "Remuestreado a %d Hz al importar (original intacto).", int(sr));
+            std::string fmt = media->info.format;
+            std::transform(fmt.begin(), fmt.end(), fmt.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+            char khz[24];
+            std::snprintf(khz, sizeof khz, media->info.sampleRate % 1000 ? "%.1f kHz" : "%.0f kHz", media->info.sampleRate / 1000.0);
+            const int ch = media->info.channels;
+            const std::string how = std::string(khz) + ", " + (ch == 1 ? "mono" : ch == 2 ? "estereo" : std::to_string(ch) + " canales");
+            infoRow(app, "Formato", how, fmt + ", " + how);
+            ImGui::PushTextWrapPos(0);
+            if (media->info.sampleRate != int(sr)) ImGui::TextDisabled("Pasado a %.10g kHz al importar; el archivo no se toca.", sr / 1000.0);
+            ImGui::PopTextWrapPos();
         }
+        ImGui::PushTextWrapPos(0);
         if (media->missing) ImGui::TextColored(vec(kRed), "No encontrado: %s", media->error.c_str());
+        ImGui::PopTextWrapPos();
     }
     ImGui::Separator();
     if (!c.tune.empty())
@@ -161,7 +176,6 @@ static void clipInspector(App& app, Clip& c) {
     if (!c.restore.empty())
         ImGui::TextColored(vec(kCyan), "Restaurado (suena %s)", c.restore.active ? "lo restaurado" : "el original");
     if (ImGui::Button(c.restore.empty() ? "Restaurar audio" : "Editar restauracion")) app.restoreOpen(c.id);
-    pendingBadge("Estiramiento temporal y formantes: pendiente.");
 }
 
 static void trackInspector(App& app, Track& t) {
@@ -190,7 +204,7 @@ static void trackInspector(App& app, Track& t) {
     ImGui::TextDisabled("Tipo");
     ImGui::SameLine(130 * s);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##role", trackRoleName(t.role))) {
+    if (ui::beginCombo("##role", trackRoleName(t.role))) {
         for (int r = 0; r < int(TrackRole::Count); ++r)
             if (ImGui::Selectable(trackRoleName(TrackRole(r)), t.role == TrackRole(r))) {
                 app.beginEdit("Tipo de pista");
@@ -259,7 +273,7 @@ static void trackInspector(App& app, Track& t) {
             }
         }
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##autotarget", cur.label.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ui::beginCombo("##autotarget", cur.label.c_str(), ImGuiComboFlags_HeightLarge)) {
             for (const AutoTargetInfo& ti : automationTargets(t)) {
                 const auto* pts = automationPoints(t, ti.target);
                 const bool has = pts && !pts->empty();
@@ -289,8 +303,7 @@ static void trackInspector(App& app, Track& t) {
         ImGui::SameLine(130 * app.uiScale());
         bool armed = t.armed;
         if (ImGui::Checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
-        ImGui::SameLine();
-        ImGui::TextDisabled("(Ctrl+R graba)");
+        ImGui::SetItemTooltip("Ctrl+R empieza a grabar en las pistas armadas");
         // Entrada de la pista (1.3): con varias pistas armadas cada una graba la suya.
         ImGui::TextDisabled("Entrada");
         ImGui::SameLine(130 * app.uiScale());
@@ -300,7 +313,7 @@ static void trackInspector(App& app, Track& t) {
         const std::string cur = t.inputChannel < 0 ? "Segun Ajustes (" + inputRouteName(f0, n0) + ")" : inputRouteName(f0, n0);
         ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 230 * app.uiScale()));
         ImGui::BeginDisabled(app.rec_.active);
-        if (ImGui::BeginCombo("##input", cur.c_str())) {
+        if (ui::beginCombo("##input", cur.c_str())) {
             auto pick = [&](int ch, bool st) {
                 app.beginEdit("Entrada de la pista");
                 t.inputChannel = ch;
@@ -368,10 +381,12 @@ void drawInspector(App& app) {
         infoRow(app, "Duracion", formatTime(double(app.project_.contentEnd()) / sr));
         infoRow(app, "Archivo", app.projectFile_.empty() ? "(sin guardar)" : app.projectFile_);
         ImGui::Spacing();
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("Selecciona una pista o un clip para ver sus propiedades.");
+        ImGui::PopTextWrapPos();
         ImGui::Separator();
         ImGui::TextDisabled("Marcadores");
-        if (ImGui::Button("Anadir marcador en el cursor")) {
+        if (ImGui::Button("Añadir marcador en el cursor")) {
             app.beginEdit("Marcador");
             app.project_.markers.push_back({newId(), "Marcador " + std::to_string(app.project_.markers.size() + 1),
                                             app.engine_.position()});

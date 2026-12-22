@@ -357,11 +357,15 @@ AudioEngineStats AudioEngine::stats() const {
     return s;
 }
 
-void AudioEngine::setPreview(const AudioBuffer* buffer) {
+void AudioEngine::setPreview(const AudioBuffer* buffer, bool keepPlace) {
     // Primero la orden de reinicio y despues el bufer: en el peor caso el
     // reinicio se aplica al bufer anterior y el nuevo empieza un bloque mas
-    // tarde; nunca se reproduce el nuevo desde la posicion del anterior.
-    previewRestart_.store(true, std::memory_order_release);
+    // tarde; nunca se reproduce el nuevo desde la posicion del anterior
+    // (salvo que se pida, para comparar dos versiones de la misma toma).
+    if (!keepPlace || !previewActive()) {
+        previewSeek_.store(-1.0, std::memory_order_relaxed);  // un salto pedido para el anterior no vale para este
+        previewRestart_.store(true, std::memory_order_release);
+    }
     previewBuf_.store(buffer, std::memory_order_release);
 }
 
@@ -370,6 +374,8 @@ double AudioEngine::previewProgress() const {
     if (!pb || pb->frames == 0) return 0.0;
     return double(previewPos_.load()) / double(pb->frames);
 }
+
+void AudioEngine::seekPreview(double fraction) { previewSeek_.store(std::clamp(fraction, 0.0, 1.0), std::memory_order_release); }
 
 void AudioEngine::play() { playRequest_.store(1, std::memory_order_release); }
 void AudioEngine::pause() { playRequest_.store(0, std::memory_order_release); }
@@ -588,22 +594,59 @@ void AudioEngine::audioCallback(float* out, const float* in, int frames) {
 
     // Preescucha (se suma tras el transporte, a -3 dB).
     if (const AudioBuffer* pb = previewBuf_.load(std::memory_order_acquire)) {
-        if (previewRestart_.exchange(false, std::memory_order_acq_rel)) previewPos_.store(0);
+        const bool restart = previewRestart_.exchange(false, std::memory_order_acq_rel);
+        if (restart) previewPos_.store(0);
         int64_t pp = previewPos_.load(std::memory_order_relaxed);
-        const int nch = pb->numChannels();
+        const bool loop = previewLoop_.load(std::memory_order_relaxed);
         const float g = 0.7071f;
-        for (int i = 0; i < frames && pp < pb->frames; ++i, ++pp) {
-            const float l = pb->channel(0)[pp];
-            const float r = nch > 1 ? pb->channel(1)[pp] : l;
-            out[2 * i] += l * g;
-            out[2 * i + 1] += r * g;
+        // Cambio de version a mitad, o salto a otro punto: lo que sonaba se apaga mientras entra lo nuevo (la interfaz
+        // conserva los dos).
+        const AudioBuffer* from = !restart && previewNow_ && previewNow_ != pb ? previewNow_ : nullptr;
+        int64_t old = pp;
+        const double seek = previewSeek_.exchange(-1.0, std::memory_order_acq_rel);
+        const bool jump = seek >= 0.0 && pb->frames > 0;
+        if (jump) {
+            pp = std::min(pb->frames - 1, int64_t(seek * double(pb->frames)));
+            if (!restart && !from && previewNow_ == pb) from = pb;
         }
+        const int fade = std::min(frames, std::max(1, outputRate() / 200));
+        for (int i = 0; i < frames; ++i, ++pp, ++old) {
+            if (pp >= pb->frames) {
+                if (!loop) break;
+                pp = 0;
+                if (!jump) old = 0;
+            }
+            float l = pb->channel(0)[pp], r = pb->numChannels() > 1 ? pb->channel(1)[pp] : l;
+            if ((from || jump) && i < fade) {
+                const float t = float(i) / float(fade);
+                const bool sounds = from && old < from->frames;
+                const float a = sounds ? from->channel(0)[old] : 0.0f;
+                const float b = sounds && from->numChannels() > 1 ? from->channel(1)[old] : a;
+                l = l * t + a * (1 - t);
+                r = r * t + b * (1 - t);
+            }
+            out[2 * i] += previewLast_[0] = l * g;
+            out[2 * i + 1] += previewLast_[1] = r * g;
+        }
+        previewNow_ = pb;
         previewPos_.store(pp, std::memory_order_relaxed);
-        if (pp >= pb->frames) {
+        if (pp >= pb->frames && !loop) {
+            previewLast_[0] = previewLast_[1] = 0.0f;
             const AudioBuffer* expected = pb;
             previewBuf_.compare_exchange_strong(expected, nullptr);
         }
+    } else if (previewNow_) {
+        // Se ha parado: el bufer puede no existir ya, asi que se apaga su ultima muestra.
+        const int fade = std::min(frames, std::max(1, outputRate() / 200));
+        for (int i = 0; i < fade; ++i) {
+            const float t = 1.0f - float(i + 1) / float(fade);
+            out[2 * i] += previewLast_[0] * t;
+            out[2 * i + 1] += previewLast_[1] * t;
+        }
+        previewNow_ = nullptr;
     }
+
+    spectrum_.push(out, frames);  // sin esperas: si la interfaz no lee, se descarta
 
     // Prueba de latencia de ida y vuelta: la senal sustituye a toda la salida y la
     // entrada se captura desde la misma muestra, de modo que el retardo medido es

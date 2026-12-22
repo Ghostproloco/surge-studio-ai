@@ -239,10 +239,50 @@ class TestPipeline(unittest.TestCase):
         sr = 16000
         x = (np.random.RandomState(3).randn(sr * 45) * 0.05).astype(np.float32)
         x[sr * 36 : sr * 37] *= 0.001  # hueco silencioso donde cortar
-        stages = []
+        stages, pieces, vc = [], [], conv.vc
+        conv.vc = lambda *a, **k: pieces.append(1) or vc(*a, **k)
         y = conv.convert(x, sr, self.model, "v2", sr, progress=lambda s, v: stages.append((s, v)))
         self.assertEqual(len(y), len(x))
-        self.assertEqual(len([s for s in stages if s[0] == "Convirtiendo la voz"]), 2)
+        self.assertEqual(len(pieces), 2)
+        steps = [v for s, v in stages if s == "Convirtiendo la voz"]
+        self.assertGreaterEqual(len(steps), 9)  # avanza cada 5 s de voz, no solo al acabar cada trozo
+        self.assertEqual(steps, sorted(steps))
+
+    def test_voice_in_parts_is_the_same_voice(self):
+        """Generar por tramos (menos memoria, avance de verdad) da la misma voz que de una vez, en todas las frecuencias."""
+        from surge_voice.synth import Generator
+
+        shapes = {32000: ([10, 8, 2, 2], [20, 16, 4, 4]), 40000: ([10, 10, 2, 2], [16, 16, 4, 4]), 48000: ([12, 10, 2, 2], [24, 20, 4, 4]),
+                  48001: ([10, 6, 2, 2, 2], [16, 16, 4, 4, 4])}
+        for sr, (rates, uks) in shapes.items():
+            for with_pitch in (True, False):
+                torch.manual_seed(sr)
+                g = Generator(16, "1", [3, 7, 11], [[1, 3, 5]] * 3, rates, 32, uks, 8, sr=sr // 10 * 10, nsf=with_pitch).eval()
+                x, cond = torch.randn(1, 16, 137), torch.randn(1, 8, 1)
+                f0 = torch.linspace(120, 340, 137)[None] if with_pitch else None
+                seen = []
+                with torch.no_grad():  # la fuente lleva ruido al azar: el mismo en las dos
+                    torch.manual_seed(1)
+                    whole = g(x, f0, cond)
+                    torch.manual_seed(1)
+                    parts = g.by_parts(x, f0, cond, 40, seen.append)
+                self.assertEqual(whole.shape, parts.shape)
+                self.assertGreater(float(whole.abs().max()), 1e-3)
+                self.assertLess(float((whole - parts).abs().max()), 2e-5 * float(whole.abs().max()) + 1e-6, (sr, with_pitch))
+                self.assertEqual(len(seen), 4)
+                self.assertEqual(seen[-1], 1.0)
+
+    def test_cancel_stops_between_parts(self):
+        conv = pipeline.Converter(FakeHubert(), FakeRmvpe())
+        x = (np.random.RandomState(5).randn(16000 * 20) * 0.05).astype(np.float32)
+        seen = []
+
+        def stop():
+            return len(seen) >= 2
+
+        with self.assertRaises(KeyboardInterrupt):
+            conv.convert(x, 16000, self.model, "v2", 16000, progress=lambda s, v: seen.append(v) if s == "Convirtiendo la voz" else None, cancelled=stop)
+        self.assertEqual(len(seen), 2)
 
     def test_index_blend(self):
         try:

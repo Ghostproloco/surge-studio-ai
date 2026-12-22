@@ -45,6 +45,27 @@ def read_wav(path):
     return x[: n * ch].reshape(n, ch), sr
 
 
+def wav_info(path):
+    """(frecuencia, tramas) leyendo solo la cabecera."""
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            raise ValueError("No es un archivo WAV")
+        size_all = f.seek(0, 2)
+        pos, rate, block = 12, 0, 0
+        while pos + 8 <= size_all:
+            f.seek(pos)
+            cid, size = struct.unpack("<4sI", f.read(8))
+            if cid == b"fmt ":
+                _, _, rate, _, block = struct.unpack("<HHIIH", f.read(14))
+            elif cid == b"data":
+                if not rate or not block:
+                    break
+                return rate, min(size, size_all - pos - 8) // block
+            pos += 8 + size + (size & 1)
+    raise ValueError("WAV sin bloques fmt/data")
+
+
 def write_wav_float(path, x, sr):
     x = np.asarray(x, dtype="<f4")
     if x.ndim == 1:

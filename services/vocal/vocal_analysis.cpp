@@ -777,6 +777,7 @@ Project rawSoloProject(const Project& p, const std::string& trackId) {
             t.volumeDb = 0.0f;
             t.pan = 0.0f;
             t.volumeAuto.clear();
+            t.paramAuto.clear();
             t.sends.clear();
             t.outputBus.clear();
             t.inserts.clear();

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 
+#include "dsp/util/resampler.h"
 #include "engine/audio/media_decoder.h"
 #include "engine/rendering/renderer.h"
 
@@ -46,6 +47,7 @@ std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t sta
 ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendered, WavFormat fmt) {
     ExportVerification v;
     v.framesWritten = rendered.frames;
+    v.seconds = rendered.sampleRate > 0 ? double(rendered.frames) / rendered.sampleRate : 0;
     v.peakRenderedDb = linToDb(std::min(1.0f, rendered.peakAbs()));
     std::string err;
     MediaInfo info;
@@ -67,17 +69,18 @@ ExportVerification verifyExport(const fs::path& path, const AudioBuffer& rendere
                                                 : std::min(1.0, double(rendered.peakAbs()));
     const double pb = back->peakAbs();
     v.peakOk = std::fabs(pr - pb) <= tolLin + 1e-7;
-    if (!v.durationOk) v.detail += "Duracion distinta. ";
+    if (!v.durationOk) v.detail += "Duración distinta. ";
     if (!v.channelsOk) v.detail += "Canales distintos. ";
     if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
-    if (!v.peakOk) v.detail += "Pico releido distinto del renderizado. ";
-    if (!v.notEmpty) v.detail += "El archivo esta en silencio. ";
+    if (!v.peakOk) v.detail += "El pico leído no es el de la mezcla. ";
+    if (!v.notEmpty) v.detail += "El archivo está en silencio. ";
     return v;
 }
 
 ExportVerification verifyMp3(const fs::path& path, const AudioBuffer& rendered) {
     ExportVerification v;
     v.framesWritten = rendered.frames;
+    v.seconds = rendered.sampleRate > 0 ? double(rendered.frames) / rendered.sampleRate : 0;
     v.peakRenderedDb = linToDb(std::min(1.0f, rendered.peakAbs()));
     std::string err;
     MediaInfo info;
@@ -97,13 +100,31 @@ ExportVerification verifyMp3(const fs::path& path, const AudioBuffer& rendered) 
     v.peakReadDb = linToDb(back->peakAbs());
     v.notEmpty = v.peakReadDb > -120.0;
     v.peakOk = v.notEmpty == (v.peakRenderedDb > -120.0) && std::fabs(v.peakReadDb - v.peakRenderedDb) <= 1.5;
-    if (!v.durationOk) v.detail += "Duracion distinta. ";
+    if (!v.durationOk) v.detail += "Duración distinta. ";
     if (!v.channelsOk) v.detail += "Canales distintos. ";
     if (!v.sampleRateOk) v.detail += "Frecuencia distinta. ";
-    if (!v.peakOk) v.detail += "Nivel releido muy distinto del renderizado. ";
-    if (!v.notEmpty) v.detail += "El archivo esta en silencio. ";
+    if (!v.peakOk) v.detail += "El nivel leído es muy distinto del de la mezcla. ";
+    if (!v.notEmpty) v.detail += "El archivo está en silencio. ";
     return v;
 }
+
+namespace {
+
+// Al quitar lo que pasa de 20 kHz algun pico puede subir: se baja lo justo para que el pico real no supere al de antes, y asi
+// el techo del mastering se mantiene.
+void convertRate(AudioBuffer& b, int rate) {
+    const double before = truePeak4x(b);  // dBTP
+    for (auto& ch : b.channels) ch = dsp::resample(ch, b.sampleRate, rate);
+    b.sampleRate = rate;
+    b.frames = int64_t(b.channels[0].size());
+    const double after = truePeak4x(b);
+    if (after <= before) return;
+    const float g = float(std::pow(10.0, (before - after) / 20));
+    for (auto& ch : b.channels)
+        for (float& x : ch) x *= g;
+}
+
+}  // namespace
 
 ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, ExportProgress* progress) {
     ExportResult r;
@@ -118,6 +139,9 @@ ExportResult exportMix(const RenderGraph& graph, const ExportRequest& req, Expor
         r.error = progress && progress->cancel.load() ? "Exportacion cancelada" : "No se pudo renderizar";
         return r;
     }
+    // El MP3 tambien se convierte aqui: el conversor de LAME es peor.
+    const int asked = req.sampleRate > 0 ? req.sampleRate : buf->sampleRate, rate = req.mp3 ? mp3OutputRate(asked) : asked;
+    if (rate != buf->sampleRate) convertRate(*buf, rate);
     if (req.normalize) {
         float peak = buf->peakAbs();
         if (peak > 1e-9f) {

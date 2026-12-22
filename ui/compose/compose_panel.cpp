@@ -119,8 +119,7 @@ bool App::composeAll(std::string& error) {
 void drawCompose(App& app) {
     auto& C = app.compose_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(640 * s, 700 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Composicion###compose", &app.showCompose_)) {
+    if (!ui::beginTool("Composicion###compose", &app.showCompose_, ImVec2(640 * s, 700 * s), ui::Icon::Keys)) {
         ImGui::End();
         return;
     }
@@ -140,7 +139,7 @@ void drawCompose(App& app) {
     ImGui::TextColored(vec(kCyan), "Armonia");
     {
         ImGui::SetNextItemWidth(90 * s);
-        if (ImGui::BeginCombo("##tonica", pitch::pitchClassName(C.s.key))) {
+        if (ui::beginCombo("##tonica", pitch::pitchClassName(C.s.key))) {
             for (int k = 0; k < 12; ++k)
                 if (ImGui::Selectable(pitch::pitchClassName(k), k == C.s.key)) C.s.key = k;
             ImGui::EndCombo();
@@ -149,7 +148,7 @@ void drawCompose(App& app) {
         int minor = compose::isMinorScale(C.s.scale) ? 1 : 0;
         ImGui::SetNextItemWidth(110 * s);
         const char* modes[] = {"mayor", "menor"};
-        if (ImGui::Combo("Tonalidad", &minor, modes, 2)) {
+        if (ui::combo("Tonalidad", &minor, modes, 2)) {
             C.s.scale = minor ? pitch::Scale::Minor : pitch::Scale::Major;
             if (C.preset >= 0) {
                 const auto& pr = compose::progressionPresets()[size_t(C.preset)];
@@ -164,7 +163,7 @@ void drawCompose(App& app) {
     const auto& presets = compose::progressionPresets();
     const bool minorKey = compose::isMinorScale(C.s.scale);
     ImGui::SetNextItemWidth(260 * s);
-    if (ImGui::BeginCombo("Progresion", C.preset >= 0 ? presets[size_t(C.preset)].name : "Escrita a mano")) {
+    if (ui::beginCombo("Progresion", C.preset >= 0 ? presets[size_t(C.preset)].name : "Escrita a mano")) {
         for (size_t i = 0; i < presets.size(); ++i) {
             char label[160];
             std::snprintf(label, sizeof label, "%s   %s", presets[i].name, minorKey ? presets[i].minor : presets[i].major);
@@ -217,13 +216,13 @@ void drawCompose(App& app) {
         ImGui::PopID();
     };
 
-    partHeader(PartKind::Chords, 0x34D399, "Acordes (SURGE Synth, sonido de pad)");
+    partHeader(PartKind::Chords, kGreen, "Acordes (SURGE Synth, sonido de pad)");
     partButton(PartKind::Chords);
     ImGui::Indent();
     {
         int r = int(C.s.chordRhythm);
         ImGui::SetNextItemWidth(240 * s);
-        if (ImGui::BeginCombo("Ritmo##acordes", compose::chordRhythmName(C.s.chordRhythm))) {
+        if (ui::beginCombo("Ritmo##acordes", compose::chordRhythmName(C.s.chordRhythm))) {
             for (int i = 0; i < int(compose::ChordRhythm::Count); ++i)
                 if (ImGui::Selectable(compose::chordRhythmName(compose::ChordRhythm(i)), i == r))
                     C.s.chordRhythm = compose::ChordRhythm(i);
@@ -232,12 +231,12 @@ void drawCompose(App& app) {
     }
     ImGui::Unindent();
 
-    partHeader(PartKind::Bass, 0x60A5FA, "Bajo (SURGE Synth, sonido de bajo)");
+    partHeader(PartKind::Bass, kBlue, "Bajo (SURGE Synth, sonido de bajo)");
     partButton(PartKind::Bass);
     ImGui::Indent();
     {
         ImGui::SetNextItemWidth(240 * s);
-        if (ImGui::BeginCombo("Estilo##bajo", compose::bassStyleName(C.s.bassStyle))) {
+        if (ui::beginCombo("Estilo##bajo", compose::bassStyleName(C.s.bassStyle))) {
             for (int i = 0; i < int(compose::BassStyle::Count); ++i)
                 if (ImGui::Selectable(compose::bassStyleName(compose::BassStyle(i)), i == int(C.s.bassStyle)))
                     C.s.bassStyle = compose::BassStyle(i);
@@ -246,12 +245,12 @@ void drawCompose(App& app) {
     }
     ImGui::Unindent();
 
-    partHeader(PartKind::Drums, 0xF87171, "Bateria (SURGE Drums)");
+    partHeader(PartKind::Drums, kRed, "Bateria (SURGE Drums)");
     partButton(PartKind::Drums);
     ImGui::Indent();
     {
         ImGui::SetNextItemWidth(240 * s);
-        if (ImGui::BeginCombo("Estilo##bateria", compose::drumStyleName(C.s.drumStyle))) {
+        if (ui::beginCombo("Estilo##bateria", compose::drumStyleName(C.s.drumStyle))) {
             for (int i = 0; i < int(compose::DrumStyle::Count); ++i) {
                 char label[96];
                 std::snprintf(label, sizeof label, "%s  (~%d bpm)", compose::drumStyleName(compose::DrumStyle(i)),
@@ -265,11 +264,7 @@ void drawCompose(App& app) {
             ImGui::SameLine();
             char b[48];
             std::snprintf(b, sizeof b, "Tempo a %d bpm", bpm);
-            if (ImGui::SmallButton(b)) {
-                app.beginEdit("Cambiar el tempo");
-                app.project_.bpm = bpm;
-                app.endEdit();
-            }
+            if (ImGui::SmallButton(b)) app.setTempo(bpm);
         }
         ImGui::Checkbox("Redobles cada 4 compases", &C.s.drums.fills);
         ImGui::SameLine();
@@ -286,7 +281,7 @@ void drawCompose(App& app) {
     }
     ImGui::Unindent();
 
-    partHeader(PartKind::Melody, 0xC084FC, "Melodia (SURGE Synth, sonido lead)");
+    partHeader(PartKind::Melody, kVioletHi, "Melodia (SURGE Synth, sonido lead)");
     partButton(PartKind::Melody);
     ImGui::Indent();
     {
@@ -320,13 +315,11 @@ void drawCompose(App& app) {
     ImGui::Separator();
     ImGui::Checkbox("Sustituir lo ultimo generado (en lugar de anadir otro clip)", &C.replaceLast);
     ImGui::TextDisabled("Se pone en el compas %s.", app.formatBarsBeats(barAtCursor(app)).c_str());
-    ImGui::PushStyleColor(ImGuiCol_Button, vec(kViolet));
-    if (ImGui::Button("Crear las partes marcadas", ImVec2(260 * s, 0))) {
+    if (ui::primaryButton("Crear las partes marcadas", ImVec2(-1, 0))) {
         std::string err;
         if (!app.composeAll(err)) app.toast(err, kRed, 6);
         else app.toast("Partes creadas: dale al play", kGreen, 4);
     }
-    ImGui::PopStyleColor();
     ImGui::End();
 }
 

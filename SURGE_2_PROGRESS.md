@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.8.0-alpha.2** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.10.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -74,6 +74,20 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Interfaz de audio real con varias entradas, micrófonos reales | Pendiente | Solo se ha usado una tarjeta virtual; ver plan de pruebas de Windows |
 | ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
+
+## 1.10 · Voces, enlaces, importar, editar y diseño nuevo
+
+| Función | Estado | Cómo se comprobó |
+|---|---|---|
+| Voz natural: sin la rejilla de tonos fijos de RVC, consonantes y fuerza de la toma, variación 0,40 | Probada automáticamente | Con un modelo entrenado con grabaciones reales (CPU): la rejilla desaparece en 8 de 8 frases; tabla completa en `docs/VOICE_LAB.md`. Nadie lo ha escuchado todavía |
+| Entrenador: mejor época, media móvil, parada automática, registro de la voz en el modelo | Probada automáticamente | Entrenamientos reales cortos en CPU (A, B y C) comparados con las mismas frases; pruebas `test_train` |
+| Mis voces: permisos, registro, muestras | Probada manualmente | En la app (Linux): una voz sin permiso completo no se puede usar; ficha dañada, `.pth` y `.surgevoice` |
+| Entrenar una voz con un solo botón | Probada manualmente | En la app (Linux, CPU) con voces sintéticas: enlaces, preguntas, pausa y seguir después de cerrar. En Windows y con GPU, sin probar |
+| Audio desde enlaces | Probada automáticamente | 135 pruebas contra una web local de mentira, y en la app (Linux). **YouTube de verdad: sin probar** (el entorno de desarrollo no puede entrar) |
+| Importar: carpetas, ZIP, MIDI, letras, vídeo, tempo y tonalidad, ajustar a la canción | Probada manualmente | En la app (Linux). M4A, OGG, WMA y vídeo en Windows (Media Foundation): compilado, sin probar |
+| Edición: estirar, tono, al revés, repetir, mover por dentro, unir, partes, cambiar el tempo | Probada manualmente | Pruebas del motor y cada gesto en la app (Linux), con deshacer y Esc |
+| Conversor de frecuencia propio (al importar y al exportar a 44,1 kHz) | Probada automáticamente | Plano hasta 20 kHz y tonos falsos por debajo de −119 dB, medido con barridos y senos |
+| Luces RGB, respuesta al clic y ventana «Apariencia y luces» | Probada manualmente | Pruebas de los límites de destello; en la app (Linux). Sin probar con una tarjeta gráfica real |
 
 ## 1.9 · Optimización y distribución
 
@@ -166,15 +180,19 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.8 Edición inteligente (silencios, respiraciones, golpes, alinear dobles) | En desarrollo (1.8.0-alpha.1: ver arriba) |
 | 1.4 resto: inicio, playlist y mezclador 2.0 | En desarrollo (1.8.0-alpha.2: ver 1.4) |
 | 1.9 Optimización y distribución | En desarrollo (1.9.0-alpha.1: ver 1.9) |
+| 1.10 Voces naturales, entrenar con un botón, enlaces, importar, editar y diseño | En desarrollo (1.10.0-alpha.1: ver 1.10) |
+| 1.11 Instrumentales a petición y canciones cantadas desde la letra | En desarrollo |
+| 1.12 SURGE PRODUCER que escucha la canción | En desarrollo |
+| 1.13 Versión web y móvil | En desarrollo |
 | 2.0 Beta / RC / Estable | Pendiente |
 
 ## Pruebas al día
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 290 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
-| Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 314 s, ejecutadas de nuevo en la 1.9.0-alpha.1 |
+| C++ `surge_tests` (Linux) | 393 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
+| Python del motor de voz (con los modelos base) | OK. Omitidas: 1 que necesita una GPU real y 1 de comparación con otra biblioteca |
+| Python de enlaces (136) | OK con las herramientas de descarga que instala la propia app: 135 pasan y 1 se omite (la de YouTube de verdad, que necesita internet). Sin ellas, 96 se omiten |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

@@ -12,11 +12,16 @@
 #include <cstring>
 
 #include "imgui_internal.h"
+#include "engine/timeline/edit_time.h"
 #include "services/projects/project_io.h"
 #include "services/util/paths.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
+#include "ui/import/import_panel.h"
+#include "ui/links/links_ui.h"
+#include "ui/timeline/clip_tools.h"
 #include "json.hpp"
 
 namespace surge {
@@ -50,6 +55,60 @@ App::~App() = default;
 // Ciclo de vida
 // ---------------------------------------------------------------------------
 
+std::array<std::pair<const char*, bool*>, 12> App::panels() {
+    return {{{"playlist", &showPlaylist_}, {"browser", &showBrowser_}, {"inspector", &showInspector_}, {"mixer", &showMixer_},
+             {"voicelab", &showVoiceLab_}, {"history", &showHistory_}, {"monitor", &showMonitor_}, {"tune", &showTune_},
+             {"pianoroll", &showPianoRoll_}, {"restore", &showRestore_}, {"lyrics", &showLyrics_}, {"stems", &showStems_}}};
+}
+
+// El archivo de la distribución dice dónde va cada ventana, pero no si estaba abierta: al volver a abrir el programa (o un
+// espacio guardado) quedaría el hueco de una y otra flotando encima. Aquí se apunta también eso.
+void App::rememberPanels() {
+    ImGuiSettingsHandler h;
+    h.TypeName = "SURGE";
+    h.TypeHash = ImHashStr(h.TypeName);
+    h.UserData = this;
+    h.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* self, const char* name) -> void* {
+        if (std::strcmp(name, "Ventanas") != 0) return nullptr;
+        App& a = *static_cast<App*>(self->UserData);
+        for (auto& [key, open] : a.panels()) *open = false;
+        a.panelsKnown_ = true;
+        return &a;
+    };
+    h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+        App& a = *static_cast<App*>(entry);
+        if (std::strncmp(line, "Espacio=", 8) == 0) a.lastWorkspace_ = line + 8;
+        for (auto& [key, open] : a.panels())
+            if (line == std::string("Abierta=") + key) *open = true;
+    };
+    h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* self, ImGuiTextBuffer* out) {
+        App& a = *static_cast<App*>(self->UserData);
+        std::string open;
+        for (auto& [key, on] : a.panels())
+            if (*on) open += std::string("Abierta=") + key + "\n";
+        if (!open.empty()) out->appendf("[SURGE][Ventanas]\nEspacio=%s\n%s\n", a.lastWorkspace_.c_str(), open.c_str());
+    };
+    ImGui::AddSettingsHandler(&h);
+}
+
+// El hueco del centro. ImGui no lo sabe todavía cuando la distribución se acaba de leer del archivo.
+static const ImGuiDockNode* centralOf(const ImGuiDockNode* n) {
+    if (!n || n->IsCentralNode()) return n;
+    const ImGuiDockNode* a = centralOf(n->ChildNodes[0]);
+    return a ? a : centralOf(n->ChildNodes[1]);
+}
+
+// Los archivos de antes no dicen qué ventanas había abiertas: si ninguna de las que hay va en el centro, no sirven.
+static bool centreIsEmpty(ImGuiID dock, App& app) {
+    const ImGuiDockNode* centre = centralOf(ImGui::DockBuilderGetNode(dock));
+    if (!centre) return true;
+    for (auto& [key, open] : app.panels()) {
+        const ImGuiWindowSettings* w = *open ? ImGui::FindWindowSettingsByID(ImHashStr((std::string("###") + key).c_str())) : nullptr;
+        if (w && w->DockId == centre->ID) return false;
+    }
+    return true;
+}
+
 void App::init() {
     startTime_ = lastAutosave_ = std::chrono::steady_clock::now();
     std::string err;
@@ -60,12 +119,15 @@ void App::init() {
     fs::path cfg = configDirectory();
     fs::create_directories(cfg / "Recovery", ec);
     fs::create_directories(cfg / "workspaces", ec);
+    rememberPanels();
     iniPath_ = pathToUtf8(cfg / "layout.ini");
     ImGui::GetIO().IniFilename = iniPath_.c_str();
     resetLayout_ = !fs::exists(pathFromUtf8(iniPath_), ec);
 
     rebuildFonts();
     fontRebuild_ = false;
+    fx::install();
+    systemReducedMotion_ = fx::systemReducedMotion();
 
     // Recuperacion: si existe el candado de sesion, la anterior no se cerro bien.
     fs::path lock = cfg / "session.lock";
@@ -98,7 +160,10 @@ void App::init() {
 
 void App::beforeNewFrame() {
     if (!pendingIni_.empty()) {
+        const std::string name = lastWorkspace_;  // el archivo trae el nombre del espacio desde el que se guardó
+        layoutChecked_ = panelsKnown_ = false;
         ImGui::LoadIniSettingsFromMemory(pendingIni_.c_str(), pendingIni_.size());
+        lastWorkspace_ = name;
         pendingIni_.clear();
     }
 }
@@ -107,6 +172,10 @@ void App::rebuildFonts() {
     // Pantallas de alta densidad (movil, web): las letras se rasterizan a la
     // densidad real y se dibujan a escala logica, para que se vean nitidas.
     loadFonts(assetsDir_, uiScale() * fontRasterScale_);
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    fx::addSprites(atlas);  // la campana de luz viaja en la textura de las letras
+    atlas->Build();
+    fx::bakeSprites(atlas);
     ImGui::GetIO().FontGlobalScale = 1.0f / fontRasterScale_;
     settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
     applyStyle(uiScale());
@@ -116,6 +185,7 @@ void App::rebuildFonts() {
 
 void App::shutdown() {
     voiceTrainShutdown();  // pausa el entrenamiento (guarda) antes de cerrar
+    voiceAutoShutdown();
     jobs_.cancelAll();
     jobs_.waitAll();
     engine_.setPreview(nullptr);
@@ -142,6 +212,11 @@ bool App::requestQuit() {
 void App::postNotice(const std::string& text) {
     std::lock_guard<std::mutex> lk(noticeM_);
     pendingNotices_.push_back(text);
+}
+
+void App::offer(const std::string& text, std::vector<std::pair<std::string, std::function<void()>>> actions, unsigned color, double seconds) {
+    toast(text, color, seconds);
+    toasts_.back().actions = std::move(actions);
 }
 
 void App::toast(const std::string& text, unsigned color, double seconds) {
@@ -429,26 +504,8 @@ void App::splitAtPlayhead() {
 }
 
 void App::duplicateSelection() {
-    if (auto ids = selectedClipIds(); ids.size() > 1) {
-        // Varios: el grupo se copia entero justo detras de su ultimo clip.
-        auto cb = edit::copyClips(project_, ids);
-        int64_t first = INT64_MAX, last = 0;
-        int top = INT32_MAX;
-        for (auto& id : ids) {
-            const Clip* c = project_.findClip(id);
-            first = std::min(first, c->start);
-            last = std::max(last, c->end());
-            top = std::min(top, edit::trackIndexOfClip(project_, id));
-        }
-        beginEdit("Duplicar clips");
-        setClipSelection(edit::pasteClips(project_, cb, top, last));
-        endEdit();
-        (void)first;
-    } else if (!selectedClip_.empty()) {
-        beginEdit("Duplicar clip");
-        std::string id = edit::duplicateClip(project_, selectedClip_);
-        if (!id.empty()) setClipSelection({id});
-        endEdit();
+    if (!selectedClipIds().empty()) {
+        clips::repeat(*this, 1);  // la copia cae a tempo
     } else if (!selectedTrack_.empty()) {
         beginEdit("Duplicar pista");
         std::string id = edit::duplicateTrack(project_, selectedTrack_);
@@ -457,42 +514,46 @@ void App::duplicateSelection() {
     }
 }
 
-int64_t App::snapStep() const {
-    const double sr = project_.sampleRate;
+double App::snapGrid() const {
     const double beat = project_.samplesPerBeat() * (4.0 / std::max(1, project_.timeSigDen));
     switch (snap_) {
-        case SnapMode::Bar: return int64_t(std::llround(project_.samplesPerBar()));
-        case SnapMode::Beat: return int64_t(std::llround(beat));
-        case SnapMode::Eighth: return int64_t(std::llround(beat / 2));
-        case SnapMode::Sixteenth: return int64_t(std::llround(beat / 4));
-        case SnapMode::ThirtySecond: return int64_t(std::llround(beat / 8));
-        case SnapMode::EighthTriplet: return int64_t(std::llround(beat / 3));
-        case SnapMode::Second: return int64_t(sr);
-        case SnapMode::TenMs: return int64_t(sr / 100);
-        default: return 1;
+        case SnapMode::Bar: return project_.samplesPerBar();
+        case SnapMode::Beat: return beat;
+        case SnapMode::Eighth: return beat / 2;
+        case SnapMode::Sixteenth: return beat / 4;
+        case SnapMode::ThirtySecond: return beat / 8;
+        case SnapMode::EighthTriplet: return beat / 3;
+        case SnapMode::Second: return project_.sampleRate;
+        case SnapMode::TenMs: return project_.sampleRate / 100.0;
+        default: return 0;
     }
 }
 
-int64_t App::snapPosition(int64_t pos) const {
-    if (snap_ == SnapMode::Off || snap_ == SnapMode::Sample) return std::max<int64_t>(0, pos);
-    if (ImGui::GetIO().KeyAlt) return std::max<int64_t>(0, pos);  // Alt desactiva el ajuste temporalmente
-    const double step = (snap_ == SnapMode::Bar)           ? project_.samplesPerBar()
-                        : (snap_ == SnapMode::Second)       ? double(project_.sampleRate)
-                        : (snap_ == SnapMode::TenMs)        ? project_.sampleRate / 100.0
-                                                            : double(snapStep());
-    if (step <= 1) return std::max<int64_t>(0, pos);
-    // Para valores musicales se usa el paso exacto (sin redondeo acumulado).
-    double exact = step;
-    if (snap_ == SnapMode::Beat || snap_ == SnapMode::Eighth || snap_ == SnapMode::Sixteenth ||
-        snap_ == SnapMode::ThirtySecond || snap_ == SnapMode::EighthTriplet) {
-        const double beat = project_.samplesPerBeat() * (4.0 / std::max(1, project_.timeSigDen));
-        exact = snap_ == SnapMode::Beat ? beat
-                : snap_ == SnapMode::Eighth ? beat / 2
-                : snap_ == SnapMode::Sixteenth ? beat / 4
-                : snap_ == SnapMode::ThirtySecond ? beat / 8
-                                                  : beat / 3;
+int64_t App::snapStep() const { return std::max<int64_t>(1, std::llround(snapGrid())); }
+
+int64_t App::snapPosition(int64_t pos, bool altOff) const {
+    const double grid = snapGrid();
+    if (grid <= 1 || (altOff && ImGui::GetIO().KeyAlt)) return std::max<int64_t>(0, pos);
+    return std::max<int64_t>(0, std::llround(std::round(double(pos) / grid) * grid));
+}
+
+void App::setTempo(double bpm) {
+    bpm = std::clamp(bpm, 20.0, 999.0);
+    const double k = project_.bpm / bpm;  // cuanto se alarga la cancion
+    if (std::fabs(k - 1) < 1e-9) return;
+    if (rec_.active) {
+        toast("Para la grabación antes de cambiar el tempo", kYellow, 4);
+        return;
     }
-    return std::max<int64_t>(0, int64_t(std::llround(std::round(double(pos) / exact) * exact)));
+    beginEdit("Tempo");
+    if (settings_.tempoMode == 0) {
+        project_.bpm = bpm;
+    } else {
+        edit::scaleTempo(project_, bpm);
+        if (settings_.tempoMode == 2) clips::scaleAudio(*this, k);
+    }
+    endEdit();
+    if (settings_.tempoMode != 0) seek(std::llround(double(engine_.position()) * k));  // el cursor sigue en su compas
 }
 
 std::string App::formatBarsBeats(int64_t pos) const {
@@ -599,6 +660,18 @@ static void resetSession(App& a) {
     a.dirty_ = false;
     a.tuneReset();
     a.restoreReset();
+    a.stretch_.reset();
+    importui::reset();
+}
+
+void App::openVoiceLab(const char* tab) {
+    if (!hasProject_) {
+        newUntitledProject();
+        pendingWorkspace_ = "Voice Lab";
+    }
+    showVoiceLab_ = true;
+    if (*tab) vl_.wantTab = tab;
+    va_.manual = false;
 }
 
 void App::newUntitledProject() {
@@ -609,6 +682,7 @@ void App::newUntitledProject() {
     project_.sampleRate = settings_.sampleRate;
     projectFile_.clear();
     hasProject_ = true;
+    playlistFirst_ = 6;
     if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
     republish();
 }
@@ -632,6 +706,7 @@ void App::newProject(const std::string& name, const std::string& parentDir, int 
     project_.timeSigDen = tsDen;
     projectFile_ = pathToUtf8(file);
     hasProject_ = true;
+    playlistFirst_ = 6;
     if (engine_.config().sampleRate != sampleRate || !engine_.isRunning()) startAudio();
     republish();
     if (saveProjectFile(file, project_, pool_, err)) {
@@ -644,7 +719,7 @@ void App::newProject(const std::string& name, const std::string& parentDir, int 
     }
 }
 
-bool App::openProject(const std::string& file) {
+bool App::openProject(std::string file) {
     Project p;
     std::vector<MediaRef> refs;
     std::string err;
@@ -656,19 +731,20 @@ bool App::openProject(const std::string& file) {
     project_ = std::move(p);
     projectFile_ = file;
     hasProject_ = true;
+    playlistFirst_ = 6;
     if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
     settings_.addRecent(file);
     saveSettings(settings_, err);
     platform::persistStorage();
 
-    // Versiones afinadas (SURGE TUNE): si faltan se vuelven a calcular desde el original.
-    std::set<std::string> tunedIds;
-    for (auto& t : project_.tracks)
-        for (auto& c : t.clips)
-            if (!c.tune.empty()) tunedIds.insert(c.tune.tunedMediaId);
-    for (auto& t : project_.tracks)  // y las restauradas, igual
-        for (auto& c : t.clips)
-            if (!c.restore.empty()) tunedIds.insert(c.restore.restoredMediaId);
+    // Versiones calculadas (afinadas, restauradas, estiradas): si faltan se vuelven a calcular desde el original.
+    std::set<std::string> derived;
+    for (const auto& t : project_.tracks)
+        for (const auto& c : t.clips) {
+            if (!c.tune.empty()) derived.insert(c.tune.tunedMediaId);
+            if (!c.restore.empty()) derived.insert(c.restore.restoredMediaId);
+            if (!c.stretch.empty()) derived.insert(c.stretch.stretchedMediaId);
+        }
 
     // Decodificar medios en segundo plano.
     int missing = 0;
@@ -677,7 +753,7 @@ bool App::openProject(const std::string& file) {
         item->id = r.id;
         item->name = r.name;
         item->path = r.resolvedPath.empty() ? r.absolutePath : r.resolvedPath;
-        item->derived = tunedIds.count(r.id) > 0;
+        item->derived = derived.count(r.id) > 0;
         if (r.resolvedPath.empty()) {
             item->missing = true;
             item->error = "Archivo no encontrado";
@@ -703,6 +779,7 @@ bool App::openProject(const std::string& file) {
                     item->buffer = buf;
                     item->peaks = peaks;
                     item->info = info;
+                    item->stamp = fileStamp(pathFromUtf8(item->path));
                 }
                 republish();
             };
@@ -724,7 +801,7 @@ bool App::saveProject() {
         if (!err.empty()) toast(err, kYellow, 8);
         if (n > 0) toast(std::to_string(n) + " archivo(s) copiados a Audio/Originals", kText2, 4);
     }
-    tuneFlushPending(pathToUtf8(file.parent_path()));  // audio afinado aun solo en memoria
+    derivedFlushPending(pathToUtf8(file.parent_path()));  // audio calculado que aun esta solo en memoria
     syncPluginStates(*this);
     if (!saveProjectFile(file, project_, pool_, err)) {
         toast("ERROR al guardar: " + err + ". La version anterior sigue intacta.", kRed, 12);
@@ -770,7 +847,7 @@ void App::autosaveTick() {
         nlohmann::json j;
         j["projectFile"] = projectFile_;
         j["time"] = timestampIso();
-        writeFileAtomic(dir / "recovery.json", j.dump(2), err);
+        writeFileAtomic(dir / "recovery.json", j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), err);
         statusLine_ = "Autoguardado de recuperacion " + timestampIso().substr(11);
         platform::persistStorage();
     }
@@ -835,107 +912,8 @@ bool App::restoreRevision(const std::string& file, std::string& error) {
 // Importacion
 // ---------------------------------------------------------------------------
 
-static TrackRole guessRole(const std::string& name) {
-    std::string n = name;
-    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    auto has = [&](const char* k) { return n.find(k) != std::string::npos; };
-    if (has("adlib")) return TrackRole::Adlibs;
-    if (has("doble") || has("double")) return TrackRole::Doubles;
-    if (has("armon") || has("harmon") || has("coro")) return TrackRole::Harmonies;
-    if (has("voz") || has("vocal") || has("vox") || has("acapella")) return TrackRole::LeadVocal;
-    if (has("drum") || has("bateria") || has("kick")) return TrackRole::Drums;
-    if (has("bass") || has("bajo") || has("808")) return TrackRole::Bass;
-    if (has("inst") || has("beat") || has("base") || has("pista")) return TrackRole::Instrumental;
-    return TrackRole::Other;
-}
-
 void App::importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at) {
-    if (!hasProject_) newUntitledProject();
-    std::string target = trackId;
-    // Las pistas nuevas respetan el orden de los archivos aunque se
-    // decodifiquen en paralelo y terminen en otro orden.
-    const int insertBase = int(project_.tracks.size());
-    auto doneOrder = std::make_shared<std::vector<bool>>(files.size(), false);
-    size_t seq = 0;
-    for (const std::string& f : files) {
-        const size_t mySeq = seq++;
-        fs::path path = pathFromUtf8(f);
-        std::error_code ec;
-        if (fs::is_directory(path, ec)) {
-            toast("Para importar una carpeta, abrela en el Navegador y arrastra los archivos", kText2);
-            continue;
-        }
-        if (!isSupportedAudioExtension(path)) {
-            toast("Formato no compatible: " + pathToUtf8(path.filename()) + " (WAV, FLAC o MP3)", kYellow, 6);
-            continue;
-        }
-        const std::string name = pathToUtf8(path.filename());
-        const int rate = project_.sampleRate;
-        const std::string trackForThis = target;
-        auto existing = pool_.findByPath(f);
-        auto finish = [this, name, trackForThis, at, insertBase, doneOrder, mySeq](std::shared_ptr<MediaItem> item) {
-            pool_.add(item);
-            beginEdit("Importar " + name);
-            std::string tid = trackForThis;
-            // Sobre un Sampler: el audio pasa a ser su muestra. Sobre otro instrumento: pista nueva.
-            if (Track* it = project_.findTrack(tid); it && it->isInstrument()) {
-                if (it->instrument.type == InstrumentType::Sampler) {
-                    it->instrument.sampleMediaId = item->id;
-                    selectedTrack_ = tid;
-                    selectedClip_.clear();
-                    endEdit();
-                    toast("Muestra del Sampler: " + name, kGreen, 4);
-                    return;
-                }
-                tid.clear();
-            }
-            if (tid.empty() || !project_.findTrack(tid)) {
-                fs::path p = pathFromUtf8(item->path);
-                TrackRole role = guessRole(name);
-                tid = edit::addTrack(project_, pathToUtf8(p.stem()), role).id;
-                int pos = insertBase;
-                for (size_t j = 0; j < mySeq; ++j)
-                    if ((*doneOrder)[j]) ++pos;
-                edit::moveTrack(project_, tid, std::min(pos, int(project_.tracks.size()) - 1));
-            }
-            (*doneOrder)[mySeq] = true;
-            std::string cid = edit::addClip(project_, tid, *item, at);
-            selectedTrack_ = tid;
-            selectedClip_ = cid;
-            endEdit();
-            toast("Importado: " + name + " (" + formatTime(item->buffer->durationSeconds()) + ")", kGreen, 3);
-        };
-        if (existing && existing->buffer) {
-            finish(existing);
-            continue;
-        }
-        jobs_.submit("Importando " + name, [this, f, name, rate, finish](Job& job) -> std::function<void()> {
-            DecodeProgress prog;
-            std::string err;
-            MediaInfo info;
-            decltype(decodeMedia(pathFromUtf8(f), rate, err, &prog, &info)) buf;
-            std::shared_ptr<PeakCache> peaks;
-            {
-                ProgressMirror mirror([&] {
-                    job.progress.store(prog.fraction.load() * 0.9);
-                    if (job.cancel.load()) prog.cancel.store(true);
-                });
-                buf = decodeMedia(pathFromUtf8(f), rate, err, &prog, &info);
-                peaks = buf ? std::make_shared<PeakCache>(buf) : nullptr;
-            }
-            if (!buf) return [this, name, err]() { toast("No se pudo importar " + name + ": " + err, kRed, 8); };
-            auto item = std::make_shared<MediaItem>();
-            item->id = newId();
-            item->path = f;
-            item->name = name;
-            item->info = info;
-            item->buffer = buf;
-            item->peaks = peaks;
-            return [finish, item]() { finish(item); };
-        });
-        // Varios archivos sin pista destino: cada uno en una pista nueva.
-        if (trackId.empty()) target.clear();
-    }
+    importui::start(*this, files, trackId, at);
 }
 
 void App::requestOpenProject() {
@@ -948,60 +926,40 @@ void App::requestOpenProject() {
     if (r.accepted && !r.paths.empty()) openProject(r.paths[0]);
 }
 
-void App::requestImportDialog() {
+void App::requestImportDialog(const std::string& trackId) {
     if (platform::kIsWeb) {
         // Selector del navegador; los archivos llegan despues por onDropFiles.
+        pendingSampleTrack_ = trackId;
         platform::webPickAudioFiles();
         return;
     }
+    const int64_t at = hasProject_ ? snapPosition(engine_.position()) : 0;
     auto r = platform::openAudioFiles("Importar audio", true);
     if (!r.available) {
-        pathPromptTitle_ = "Importar audio: escribe la ruta completa del archivo";
-        pathPromptCallback_ = [this](const std::string& p) { importFiles({p}, {}, engine_.position()); };
+        pathPromptTitle_ = "Importar: escribe la ruta completa del archivo o de la carpeta";
+        pathPromptCallback_ = [this, trackId, at](const std::string& p) { importFiles({p}, trackId, at); };
         showPathPrompt_ = true;
         return;
     }
-    if (r.accepted) importFiles(r.paths, {}, snapPosition(engine_.position()));
+    if (r.accepted) importFiles(r.paths, trackId, at);
 }
 
 void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
-    std::vector<std::string> audio;
-    for (const std::string& f : utf8Paths) {
-        std::string ext = pathToUtf8(pathFromUtf8(f).extension());
-        for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-        if (ext == ".lrc" || ext == ".txt") {
-            if (hasProject_) lyricsImportFile(f);
-            else toast("Abre un proyecto antes de importar una letra", kYellow, 6);
-            continue;
-        }
-        if (ext == ".mid" || ext == ".midi") {
-            if (hasProject_) importMidiFile(f);
-            else toast("Abre un proyecto antes de importar un archivo MIDI", kYellow, 6);
-            continue;
-        }
-        if (pathFromUtf8(f).extension() == ".surge") {
-            if (!dirty_)
-                openProject(f);
-            else
-                toast("Guarda el proyecto actual antes de abrir otro", kYellow, 6);
-            return;
-        }
-        audio.push_back(f);
-    }
-    if (audio.empty()) return;
-    // Si el raton esta sobre la Playlist se usa esa pista y posicion (solo
-    // con un archivo); si no, cada archivo va a una pista nueva en el cursor.
-    if (audio.size() == 1 && hasProject_ && !pendingSampleTrack_.empty() && project_.findTrack(pendingSampleTrack_)) {
-        // "Cargar muestra" del Sampler en la web: el archivo llega por aqui.
-        importFiles(audio, pendingSampleTrack_, 0);
-        pendingSampleTrack_.clear();
+    if (showVoiceLab_ && !va_.manual && va_.hoverAt >= 0 && ImGui::GetTime() - va_.hoverAt < 0.5 && va_.run == VoiceAuto::Run::None) {
+        voiceAutoDrop(utf8Paths);
         return;
     }
+    // Con el raton sobre la Playlist, a esa pista y en ese punto. En la web, a la pista desde la que se abrio el selector.
+    std::string track;
+    int64_t at = -1;
+    if (hasProject_ && !pendingSampleTrack_.empty() && project_.findTrack(pendingSampleTrack_)) {
+        track = pendingSampleTrack_;
+    } else if (hasProject_ && dropPos_ >= 0 && ImGui::GetTime() - dropTime_ < 0.5) {
+        track = dropTrack_;
+        at = dropPos_;
+    }
     pendingSampleTrack_.clear();
-    if (audio.size() == 1 && hasProject_ && dropPos_ >= 0 && ImGui::GetTime() - dropTime_ < 0.5)
-        importFiles(audio, dropTrack_, dropPos_);
-    else
-        importFiles(audio, {}, snapPosition(engine_.position()));
+    importFiles(utf8Paths, track, at);
 }
 
 // ---------------------------------------------------------------------------
@@ -1121,6 +1079,7 @@ void App::startExport() {
                      : (export_.format == 1 || export_.format == 4) ? WavFormat::Pcm24
                                                                     : WavFormat::Float32;
     req.wav.dither = export_.dither;
+    req.sampleRate = export_.rate == 1 ? 44100 : export_.rate == 2 ? 48000 : 0;
     req.normalize = export_.normalize;
     req.normalizeTargetDb = export_.normalizeDb;
     export_.running = true;
@@ -1155,7 +1114,7 @@ void App::startExport() {
                 return r.ok && r.verify.allOk();
             });
             if (allOk)
-                toast("Exportacion terminada y verificada", kGreen, 5);
+                toast("Exportación terminada y verificada", kGreen, 5);
             else
                 toast("La exportacion tuvo problemas: revisa el informe", kRed, 8);
         };
@@ -1236,7 +1195,10 @@ void App::updateMeters() {
 
 void App::handleShortcuts() {
     ImGuiIO& io = ImGui::GetIO();
-    const bool ctrl = io.KeyCtrl, shift = io.KeyShift;
+    // Con teclas enviadas de golpe (macros, mandos) o a pocos fotogramas, Ctrl puede soltarse en el mismo fotograma
+    // en que se pulsa la letra: tambien cuenta.
+    const bool ctrl = io.KeyCtrl || ImGui::IsKeyReleased(ImGuiKey_LeftCtrl) || ImGui::IsKeyReleased(ImGuiKey_RightCtrl);
+    const bool shift = io.KeyShift;
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
     // Deshacer/rehacer y guardar: reglas comunes (ui/shortcut_policy.h). Con un campo de texto activo,
     // Ctrl+Z es del texto; Ctrl+Alt+Z deshace siempre el proyecto.
@@ -1253,25 +1215,26 @@ void App::handleShortcuts() {
     if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
     if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
     if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
+    if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
     if (!hasProject_) return;
     if (pressed(ImGuiKey_Space)) togglePlay();
     // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
     if (pianoFocused_) {
         if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
-        if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
         return;
     }
     if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
     if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
     if (ctrl && pressed(ImGuiKey_R) && hasProject_) toggleRecord();
-    if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
     // Con SURGE TUNE activo, Supr y las flechas son del editor (no borran ni mueven clips).
     if (!ctrl && !tuneFocused_ && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) deleteSelection();
     if (ctrl && pressed(ImGuiKey_A)) selectAllClips();
     if (ctrl && pressed(ImGuiKey_C)) copySelection(false);
     if (ctrl && pressed(ImGuiKey_X)) copySelection(true);
     if (ctrl && pressed(ImGuiKey_V)) pasteClipboard();
-    if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) clearClipSelection();
+    // Con el boton del raton pulsado, Esc cancela lo que se esta arrastrando.
+    if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+        clearClipSelection();
     if (!ctrl && !tuneFocused_ && !selectedClipIds().empty()) {
         // Flechas: empujar la seleccion un paso de la cuadricula (Mayus: un compas).
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) nudgeSelection(-1, shift);
@@ -1377,6 +1340,7 @@ void App::frame() {
     }
     engine_.collectGarbage();
     updateMeters();
+    beginLights();
     recordTick();
     if (!upd_.bootChecked) {
         upd_.bootChecked = true;
@@ -1385,7 +1349,10 @@ void App::frame() {
             update::dueForCheck(settings_.updateLastCheck, int64_t(std::time(nullptr))))
             checkUpdates(false);
     }
-    restoreEnsureRendered();  // antes: la afinacion puede partir del audio restaurado
+    importui::tick(*this);
+    // En este orden: lo estirado parte de lo restaurado y lo afinado, de lo estirado.
+    restoreEnsureRendered();
+    stretchEnsureRendered();
     tuneEnsureRendered();
     autosaveTick();
     handleShortcuts();
@@ -1404,9 +1371,39 @@ void App::frame() {
         drawDockspace();
     else
         drawHome();
+    if (showAppearance_) drawAppearance();
     drawDialogs();
     drawToasts();
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) cancelClick_ = false;
+    fx::endFrame();  // lo ultimo: responde a los controles dibujados en este fotograma
+}
+
+void App::beginLights() {
+    const ImGuiIO& io = ImGui::GetIO();
+    LiveSpectrum& sp = engine_.spectrum();
+    auto& lc = fx::light().cfg;
+    fx::LightInput li;
+    std::array<float, LiveSpectrum::kBands> bands{};
+    lc.mode = fx::RgbMode(settings_.rgbMode);
+    lc.intensity = settings_.rgbIntensity;
+    lc.color = settings_.rgbColor;
+    lc.reduceMotion = reducedMotion();
+    const bool music = lc.mode == fx::RgbMode::Music || showAppearance_;
+    if ((music || (showVoiceLab_ && engine_.previewActive())) && !lc.reduceMotion)  // solo se calcula si se va a ver
+        sp.update(engine_.outputRate(), io.DeltaTime);
+    if (music && !lc.reduceMotion) {
+        for (int i = 0; i < LiveSpectrum::kBands; ++i) bands[size_t(i)] = sp.unit(i);
+        li.bands = &bands;
+        li.low = sp.energy(40.0f, 130.0f);
+    }
+    li.dt = io.DeltaTime;
+    li.playing = engine_.isPlaying();
+    li.recording = rec_.active;
+    li.rmsDb = float(masterRmsDb_);
+    li.input = io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || io.MouseDown[0] || io.MouseWheel != 0 || io.InputQueueCharacters.Size > 0;
+    li.visible = (SDL_GetWindowFlags(window_) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) == 0;
+    fx::config().click = settings_.clickFx;
+    fx::beginFrame(li, uiScale());
 }
 
 void App::drawToasts() {
@@ -1418,24 +1415,49 @@ void App::drawToasts() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     float y = vp->WorkPos.y + vp->WorkSize.y - 12 * uiScale();
     int i = 0;
+    std::function<void()> chosen;  // se ejecuta al acabar: puede mostrar otro aviso
     for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it, ++i) {
+        const bool buttons = !it->actions.empty();
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 16 * uiScale(), y), ImGuiCond_Always,
                                 ImVec2(1, 1));
         ImGui::SetNextWindowBgAlpha(0.96f);
-        ImGui::PushStyleColor(ImGuiCol_Border, vec(it->color, 0.8f));
+        ImGui::PushStyleColor(ImGuiCol_Border, vec(mix(kBorder, it->color, 0.35f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * uiScale(), 10 * uiScale()));
+        // Se apaga en los ultimos 0,25 s en lugar de desaparecer de golpe.
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::clamp(float(it->until - now) / 0.25f, 0.05f, 1.0f));
         char name[32];
-        std::snprintf(name, sizeof name, "##toast%d", i);
+        std::snprintf(name, sizeof name, buttons ? "##aviso%d" : "##toast%d", i);
         ImGui::Begin(name, nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking |
-                         ImGuiWindowFlags_NoInputs);
+                         (buttons ? 0 : ImGuiWindowFlags_NoInputs));
+        if (buttons && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        {
+            const ImVec2 a = ImGui::GetWindowPos(), z = ImGui::GetWindowSize();
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 6 * uiScale(), a.y + 9 * uiScale()), ImVec2(a.x + 9 * uiScale(), a.y + z.y - 9 * uiScale()), col(it->color), 2.0f);
+        }
         ImGui::PushTextWrapPos(420 * uiScale());
         ImGui::TextUnformatted(it->text.c_str());
         ImGui::PopTextWrapPos();
+        if (buttons) {
+            ImGui::Spacing();
+            for (size_t k = 0; k < it->actions.size(); ++k) {
+                if (k) ImGui::SameLine(0, 8 * uiScale());
+                if (k == 0 ? ui::primaryButton(it->actions[k].first.c_str()) : ImGui::Button(it->actions[k].first.c_str())) {
+                    chosen = it->actions[k].second;
+                    it->until = 0;
+                }
+            }
+            ImGui::SameLine(0, 8 * uiScale());
+            if (ui::iconButton("cerrar", ui::Icon::Cross, ImGui::GetFrameHeight(), false, false, "Dejarlo como esta")) it->until = 0;
+            if (it->until > 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_ChildWindows)) it->until = std::max(it->until, now + 3);
+        }
         y -= ImGui::GetWindowHeight() + 6 * uiScale();
         ImGui::End();
+        ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
     }
+    if (chosen) chosen();
 }
 
 // ---------------------------------------------------------------------------
@@ -1496,7 +1518,7 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
     } else {  // Produccion
         left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, nullptr, &center);
         right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.21f, nullptr, &center);
-        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, nullptr, &center);
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.43f, nullptr, &center);
         ImGui::DockBuilderDockWindow("###browser", left);
         ImGui::DockBuilderDockWindow("###inspector", right);
         ImGui::DockBuilderDockWindow("###history", right);
@@ -1515,6 +1537,18 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
     lastWorkspace_ = ws;
 }
 
+// Los paneles laterales crecen y encogen con la ventana (si no, al maximizar se quedan estrechos y con los datos
+// cortados). Se respeta la proporcion que tenga cada persona.
+static void scaleSidePanels(ImGuiDockNode* node, float k, float least) {
+    if (!node || !node->IsSplitNode()) return;
+    for (ImGuiDockNode* child : node->ChildNodes) {
+        if (!child) continue;
+        if (node->SplitAxis == ImGuiAxis_X && !centralOf(child) && centralOf(node))
+            child->SizeRef.x = std::max(least, child->SizeRef.x * k);
+        scaleSidePanels(child, k, least);
+    }
+}
+
 void App::drawDockspace() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGuiID dock = ImGui::GetID("SurgeDock");
@@ -1522,6 +1556,8 @@ void App::drawDockspace() {
     // pantalla de inicio): se construye la de Produccion.
     ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
     if (!node || (node->IsLeafNode() && node->Windows.Size == 0)) resetLayout_ = true;
+    if (!layoutChecked_ && !panelsKnown_ && !resetLayout_ && pendingWorkspace_.empty()) resetLayout_ = centreIsEmpty(dock, *this);
+    layoutChecked_ = true;
     if (platform::kIsWeb) {
         // En el navegador la ventana es la pagina: al pasar de ancha a estrecha
         // (girar el movil, redimensionar) se cambia a la distribucion adecuada.
@@ -1535,14 +1571,34 @@ void App::drawDockspace() {
         buildDefaultLayout(dock, pendingWorkspace_.empty() ? "Produccion" : pendingWorkspace_);
         resetLayout_ = false;
         pendingWorkspace_.clear();
+        dockWidth_ = vp->WorkSize.x;
     }
+    // Al arrancar se compara con el ancho que tenia la distribucion guardada.
+    ImGuiDockNode* root = ImGui::DockBuilderGetNode(dock);
+    const float before = dockWidth_ > 0 ? dockWidth_ : root ? root->Size.x : 0;
+    if (root && before > 0 && (dockWidth_ <= 0 || std::abs(vp->WorkSize.x - before) > 1))
+        scaleSidePanels(root, vp->WorkSize.x / before, (vp->WorkSize.x >= 1200 * uiScale() ? 252 : 170) * uiScale());
+    dockWidth_ = vp->WorkSize.x;
     ImGui::DockSpaceOverViewport(dock, vp, ImGuiDockNodeFlags_None);
 
     if (showPlaylist_) drawPlaylist(*this);
+    if (playlistFirst_ > 0) {  // su pestaña delante, sin quitarle el teclado a la ventana que lo tenga
+        --playlistFirst_;
+        ImGuiWindow* const w = ImGui::FindWindowByName("Playlist###playlist");
+        const ImGuiWindow* const nav = ImGui::GetCurrentContext()->NavWindow;
+        if (w && w->DockNode && w->DockNode->TabBar) {
+            if (nav && nav->RootWindow->DockNode == w->DockNode) ImGui::FocusWindow(w);  // lo tenía otra pestaña del mismo hueco
+            else w->DockNode->TabBar->NextSelectedTabId = w->TabId;
+        }
+    }
     if (showBrowser_) drawBrowser(*this);
     if (showInspector_) drawInspector(*this);
     if (showMixer_) drawMixer(*this);
     if (showVoiceLab_) drawVoiceLab(*this);
+    linksTick(lk_);
+    voiceAutoTick();
+    if (showLinks_) linksui::window(*this);
+    importui::window(*this);
     if (showTune_) drawTune(*this);
     else tuneFocused_ = false;
     if (showRestore_) drawRestore(*this);
@@ -1560,6 +1616,10 @@ void App::drawDockspace() {
     if (showSmartEdit_) drawSmartEdit(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();
+    unsigned open = 0;
+    for (size_t i = 0; i < panels().size(); ++i) open |= *panels()[i].second ? 1u << i : 0u;
+    if (open != panelsOpen_) ImGui::MarkIniSettingsDirty();
+    panelsOpen_ = open;
 }
 
 }  // namespace surge

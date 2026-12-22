@@ -1,0 +1,220 @@
+// Importar: leer ZIP, recorrer carpetas y decidir orden, nombre y tipo de cada pista.
+#include <cstdint>
+#include <fstream>
+
+#include "services/import/import_plan.h"
+#include "services/util/inflate.h"
+#include "test_framework.h"
+
+using namespace surge;
+namespace im = surge::import;
+
+namespace {
+
+// Hecho con Python: "Stems/02 Bajo 90bpm.wav" (DEFLATE), "Stems/01 Voz 90bpm.wav" (sin comprimir), la carpeta de un Mac y un PDF.
+const uint8_t kZip[] = {
+    80, 75, 3, 4, 20, 0, 0, 0, 8, 0, 131, 24, 34, 92, 100, 9, 192, 218, 78, 0, 0, 0, 48, 3, 0, 0, 23, 0,
+    0, 0, 83, 116, 101, 109, 115, 47, 48, 50, 32, 66, 97, 106, 111, 32, 57, 48, 98, 112, 109, 46, 119, 97, 118, 11, 242, 116,
+    115, 99, 96, 100, 98, 102, 97, 101, 99, 231, 224, 228, 226, 230, 225, 229, 227, 23, 16, 20, 18, 22, 17, 21, 19, 151, 144, 148,
+    146, 150, 145, 149, 147, 87, 80, 84, 82, 86, 81, 85, 83, 215, 208, 212, 210, 214, 209, 213, 211, 55, 48, 52, 50, 54, 49, 53,
+    51, 183, 176, 180, 178, 182, 177, 181, 179, 15, 26, 53, 99, 212, 140, 17, 98, 6, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0,
+    0, 131, 24, 34, 92, 228, 45, 116, 106, 7, 0, 0, 0, 7, 0, 0, 0, 22, 0, 0, 0, 83, 116, 101, 109, 115, 47, 48,
+    49, 32, 86, 111, 122, 32, 57, 48, 98, 112, 109, 46, 119, 97, 118, 82, 73, 70, 70, 118, 111, 122, 80, 75, 3, 4, 20, 0,
+    0, 0, 0, 0, 131, 24, 34, 92, 131, 22, 220, 140, 1, 0, 0, 0, 1, 0, 0, 0, 33, 0, 0, 0, 95, 95, 77, 65,
+    67, 79, 83, 88, 47, 83, 116, 101, 109, 115, 47, 46, 95, 48, 49, 32, 86, 111, 122, 32, 57, 48, 98, 112, 109, 46, 119, 97,
+    118, 120, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 131, 24, 34, 92, 140, 219, 240, 14, 3, 0, 0, 0, 3, 0, 0, 0,
+    15, 0, 0, 0, 83, 116, 101, 109, 115, 47, 108, 101, 101, 109, 101, 46, 112, 100, 102, 112, 100, 102, 80, 75, 1, 2, 20, 0,
+    20, 0, 0, 0, 8, 0, 131, 24, 34, 92, 100, 9, 192, 218, 78, 0, 0, 0, 48, 3, 0, 0, 23, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 128, 1, 0, 0, 0, 0, 83, 116, 101, 109, 115, 47, 48, 50, 32, 66, 97, 106, 111, 32, 57, 48,
+    98, 112, 109, 46, 119, 97, 118, 80, 75, 1, 2, 20, 0, 20, 0, 0, 0, 0, 0, 131, 24, 34, 92, 228, 45, 116, 106, 7,
+    0, 0, 0, 7, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 131, 0, 0, 0, 83, 116, 101,
+    109, 115, 47, 48, 49, 32, 86, 111, 122, 32, 57, 48, 98, 112, 109, 46, 119, 97, 118, 80, 75, 1, 2, 20, 0, 20, 0, 0,
+    0, 0, 0, 131, 24, 34, 92, 131, 22, 220, 140, 1, 0, 0, 0, 1, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 128, 1, 190, 0, 0, 0, 95, 95, 77, 65, 67, 79, 83, 88, 47, 83, 116, 101, 109, 115, 47, 46, 95, 48, 49,
+    32, 86, 111, 122, 32, 57, 48, 98, 112, 109, 46, 119, 97, 118, 80, 75, 1, 2, 20, 0, 20, 0, 0, 0, 0, 0, 131, 24,
+    34, 92, 140, 219, 240, 14, 3, 0, 0, 0, 3, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1,
+    254, 0, 0, 0, 83, 116, 101, 109, 115, 47, 108, 101, 101, 109, 101, 46, 112, 100, 102, 80, 75, 5, 6, 0, 0, 0, 0, 4,
+    0, 4, 0, 21, 1, 0, 0, 46, 1, 0, 0, 0, 0,};
+
+struct Folder {
+    fs::path dir = fs::temp_directory_path() / ("surge_importar_" + newId());
+    Folder() { fs::create_directories(dir); }
+    ~Folder() {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    std::string put(const std::string& name, const void* data = "x", size_t n = 1) const {
+        const fs::path p = dir / pathFromUtf8(name);
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary).write(static_cast<const char*>(data), std::streamsize(n));
+        return pathToUtf8(p);
+    }
+};
+
+std::string all(const im::Scan& s) {
+    std::string out;
+    for (const auto& f : s.files) out += f.name + ";";
+    return out;
+}
+
+}  // namespace
+
+TEST(zip_se_lee_y_se_saca_entero) {
+    Folder f;
+    const fs::path zip = pathFromUtf8(f.put("a.zip", kZip, sizeof kZip));
+    std::vector<ZipEntry> e;
+    std::string error;
+    CHECK(zipList(zip, e, error));
+    CHECK(e.size() == 4);
+    if (e.size() != 4) return;
+    CHECK(e[0].name == "Stems/02 Bajo 90bpm.wav");
+    std::string text;
+    CHECK(zipExtract(zip, e[0], f.dir / "bajo.wav", error));
+    CHECK(readFileToString(f.dir / "bajo.wav", text, error));
+    CHECK(text.size() == 68 * 12);
+    CHECK(text.substr(68, 6) == std::string("RIFF\0\1", 6));
+    CHECK(zipExtract(zip, e[1], f.dir / "voz.wav", error));
+    CHECK(readFileToString(f.dir / "voz.wav", text, error));
+    CHECK(text == "RIFFvoz");
+}
+
+TEST(zip_danado_o_con_contrasena_avisa_y_no_deja_restos) {
+    Folder f;
+    std::vector<uint8_t> bad(kZip, kZip + sizeof kZip);
+    bad[60] ^= 0x55;  // dentro de los datos comprimidos
+    const fs::path zip = pathFromUtf8(f.put("malo.zip", bad.data(), bad.size()));
+    std::vector<ZipEntry> e;
+    std::string error;
+    CHECK(zipList(zip, e, error));
+    if (e.empty()) return;
+    CHECK(!zipExtract(zip, e[0], f.dir / "x.wav", error));
+    CHECK(error.find("dañado") != std::string::npos);
+    CHECK(!fs::exists(f.dir / "x.wav"));
+    e[1].encrypted = true;
+    CHECK(!zipExtract(zip, e[1], f.dir / "y.wav", error));
+    CHECK(error.find("contraseña") != std::string::npos);
+    const fs::path cut = pathFromUtf8(f.put("cortado.zip", kZip, sizeof kZip / 2));
+    CHECK(!zipList(cut, e, error));
+    CHECK(e.empty());
+    std::atomic<bool> cancel{true};
+    const fs::path good = pathFromUtf8(f.put("bueno.zip", kZip, sizeof kZip));
+    CHECK(zipList(good, e, error));
+    CHECK(!zipExtract(good, e[0], f.dir / "z.wav", error, &cancel));
+    CHECK(error == "Cancelado");
+    CHECK(!fs::exists(f.dir / "z.wav"));
+}
+
+TEST(importar_recorre_carpetas_y_zip_en_orden) {
+    Folder f;
+    f.put("Pistas/10 Coro.wav");
+    f.put("Pistas/2 Bajo.wav");
+    f.put("Pistas/1 Voz.mp3");
+    f.put("Pistas/.oculto.wav");
+    f.put("Pistas/portada.png");
+    f.put("Pistas/mas/Guitarra.m4a");
+    f.put("Pistas/mas/melodia.mid");
+    const std::string zip = f.put("stems.zip", kZip, sizeof kZip);
+    const std::string folder = pathToUtf8(f.dir / "Pistas");
+    const auto s = im::scan({folder, zip, folder});
+    CHECK(all(s) == "1 Voz.mp3;2 Bajo.wav;10 Coro.wav;Guitarra.m4a;melodia.mid;01 Voz 90bpm.wav;02 Bajo 90bpm.wav;");
+    CHECK(s.problems.empty());
+    CHECK(s.skipped >= 2);  // el PNG y el PDF
+    if (s.files.size() != 7) return;
+    CHECK(s.files[0].from == "Pistas");
+    CHECK(s.files[3].kind == im::Kind::Convert);
+    CHECK(s.files[4].kind == im::Kind::Midi);
+    CHECK(s.files[5].zipped && s.files[5].from == "stems.zip");
+}
+
+TEST(importar_dice_lo_que_no_ha_podido_leer) {
+    Folder f;
+    const std::string rar = f.put("pack.rar"), pdf = f.put("letra.pdf"), zip = f.put("roto.zip", "no soy un zip", 13);
+    fs::create_directories(f.dir / "vacia");
+    const auto s = im::scan({rar, pdf, zip, pathToUtf8(f.dir / "vacia"), pathToUtf8(f.dir / "no existe.wav")});
+    CHECK(s.files.empty());
+    CHECK(s.problems.size() == 5);
+    if (s.problems.size() != 5) return;
+    CHECK(s.problems[0].find("descomprímelo") != std::string::npos);
+    CHECK(s.problems[2].find("dañado") != std::string::npos);
+    CHECK(s.problems[3].find("no tiene audio") != std::string::npos);
+    CHECK(s.problems[4].find("No se encuentra") != std::string::npos);
+}
+
+TEST(importar_la_carpeta_de_un_proyecto_lo_abre) {
+    Folder f;
+    f.put("Mi tema/Audio/Originals/voz.wav");
+    const std::string p = f.put("Mi tema/Mi tema.surge");
+    CHECK(im::scan({pathToUtf8(f.dir / "Mi tema")}).project == p);
+    CHECK(im::scan({p}).project == p);
+}
+
+TEST(importar_nombres_de_pista_limpios) {
+    using V = std::vector<std::string>;
+    CHECK(im::trackNames({"01_MiCancion_Voz_100bpm.wav", "02_MiCancion_Bajo_100bpm.wav", "03_MiCancion_808_100bpm.wav"}) == V({"Voz", "Bajo", "808"}));
+    CHECK(im::trackNames({"Noche (Lead Vocals).wav", "Noche (Drums).wav"}) == V({"Lead Vocals", "Drums"}));
+    CHECK(im::trackNames({"voz.wav", "voz.mp3"}) == V({"Voz", "Voz 2"}));
+    CHECK(im::trackNames({"Mi tema final.wav"}) == V({"Mi tema final"}));
+    CHECK(im::trackNames({"100 BPM.wav"}) == V({"100 BPM"}));  // no se queda sin nombre
+    CHECK(im::trackNames({"Tema_01_Kick.wav", "Tema_02_Snare.wav"}) == V({"Kick", "Snare"}));
+}
+
+TEST(importar_reconoce_el_tipo_de_pista) {
+    const std::pair<const char*, TrackRole> kCases[] = {
+        {"Vox_Dbl_L.wav", TrackRole::Doubles},      {"LEAD VOCAL.wav", TrackRole::LeadVocal},   {"Voz2.wav", TrackRole::LeadVocal},      {"Coros estribillo.wav", TrackRole::Harmonies},
+        {"backing vocals.mp3", TrackRole::Harmonies}, {"Ad-libs.wav", TrackRole::Adlibs},         {"Batería.wav", TrackRole::Drums},       {"Kick01.wav", TrackRole::Drums},
+        {"HH_loop.wav", TrackRole::Drums},          {"808 Am.wav", TrackRole::Bass},            {"Bajo.flac", TrackRole::Bass},          {"Tema (No Vocals).wav", TrackRole::Instrumental},
+        {"beat trap 140bpm.mp3", TrackRole::Instrumental}, {"Riser fx.wav", TrackRole::Ambience}, {"Guitarra.wav", TrackRole::Other},      {"Chatarra.wav", TrackRole::Other},
+        {"Segunda voz.wav", TrackRole::SecondVocal}, {"instrumental sin voz.mp3", TrackRole::Instrumental}};
+    for (const auto& [name, role] : kCases) {
+        if (im::roleFor(name) != role) std::printf("  %s -> %s\n", name, trackRoleName(im::roleFor(name)));
+        CHECK(im::roleFor(name) == role);
+    }
+}
+
+TEST(importar_lee_tempo_y_tono_del_nombre) {
+    CHECK(im::tempoInName("Loop 95 BPM.wav") == 95);
+    CHECK(im::tempoInName("beat_140bpm_Am.mp3") == 140);
+    CHECK(im::tempoInName("bpm128 synth.wav") == 128);
+    CHECK(im::tempoInName("808 Bass.wav") == 0);
+    CHECK(im::tempoInName("Toma 95.wav") == 0);
+    // Un numero suelto vale si coincide con lo que se oye (o con el doble o la mitad).
+    CHECK(im::tempoInName("Beat 140 en La menor.wav", 140.3) == 140);
+    CHECK(im::tempoInName("Beat 140 en La menor.wav", 70.1) == 140);
+    CHECK(im::tempoInName("Beat 140 en La menor.wav", 95) == 0);
+    CHECK(im::tempoInName("808 Bass 12.wav", 101) == 0);
+    int key = -1;
+    bool minor = false;
+    CHECK(im::keyInName("Guitar_F#m_90bpm.wav", key, minor) && key == 6 && minor);
+    CHECK(im::keyInName("pad Bb maj.wav", key, minor) && key == 10 && !minor);
+    CHECK(im::keyInName("melodia (La) A minor.wav", key, minor) && key == 9 && minor);
+    CHECK(im::keyInName("beat_140bpm_Am.mp3", key, minor) && key == 9 && minor);
+    CHECK(im::keyInName("Beat 140 en La menor.wav", key, minor) && key == 9 && minor);
+    CHECK(im::keyInName("Fa# menor 90bpm.wav", key, minor) && key == 6 && minor);
+    CHECK(im::keyInName("Pista Sol#m.wav", key, minor) && key == 8 && minor);
+    CHECK(im::keyInName("Mi bemol mayor.wav", key, minor) && key == 3 && !minor);
+    CHECK(im::keyInName("guitarra_Do_mayor_v2.wav", key, minor) && key == 0 && !minor);
+    CHECK(!im::keyInName("La mayor estafa.wav", key, minor));
+    CHECK(!im::keyInName("Mi menor problema.wav", key, minor));
+    CHECK(!im::keyInName("Solo de guitarra.wav", key, minor));
+    CHECK(!im::keyInName("Si te vas.wav", key, minor));
+    CHECK(!im::keyInName("A la calle.wav", key, minor));
+    CHECK(!im::keyInName("Entrevista AM.wav", key, minor));
+    CHECK(!im::keyInName("Bajo.wav", key, minor));
+}
+
+TEST(importar_sabe_si_son_pistas_de_la_misma_cancion) {
+    CHECK(im::sameLength({180.0, 180.0, 179.98, 180.0}));
+    CHECK(im::sameLength({180.0, 180.0, 120.0}));  // una se corta antes
+    CHECK(!im::sameLength({180.0, 95.0, 120.0}));
+    CHECK(!im::sameLength({4.0, 4.0, 4.0}));  // bucles
+    CHECK(!im::sameLength({180.0}));
+}
+
+TEST(importar_ordena_como_una_persona) {
+    CHECK(im::naturalLess("Pista 2.wav", "Pista 10.wav"));
+    CHECK(!im::naturalLess("Pista 10.wav", "Pista 2.wav"));
+    CHECK(im::naturalLess("árbol.wav", "Barco.wav"));
+    CHECK(im::naturalLess("a/1.wav", "b/0.wav"));
+    CHECK(!im::naturalLess("a", "a"));
+    CHECK(im::naturalLess("007.wav", "8.wav"));
+}

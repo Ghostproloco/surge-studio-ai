@@ -1,0 +1,293 @@
+#include "services/voice/voice_library.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <fstream>
+
+#include "services/util/sha256.h"
+#include "services/voice/voice_engine.h"
+
+namespace surge::voice {
+
+using json = nlohmann::json;
+
+namespace {
+
+std::string lowerExtension(const fs::path& p) {
+    std::string e = pathToUtf8(p.extension());
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return e;
+}
+
+std::string text(const json& j, const char* key) {
+    return j.is_object() && j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string();
+}
+
+fs::path beside(const fs::path& model, const std::string& suffix) {
+    return model.parent_path() / pathFromUtf8(pathToUtf8(model.filename()) + suffix);
+}
+
+// Tamaño y fecha: si cambian, el modelo es otro y lo leído por el motor ya no vale.
+std::string stamp(const fs::path& model) {
+    std::error_code ec;
+    const auto size = fs::file_size(model, ec);
+    if (ec) return {};
+    const auto when = fs::last_write_time(model, ec);
+    return std::to_string(size) + "-" + (ec ? std::string("0") : std::to_string(static_cast<long long>(when.time_since_epoch().count())));
+}
+
+}  // namespace
+
+std::string VoiceRights::missing() const {
+    if (basis != "own" && basis != "written_permission" && basis != "open_license") return "Di de quién es esta voz";
+    if (basis != "own" && owner.empty()) return "Escribe de quién es la voz";
+    if (basis == "written_permission" && document.empty()) return "Adjunta el permiso por escrito";
+    if (!confirmed) return "Confirma que es cierto";
+    return {};
+}
+
+json rightsToJson(const VoiceRights& r) {
+    json j = {{"basis", r.basis}, {"voice_owner", r.owner}, {"confirmed", r.confirmed}, {"date", r.date}};
+    if (!r.document.empty()) j["document"] = r.document;
+    if (!r.note.empty()) j["note"] = r.note;
+    return j;
+}
+
+VoiceRights rightsFromJson(const json& j) {
+    VoiceRights r;
+    if (!j.is_object()) return r;
+    r.basis = text(j, "basis");
+    r.owner = text(j, "voice_owner");
+    r.date = text(j, "date");
+    r.document = text(j, "document");
+    r.note = text(j, "note");
+    r.confirmed = j.contains("confirmed") && j["confirmed"].is_boolean() && j["confirmed"].get<bool>();
+    return r;
+}
+
+VoiceRights rightsFromConsent(const json& consent) {
+    VoiceRights r = rightsFromJson(consent);
+    if (!consent.is_object() || !r.basis.empty()) return r;
+    auto yes = [&](const char* key) { return consent.contains(key) && consent[key].is_boolean() && consent[key].get<bool>(); };
+    if (yes("own_voice"))
+        r.basis = "own";
+    else if (yes("authorized"))
+        r.basis = "written_permission";  // antes no se pedia el documento: hay que completarlo
+    r.confirmed = r.basis == "own";
+    r.date = text(consent, "confirmed_at");
+    return r;
+}
+
+std::string rightsLabel(const VoiceRights& r) {
+    if (!r.complete()) return "Falta el permiso";
+    if (r.basis == "own") return "Tu voz";
+    if (r.basis == "open_license") return "Licencia abierta de " + r.owner;
+    return "Con permiso de " + r.owner;
+}
+
+bool parseRange(const json& j, VoiceRange& out) {
+    if (!j.is_object()) return false;
+    VoiceRange r;
+    double* to[] = {&r.low, &r.mid, &r.high};
+    const char* keys[] = {"low", "mid", "high"};
+    for (int i = 0; i < 3; ++i) {
+        if (!j.contains(keys[i]) || !j[keys[i]].is_number()) return false;
+        *to[i] = j[keys[i]].get<double>();
+    }
+    if (!r.known()) return false;
+    out = r;
+    return true;
+}
+
+json rangeToJson(const VoiceRange& r) { return {{"low", r.low}, {"mid", r.mid}, {"high", r.high}}; }
+
+VoiceRange rangeForRegister(const std::string& reg) {
+    if (reg == "grave") return {80, 110, 170};
+    if (reg == "media") return {120, 165, 260};
+    if (reg == "aguda") return {160, 220, 380};
+    return {};
+}
+
+std::string registerOf(const VoiceRange& r) {
+    if (!r.known()) return {};
+    return r.mid < 135 ? "grave" : r.mid < 190 ? "media" : "aguda";
+}
+
+VoiceRange VoiceCard::range() const {
+    VoiceRange r;
+    if (info.is_object() && info.contains("range") && parseRange(info["range"], r)) return r;
+    return rangeForRegister(registerName);
+}
+
+bool VoiceCard::rangeFromModel() const {
+    VoiceRange r;
+    return info.is_object() && info.contains("range") && parseRange(info["range"], r);
+}
+
+std::string VoiceCard::error() const { return text(info, "error"); }
+
+bool VoiceCard::hasIndex() const {
+    if (!index.empty()) return true;
+    return info.is_object() && info.contains("index") && info["index"].is_object() && info["index"].value("embedded", false);
+}
+
+json readManifestInfo(const fs::path& model) {
+    // El formato guarda el manifiesto primero y sin comprimir (docs/VOICE_LAB.md): basta la cabecera local del ZIP.
+    const json broken = {{"error", "El archivo .surgevoice está dañado"}};
+    std::ifstream f(model, std::ios::binary);
+    unsigned char h[30];
+    if (!f.read(reinterpret_cast<char*>(h), sizeof h)) return broken;
+    auto u16 = [&](int i) { return uint32_t(h[i]) | uint32_t(h[i + 1]) << 8; };
+    auto u32 = [&](int i) { return u16(i) | u16(i + 2) << 16; };
+    if (u32(0) != 0x04034b50u) return broken;
+    const uint32_t flags = u16(6), method = u16(8), size = u32(18), nameLen = u16(26), extra = u16(28);
+    std::string name(nameLen, '\0');
+    if (nameLen > 64 || !f.read(name.data(), nameLen)) return {};
+    if (name != "manifest.json" || method != 0 || (flags & 9) != 0 || size == 0 || size > (1u << 20) || u32(22) != size) return {};
+    f.seekg(extra, std::ios::cur);
+    std::string body(size, '\0');
+    if (!f.read(body.data(), size)) return broken;
+    const json man = json::parse(body, nullptr, false);
+    if (!man.is_object() || text(man, "format") != "surgevoice") return broken;
+    const json rvc = man.value("rvc", json::object());
+    if (!rvc.is_object() || !rvc.contains("sample_rate") || !rvc["sample_rate"].is_number_integer()) return {};
+    json info = {{"version", text(rvc, "version")}, {"sample_rate", rvc["sample_rate"]}, {"speakers", 1}, {"f0", true}};
+    if (man.contains("range") && man["range"].is_object()) info["range"] = man["range"];
+    if (man.contains("files") && man["files"].is_object() && man["files"].contains("model.index")) info["index"] = {{"embedded", true}};
+    for (const char* k : {"name", "creator", "created_at", "app", "consent", "training"})
+        if (man.contains(k)) info["surgevoice"][k] = man[k];
+    return info;
+}
+
+fs::path cardFile(const fs::path& model) { return beside(model, ".ficha.json"); }
+fs::path sampleFile(const fs::path& model) { return beside(model, ".muestra.wav"); }
+
+static void readSavedCard(const fs::path& model, VoiceCard& c) {
+    std::error_code ec;
+    std::string body, err;
+    if (!fs::exists(cardFile(model), ec) || !readFileToString(cardFile(model), body, err)) return;
+    const json j = json::parse(body, nullptr, false);
+    if (!j.is_object()) return;
+    if (!text(j, "name").empty()) c.name = text(j, "name");
+    c.rights = rightsFromJson(j.value("rights", json()));
+    // El documento tiene que seguir ahí: sin él, el permiso no está completo.
+    if (!c.rights.document.empty() && !fs::exists(model.parent_path() / pathFromUtf8(c.rights.document), ec)) c.rights.document.clear();
+    c.registerName = text(j, "register");
+    if (!rangeForRegister(c.registerName).known()) c.registerName.clear();
+    const std::string ix = text(j, "index");
+    if (!c.surgevoice && j.contains("index")) {  // "" = se eligió usarlo sin índice
+        if (ix.empty())
+            c.index.clear();
+        else if (fs::exists(model.parent_path() / pathFromUtf8(ix), ec))
+            c.index = pathToUtf8(model.parent_path() / pathFromUtf8(ix));
+    }
+    if (j.contains("info") && j["info"].is_object() && text(j, "stamp") == stamp(model)) c.info = j["info"];
+}
+
+VoiceCard loadCard(const fs::path& model) {
+    VoiceCard c;
+    c.path = pathToUtf8(model);
+    c.name = pathToUtf8(model.stem());
+    c.surgevoice = lowerExtension(model) == ".surgevoice";
+    std::error_code ec;
+    const auto size = fs::file_size(model, ec);
+    c.bytes = ec ? 0 : size;
+    if (!c.surgevoice) c.index = guessIndexFor(model);
+    if (fs::exists(sampleFile(model), ec)) c.sample = pathToUtf8(sampleFile(model));
+    readSavedCard(model, c);
+    if (c.surgevoice && c.info.is_null()) c.info = readManifestInfo(model);
+    // Las voces entrenadas en SURGE ya llevan dentro lo que se declaró al entrenarlas.
+    if (c.rights.basis.empty() && c.info.is_object() && c.info.contains("surgevoice") && c.info["surgevoice"].is_object())
+        c.rights = rightsFromConsent(c.info["surgevoice"].value("consent", json()));
+    return c;
+}
+
+bool saveCard(const VoiceCard& c, std::string& error) {
+    const fs::path model = pathFromUtf8(c.path);
+    json j = {{"format", 1}, {"name", c.name}, {"rights", rightsToJson(c.rights)}};
+    if (!c.registerName.empty()) j["register"] = c.registerName;
+    if (!c.surgevoice) j["index"] = c.index.empty() ? std::string() : pathToUtf8(pathFromUtf8(c.index).filename());
+    if (c.info.is_object()) {
+        j["info"] = c.info;
+        j["stamp"] = stamp(model);
+    }
+    if (writeFileAtomic(cardFile(model), j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), error)) return true;
+    error = "No se pudo guardar la ficha de la voz: " + error;
+    return false;
+}
+
+std::vector<VoiceCard> listVoices(const fs::path& dir) {
+    std::vector<VoiceCard> out;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string x = lowerExtension(it->path());
+        std::error_code e2;
+        if ((x == ".pth" || x == ".surgevoice") && it->is_regular_file(e2)) out.push_back(loadCard(it->path()));
+    }
+    std::sort(out.begin(), out.end(), [](const VoiceCard& a, const VoiceCard& b) {
+        std::string x = a.name, y = b.name;
+        for (std::string* s : {&x, &y})
+            std::transform(s->begin(), s->end(), s->begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return x != y ? x < y : a.path < b.path;
+    });
+    return out;
+}
+
+bool addVoice(const fs::path& model, const fs::path& dir, fs::path& out, std::string& error) {
+    const std::string x = lowerExtension(model);
+    if (x != ".pth" && x != ".surgevoice") {
+        error = "Ese archivo no es un modelo de voz (.surgevoice o .pth)";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        error = "No se pudo crear la carpeta de voces: " + ec.message();
+        return false;
+    }
+    if (fs::equivalent(model.parent_path(), dir, ec) && !ec) {  // ya está en la biblioteca
+        out = model;
+        return true;
+    }
+    out = uniquePath(dir / model.filename());
+    fs::copy_file(model, out, fs::copy_options::none, ec);
+    if (ec) {
+        error = "No se pudo copiar " + pathToUtf8(model.filename()) + ": " + ec.message();
+        return false;
+    }
+    if (x == ".pth") {
+        const std::string ix = guessIndexFor(model);
+        if (!ix.empty()) {
+            // El índice toma el nombre del modelo: así se reconoce como suyo.
+            const fs::path to = uniquePath(dir / pathFromUtf8(pathToUtf8(out.stem()) + ".index"));
+            fs::copy_file(pathFromUtf8(ix), to, fs::copy_options::none, ec);
+        }
+    }
+    return true;
+}
+
+bool attachDocument(VoiceCard& c, const fs::path& document, std::string& error) {
+    std::error_code ec;
+    if (!fs::is_regular_file(document, ec) || ec) {
+        error = "No se encuentra el documento";
+        return false;
+    }
+    // Al volver a entrenar la misma voz el permiso suele ser el mismo: una copia basta. Solo cuenta si ya está al lado de la
+    // voz: un documento recién elegido llega con su ruta entera, y ese hay que copiarlo.
+    if (const fs::path have = pathFromUtf8(c.rights.document); !have.empty() && have == have.filename()) {
+        const fs::path now = pathFromUtf8(c.path).parent_path() / have;
+        std::string e1, e2;
+        if (fs::is_regular_file(now, ec) && sha256File(now, e1) == sha256File(document, e2) && e1.empty() && e2.empty()) return true;
+    }
+    const fs::path to = uniquePath(beside(pathFromUtf8(c.path), ".permiso" + pathToUtf8(document.extension())));
+    fs::copy_file(document, to, fs::copy_options::none, ec);
+    if (ec) {
+        error = "No se pudo copiar el documento: " + ec.message();
+        return false;
+    }
+    c.rights.document = pathToUtf8(to.filename());
+    return true;
+}
+
+}  // namespace surge::voice

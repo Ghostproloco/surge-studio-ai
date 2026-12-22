@@ -2,12 +2,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 #include "imgui_internal.h"
+#include "engine/timeline/clip_grid.h"
 #include "engine/timeline/midi_edit.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
+#include "ui/timeline/clip_tools.h"
+#include "ui/timeline/sections_band.h"
 
 namespace surge {
 
@@ -16,7 +21,12 @@ using namespace surge::ui;
 
 namespace {
 
-enum class DragKind { None, Move, TrimL, TrimR, FadeIn, FadeOut, Scrub, LoopSel, PunchSel, HScroll, Marquee, AutoPoint, Comp };
+constexpr float kClipHeader = 16.0f;                // alto de la cabecera de un clip (con la interfaz al 100 %)
+constexpr float kFadeHandleY = kClipHeader + 6.0f;  // centro de los tiradores de fundido: justo debajo, sin pisar el nombre
+constexpr float kRepeatW = 24.0f;                   // esquina de arriba a la derecha de un clip: tirar de ella lo repite
+constexpr float kRepeatMin = 64.0f;                 // ancho minimo del clip para que salga
+
+enum class DragKind { None, Move, TrimL, TrimR, StretchL, StretchR, Repeat, Slip, FadeIn, FadeOut, Scrub, LoopSel, PunchSel, HScroll, Marquee, AutoPoint, Comp };
 
 struct DragState {
     DragKind kind = DragKind::None;
@@ -38,6 +48,14 @@ struct DragState {
     std::vector<std::string> selBefore;
     int autoIndex = -1;  // punto de automatizacion arrastrado
     int takeNo = 0;      // comping: carril de toma pulsado
+    double smp0 = 0;     // muestra que habia bajo el raton al pulsar
+    // Alt al empezar elige que hace el gesto (copiar, estirar); solo quita el iman si se suelta y se vuelve a pulsar.
+    bool altAtStart = false;
+    bool copy = false;                     // se arrastra una copia
+    std::map<std::string, Clip> shape;     // estirando: como quedaria cada clip (el proyecto no cambia hasta soltar)
+    double factor = 1;                     // estirando: duracion nueva / la de ahora
+    int64_t anchor = 0;                    // estirando: lo que no se mueve
+    int times = 0;                         // repitiendo: copias
 };
 
 DragState g_drag;
@@ -60,45 +78,158 @@ float fadeEnv(const Clip& c, int64_t rel) {
 
 }  // namespace
 
+// 'fromSource': el audio del clip se esta calculando y se dibuja el original en su sitio (edit::sourceRange).
 static void drawWaveform(ImDrawList* dl, const MediaItem& m, const Clip& c, float x0, float y0, float x1, float y1,
-                         float clipLeft, double spp, double viewStart, float laneX0, float visL, float visR,
-                         unsigned color) {
+                         double spp, double viewStart, float laneX0, float visL, float visR, unsigned color,
+                         bool fromSource = false) {
     if (!m.peaks || !m.buffer) return;
     const int nch = m.buffer->numChannels();
     const float gain = std::pow(10.0f, c.gainDb / 20.0f);
     const float chH = (y1 - y0) / float(nch);
-    const ImU32 wcol = col(color, 0.92f);
-    const ImU32 ccol = col(kRed, 0.95f);
+    const bool lt = currentPalette().light;
+    // Punta mas viva y nucleo mas denso. En el tema claro la onda se oscurece para que se vea (contraste >= 3:1).
+    const unsigned tip = lt ? mix(color, 0x000000, 0.46f) : mix(color, 0xFFFFFF, 0.34f);
+    const unsigned core = lt ? mix(color, 0x000000, 0.30f) : mix(color, kBg2, 0.12f);
+    const ImU32 cTip = col(tip, 0.96f), cCore = col(core, 0.90f), cRed = col(kRed);
     const float px0 = std::max(std::floor(x0), visL), px1 = std::min(std::ceil(x1), visR);
+    const ImVec2 w = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    struct Col {
+        float ya, yb;
+        bool clip;
+    };
+    static std::vector<Col> cs;
     for (int ch = 0; ch < nch; ++ch) {
         const float mid = y0 + chH * (ch + 0.5f);
         const float amp = chH * 0.47f;
-        dl->AddLine(ImVec2(px0, mid), ImVec2(px1, mid), col(color, 0.25f));
+        cs.clear();
+        float first = px0;
         for (float px = px0; px < px1; px += 1.0f) {
             const double t0 = viewStart + double(px - laneX0) * spp;
             const double t1 = t0 + spp;
             const int64_t rel0 = int64_t(std::floor(t0)) - c.start, rel1 = int64_t(std::ceil(t1)) - c.start;
-            if (rel1 <= 0 || rel0 >= c.length) continue;
-            const int64_t s0 = c.offset + std::max<int64_t>(0, rel0);
-            const int64_t s1 = c.offset + std::min<int64_t>(c.length, std::max(rel1, rel0 + 1));
+            if (rel1 <= 0 || rel0 >= c.length) {
+                if (cs.empty()) first = px + 1;
+                continue;
+            }
+            int64_t s0 = std::max<int64_t>(0, rel0), s1 = std::min<int64_t>(c.length, std::max(rel1, rel0 + 1));
+            if (fromSource) {
+                const auto r = edit::sourceRange(c, c.start + s0, c.start + s1);
+                s0 = r.start;
+                s1 = r.start + std::max<int64_t>(1, r.length);
+            } else {
+                s0 += c.offset;
+                s1 += c.offset;
+            }
             float mn, mx;
             m.peaks->range(ch, s0, s1, mn, mx);
             const float env = gain * fadeEnv(c, std::clamp<int64_t>((rel0 + rel1) / 2, 0, c.length - 1));
             const bool clipped = std::max(std::fabs(mn), std::fabs(mx)) * gain >= 0.999f;
             float ya = mid - std::clamp(mx * env, -1.0f, 1.0f) * amp;
             float yb = mid - std::clamp(mn * env, -1.0f, 1.0f) * amp;
-            if (yb - ya < 1.0f) yb = ya + 1.0f;
-            dl->AddLine(ImVec2(px + 0.5f, ya), ImVec2(px + 0.5f, yb), clipped ? ccol : wcol);
+            if (yb - ya < 1.2f) {
+                const float cy = (ya + yb) * 0.5f;
+                ya = cy - 0.6f;
+                yb = cy + 0.6f;
+            }
+            cs.push_back({ya, yb, clipped});
+        }
+        // Tres vertices por columna (punta, centro, punta), compartidos con la siguiente: silueta continua,
+        // con degradado y menos vertices que una linea por columna.
+        const int n = int(cs.size());
+        for (int i0 = 0; i0 < n - 1; i0 += 4096) {
+            const int m0 = std::min(n - i0, 4097);
+            dl->PrimReserve((m0 - 1) * 12, m0 * 3);
+            const unsigned b0 = dl->_VtxCurrentIdx;
+            for (int i = 0; i < m0; ++i) {
+                const Col& k = cs[size_t(i0 + i)];
+                const float x = first + float(i0 + i) + 0.5f;
+                const ImU32 t = k.clip ? cRed : cTip;
+                dl->PrimWriteVtx(ImVec2(x, k.ya), w, t);
+                dl->PrimWriteVtx(ImVec2(x, std::clamp(mid, k.ya, k.yb)), w, cCore);
+                dl->PrimWriteVtx(ImVec2(x, k.yb), w, t);
+            }
+            for (int i = 0; i + 1 < m0; ++i) {
+                const unsigned a = b0 + unsigned(i) * 3;
+                for (unsigned q : {a, a + 3, a + 1, a + 1, a + 3, a + 4, a + 1, a + 4, a + 2, a + 2, a + 4, a + 5}) dl->PrimWriteIdx(ImDrawIdx(q));
+            }
         }
     }
-    (void)clipLeft;
+}
+
+// Menu de un clip. Tras una orden que crea o quita clips no se vuelve a tocar 'c': puede haber cambiado de sitio.
+static void clipMenu(App& app) {
+    Project& P = app.project_;
+    const Clip* c = P.findClip(app.selectedClip_);
+    if (!c) return;
+    const std::string id = c->id;
+    const size_t n = app.selectedClipIds().size();
+    if (n > 1)
+        ImGui::TextDisabled("%zu clips seleccionados", n);
+    else
+        ImGui::TextDisabled("%s", c->name.c_str());
+    ImGui::Separator();
+    if (ImGui::MenuItem("Copiar", "Ctrl+C")) app.copySelection(false);
+    if (ImGui::MenuItem("Cortar", "Ctrl+X")) return app.copySelection(true);
+    if (ImGui::MenuItem("Pegar en el cursor", "Ctrl+V", false, app.hasClipboard())) return app.pasteClipboard();
+    if (ImGui::MenuItem("Duplicar", "Ctrl+D")) return app.duplicateSelection();
+    if (ImGui::MenuItem("Dividir en el cursor", "S")) return app.splitAtPlayhead();
+    ImGui::Separator();
+    clips::menu(app, *c);
+    c = P.findClip(id);
+    if (!c) return;
+    ImGui::Separator();
+    if (ImGui::MenuItem(c->muted ? "Activar clip" : "Silenciar clip", "M")) {
+        app.beginEdit("Silenciar clip");
+        P.findClip(id)->muted = !c->muted;
+        app.endEdit();
+    }
+    if (ImGui::MenuItem("Ganancia a 0 dB", nullptr, false, c->gainDb != 0)) {
+        app.beginEdit("Ganancia de clip");
+        P.findClip(id)->gainDb = 0;
+        app.endEdit();
+    }
+    if (ImGui::MenuItem("Usar como region de loop")) {
+        app.beginEdit("Region de loop");
+        P.loopStart = c->start;
+        P.loopEnd = c->end();
+        P.loopEnabled = true;
+        app.endEdit();
+    }
+    if (ImGui::MenuItem("Usar como region de pinchazo")) app.setPunchRange(c->start, c->end(), true);
+    if (!c->takeGroup.empty()) {
+        Track* ow = nullptr;
+        P.findClip(id, &ow);
+        const bool on = app.takeLanes_.count(ow->id) > 0;
+        if (ImGui::MenuItem("Carriles de tomas (comping)", nullptr, on)) {
+            if (on)
+                app.takeLanes_.erase(ow->id);
+            else
+                app.takeLanes_.insert(ow->id);
+        }
+    }
+    ImGui::Separator();
+    if (c->midi) {
+        if (ImGui::MenuItem("Abrir piano roll")) app.pianoOpen(id);
+        if (ImGui::MenuItem("Exportar como archivo .mid...")) app.exportMidi(id);
+    } else {
+        if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion (SURGE TUNE)")) app.tuneOpen(id);
+        if (ImGui::MenuItem(c->restore.empty() ? "Restaurar audio (ruido, clics...)" : "Editar restauracion")) app.restoreOpen(id);
+        if (ImGui::MenuItem("Separar pistas (voz, bateria, bajo...)")) app.stemsOpen(id);
+        if (ImGui::MenuItem("Analizar nivel y sonoridad")) {
+            std::string r;
+            app.runCommand("audio.analyze", r);
+            app.toast(r, kCyan, 10);
+        }
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Eliminar", "Supr")) app.deleteSelection();
 }
 
 void drawPlaylist(App& app) {
     const float s = app.uiScale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    bool open = ImGui::Begin("Playlist###playlist", &app.showPlaylist_, ImGuiWindowFlags_NoScrollbar |
-                                                                            ImGuiWindowFlags_NoScrollWithMouse);
+    bool open = ImGui::Begin("Playlist###playlist", &app.showPlaylist_, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                                                            ImGuiWindowFlags_NoNavInputs);
     ImGui::PopStyleVar();
     if (!open) {
         ImGui::End();
@@ -133,6 +264,10 @@ void drawPlaylist(App& app) {
                    "Eliminar seleccion (Supr) - reversible"))
         app.deleteSelection();
     ImGui::SameLine();
+    if (iconButton("stretch", Icon::Stretch, tb, app.stretchEdges_, false,
+                   "Estirar: al tirar del borde de un clip cambia su duración sin cortarlo.\nSin este botón: Alt + arrastrar el borde."))
+        app.stretchEdges_ = !app.stretchEdges_;
+    ImGui::SameLine();
     ImGui::TextDisabled("  |  ");
     ImGui::SameLine();
     if (ImGui::Button("-", ImVec2(tb, tb))) app.spp_ = std::min(app.spp_ * 1.5, sr * 4);
@@ -160,9 +295,11 @@ void drawPlaylist(App& app) {
         ImGui::End();
         return;
     }
-    const float headerW = std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), rulerH = 30 * s, hbarH = 30 * s;  // abajo: vista general (minimapa)
+    const float headerW = std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), bandH = 22 * s;  // arriba: partes de la cancion
+    const float rulerH = 30 * s + bandH, hbarH = 30 * s;                                         // abajo: vista general (minimapa)
     const float laneX0 = origin.x + headerW, laneX1 = origin.x + avail.x;
     const float laneW = laneX1 - laneX0;
+    const float rulerY0 = origin.y + bandH;
     const float tracksY0 = origin.y + rulerH, tracksY1 = origin.y + avail.y - hbarH;
     ImGui::SetNextItemAllowOverlap();  // los botones M/S dibujados encima tienen prioridad
     ImGui::InvisibleButton("##canvas", avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
@@ -258,6 +395,12 @@ void drawPlaylist(App& app) {
     // ---- Pistas y clips ----
     std::string hoverTrack;
     float y = tracksY0 - app.scrollY_;
+    // Centro de las asas de fundido (en el borde de abajo de la cabecera): ahi se dibujan y ahi se tocan. Sin fundido,
+    // un poco hacia dentro para no tapar el borde de recortar.
+    auto fadeHandles = [&](const Clip& c) {
+        return std::pair(xOf(double(c.start + c.fadeIn)) + (c.fadeIn ? 0.0f : 7.2f * s),
+                         xOf(double(c.end() - c.fadeOut)) - (c.fadeOut ? 0.0f : 7.2f * s));
+    };
     struct HitClip {
         std::string clipId, trackId;
         float x0, x1, y0, y1;
@@ -306,9 +449,9 @@ void drawPlaylist(App& app) {
                     if (cx1 < laneX0 || cx0 > laneX1) continue;
                     const float cy0 = ly0 + 2 * s, cy1 = ly1 - 3 * s;
                     dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy1), c.muted ? col(kPanel) : col(t.color, 0.55f), 2.0f);
-                    if (auto media = app.pool_.get(c.mediaId); media && !c.midi)
-                        drawWaveform(dl, *media, c, cx0, cy0, cx1, cy1, cx0, app.spp_, app.viewStart_, laneX0, laneX0,
-                                     laneX1, c.muted ? kTextOff : mix(t.color, 0xFFFFFF, 0.45f));
+                    if (const auto w = clips::shown(app, c); w.media)
+                        drawWaveform(dl, *w.media, c, cx0, cy0, cx1, cy1, app.spp_, app.viewStart_, laneX0, laneX0,
+                                     laneX1, c.muted ? kTextOff : mix(t.color, 0xFFFFFF, 0.45f), w.fromSource);
                     dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), c.muted ? col(kBorder) : col(kText, 0.85f), 2.0f, 0,
                                 c.muted ? 1.0f : 1.5f);
                 }
@@ -327,7 +470,7 @@ void drawPlaylist(App& app) {
         ImGui::PushFont(fonts().semibold);
         // El nombre no se monta sobre los botones A / M / S.
         dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(narrowHeader ? laneX0 - 4 * s : laneX0 - 114 * s, ry1), true);
-        dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 7 * s), col(t.mute ? kTextOff : kText), t.name.c_str());
+        dl->AddText(ImVec2(origin.x + 12 * s, ry0 + 7 * s), col(t.mute ? kTextOff : kText), fitText(t.name.c_str(), laneX0 - (narrowHeader ? 4 : 114) * s - origin.x - 12 * s).c_str());
         dl->PopClipRect();
         ImGui::PopFont();
         if (!narrowHeader)
@@ -399,28 +542,53 @@ void drawPlaylist(App& app) {
         for (const Clip& c : t.clips) order.push_back(&c);
         std::stable_partition(order.begin(), order.end(), [](const Clip* c) { return c->muted; });
         for (const Clip* cp : order) {
-            const Clip& c = *cp;
+            const auto shape = g_drag.shape.find(cp->id);  // se esta estirando: se dibuja como quedaria
+            const Clip& c = shape == g_drag.shape.end() ? *cp : shape->second;
             float cx0 = xOf(double(c.start)), cx1 = xOf(double(c.end()));
             if (cx1 < laneX0 || cx0 > laneX1) continue;
             cx1 = std::max(cx1, cx0 + 2.0f);
             const float cy0 = ry0 + 2 * s, cy1 = ry1 - 3 * s;
             hits.push_back({c.id, t.id, cx0, cx1, cy0, cy1});
             const bool csel = app.isClipSelected(c.id);
-            auto media = c.midi ? nullptr : app.pool_.get(c.mediaId);
+            const auto wave = clips::shown(app, c);
+            const auto& media = wave.media;
             const bool missing = !c.midi && (!media || media->missing);
             const bool loading = media && !media->missing && !media->buffer;
             unsigned base = missing ? kRed : t.color;
             unsigned bg = mix(kBg2, base, c.muted ? 0.08f : 0.20f);
-            dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(bg), 3.0f);
-            const float hh = 15 * s;
-            dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy0 + hh), col(mix(kPanelHi, base, c.muted ? 0.2f : 0.55f)),
-                              3.0f, ImDrawFlags_RoundCornersTop);
+            const bool lt = currentPalette().light;
+            const float rr = std::min(6 * s, (cx1 - cx0) * 0.5f);
+            const float hh = kClipHeader * s;
+            const ImGuiID clipFx = ImGui::GetID(c.id.c_str());
+            if (csel && fx::light().brightness() > 0) {
+                fx::additive(dl);
+                fx::glow(dl, ImVec2(cx0, cy0), ImVec2(cx1, cy1), 12 * s, col(base, lt ? 0.35f : 0.55f), rr);
+                fx::normal(dl);
+            }
+            // Cuerpo con degradado (mas claro junto a la cabecera) y cabecera con canto de luz.
+            fx::gradientV(dl, ImVec2(cx0, cy0), ImVec2(cx1, cy1), mix(bg, base, c.muted ? 0.02f : (lt ? 0.05f : 0.16f)), bg, rr);
+            const unsigned hd = mix(kPanelHi, base, c.muted ? 0.2f : (lt ? 0.42f : 0.60f));
+            dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy0 + hh), col(hd), rr, ImDrawFlags_RoundCornersTop);
+            if (cx1 - cx0 > 2 * rr + 2)
+                dl->AddRectFilled(ImVec2(cx0 + rr, cy0 + 1), ImVec2(cx1 - rr, cy0 + 2), col(0xFFFFFF, lt ? 0.55f : 0.22f));
             dl->PushClipRect(ImVec2(std::max(cx0, laneX0), cy0), ImVec2(std::min(cx1, laneX1), cy1), true);
             std::string label = c.name;
             if (c.gainDb != 0) label += "  " + formatDb(c.gainDb) + " dB";
+            if (!c.stretch.empty()) {
+                char what[48];
+                if (std::fabs(c.stretch.ratio - 1) > 5e-4) {
+                    std::snprintf(what, sizeof what, "  %.0f %%", 100 / c.stretch.ratio);
+                    label += what;
+                }
+                if (c.stretch.semitones != 0 && c.stretch.mode != 2) {
+                    std::snprintf(what, sizeof what, "  %+.4g st", c.stretch.semitones);
+                    label += what;
+                }
+                if (c.stretch.reverse) label += "  al revés";
+            }
             if (c.muted) label += c.takeGroup.empty() ? "  (silenciado)" : "  (toma alternativa)";
             else if (!c.takeGroup.empty() && edit::takeAlternatives(P, c.id).size() > 1) label += "  [tomas]";
-            dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + 1 * s), col(kText, c.muted ? 0.5f : 0.95f),
+            dl->AddText(ImVec2(std::max(cx0, laneX0) + 7 * s, cy0 + 1.5f * s), col(kText, c.muted ? 0.5f : 0.95f),
                         label.c_str());
             if (c.midi) {
                 // Vista de las notas: el rango de alturas del clip ocupa el alto disponible.
@@ -438,7 +606,7 @@ void drawPlaylist(App& app) {
                     hi = std::min(127, hi + 2);
                     const float ny0 = cy0 + hh + 3 * s, ny1 = cy1 - 3 * s;
                     const float rowH = std::max(1.5f, (ny1 - ny0) / float(hi - lo + 1));
-                    const unsigned nc = c.muted ? kTextOff : mix(base, 0xFFFFFF, 0.35f);
+                    const unsigned nc = c.muted ? kTextOff : mix(base, lt ? 0x000000 : 0xFFFFFF, 0.35f);
                     for (auto& n : notes) {
                         const float x0 = xOf(double(n.start)), x1 = std::max(x0 + 1.5f, xOf(double(n.end)));
                         if (x1 < laneX0 || x0 > laneX1) continue;
@@ -452,33 +620,68 @@ void drawPlaylist(App& app) {
             } else if (loading) {
                 dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kText2), "Cargando audio...");
             } else if (media) {
-                drawWaveform(dl, *media, c, cx0, cy0 + hh + 1, cx1, cy1 - 1, cx0, app.spp_, app.viewStart_, laneX0,
-                             laneX0, laneX1, c.muted ? kTextOff : mix(base, 0xFFFFFF, 0.25f));
+                drawWaveform(dl, *media, c, cx0, cy0 + hh + 1, cx1, cy1 - 1, app.spp_, app.viewStart_, laneX0, laneX0,
+                             laneX1, c.muted ? kTextOff : base, wave.fromSource);
+            }
+            if (wave.progress >= 0 && shape == g_drag.shape.end()) {
+                // Su audio nuevo se esta calculando: hasta que acabe no suena.
+                const float xa = std::max(cx0, laneX0), xb = std::min(cx1, laneX1), yb = cy1 - 2;
+                dl->AddRectFilled(ImVec2(xa, cy0 + hh), ImVec2(xb, cy1), col(kBg, 0.35f));
+                dl->AddRectFilled(ImVec2(cx0, yb - 3 * s), ImVec2(cx0 + (cx1 - cx0) * std::clamp(wave.progress, 0.02f, 1.0f), yb), col(fx::light().off() ? kCyan : fx::light().colorAt(0)), 1.5f * s);
+                char pc[24];
+                std::snprintf(pc, sizeof pc, "Calculando %.0f %%", double(wave.progress) * 100);
+                dl->AddText(ImVec2(xa + 7 * s, yb - 5 * s - ImGui::GetTextLineHeight()), col(kText), pc);
             }
             // Curvas de fundido.
-            if (c.fadeIn > 0) {
-                float fx = xOf(double(c.start + c.fadeIn));
-                dl->AddLine(ImVec2(cx0, cy1), ImVec2(fx, cy0 + hh), col(kText, 0.7f), 1.2f);
-            }
-            if (c.fadeOut > 0) {
-                float fx = xOf(double(c.end() - c.fadeOut));
-                dl->AddLine(ImVec2(fx, cy0 + hh), ImVec2(cx1, cy1), col(kText, 0.7f), 1.2f);
-            }
+            // La misma curva que aplica el render (coseno), con la zona quitada en sombra.
+            auto fadeCurve = [&](float xa, float xb, bool in) {
+                const int m = std::clamp(int((xb - xa) / 6.0f), 4, 32);
+                const float yt = cy0 + hh, yb = cy1 - 1;
+                ImVec2 pts[33];
+                for (int i = 0; i <= m; ++i) {
+                    const float t = float(i) / float(m), e = 0.5f - 0.5f * std::cos((in ? t : 1 - t) * 3.14159265f);
+                    pts[i] = ImVec2(xa + (xb - xa) * t, yb - (yb - yt) * e);
+                    if (i) dl->AddQuadFilled(ImVec2(pts[i - 1].x, yt), ImVec2(pts[i].x, yt), pts[i], pts[i - 1], col(kBg, 0.40f));
+                }
+                dl->AddPolyline(pts, m + 1, col(kText, 0.85f), 0, 1.4f * s);
+            };
+            if (c.fadeIn > 0) fadeCurve(cx0, xOf(double(c.start + c.fadeIn)), true);
+            if (c.fadeOut > 0) fadeCurve(xOf(double(c.end() - c.fadeOut)), cx1, false);
             dl->PopClipRect();
+            // Borde: el seleccionado lleva la luz de la aplicacion; el resto, su color.
+            auto edge = [&] {
+                if (csel && fx::light().brightness() > 0) {
+                    dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(lt ? 0x000000 : 0xFFFFFF, 0.35f), rr, 0, 2.6f * s);
+                    fx::rgbBorder(dl, ImVec2(cx0, cy0), ImVec2(cx1, cy1), rr, 2.0f * s, 0, 0, 1.0f);
+                } else {
+                    dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(csel ? kText : mix(base, kBg, 0.15f), csel ? 1.0f : 0.8f), rr, 0, csel ? 2.0f * s : 1.0f);
+                }
+            };
+            const bool chov = canvasHovered && mouse.x >= std::max(cx0, laneX0) && mouse.x <= cx1 && mouse.y >= cy0 && mouse.y <= cy1;
+            fx::item(dl, clipFx, ImVec2(cx0, cy0), ImVec2(cx1, cy1), rr, base, chov, chov && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+            if (const float a = std::max(fx::hoverOf(clipFx), csel ? 1.0f : 0.0f); a > 0.01f && cx1 - cx0 > kRepeatMin * s && cx1 <= laneX1 + kRepeatW * s) {
+                const ImVec2 q(cx1 - kRepeatW * 0.55f * s, cy0 + hh * 0.5f);
+                dl->AddRectFilled(ImVec2(cx1 - kRepeatW * s, cy0 + 1), ImVec2(cx1 - 1, cy0 + hh), col(hd, 0.9f * a), rr, ImDrawFlags_RoundCornersTopRight);
+                drawIcon(dl, Icon::Repeat, q, 11 * s, col(kText, a));
+            }
             if (c.midi) {  // sin fundidos
-                dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1),
-                            col(csel ? kText : mix(base, kBg, 0.2f), csel ? 1.0f : 0.8f), 3.0f, 0, csel ? 2.0f : 1.0f);
+                edge();
                 continue;
             }
             // Asas de fundido.
             const float hs = 4 * s;
-            float fiX = xOf(double(c.start + c.fadeIn)), foX = xOf(double(c.end() - c.fadeOut));
-            dl->AddRectFilled(ImVec2(fiX - hs + (c.fadeIn ? 0 : hs), cy0 + 2 * s),
-                              ImVec2(fiX + hs + (c.fadeIn ? 0 : hs), cy0 + 2 * s + 2 * hs), col(kText, 0.8f), 1.0f);
-            dl->AddRectFilled(ImVec2(foX - hs - (c.fadeOut ? 0 : hs), cy0 + 2 * s),
-                              ImVec2(foX + hs - (c.fadeOut ? 0 : hs), cy0 + 2 * s + 2 * hs), col(kText, 0.8f), 1.0f);
-            dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx1, cy1), col(csel ? kText : mix(base, kBg, 0.2f), csel ? 1.0f : 0.8f),
-                        3.0f, 0, csel ? 2.0f : 1.0f);
+            const auto [fiX, foX] = fadeHandles(c);
+            // Aparecen al pasar el raton o al seleccionar, bajo la cabecera: ya no tapan la primera letra del nombre.
+            const float show = std::max(fx::hoverOf(clipFx), csel ? 1.0f : 0.0f);
+            auto handle = [&](float x, bool set) {
+                const float al = set ? 1.0f : show;
+                if (al <= 0.01f) return;
+                dl->AddCircleFilled(ImVec2(x, cy0 + kFadeHandleY * s), hs * 1.25f, col(kBg, 0.75f * al), 16);
+                dl->AddCircleFilled(ImVec2(x, cy0 + kFadeHandleY * s), hs * 0.85f, col(kText, al), 16);
+            };
+            edge();
+            handle(fiX, c.fadeIn > 0);
+            handle(foX, c.fadeOut > 0);
         }
         // Grabacion en curso: zona roja desde el inicio de la toma hasta el cursor.
         if (app.isRecordingTrack(t.id)) {
@@ -556,24 +759,22 @@ void drawPlaylist(App& app) {
 
     // Estado vacio.
     if (P.tracks.empty()) {
-        const char* msg = "Arrastra aqui archivos de audio o pulsa Importar";
+        const char* msg = "Arrastra aquí audios, carpetas o un ZIP, o pulsa Importar";
         ImVec2 ts = ImGui::CalcTextSize(msg);
         dl->AddText(ImVec2(laneX0 + (laneW - ts.x) / 2, tracksY0 + 80 * s), col(kText2), msg);
     }
 
     // ---- Regla ----
-    dl->AddRectFilled(ImVec2(origin.x, origin.y), ImVec2(laneX1, origin.y + rulerH), col(kPanel));
-    dl->AddLine(ImVec2(origin.x, origin.y + rulerH - 1), ImVec2(laneX1, origin.y + rulerH - 1), col(kBorder));
-    dl->PushClipRect(ImVec2(laneX0, origin.y), ImVec2(laneX1, origin.y + rulerH), true);
+    dl->AddRectFilled(ImVec2(origin.x, rulerY0), ImVec2(laneX1, tracksY0), col(kPanel));
+    dl->AddLine(ImVec2(origin.x, tracksY0 - 1), ImVec2(laneX1, tracksY0 - 1), col(kBorder));
+    dl->PushClipRect(ImVec2(laneX0, rulerY0), ImVec2(laneX1, tracksY0), true);
     if (P.loopEnd > P.loopStart) {
         float a = xOf(double(P.loopStart)), b = xOf(double(P.loopEnd));
-        dl->AddRectFilled(ImVec2(a, origin.y + rulerH - 7 * s), ImVec2(b, origin.y + rulerH - 1),
-                          col(kCyan, P.loopEnabled ? 0.8f : 0.3f), 2.0f);
+        dl->AddRectFilled(ImVec2(a, tracksY0 - 7 * s), ImVec2(b, tracksY0 - 1), col(kCyan, P.loopEnabled ? 0.8f : 0.3f), 2.0f);
     }
     if (P.punchOut > P.punchIn) {
         float a = xOf(double(P.punchIn)), b = xOf(double(P.punchOut));
-        dl->AddRectFilled(ImVec2(a, origin.y + 1), ImVec2(b, origin.y + 6 * s), col(kRed, P.punchEnabled ? 0.85f : 0.3f),
-                          2.0f);
+        dl->AddRectFilled(ImVec2(a, rulerY0 + 1), ImVec2(b, rulerY0 + 6 * s), col(kRed, P.punchEnabled ? 0.85f : 0.3f), 2.0f);
     }
     {
         int64_t firstBar = int64_t(std::floor(app.viewStart_ / spBar));
@@ -582,27 +783,21 @@ void drawPlaylist(App& app) {
         for (int64_t b = std::max<int64_t>(0, firstBar);; b += barStep) {
             float x = xOf(double(b) * spBar);
             if (x > laneX1) break;
-            dl->AddLine(ImVec2(x, origin.y + rulerH * 0.45f), ImVec2(x, origin.y + rulerH - 1), col(kText2));
+            dl->AddLine(ImVec2(x, rulerY0 + (tracksY0 - rulerY0) * 0.45f), ImVec2(x, tracksY0 - 1), col(kText2));
             char lbl[24];
             std::snprintf(lbl, sizeof lbl, "%lld", (long long)(b + 1));
-            dl->AddText(ImVec2(x + 3 * s, origin.y + 2 * s), col(kText2), lbl);
+            dl->AddText(ImVec2(x + 3 * s, rulerY0 + 2 * s), col(kText2), lbl);
         }
         ImGui::PopFont();
     }
-    for (auto& mk : P.markers) {
-        float x = xOf(double(mk.position));
-        dl->AddTriangleFilled(ImVec2(x, origin.y + rulerH - 2), ImVec2(x, origin.y + 6 * s),
-                              ImVec2(x + 8 * s, origin.y + 6 * s), col(kYellow));
-        dl->AddText(ImVec2(x + 10 * s, origin.y + 12 * s), col(kYellow), mk.name.c_str());
-    }
     dl->PopClipRect();
     // Cabecera de la regla: tiempo bajo el raton.
-    dl->AddRectFilled(origin, ImVec2(laneX0, origin.y + rulerH), col(kPanel));
+    dl->AddRectFilled(ImVec2(origin.x, rulerY0), ImVec2(laneX0, tracksY0), col(kPanel));
     if (canvasHovered && mouse.x > laneX0) {
         int64_t ms = std::max<int64_t>(0, int64_t(smpAt(mouse.x)));
         std::string tt = formatTime(double(ms) / sr) + "   " + app.formatBarsBeats(ms);
         ImGui::PushFont(fonts().mono);
-        dl->AddText(ImVec2(origin.x + 10 * s, origin.y + 7 * s), col(kText2), tt.c_str());
+        dl->AddText(ImVec2(origin.x + 10 * s, rulerY0 + 7 * s), col(kText2), tt.c_str());
         ImGui::PopFont();
     }
 
@@ -610,9 +805,24 @@ void drawPlaylist(App& app) {
     {
         float px = xOf(double(playPos));
         if (px >= laneX0 && px <= laneX1) {
-            dl->AddLine(ImVec2(px, origin.y), ImVec2(px, tracksY1), col(app.engine_.isPlaying() ? kGreen : kText), 1.5f);
-            dl->AddTriangleFilled(ImVec2(px - 6 * s, origin.y), ImVec2(px + 6 * s, origin.y), ImVec2(px, origin.y + 9 * s),
-                                  col(app.engine_.isPlaying() ? kGreen : kText));
+            const bool on = app.engine_.isPlaying(), lt = currentPalette().light;
+            const auto& L = fx::light();
+            const float br = L.brightness();
+            const unsigned pc = app.rec_.active ? kRed : !on ? kText : L.off() ? kGreen : L.colorAt(px / (1500 * s));
+            dl->PushClipRect(ImVec2(laneX0, rulerY0), ImVec2(laneX1, tracksY1), true);
+            if (on && br > 0) {
+                fx::additive(dl);
+                const float tw = 90 * s, gw = (7 + 6 * L.level()) * s, ya = tracksY0;
+                dl->AddRectFilledMultiColor(ImVec2(px - tw, ya), ImVec2(px, tracksY1), col(pc, 0), col(pc, 0.18f * br), col(pc, 0.18f * br), col(pc, 0));  // estela
+                dl->AddRectFilledMultiColor(ImVec2(px - gw, rulerY0), ImVec2(px, tracksY1), col(pc, 0), col(pc, 0.42f * br), col(pc, 0.42f * br), col(pc, 0));
+                dl->AddRectFilledMultiColor(ImVec2(px, rulerY0), ImVec2(px + gw, tracksY1), col(pc, 0.42f * br), col(pc, 0), col(pc, 0), col(pc, 0.42f * br));
+                fx::glowDot(dl, ImVec2(px, rulerY0 + 5 * s), (16 + 8 * L.pulse()) * s, col(pc, 0.7f * br));
+                fx::normal(dl);
+            }
+            const unsigned core = on ? mix(pc, lt ? 0x000000 : 0xFFFFFF, lt ? 0.15f : 0.45f) : pc;
+            dl->AddRectFilled(ImVec2(px - 0.9f * s, rulerY0), ImVec2(px + 0.9f * s, tracksY1), col(core));
+            dl->AddTriangleFilled(ImVec2(px - 6 * s, rulerY0), ImVec2(px + 6 * s, rulerY0), ImVec2(px, rulerY0 + 9 * s), col(core));
+            dl->PopClipRect();
         }
     }
 
@@ -639,9 +849,10 @@ void drawPlaylist(App& app) {
                                   col(t.color, c.muted || t.mute ? 0.25f : 0.75f));
             }
         }
-        for (const auto& mk : P.markers) {
-            const float x = ovX(double(mk.position));
-            dl->AddLine(ImVec2(x, sbY), ImVec2(x, sbY1), col(kYellow, 0.8f));
+        for (const auto& b : sections::list(P)) {
+            const float x = ovX(double(b.from));
+            dl->AddRectFilled(ImVec2(x, sbY), ImVec2(ovX(double(b.to)), sbY1), col(b.color, 0.14f));
+            dl->AddLine(ImVec2(x, sbY), ImVec2(x, sbY1), col(b.color, 0.9f));
         }
         const float px = ovX(double(app.engine_.position()));
         dl->AddLine(ImVec2(px, sbY), ImVec2(px, sbY1), col(app.engine_.isPlaying() ? kGreen : kText), 1.0f);
@@ -658,6 +869,9 @@ void drawPlaylist(App& app) {
     }
     dl->AddText(ImVec2(origin.x + 8 * s, sbY + (hbarH - 4 * s - ImGui::GetTextLineHeight()) / 2), col(kText2),
                 "Vista general");
+
+    // ---- Partes de la cancion ----
+    sections::draw(app, dl, {origin.x, laneX0, laneX1, origin.y, rulerY0, tracksY1, app.viewStart_, app.spp_, canvasHovered});
 
     // ---- Interaccion ----
     // Automatizacion visible bajo el raton: tiene prioridad sobre los clips.
@@ -714,25 +928,36 @@ void drawPlaylist(App& app) {
     DragKind hoverKind = DragKind::None;
     if (hc) {
         const Clip* c = P.findClip(hc->clipId);
-        float fiX = xOf(double(c->start + c->fadeIn)), foX = xOf(double(c->end() - c->fadeOut));
-        bool inHeader = !c->midi && mouse.y < hc->y0 + 15 * s;
-        if (inHeader && std::fabs(mouse.x - (c->fadeIn ? fiX : fiX + 4 * s)) < 7 * s)
+        const auto [fiX, foX] = fadeHandles(*c);
+        const bool handleRow = !c->midi && std::fabs(mouse.y - (hc->y0 + kFadeHandleY * s)) < 8 * s;
+        if (handleRow && std::fabs(mouse.x - fiX) < 8 * s)
             hoverKind = DragKind::FadeIn;
-        else if (inHeader && std::fabs(mouse.x - (c->fadeOut ? foX : foX - 4 * s)) < 7 * s)
+        else if (handleRow && std::fabs(mouse.x - foX) < 8 * s)
             hoverKind = DragKind::FadeOut;
+        else if (hc->x1 - hc->x0 > kRepeatMin * s && hc->x1 - mouse.x < kRepeatW * s && mouse.y < hc->y0 + kClipHeader * s)
+            hoverKind = DragKind::Repeat;
         else if (mouse.x - hc->x0 < edge)
-            hoverKind = DragKind::TrimL;
+            hoverKind = io.KeyAlt || app.stretchEdges_ ? DragKind::StretchL : DragKind::TrimL;
         else if (hc->x1 - mouse.x < edge)
-            hoverKind = DragKind::TrimR;
+            hoverKind = io.KeyAlt || app.stretchEdges_ ? DragKind::StretchR : DragKind::TrimR;
+        else if (io.KeyAlt && io.KeyCtrl && !c->midi)
+            hoverKind = DragKind::Slip;
         else
             hoverKind = DragKind::Move;
     }
     DragKind cursorKind = g_drag.kind != DragKind::None ? g_drag.kind : hoverKind;
     if (cursorKind == DragKind::TrimL || cursorKind == DragKind::TrimR || cursorKind == DragKind::FadeIn ||
-        cursorKind == DragKind::FadeOut)
+        cursorKind == DragKind::FadeOut || cursorKind == DragKind::StretchL || cursorKind == DragKind::StretchR ||
+        cursorKind == DragKind::Repeat || cursorKind == DragKind::Slip)
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-    else if (cursorKind == DragKind::Move && g_drag.kind == DragKind::Move)
+    else if (cursorKind == DragKind::Move && (g_drag.kind == DragKind::Move || io.KeyAlt))
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    if (g_drag.kind == DragKind::None && hc) {
+        if (hoverKind == DragKind::Repeat)
+            ImGui::SetTooltip("Tira hacia la derecha para repetir el clip");
+        else if (hoverKind == DragKind::StretchL || hoverKind == DragKind::StretchR)
+            ImGui::SetTooltip("Estirar: cambia la duración sin cortar nada");
+    }
 
     // Destino para archivos soltados desde el sistema.
     if (canvasHovered && mouse.x >= laneX0) {
@@ -745,6 +970,7 @@ void drawPlaylist(App& app) {
         g_drag = DragState();
         g_drag.mouseX0 = mouse.x;
         g_drag.mouseY0 = mouse.y;
+        g_drag.smp0 = smpAt(mouse.x);
         if (sbHover) {
             g_drag.kind = DragKind::HScroll;
             g_drag.viewStart0 = app.viewStart_;
@@ -752,7 +978,9 @@ void drawPlaylist(App& app) {
                 app.viewStart_ = std::max(0.0, double(mouse.x - laneX0) / laneW * total - laneW * app.spp_ / 2);
                 g_drag.viewStart0 = app.viewStart_;
             }
-        } else if (mouse.y < origin.y + rulerH && mouse.x >= laneX0) {
+        } else if (mouse.y < rulerY0) {
+            // Banda de partes: la atiende sections::draw.
+        } else if (mouse.y < tracksY0 && mouse.x >= laneX0) {
             if (io.KeyShift) {
                 g_drag.kind = DragKind::LoopSel;
                 g_drag.before = P;
@@ -810,7 +1038,8 @@ void drawPlaylist(App& app) {
             app.selectClip(hc->clipId, false);
             app.pianoOpen(hc->clipId);
         } else if (hc) {
-            const bool additive = io.KeyCtrl || io.KeyShift;
+            const bool additive = (io.KeyCtrl || io.KeyShift) && hoverKind != DragKind::Slip;
+            g_drag.selBefore = app.selectedClipIds();
             if (additive) {
                 app.selectClip(hc->clipId, true);
             } else if (app.isClipSelected(hc->clipId) && app.selectedClipIds().size() > 1) {
@@ -832,6 +1061,15 @@ void drawPlaylist(App& app) {
             g_drag.orig = *P.findClip(hc->clipId);
             g_drag.origTrack = hc->trackId;
             g_drag.before = P;
+            g_drag.altAtStart = io.KeyAlt;
+            g_drag.copy = hoverKind == DragKind::Move && io.KeyAlt;
+            if (hoverKind == DragKind::StretchL || hoverKind == DragKind::StretchR) {
+                // El otro lado de lo elegido se queda quieto.
+                const bool left = hoverKind == DragKind::StretchL;
+                g_drag.anchor = left ? 0 : INT64_MAX;
+                for (const auto& id : g_drag.groupIds)
+                    if (const Clip* c = P.findClip(id)) g_drag.anchor = left ? std::max(g_drag.anchor, c->end()) : std::min(g_drag.anchor, c->start);
+            }
         } else if (mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1 &&
                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && P.findTrack(hoverTrack) &&
                    P.findTrack(hoverTrack)->isInstrument()) {
@@ -851,10 +1089,21 @@ void drawPlaylist(App& app) {
         }
     }
 afterClick:
+    if (!io.KeyAlt) g_drag.altAtStart = false;
+    const bool snapOff = io.KeyAlt && !g_drag.altAtStart;
+    if (g_drag.kind != DragKind::None && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        // Esc: todo como estaba antes de pulsar.
+        if (g_drag.moved && !g_drag.clipId.empty() && g_drag.shape.empty() && g_drag.kind != DragKind::Repeat) {
+            app.history_.cancelLast(P);
+            app.endEdit();
+        }
+        if (g_drag.kind == DragKind::Marquee || g_drag.copy) app.setClipSelection(g_drag.selBefore);
+        g_drag = DragState();
+    }
 
     if (g_drag.kind != DragKind::None && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx = mouse.x - g_drag.mouseX0;
-        const int64_t dSmp = int64_t(std::llround(double(dx) * app.spp_));
+        const int64_t dSmp = int64_t(std::llround(smpAt(mouse.x) - g_drag.smp0));  // cuenta tambien lo que se ha desplazado la vista
         const bool movedEnough = std::fabs(dx) > 2 || std::fabs(mouse.y - g_drag.mouseY0) > 3;
         switch (g_drag.kind) {
             case DragKind::HScroll:
@@ -950,28 +1199,102 @@ afterClick:
                 }
                 break;
             }
+            case DragKind::StretchL:
+            case DragKind::StretchR: {
+                if (!movedEnough && !g_drag.moved) break;
+                g_drag.moved = true;
+                const bool left = g_drag.kind == DragKind::StretchL;
+                const int64_t was = left ? g_drag.orig.start : g_drag.orig.end();
+                const int64_t now = snapOff ? was + dSmp : app.snapPosition(was + dSmp, false);
+                const double span = double(was - g_drag.anchor);
+                g_drag.factor = std::fabs(span) < 1 ? 1 : std::max(1e-3, double(now - g_drag.anchor) / span);
+                g_drag.shape = clips::stretched(app, g_drag.factor, g_drag.anchor);
+                const auto it = g_drag.shape.find(g_drag.clipId);
+                const Clip& c = it == g_drag.shape.end() ? g_drag.orig : it->second;
+                const double bars = double(c.length) / spBar;
+                if (c.midi)
+                    ImGui::SetTooltip("%.2f compases  (%.0f %% de lo que duraba)", bars, g_drag.factor * 100);
+                else
+                    ImGui::SetTooltip("%.2f compases  (velocidad %.1f %%)", bars, 100 / edit::stretchSettings(c).ratio);
+                break;
+            }
+            case DragKind::Repeat: {
+                if (!movedEnough && !g_drag.moved) break;
+                g_drag.moved = true;
+                int64_t end = 0;
+                for (const auto& id : g_drag.groupIds)
+                    if (const Clip* c = P.findClip(id)) end = std::max(end, c->end());
+                const int64_t period = clips::repeatEvery(app);
+                g_drag.times = period > 0 ? int(std::clamp<int64_t>((dSmp + period / 2) / period, 0, 128)) : 0;
+                dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
+                for (const HitClip& h : hits) {
+                    if (std::find(g_drag.groupIds.begin(), g_drag.groupIds.end(), h.clipId) == g_drag.groupIds.end()) continue;
+                    const Clip* c = P.findClip(h.clipId);
+                    const Track* t = P.findTrack(h.trackId);
+                    for (int k = 1; k <= g_drag.times; ++k) {
+                        const float a = xOf(double(c->start + period * k)), b = xOf(double(c->end() + period * k));
+                        if (b < laneX0 || a > laneX1) continue;
+                        const float r = std::min(6 * s, (b - a) * 0.5f);
+                        dl->AddRectFilled(ImVec2(a, h.y0), ImVec2(b, h.y1), col(t->color, 0.22f), r);
+                        dl->AddRectFilled(ImVec2(a, h.y0), ImVec2(b, h.y0 + kClipHeader * s), col(t->color, 0.35f), r, ImDrawFlags_RoundCornersTop);
+                        dl->AddRect(ImVec2(a, h.y0), ImVec2(b, h.y1), col(t->color, 0.9f), r, 0, 1.4f * s);
+                    }
+                }
+                dl->PopClipRect();
+                if (g_drag.times)
+                    ImGui::SetTooltip("x%d  (cada %.4g compases)", g_drag.times + 1, double(period) / spBar);
+                else
+                    ImGui::SetTooltip("Tira hacia la derecha");
+                break;
+            }
             default: {
                 if (!movedEnough && !g_drag.moved) break;
                 Track* owner = nullptr;
                 Clip* c = P.findClip(g_drag.clipId, &owner);
                 if (!c) break;
                 auto media = c->midi ? nullptr : app.pool_.get(c->mediaId);
-                // Un clip MIDI se puede alargar sin limite (no tiene medio).
-                const int64_t mediaFrames = c->midi ? INT64_MAX / 4
-                                            : (media && media->buffer ? media->buffer->frames : c->offset + c->length);
+                // Un clip MIDI se puede alargar sin limite (no tiene medio). El de uno estirado puede estar calculandose.
+                const int64_t mediaFrames = c->midi                      ? INT64_MAX / 4
+                                            : media && media->buffer     ? media->buffer->frames
+                                            : !c->stretch.empty() && c->tune.empty() ? edit::stretchedFrames(c->stretch.sourceFrames, c->stretch.ratio)
+                                                                         : c->offset + c->length;
+                if (g_drag.kind == DragKind::Slip && mediaFrames <= g_drag.orig.length) {
+                    ImGui::SetTooltip("Este clip ya usa todo su audio: recórtalo y podrás moverlo por dentro");
+                    break;
+                }
                 if (!g_drag.moved) {
-                    const char* lbl = g_drag.kind == DragKind::Move    ? "Mover clip"
+                    const char* lbl = g_drag.copy                      ? "Copiar clip"
+                                      : g_drag.kind == DragKind::Move  ? "Mover clip"
                                       : g_drag.kind == DragKind::TrimL ? "Recortar inicio"
                                       : g_drag.kind == DragKind::TrimR ? "Recortar final"
+                                      : g_drag.kind == DragKind::Slip  ? "Mover el audio dentro del clip"
                                                                        : "Fundido";
                     app.history_.push(g_drag.before, lbl);
                     g_drag.moved = true;
+                    if (g_drag.copy) {
+                        // Se arrastran las copias; los originales se quedan en su sitio.
+                        std::vector<std::string> copies;
+                        std::string grabbed;
+                        for (const auto& id : g_drag.groupIds) {
+                            Track* t = nullptr;
+                            const Clip* o = g_drag.before.findClip(id, &t);
+                            if (!o) continue;
+                            Clip n = *o;
+                            n.id = newId();
+                            copies.push_back(n.id);
+                            if (id == g_drag.clipId) grabbed = n.id;
+                            t->clips.push_back(std::move(n));
+                        }
+                        g_drag.groupIds = copies;
+                        g_drag.clipId = grabbed;
+                        app.setClipSelection(copies);
+                    }
                 }
                 // Siempre se parte del estado original del clip.
                 Clip saved = g_drag.orig;
                 if (g_drag.kind == DragKind::Move) {
                     // Todo el grupo se mueve lo mismo que el clip agarrado (con ajuste a la cuadricula).
-                    const int64_t delta = app.snapPosition(saved.start + dSmp) - saved.start;
+                    const int64_t delta = edit::snapMove(saved.start, dSmp, snapOff ? 0 : app.snapGrid(), 8 * s * app.spp_) - saved.start;
                     int trackDelta = 0;
                     if (!hoverTrack.empty()) {
                         for (size_t i = 0; i < P.tracks.size(); ++i)
@@ -993,6 +1316,9 @@ afterClick:
                     c->fadeIn = saved.fadeIn;
                     c->fadeOut = saved.fadeOut;
                     edit::trimClipEnd(P, g_drag.clipId, app.snapPosition(saved.end() + dSmp), mediaFrames);
+                } else if (g_drag.kind == DragKind::Slip) {
+                    c->offset = std::clamp<int64_t>(saved.offset - dSmp, 0, std::max<int64_t>(0, mediaFrames - saved.length));
+                    ImGui::SetTooltip("El audio se mueve %+.3f s dentro del clip", double(saved.offset - c->offset) / sr);
                 } else if (g_drag.kind == DragKind::FadeIn) {
                     c->fadeIn = std::clamp<int64_t>(saved.fadeIn + dSmp, 0, c->length - c->fadeOut);
                 } else if (g_drag.kind == DragKind::FadeOut) {
@@ -1002,7 +1328,8 @@ afterClick:
                 break;
             }
         }
-        if (g_drag.kind == DragKind::Move || g_drag.kind == DragKind::TrimL || g_drag.kind == DragKind::TrimR) {
+        if (g_drag.moved && (g_drag.kind == DragKind::Move || g_drag.kind == DragKind::TrimL || g_drag.kind == DragKind::TrimR ||
+                             g_drag.kind == DragKind::StretchL || g_drag.kind == DragKind::StretchR || g_drag.kind == DragKind::Repeat)) {
             // Desplazamiento automatico al arrastrar cerca de los bordes.
             if (mouse.x > laneX1 - 20 * s) app.viewStart_ += 8 * s * app.spp_;
             if (mouse.x < laneX0 + 20 * s) app.viewStart_ = std::max(0.0, app.viewStart_ - 8 * s * app.spp_);
@@ -1059,6 +1386,13 @@ afterClick:
                 if (chosen.empty()) app.toast("La toma " + std::to_string(g_drag.takeNo) + " no tiene audio en ese tramo", kText2, 3);
             }
         }
+        if (g_drag.moved && !cancelled && (g_drag.kind == DragKind::StretchL || g_drag.kind == DragKind::StretchR)) {
+            const double factor = g_drag.factor;
+            const int64_t anchor = g_drag.anchor;
+            g_drag.shape.clear();
+            if (std::fabs(factor - 1) > 1e-6) clips::resize(app, factor, anchor);
+        }
+        if (g_drag.moved && !cancelled && g_drag.kind == DragKind::Repeat && g_drag.times > 0) clips::repeat(app, g_drag.times);
         if (g_drag.kind == DragKind::Move && g_drag.moved) {
             // Reordenar los clips de la pista destino.
             for (auto& t : P.tracks)
@@ -1120,75 +1454,9 @@ afterClick:
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("##clipctx")) {
-        Clip* c = P.findClip(app.selectedClip_);
-        if (c) {
-            const size_t nSel = app.selectedClipIds().size();
-            if (nSel > 1)
-                ImGui::TextDisabled("%zu clips seleccionados", nSel);
-            else
-                ImGui::TextDisabled("%s", c->name.c_str());
-            ImGui::Separator();
-            if (ImGui::MenuItem("Copiar", "Ctrl+C")) app.copySelection(false);
-            if (ImGui::MenuItem("Cortar", "Ctrl+X")) app.copySelection(true);
-            if (ImGui::MenuItem("Pegar en el cursor", "Ctrl+V", false, app.hasClipboard())) app.pasteClipboard();
-            ImGui::Separator();
-            if (ImGui::MenuItem("Dividir en el cursor", "S")) app.splitAtPlayhead();
-            if (ImGui::MenuItem("Duplicar", "Ctrl+D")) app.duplicateSelection();
-            if (ImGui::MenuItem(c->muted ? "Activar clip" : "Silenciar clip", "M")) {
-                app.beginEdit("Silenciar clip");
-                c->muted = !c->muted;
-                app.endEdit();
-            }
-            if (ImGui::MenuItem("Ganancia a 0 dB", nullptr, false, c->gainDb != 0)) {
-                app.beginEdit("Ganancia de clip");
-                c->gainDb = 0;
-                app.endEdit();
-            }
-            if (ImGui::MenuItem("Usar como region de loop")) {
-                app.beginEdit("Region de loop");
-                P.loopStart = c->start;
-                P.loopEnd = c->end();
-                P.loopEnabled = true;
-                app.endEdit();
-            }
-            if (ImGui::MenuItem("Usar como region de pinchazo")) app.setPunchRange(c->start, c->end(), true);
-            if (!c->takeGroup.empty()) {
-                Track* ow = nullptr;
-                P.findClip(c->id, &ow);
-                if (ow) {
-                    const bool on = app.takeLanes_.count(ow->id) > 0;
-                    if (ImGui::MenuItem("Carriles de tomas (comping)", nullptr, on)) {
-                        if (on)
-                            app.takeLanes_.erase(ow->id);
-                        else
-                            app.takeLanes_.insert(ow->id);
-                    }
-                }
-            }
-            if (c->midi) {
-                if (ImGui::MenuItem("Abrir piano roll")) app.pianoOpen(c->id);
-                if (ImGui::MenuItem("Exportar como archivo .mid...")) app.exportMidi(c->id);
-                ImGui::Separator();
-                if (ImGui::MenuItem("Eliminar", "Supr")) app.deleteSelection();
-                ImGui::EndPopup();
-                goto afterClipCtx;
-            }
-            if (ImGui::MenuItem(c->tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinacion (SURGE TUNE)"))
-                app.tuneOpen(c->id);
-            if (ImGui::MenuItem(c->restore.empty() ? "Restaurar audio (ruido, clics...)" : "Editar restauracion"))
-                app.restoreOpen(c->id);
-            if (ImGui::MenuItem("Separar pistas (voz, bateria, bajo...)")) app.stemsOpen(c->id);
-            if (ImGui::MenuItem("Analizar nivel y sonoridad")) {
-                std::string r;
-                app.runCommand("audio.analyze", r);
-                app.toast(r, kCyan, 10);
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Eliminar", "Supr")) app.deleteSelection();
-        }
+        clipMenu(app);
         ImGui::EndPopup();
     }
-afterClipCtx:
     if (ImGui::BeginPopup("##trackctx")) {
         Track* t = P.findTrack(app.selectedTrack_);
         if (t) {
@@ -1240,7 +1508,7 @@ afterClipCtx:
                 app.selectedTrack_ = tid;
                 ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
-                app.requestImportDialog();
+                app.requestImportDialog(app.selectedTrack_);
                 goto afterTrackCtx;
             }
             ImGui::Separator();

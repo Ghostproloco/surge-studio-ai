@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstdint>
 
+#include "engine/timeline/clip_stretch.h"
 #include "services/util/paths.h"
 
 namespace surge {
@@ -306,7 +307,7 @@ std::string duplicateTrack(Project& p, const std::string& trackId) {
 }
 
 ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, const MediaItem& media,
-                                     const std::string& trackName, bool muteOriginal) {
+                                     const std::string& trackName, bool muteOriginal, const std::string& intoTrack) {
     ConvertedPlacement out;
     const int ti = trackIndexOfClip(p, clipId);
     if (ti < 0 || !media.buffer || media.buffer->frames <= 0) return out;
@@ -315,6 +316,24 @@ ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, cons
     for (auto& c : src.clips)
         if (c.id == clipId) sc = &c;
     if (!sc) return out;
+    Clip c;
+    c.id = newId();
+    c.mediaId = media.id;
+    c.name = media.name;
+    c.start = sc->start;
+    c.offset = 0;
+    c.length = std::min<int64_t>(sc->length, media.buffer->frames);
+    c.gainDb = sc->gainDb;
+    c.fadeIn = std::min(sc->fadeIn, c.length);
+    c.fadeOut = std::min(sc->fadeOut, c.length);
+    if (!intoTrack.empty()) {
+        Track* into = p.findTrack(intoTrack);
+        if (!into || into->id == src.id) return out;
+        c.muted = sc->muted;
+        out = {into->id, c.id};
+        into->clips.push_back(c);
+        return out;
+    }
     Track t;
     t.id = newId();
     t.name = trackName;
@@ -328,16 +347,6 @@ ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, cons
     t.sends = src.sends;
     t.outputBus = src.outputBus;
     t.volumeAuto = src.volumeAuto;
-    Clip c;
-    c.id = newId();
-    c.mediaId = media.id;
-    c.name = media.name;
-    c.start = sc->start;
-    c.offset = 0;
-    c.length = std::min<int64_t>(sc->length, media.buffer->frames);
-    c.gainDb = sc->gainDb;
-    c.fadeIn = std::min(sc->fadeIn, c.length);
-    c.fadeOut = std::min(sc->fadeOut, c.length);
     t.clips.push_back(c);
     out.trackId = t.id;
     out.clipId = c.id;
@@ -615,9 +624,9 @@ bool removeClipTune(Project& p, const std::string& clipId) {
 bool applyClipRestore(Project& p, const std::string& clipId, ClipRestore data) {
     Clip* c = p.findClip(clipId);
     if (!c || !c->tune.empty() || data.restoredMediaId.empty()) return false;
-    data.sourceMediaId = c->restore.empty() ? c->mediaId : c->restore.sourceMediaId;
+    data.sourceMediaId = c->restore.empty() ? stretchSource(*c) : c->restore.sourceMediaId;
     c->restore = std::move(data);
-    c->mediaId = c->restore.active ? c->restore.restoredMediaId : c->restore.sourceMediaId;
+    setBaseMedia(*c, c->restore.active ? c->restore.restoredMediaId : c->restore.sourceMediaId);
     return true;
 }
 
@@ -625,14 +634,14 @@ bool setClipRestoreActive(Project& p, const std::string& clipId, bool active) {
     Clip* c = p.findClip(clipId);
     if (!c || c->restore.empty() || !c->tune.empty()) return false;
     c->restore.active = active;
-    c->mediaId = active ? c->restore.restoredMediaId : c->restore.sourceMediaId;
+    setBaseMedia(*c, active ? c->restore.restoredMediaId : c->restore.sourceMediaId);
     return true;
 }
 
 bool removeClipRestore(Project& p, const std::string& clipId) {
     Clip* c = p.findClip(clipId);
     if (!c || c->restore.empty() || !c->tune.empty()) return false;
-    c->mediaId = c->restore.sourceMediaId;
+    setBaseMedia(*c, c->restore.sourceMediaId);
     c->restore = ClipRestore{};
     return true;
 }

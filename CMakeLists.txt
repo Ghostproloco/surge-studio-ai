@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.9.0
+    VERSION 1.10.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -53,10 +53,17 @@ add_library(surge_core STATIC
     engine/audio/audio_engine.cpp
     engine/audio/media_decoder.cpp
     engine/timeline/project.cpp
+    engine/timeline/clip_stretch.cpp
+    engine/timeline/clip_grid.cpp
+    engine/timeline/edit_time.cpp
     engine/timeline/history.cpp
     engine/rendering/render_graph.cpp
     engine/rendering/renderer.cpp
     dsp/analysis/peak_cache.cpp
+    dsp/analysis/live_spectrum.cpp
+    dsp/analysis/tempo_key.cpp
+    dsp/util/fft.cpp
+    dsp/stretch/stretch.cpp
     dsp/analysis/loudness.cpp
     dsp/analysis/live_loudness.cpp
     dsp/analysis/latency.cpp
@@ -74,6 +81,7 @@ add_library(surge_core STATIC
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
     services/export/exporter.cpp
+    services/export/join_clips.cpp
     services/export/mp3_writer.cpp
     services/mastering/mastering.cpp
     services/producer/producer.cpp
@@ -87,6 +95,13 @@ add_library(surge_core STATIC
     services/settings/settings.cpp
     services/library/file_index.cpp
     services/util/paths.cpp
+    services/util/sha256.cpp
+    services/util/inflate.cpp
+    services/util/zip_reader.cpp
+    services/import/convert_media.cpp
+    services/import/import_place.cpp
+    services/import/import_plan.cpp
+    dsp/util/resampler.cpp
     services/util/sysinfo.cpp
     services/util/gpu_detect.cpp
     services/diagnostics/diagnostics.cpp
@@ -94,7 +109,11 @@ add_library(surge_core STATIC
     services/vocal/vocal_analysis.cpp
     services/vocal/vocal_parts.cpp
     services/voice/voice_engine.cpp
+    services/voice/voice_library.cpp
+    services/voice/voice_auto.cpp
+    services/media/links.cpp
     services/tune/clip_tune.cpp
+    services/stretch/clip_render.cpp
     services/restore/clip_restore.cpp
     services/lyrics/lyrics.cpp
     services/voice/voice_training.cpp
@@ -167,10 +186,13 @@ if(SURGE_BUILD_APP)
         ${SURGE_TP}/imgui/imgui_tables.cpp
         ${SURGE_TP}/imgui/imgui_widgets.cpp
         ${SURGE_TP}/imgui/backends/imgui_impl_sdl2.cpp
-        ${SURGE_TP}/imgui/backends/imgui_impl_opengl3.cpp)
-    target_include_directories(surge_imgui PUBLIC ${SURGE_TP}/imgui ${SURGE_TP}/imgui/backends)
+        ${SURGE_TP}/imgui/backends/imgui_impl_opengl3.cpp
+        ui/fx/imgui_hooks.cpp)
+    target_include_directories(surge_imgui PUBLIC ${SURGE_TP}/imgui ${SURGE_TP}/imgui/backends PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(surge_imgui PUBLIC SDL2::SDL2 OpenGL::GL)
-    target_compile_definitions(surge_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+    # IMGUI_ENABLE_TEST_ENGINE: ImGui avisa de cada control (lo usa ui/fx). No hace falta el motor de pruebas.
+    target_compile_definitions(surge_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_ENABLE_TEST_ENGINE
+        $<$<BOOL:${EMSCRIPTEN}>:ImDrawIdx=ImU32>)  # WebGL2 no tiene BaseVertex: con 16 bits, 65535 vertices por ventana
 
     set(SURGE_APP_SOURCES
         apps/desktop/main.cpp
@@ -181,13 +203,26 @@ if(SURGE_BUILD_APP)
         ui/app_dialogs.cpp
         ui/app_record.cpp
         ui/timeline/playlist_view.cpp
+        ui/timeline/clip_tools.cpp
+        ui/timeline/sections_band.cpp
         ui/mixer/mixer_view.cpp
         ui/mixer/fx_ui.cpp
         ui/components/widgets.cpp
+        ui/command_search.cpp
+        ui/fx/light.cpp
+        ui/fx/fx.cpp
+        ui/fx/appearance_panel.cpp
+        ui/fx/motion_pref.cpp
         ui/components/browser_panel.cpp
         ui/components/inspector_panel.cpp
+        ui/voice_lab/voice_convert_panel.cpp
         ui/voice_lab/voice_lab_panel.cpp
+        ui/import/import_panel.cpp
+        ui/links/links_panel.cpp
+        ui/voice_lab/voice_library_panel.cpp
+        ui/voice_lab/voice_auto_panel.cpp
         ui/tune/tune_panel.cpp
+        ui/media/derived_audio.cpp
         ui/restore/restore_panel.cpp
         ui/stems/stems_panel.cpp
         ui/pianoroll/piano_roll.cpp
@@ -273,6 +308,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_studio.cpp
         tests/unit/test_update.cpp
         tests/unit/test_voice.cpp
+        tests/unit/test_links.cpp
+        tests/unit/test_voice_auto.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp
         tests/unit/test_restore.cpp
@@ -288,6 +325,18 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_compute.cpp
         tests/unit/test_theme.cpp
         tests/unit/test_vocal.cpp
+        tests/unit/test_light.cpp
+        tests/unit/test_clip_grid.cpp
+        tests/unit/test_join_clips.cpp
+        tests/unit/test_import_place.cpp
+        tests/unit/test_import_plan.cpp
+        tests/unit/test_resampler.cpp
+        tests/unit/test_clip_stretch.cpp
+        tests/unit/test_edit_time.cpp
+        tests/unit/test_stretch.cpp
+        tests/unit/test_tempo_key.cpp
+        ui/command_search.cpp
+        ui/fx/light.cpp
         ui/theme/theme.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core surge_imgui)
 

@@ -1,0 +1,418 @@
+#include "services/import/import_plan.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <set>
+#include <utility>
+
+namespace surge::import {
+
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string stemOf(const std::string& fileName) {
+    const size_t dot = fileName.rfind('.');
+    return dot == std::string::npos || dot == 0 ? fileName : fileName.substr(0, dot);
+}
+
+// Quita las tildes para comparar palabras ("batería" = "bateria"). Solo las letras latinas de dos bytes.
+std::string plain(const std::string& s) {
+    static const std::map<std::string, char> kFlat = {{"á", 'a'}, {"é", 'e'}, {"í", 'i'}, {"ó", 'o'}, {"ú", 'u'}, {"ü", 'u'}, {"ñ", 'n'}, {"Á", 'a'}, {"É", 'e'},
+                                                      {"Í", 'i'}, {"Ó", 'o'}, {"Ú", 'u'}, {"Ñ", 'n'}, {"ã", 'a'}, {"õ", 'o'}, {"ç", 'c'}, {"â", 'a'}, {"ê", 'e'}};
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (static_cast<unsigned char>(s[i]) >= 0xC3 && i + 1 < s.size())
+            if (const auto it = kFlat.find(s.substr(i, 2)); it != kFlat.end()) {
+                out += it->second;
+                ++i;
+                continue;
+            }
+        out += s[i];
+    }
+    return lower(out);
+}
+
+bool isSep(char c) { return c == ' ' || c == '_' || c == '-' || c == '.' || c == ',' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '+' || c == '&'; }
+
+std::vector<std::string> words(const std::string& s) {
+    std::vector<std::string> out;
+    std::string w;
+    for (char c : s + " ") {
+        if (!isSep(c)) {
+            w += c;
+        } else if (!w.empty()) {
+            out.push_back(w);
+            w.clear();
+        }
+    }
+    return out;
+}
+
+bool digits(const std::string& s) { return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) != 0; }); }
+
+// "100bpm", "bpm100" o "100" seguido de "bpm". 'used' = cuantas palabras ocupa.
+double bpmAt(const std::vector<std::string>& w, size_t i, int& used) {
+    const std::string a = lower(w[i]);
+    double v = 0;
+    used = 1;
+    if (a.size() > 3 && a.ends_with("bpm") && digits(a.substr(0, a.size() - 3)))
+        v = std::atof(a.c_str());
+    else if (a.size() > 3 && a.starts_with("bpm") && digits(a.substr(3)))
+        v = std::atof(a.c_str() + 3);
+    else if (i + 1 < w.size() && ((digits(a) && lower(w[i + 1]) == "bpm") || (a == "bpm" && digits(w[i + 1])))) {
+        v = std::atof(digits(a) ? a.c_str() : w[i + 1].c_str());
+        used = 2;
+    }
+    return v >= 40 && v <= 250 ? v : 0;
+}
+
+bool ignored(const std::string& name) { return name.empty() || name[0] == '.' || name == "__MACOSX" || name == "Thumbs.db" || name == "desktop.ini"; }
+
+}  // namespace
+
+Kind kindOf(const std::string& fileName) {
+    const size_t dot = fileName.rfind('.');
+    const std::string e = dot == std::string::npos ? "" : lower(fileName.substr(dot + 1));
+    static const std::map<std::string, Kind> kKinds = [] {
+        std::map<std::string, Kind> m;
+        for (const char* x : {"wav", "wave", "aif", "aiff", "aifc", "flac", "mp3"}) m[x] = Kind::Audio;
+        for (const char* x : {"m4a", "aac", "ogg", "oga", "opus", "wma", "mp4", "m4v", "mov", "webm", "mkv", "3gp", "amr", "caf", "ac3", "mka", "avi", "mpg", "mpeg", "mp2", "m4b", "wv", "ape"}) m[x] = Kind::Convert;
+        for (const char* x : {"mid", "midi"}) m[x] = Kind::Midi;
+        for (const char* x : {"lrc", "txt"}) m[x] = Kind::Lyrics;
+        m["surge"] = Kind::Project;
+        m["zip"] = Kind::Zip;
+        return m;
+    }();
+    const auto it = kKinds.find(e);
+    return it == kKinds.end() ? Kind::Unknown : it->second;
+}
+
+bool naturalLess(const std::string& a, const std::string& b) {
+    const std::string x = plain(a), y = plain(b);
+    size_t i = 0, j = 0;
+    while (i < x.size() && j < y.size()) {
+        const auto isd = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+        if (isd(x[i]) && isd(y[j])) {
+            while (i < x.size() && x[i] == '0') ++i;
+            while (j < y.size() && y[j] == '0') ++j;
+            size_t p = i, q = j;
+            while (p < x.size() && isd(x[p])) ++p;
+            while (q < y.size() && isd(y[q])) ++q;
+            if (p - i != q - j) return p - i < q - j;
+            if (const int c = x.compare(i, p - i, y, j, q - j)) return c < 0;
+            i = p;
+            j = q;
+        } else {
+            if (x[i] != y[j]) return static_cast<unsigned char>(x[i]) < static_cast<unsigned char>(y[j]);
+            ++i;
+            ++j;
+        }
+    }
+    const size_t restA = x.size() - i, restB = y.size() - j;
+    return restA != restB ? restA < restB : a < b;
+}
+
+Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* cancel) {
+    Scan out;
+    std::set<std::string> seen;
+    bool full = false;
+    auto stop = [&] { return full || (cancel && cancel->load()); };
+    auto add = [&](Found f) {
+        if (!seen.insert(f.path + (f.zipped ? "|" + f.entry.name : "")).second) return;
+        if (f.kind == Kind::Unknown) {
+            ++out.skipped;
+            return;
+        }
+        if (out.files.size() >= kMaxFiles) {
+            if (!full) out.problems.push_back("Hay más de " + std::to_string(kMaxFiles) + " archivos: solo se cogen los primeros");
+            full = true;
+            return;
+        }
+        out.files.push_back(std::move(f));
+    };
+    auto addZip = [&](const fs::path& p) {
+        const std::string zip = pathToUtf8(p), label = pathToUtf8(p.filename());
+        std::vector<ZipEntry> entries;
+        std::string error;
+        if (!zipList(p, entries, error)) {
+            out.problems.push_back(label + ": " + error);
+            return;
+        }
+        std::sort(entries.begin(), entries.end(), [](const ZipEntry& a, const ZipEntry& b) { return naturalLess(a.name, b.name); });
+        bool locked = false, any = false;
+        for (const ZipEntry& e : entries) {
+            if (e.directory || stop()) continue;
+            const size_t slash = e.name.rfind('/');
+            const std::string name = slash == std::string::npos ? e.name : e.name.substr(slash + 1);
+            if (ignored(name) || e.name.find("__MACOSX/") != std::string::npos) continue;
+            const Kind k = kindOf(name);
+            if (k != Kind::Audio && k != Kind::Convert && k != Kind::Midi) {
+                ++out.skipped;
+                continue;
+            }
+            any = true;
+            if (e.encrypted) {
+                locked = true;
+                continue;
+            }
+            Found f{zip, name, label, k, e.size, true, e};
+            add(std::move(f));
+        }
+        if (locked) out.problems.push_back(label + " tiene contraseña: descomprímelo y arrastra la carpeta");
+        else if (!any) out.problems.push_back(label + " no tiene audio ni MIDI dentro");
+    };
+    for (const std::string& u : utf8Paths) {
+        if (stop()) break;
+        const fs::path p = pathFromUtf8(u);
+        const std::string name = pathToUtf8(p.filename());
+        std::error_code ec;
+        const auto st = fs::status(p, ec);
+        if (ec || !fs::exists(st)) {
+            out.problems.push_back("No se encuentra " + (name.empty() ? u : name));
+            continue;
+        }
+        if (!fs::is_directory(st)) {
+            const Kind k = kindOf(name);
+            if (k == Kind::Project) {
+                out.project = u;
+                return out;
+            }
+            if (k == Kind::Zip) {
+                addZip(p);
+                continue;
+            }
+            if (k == Kind::Unknown) {
+                const std::string e = lower(pathToUtf8(p.extension()));
+                out.problems.push_back(e == ".rar" || e == ".7z" ? name + ": descomprímelo y arrastra la carpeta" : name + ": no es un audio, un MIDI ni una letra que se pueda leer");
+                continue;
+            }
+            add({u, name, "", k, uint64_t(fs::file_size(p, ec)), false, {}});
+            continue;
+        }
+        // La carpeta de un proyecto de SURGE: se abre el proyecto en vez de importar sus audios uno a uno.
+        std::vector<std::string> projects;
+        for (fs::directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+            if (kindOf(pathToUtf8(it->path().filename())) == Kind::Project) projects.push_back(pathToUtf8(it->path()));
+        if (projects.size() == 1) {
+            out.project = projects[0];
+            return out;
+        }
+        std::vector<std::pair<std::string, fs::path>> inside;  // ruta desde la carpeta, para ordenar
+        ec.clear();
+        for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            if (cancel && cancel->load()) break;
+            const std::string n = pathToUtf8(it->path().filename());
+            std::error_code e2;
+            if (ignored(n)) {
+                if (it->is_directory(e2)) it.disable_recursion_pending();
+                continue;
+            }
+            if (it->is_directory(e2) || !it->is_regular_file(e2)) continue;
+            inside.emplace_back(pathToUtf8(it->path().lexically_relative(p)), it->path());
+            if (inside.size() > 20000) break;
+        }
+        if (ec) out.problems.push_back("No se ha podido leer entera la carpeta " + name);
+        std::sort(inside.begin(), inside.end(), [](const auto& a, const auto& b) { return naturalLess(a.first, b.first); });
+        size_t any = 0;
+        for (const auto& [rel, file] : inside) {
+            if (stop()) break;
+            const std::string n = pathToUtf8(file.filename());
+            const Kind k = kindOf(n);
+            if (k == Kind::Zip) {
+                addZip(file);
+                ++any;
+                continue;
+            }
+            if (k != Kind::Audio && k != Kind::Convert && k != Kind::Midi) {
+                ++out.skipped;
+                continue;
+            }
+            ++any;
+            add({pathToUtf8(file), n, name, k, uint64_t(fs::file_size(file, ec)), false, {}});
+        }
+        if (!any) out.problems.push_back("La carpeta " + name + " no tiene audio ni MIDI");
+    }
+    return out;
+}
+
+TrackRole roleFor(const std::string& fileName) {
+    const std::string s = plain(stemOf(fileName));
+    std::vector<std::string> w = words(s);
+    // "Voz2", "Kick01": la palabra sin el numero.
+    for (std::string& x : w)
+        while (x.size() > 1 && std::isdigit(static_cast<unsigned char>(x.back())) && !digits(x)) x.pop_back();
+    auto word = [&](std::initializer_list<const char*> list) {
+        return std::any_of(list.begin(), list.end(), [&](const char* k) { return std::find(w.begin(), w.end(), k) != w.end(); });
+    };
+    auto part = [&](std::initializer_list<const char*> list) { return std::any_of(list.begin(), list.end(), [&](const char* k) { return s.find(k) != std::string::npos; }); };
+    if (part({"adlib", "ad-lib", "ad lib", "ad_lib"})) return TrackRole::Adlibs;
+    if (part({"doble", "double", "doblad", "dubs"}) || word({"dbl", "dub", "dbls"})) return TrackRole::Doubles;
+    if (part({"armon", "harmon", "backing", "background"}) || word({"coro", "coros", "choir", "chorus", "harm", "harms", "bgv", "bvs", "bv", "bgvs", "terceras", "tercera"})) return TrackRole::Harmonies;
+    if (part({"segunda voz", "segunda_voz", "second voc", "voz b", "voz_b"})) return TrackRole::SecondVocal;
+    // "Instrumental sin voz", "No vocals": la palabra voz no manda.
+    const bool without = part({"no voc", "no_voc", "novoc", "no-voc", "sin voz", "sin_voz", "without voc", "minus one"});
+    if (!without && (part({"vocal", "acapella", "a capella", "acappella", "lead voc"}) || word({"voz", "voces", "vox", "voc", "vocs", "cantante", "rap", "verso", "voice"}))) return TrackRole::LeadVocal;
+    if (part({"drum", "bateria", "percus", "kick", "snare", "hihat", "hi-hat", "hi hat", "cymbal", "breakbeat", "dembow"}) ||
+        word({"bombo", "caja", "hat", "hats", "hh", "ohh", "chh", "clap", "claps", "perc", "percs", "toms", "tom", "rim", "ride", "crash", "shaker", "platos", "palmas", "conga", "congas", "bongo", "timbal", "cowbell", "guira"}))
+        return TrackRole::Drums;
+    if (part({"808", "sub bass", "subbass"}) || word({"bass", "bajo", "bajos", "sub", "reese"})) return TrackRole::Bass;
+    if (word({"fx", "sfx", "ambient", "ambience", "ambiente", "ambientes", "atmos", "riser", "impact", "noise", "sweep", "foley", "efectos", "transition"})) return TrackRole::Ambience;
+    if (without || part({"instrumental"}) || word({"inst", "beat", "base", "pista", "instru", "karaoke"})) return TrackRole::Instrumental;
+    return TrackRole::Other;
+}
+
+std::vector<std::string> trackNames(const std::vector<std::string>& fileNames) {
+    std::vector<std::vector<std::string>> all;
+    for (const std::string& f : fileNames) {
+        std::vector<std::string> w = words(stemOf(f)), keep;
+        for (size_t i = 0; i < w.size(); ++i) {
+            int used = 1;
+            if (bpmAt(w, i, used) > 0) {
+                i += size_t(used) - 1;
+                continue;
+            }
+            const std::string low = plain(w[i]);
+            if (low == "stem" || low == "stems" || low == "mixdown" || low == "bounce" || low == "export") continue;
+            keep.push_back(w[i]);
+        }
+        // Numero de orden delante ("01", "3"), si queda algo mas.
+        if (keep.size() > 1 && digits(keep[0]) && keep[0].size() <= 3) keep.erase(keep.begin());
+        all.push_back(std::move(keep));
+    }
+    auto common = [&](bool fromEnd) {
+        if (all.size() < 2) return size_t(0);
+        size_t n = 0;
+        for (;; ++n)
+            for (const auto& w : all) {
+                if (w.size() <= n + 1) return n;  // siempre queda una palabra
+                const auto& first = all[0];
+                if (plain(fromEnd ? w[w.size() - 1 - n] : w[n]) != plain(fromEnd ? first[first.size() - 1 - n] : first[n])) return n;
+            }
+    };
+    if (const size_t n = common(false))
+        for (auto& w : all) w.erase(w.begin(), w.begin() + std::ptrdiff_t(n));
+    if (const size_t n = common(true))
+        for (auto& w : all) w.erase(w.end() - std::ptrdiff_t(n), w.end());
+    std::vector<std::string> out;
+    std::map<std::string, int> times;
+    for (size_t i = 0; i < all.size(); ++i) {
+        auto& w = all[i];
+        // Despues de quitar el nombre de la cancion puede asomar el numero de orden: "Cancion_01_Voz".
+        if (w.size() > 1 && digits(w[0]) && w[0].size() <= 3) w.erase(w.begin());
+        std::string name;
+        for (const std::string& x : w) name += (name.empty() ? "" : " ") + x;
+        if (name.empty()) name = stemOf(fileNames[i]);
+        if (std::islower(static_cast<unsigned char>(name[0]))) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
+        if (const int n = ++times[plain(name)]; n > 1) name += " " + std::to_string(n);
+        out.push_back(name);
+    }
+    return out;
+}
+
+double tempoInName(const std::string& fileName, double measured) {
+    const auto w = words(stemOf(fileName));
+    int used = 1;
+    for (size_t i = 0; i < w.size(); ++i)
+        if (const double v = bpmAt(w, i, used); v > 0) return v;
+    if (measured > 0)
+        for (const std::string& x : w)
+            if (digits(x) && x.size() <= 3)
+                if (const double v = std::atof(x.c_str()); v >= 50 && v <= 200)
+                    for (double k : {1.0, 2.0, 0.5})
+                        if (std::fabs(measured * k / v - 1) < 0.01) return v;
+    return 0;
+}
+
+namespace {
+
+// "La menor", "Fa# menor", "Mi bemol mayor", "Fa#m". Una "la" o un "si" seguidos de "mayor" pueden ser una frase ("La mayor
+// parte"): ahi solo cuenta si acaba el nombre, sigue un numero o va detras de "en".
+bool spanishKey(const std::vector<std::string>& w, size_t i, int& key, bool& minor) {
+    static constexpr std::pair<const char*, int> kNotes[] = {{"sol", 7}, {"do", 0}, {"re", 2}, {"mi", 4}, {"fa", 5}, {"la", 9}, {"si", 11}};
+    const std::string x = lower(w[i]);
+    for (const auto& [note, semitone] : kNotes) {
+        const std::string n = note;
+        if (!x.starts_with(n)) continue;
+        std::string rest = x.substr(n.size());
+        int k = semitone;
+        bool altered = false;
+        size_t next = i + 1;
+        if (!rest.empty() && (rest[0] == '#' || rest[0] == 'b')) {
+            k += rest[0] == '#' ? 1 : -1;
+            rest.erase(0, 1);
+            altered = true;
+        } else if (rest.empty() && next < w.size() && (lower(w[next]) == "sostenido" || lower(w[next]) == "bemol")) {
+            k += lower(w[next]) == "sostenido" ? 1 : -1;
+            altered = true;
+            ++next;
+        }
+        std::string mode = rest;
+        if (rest.empty()) mode = next < w.size() ? lower(w[next++]) : "";
+        else if (!altered) return false;  // "sola", "mimo", "dom"
+        const bool m = mode == "menor" || mode == "m" || mode == "min";
+        if (!m && mode != "mayor" && mode != "maj") return false;
+        const bool ends = next >= w.size() || std::isdigit(static_cast<unsigned char>(w[next][0])) || (i > 0 && lower(w[i - 1]) == "en");
+        if (!altered && !ends && (n == "la" || n == "mi" || n == "si")) return false;
+        key = (k + 12) % 12;
+        minor = m;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool keyInName(const std::string& fileName, int& key, bool& minor) {
+    const auto w = words(stemOf(fileName));
+    for (size_t i = 0; i < w.size(); ++i) {
+        if (spanishKey(w, i, key, minor)) return true;
+        const std::string& x = w[i];
+        static constexpr int kSemitone[7] = {9, 11, 0, 2, 4, 5, 7};  // A B C D E F G
+        if (x[0] < 'A' || x[0] > 'G') continue;
+        size_t p = 1;
+        int k = kSemitone[x[0] - 'A'];
+        bool sure = false;
+        if (p < x.size() && (x[p] == '#' || x[p] == 'b')) {
+            k += x[p] == '#' ? 1 : -1;
+            ++p;
+            sure = true;
+        }
+        const std::string rest = lower(x.substr(p));
+        const std::string next = i + 1 < w.size() ? lower(w[i + 1]) : "";
+        bool m = false;
+        if (rest == "m" || rest == "min" || rest == "minor" || rest == "menor") {
+            // "Am" si, "AM" no (es la radio o la hora).
+            if (rest == "m" && x[p] == 'M') continue;
+            m = sure = true;
+        } else if (rest == "maj" || rest == "major" || rest == "mayor") {
+            sure = true;
+        } else if (rest.empty() && (next == "min" || next == "minor" || next == "menor" || next == "maj" || next == "major" || next == "mayor")) {
+            m = next[1] == 'i' || next[1] == 'e';
+            sure = true;
+        } else if (!rest.empty()) {
+            continue;
+        }
+        if (!sure) continue;  // una "A" o una "E" sueltas son palabras
+        key = (k + 12) % 12;
+        minor = m;
+        return true;
+    }
+    return false;
+}
+
+bool sameLength(const std::vector<double>& seconds) {
+    if (seconds.size() < 2) return false;
+    const double longest = *std::max_element(seconds.begin(), seconds.end());
+    if (longest < 15) return false;  // bucles y golpes sueltos
+    const auto same = std::count_if(seconds.begin(), seconds.end(), [&](double v) { return longest - v <= std::max(0.15, longest * 0.005); });
+    return same >= 2 && size_t(same) * 2 > seconds.size();
+}
+
+}  // namespace surge::import

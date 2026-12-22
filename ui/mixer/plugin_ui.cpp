@@ -243,7 +243,7 @@ void drawPluginParams(App& app, Effect& e) {
             }
         } else if (p.stepCount > 1 && p.stepCount <= 64) {
             const int cur = int(std::lround(v * p.stepCount));
-            if (ImGui::BeginCombo("##c", pl.paramText(p.id, v).c_str())) {
+            if (ui::beginCombo("##c", pl.paramText(p.id, v).c_str())) {
                 for (int k = 0; k <= p.stepCount; ++k) {
                     const double nv = double(k) / p.stepCount;
                     if (ImGui::Selectable(pl.paramText(p.id, nv).c_str(), k == cur)) {

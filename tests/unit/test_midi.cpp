@@ -540,9 +540,9 @@ TEST(sinte_coste_con_todas_las_voces) {
     auto& prm = r.p.findTrack(r.tid)->instrument.params;
     prm = instrumentDefaults(InstrumentType::Synth);
     for (int k = 0; k < kInstVoices; ++k) r.note(0.0, 10.0, 40 + k * 3);
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     r.render(0, 10 * kSr, 256);
-    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double s = std::chrono::duration<double>(surgetest::CpuClock::now() - t0).count();
     std::printf("  [info] SURGE Synth, %d voces, 10 s de audio en %.2f s (%.0fx tiempo real)\n", kInstVoices, s,
                 10.0 / s);
     CHECK(s < 10.0);

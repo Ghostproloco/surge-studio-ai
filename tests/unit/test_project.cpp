@@ -79,6 +79,23 @@ TEST(proyecto_guardar_y_abrir_conserva_todo) {
     CHECK(!media.empty() && media[0].relativePath == "Audio/Originals/voz ñ.wav");
 }
 
+TEST(guardar_no_se_cae_con_bytes_raros_en_un_nombre) {
+    // Un nombre cortado a mitad de una letra con tilde, o que viene de un disco con otra codificación.
+    auto base = tempDir("bytes-raros");
+    MediaPool pool;
+    Project p = sampleProject(pool, base / "voz.wav");
+    p.name = "Canci\xC3";
+    p.tracks[0].name = "Voz \xE9 principal";
+    std::string err;
+    const fs::path file = base / "rara.surge";
+    CHECK(saveProjectFile(file, p, pool, err));
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(loadProjectFile(file, q, media, err));
+    CHECK(q.tracks.size() == p.tracks.size() && q.tracks[0].clips.size() == p.tracks[0].clips.size());
+    CHECK(q.name.rfind("Canci", 0) == 0 && q.tracks[1].name == p.tracks[1].name);
+}
+
 TEST(proyecto_trasladado_resuelve_rutas_relativas) {
     auto base = tempDir("traslado");
     std::string err;

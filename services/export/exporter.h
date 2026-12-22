@@ -24,6 +24,7 @@ struct ExportRequest {
     Mp3Options mp3opt;
     int64_t start = 0;
     int64_t end = 0;               // exclusivo
+    int sampleRate = 0;            // 0 = la del proyecto; con otra, se convierte antes de normalizar y medir
     bool normalize = false;        // normalizar a 'normalizeTargetDb' de pico de muestra
     float normalizeTargetDb = -1.0f;
 };
@@ -37,6 +38,7 @@ struct ExportVerification {
     bool peakOk = false;           // pico releido coherente con el renderizado
     int64_t framesWritten = 0;
     int64_t framesRead = 0;
+    double seconds = 0;            // duración de lo escrito, a la frecuencia del archivo
     double peakRenderedDb = -200;
     double peakReadDb = -200;
     std::string detail;

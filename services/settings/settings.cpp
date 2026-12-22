@@ -14,7 +14,7 @@ namespace surge {
 
 using nlohmann::json;
 
-void Settings::addRecent(const std::string& path) {
+void Settings::addRecent(std::string path) {
     // El autoguardado de recuperacion no es un proyecto de la persona: no va a recientes (1.9).
     {
         std::error_code ec;
@@ -124,11 +124,20 @@ bool loadSettings(Settings& s, std::string& error) {
         s.theme = j.value("theme", s.theme);
         s.accent = j.value("accent", s.accent);
         s.contrast = std::clamp(j.value("contrast", s.contrast), 0.0f, 1.0f);
+        s.rgbMode = std::clamp(j.value("rgbMode", s.rgbMode), 0, 4);
+        s.rgbIntensity = std::clamp(j.value("rgbIntensity", s.rgbIntensity), 0.0f, 1.0f);
+        s.rgbColor = j.value("rgbColor", s.rgbColor) & 0xFFFFFFu;
+        s.clickFx = std::clamp(j.value("clickFx", s.clickFx), 0, 2);
+        s.tempoMode = std::clamp(j.value("tempoMode", s.tempoMode), 0, 2);
+        s.reduceMotion = std::clamp(j.value("reduceMotion", s.reduceMotion), -1, 1);
         s.voiceDevice = j.value("voiceDevice", s.voiceDevice);
         if (s.voiceDevice != "cpu" && s.voiceDevice != "cuda") s.voiceDevice = "auto";
         s.voicePrecision = j.value("voicePrecision", s.voicePrecision);
         if (s.voicePrecision != "fp32" && s.voicePrecision != "fp16" && s.voicePrecision != "bf16") s.voicePrecision = "auto";
         s.voiceVramPercent = std::clamp(j.value("voiceVramPercent", s.voiceVramPercent), 10, 100);
+        s.linksFolder = j.value("linksFolder", s.linksFolder);
+        s.linksMp3 = j.value("linksMp3", s.linksMp3);
+        s.linksMaxMinutes = std::clamp(j.value("linksMaxMinutes", s.linksMaxMinutes), 1, 600);
         s.producerEngine = std::clamp(j.value("producerEngine", 0), 0, 1);
         s.llmUrl = j.value("llmUrl", s.llmUrl).substr(0, 200);
         s.llmModel = j.value("llmModel", s.llmModel).substr(0, 120);
@@ -177,9 +186,18 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["theme"] = s.theme;
     j["accent"] = s.accent;
     j["contrast"] = s.contrast;
+    j["rgbMode"] = s.rgbMode;
+    j["rgbIntensity"] = s.rgbIntensity;
+    j["rgbColor"] = s.rgbColor;
+    j["clickFx"] = s.clickFx;
+    j["tempoMode"] = s.tempoMode;
+    j["reduceMotion"] = s.reduceMotion;
     j["voiceDevice"] = s.voiceDevice;
     j["voicePrecision"] = s.voicePrecision;
     j["voiceVramPercent"] = s.voiceVramPercent;
+    j["linksFolder"] = s.linksFolder;
+    j["linksMp3"] = s.linksMp3;
+    j["linksMaxMinutes"] = s.linksMaxMinutes;
     j["producerEngine"] = s.producerEngine;
     j["llmUrl"] = s.llmUrl;
     j["llmModel"] = s.llmModel;
@@ -187,7 +205,7 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["updateIncludeBeta"] = s.updateIncludeBeta;
     j["updateLastCheck"] = s.updateLastCheck;
     j["telemetry"] = false;
-    return writeFileAtomic(dir / "settings.json", j.dump(2), error);
+    return writeFileAtomic(dir / "settings.json", j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), error);
 }
 
 }  // namespace surge

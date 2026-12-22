@@ -150,6 +150,15 @@ std::string newId() {
     return buf;
 }
 
+uint64_t fileStamp(const fs::path& file) {
+    std::error_code ec;
+    const uint64_t size = uint64_t(fs::file_size(file, ec));
+    if (ec) return 0;
+    const auto when = fs::last_write_time(file, ec);
+    if (ec) return 0;
+    return (uint64_t(when.time_since_epoch().count()) * 1099511628211ULL) ^ (size + 1);
+}
+
 std::string formatTime(double seconds) {
     if (seconds < 0) seconds = 0;
     long long ms = static_cast<long long>(seconds * 1000.0 + 0.5);

@@ -7,13 +7,18 @@
 
 #include "services/projects/fx_presets.h"
 #include "dsp/analysis/loudness.h"
+#include "engine/timeline/edit_time.h"
 #include "services/projects/project_io.h"
 #include "services/util/sysinfo.h"
 #include "services/projects/templates.h"
 #include "ui/app.h"
+#include "ui/command_search.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/timeline/clip_tools.h"
+#include "ui/timeline/sections_band.h"
+#include "ui/voice_lab/voice_ui.h"
 #include "json.hpp"
 
 namespace surge {
@@ -88,7 +93,7 @@ void App::drawAudioSettings() {
         ImGui::TextUnformatted("Salida");
         labelGap(170);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
+        if (ui::beginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
                                                                       : settings_.outputDevice.c_str())) {
             if (ImGui::Selectable("Predeterminada del sistema", settings_.outputDevice.empty()))
                 settings_.outputDevice.clear();
@@ -100,7 +105,7 @@ void App::drawAudioSettings() {
         labelGap(170);
         static const int sizes[] = {32, 64, 128, 256, 512, 1024};
         ImGui::SetNextItemWidth(160 * s);
-        if (ImGui::BeginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
+        if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
             for (int b : sizes)
                 if (ImGui::Selectable((std::to_string(b) + " muestras").c_str(), b == settings_.bufferFrames))
                     settings_.bufferFrames = b;
@@ -119,7 +124,7 @@ void App::drawAudioSettings() {
             ImGui::SameLine();
             if (ImGui::RadioButton("48 kHz", &r, 1)) settings_.sampleRate = 48000;
         }
-        if (ImGui::Button("Aplicar", ImVec2(120 * s, 0))) applyAudioSettings();
+        if (primaryButton("Aplicar", ImVec2(130 * s, 0))) applyAudioSettings();
         ImGui::SameLine();
         ImGui::TextDisabled("El cambio reinicia el dispositivo sin perder la posicion.");
 
@@ -189,8 +194,12 @@ void App::drawExportDialog() {
         if (ImGui::IsWindowAppearing() && !export_.fileName[0])
             std::snprintf(export_.fileName, sizeof export_.fileName, "%s", project_.name.c_str());
         ImGui::BeginDisabled(export_.running);
-        ImGui::TextUnformatted("Rango");
-        labelGap(160);
+        auto label = [&](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            labelGap(160);
+        };
+        label("Rango");
         const bool hasLoop = project_.loopEnd > project_.loopStart;
         const bool hasClip = project_.findClip(selectedClip_) != nullptr;
         if ((export_.range == 1 && !hasLoop) || (export_.range == 2 && !hasClip)) export_.range = 0;
@@ -218,11 +227,10 @@ void App::drawExportDialog() {
             if (tail > 0.0) {
                 ImGui::Dummy(ImVec2(1, 0));
                 labelGap(160);
-                ImGui::TextDisabled("Incluye %.1f s de cola de reverb/delay tras el ultimo clip", tail);
+                ImGui::TextDisabled("Incluye %.1f s de cola de reverb/delay tras el último clip", tail);
             }
         }
-        ImGui::TextUnformatted("Formato");
-        labelGap(160);
+        label("Formato");
         static const char* fmts[] = {"WAV PCM 16 bits",      "WAV PCM 24 bits",          "WAV 32 bits flotante",
                                      "FLAC 16 bits",         "FLAC 24 bits",             "MP3 320 kb/s (CBR)",
                                      "MP3 V0 (VBR, ~245 kb/s)", "MP3 192 kb/s (CBR)"};
@@ -231,7 +239,7 @@ void App::drawExportDialog() {
         if (export_.format >= nFmts) export_.format = 1;
         const bool isMp3 = export_.format >= 5;
         ImGui::SetNextItemWidth(220 * s);
-        ImGui::Combo("##fmt", &export_.format, fmts, nFmts);
+        ui::combo("##fmt", &export_.format, fmts, nFmts);
         ImGui::SameLine();
         ImGui::BeginDisabled(export_.format == 2 || isMp3);
         ImGui::Checkbox("Dither TPDF", &export_.dither);
@@ -245,60 +253,63 @@ void App::drawExportDialog() {
             ImGui::Dummy(ImVec2(1, 0));
             labelGap(160);
             if (mp3Available(&why))
-                ImGui::TextDisabled("%s (LGPL, biblioteca aparte). Con perdida.",
+                ImGui::TextDisabled("%s (LGPL, biblioteca aparte). Con pérdida.",
                                     mp3EncoderVersion().c_str());
             else
                 ImGui::TextColored(vec(kRed), "%s", why.c_str());
         }
-        ImGui::TextUnformatted("Frecuencia");
-        labelGap(160);
-        if (isMp3 && mp3OutputRate(project_.sampleRate) != project_.sampleRate)
-            ImGui::Text("%d Hz (el MP3 se convierte desde %d Hz)", mp3OutputRate(project_.sampleRate), project_.sampleRate);
-        else
-            ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
+        label("Frecuencia");
+        {
+            const int own = isMp3 ? mp3OutputRate(project_.sampleRate) : project_.sampleRate;
+            char first[80];
+            std::snprintf(first, sizeof first, own == project_.sampleRate ? "%g kHz (la de la canción)" : "%g kHz", own / 1000.0);
+            for (char* c = first; *c; ++c)
+                if (*c == '.') *c = ',';
+            const char* rates[] = {first, "44,1 kHz (tiendas y CD)", "48 kHz (vídeo)"};
+            ImGui::SetNextItemWidth(220 * s);
+            ui::combo("##rate", &export_.rate, rates, IM_ARRAYSIZE(rates));
+        }
         if (project_.mastering.active) {
-            ImGui::TextUnformatted("Mastering");
-            labelGap(160);
+            label("Mastering");
             const auto& m = project_.mastering;
             if (masteringBypassed())
-                ImGui::TextColored(vec(kYellow), "Desactivado (A/B en la ventana Mastering): se exportara sin mastering");
+                ImGui::TextColored(vec(kYellow), "Desactivado (A/B en la ventana Mastering): se exportará sin mastering");
             else
                 ImGui::TextDisabled("Activo: objetivo %.0f LUFS, techo %.1f dBTP", m.targetLufs, m.ceilingDb);
             if (export_.normalize && !masteringBypassed()) {
                 ImGui::Dummy(ImVec2(1, 0));
                 labelGap(160);
-                ImGui::TextColored(vec(kYellow), "Normalizar cambia el nivel y el techo que fijo el mastering");
+                ImGui::TextColored(vec(kYellow), "Normalizar cambia el nivel y el techo que fijó el mastering");
             }
             if (isMp3 && m.ceilingDb > -1.0f && !masteringBypassed()) {
                 ImGui::Dummy(ImVec2(1, 0));
                 labelGap(160);
-                ImGui::TextColored(vec(kYellow), "Con MP3 conviene un techo de -1 dBTP o menos: la codificacion sube los picos");
+                ImGui::TextColored(vec(kYellow), "Con MP3 conviene un techo de -1 dBTP o menos: la codificación sube los picos");
             }
         }
-        ImGui::TextUnformatted("Normalizar");
-        labelGap(160);
+        label("Normalizar");
         ImGui::Checkbox("##norm", &export_.normalize);
         ImGui::SameLine();
         ImGui::BeginDisabled(!export_.normalize);
         ImGui::SetNextItemWidth(120 * s);
         ImGui::SliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
         ImGui::EndDisabled();
-        ImGui::TextUnformatted("Pistas por separado");
-        labelGap(160);
+        label("Pistas por separado");
         ImGui::Checkbox("Exportar cada pista como archivo (stems)", &export_.stems);
-        ImGui::TextUnformatted("Nombre");
-        labelGap(160);
+        label("Nombre");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
         std::string dir = projectFile_.empty() ? settings_.projectsDir + "/Exports" : projectDir() + "/Exports";
         if (platform::kIsWeb)
             ImGui::TextDisabled("Destino: se descarga en tu dispositivo (carpeta de descargas del navegador).");
-        else
-            ImGui::TextDisabled("Destino: %s", dir.c_str());
+        else {
+            ImGui::TextDisabled("Destino: %s", fitPath(dir, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Destino: ").x).c_str());
+            ImGui::SetItemTooltip("%s", dir.c_str());
+        }
         ImGui::EndDisabled();
         ImGui::Separator();
         if (!export_.running) {
-            if (ImGui::Button("Exportar", ImVec2(140 * s, 0))) startExport();
+            if (primaryButton("Exportar", ImVec2(170 * s, 0))) startExport();
         } else {
             ImGui::ProgressBar(float(export_.progress ? export_.progress->fraction.load() : 0.0), ImVec2(-110 * s, 0));
             ImGui::SameLine();
@@ -320,11 +331,11 @@ void App::drawExportDialog() {
                 continue;
             }
             ImGui::TextColored(vec(r.verify.allOk() ? kGreen : kRed), "%s  %s",
-                               r.verify.allOk() ? "Verificado" : "Problemas en la verificacion",
+                               r.verify.allOk() ? "Verificado" : "Problemas en la verificación",
                                pathToUtf8(r.path.filename()).c_str());
             ImGui::TextDisabled("Mezcla: pico %.2f dBFS  |  True Peak %.2f dBTP (4x)  |  %.1f LUFS integrados  |  RMS %.1f dBFS",
                                 r.levels.samplePeakDb, r.levels.truePeakDb, r.levels.integratedLufs, r.levels.rmsDb);
-            ImGui::TextDisabled("Archivo releido: pico %.2f dBFS", r.verify.peakReadDb);
+            ImGui::TextDisabled("Archivo leído de nuevo: pico %.2f dBFS", r.verify.peakReadDb);
             auto chk = [&](bool ok, const char* label) {
                 drawIcon(ImGui::GetWindowDrawList(), ok ? Icon::Check : Icon::Cross,
                          ImVec2(ImGui::GetCursorScreenPos().x + 7 * s, ImGui::GetCursorScreenPos().y + ImGui::GetTextLineHeight() / 2),
@@ -335,22 +346,22 @@ void App::drawExportDialog() {
                 ImGui::SameLine();
             };
             chk(r.verify.reopened, "Reabierto");
-            chk(r.verify.durationOk, "Duracion");
+            chk(r.verify.durationOk, "Duración");
             chk(r.verify.channelsOk, "Canales");
             chk(r.verify.sampleRateOk, "Frecuencia");
             chk(r.verify.peakOk, "Nivel");
-            chk(r.verify.notEmpty, "No vacio");
+            chk(r.verify.notEmpty, "No está vacío");
             ImGui::NewLine();
-            ImGui::TextDisabled("%s  |  calculado en %.2f s", formatTime(double(r.verify.framesWritten) / project_.sampleRate).c_str(),
+            ImGui::TextDisabled("%s  |  calculado en %.2f s", formatTime(r.verify.seconds).c_str(),
                                 r.renderSeconds);
             if (!r.verify.detail.empty()) ImGui::TextColored(vec(kYellow), "%s", r.verify.detail.c_str());
             if (r.levels.samplePeakDb > 0.0 && r.verify.peakReadDb < r.levels.samplePeakDb - 0.1)
                 ImGui::TextColored(vec(kRed),
-                                   "La mezcla supera 0 dBFS en %.2f dB y el archivo PCM queda recortado (saturacion digital).\n"
+                                   "La mezcla supera 0 dBFS en %.2f dB y el archivo PCM queda recortado (saturación digital).\n"
                                    "Baja el volumen del master o activa Normalizar.",
                                    r.levels.samplePeakDb);
             else if (r.levels.truePeakDb > 0.0)
-                ImGui::TextColored(vec(kYellow), "Aviso: hay picos entre muestras por encima de 0 dBTP (posible saturacion al convertir).");
+                ImGui::TextColored(vec(kYellow), "Aviso: hay picos entre muestras por encima de 0 dBTP (posible saturación al convertir).");
             if (!platform::kIsWeb && ImGui::SmallButton("Abrir carpeta"))
                 platform::revealInFileManager(pathToUtf8(r.path.parent_path()));
             ImGui::PopID();
@@ -413,7 +424,7 @@ void App::drawMonitor() {
             j["note"] = "Sin rutas personales, audio ni claves.";
             std::string err;
             fs::path f = configDirectory() / pathFromUtf8("diagnostico_" + timestampForFilename() + ".json");
-            if (writeFileAtomic(f, j.dump(2), err))
+            if (writeFileAtomic(f, j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), err))
                 toast("Diagnostico guardado en la carpeta de configuracion", kGreen);
             else
                 toast(err, kRed);
@@ -475,9 +486,7 @@ void App::registerCommands() {
                  r = "Indica un tempo entre 20 y 999";
                  return false;
              }
-             beginEdit("Tempo");
-             project_.bpm = v;
-             endEdit();
+             setTempo(v);
              r = "Tempo: " + a + " BPM";
              return true;
          }},
@@ -627,6 +636,128 @@ void App::registerCommands() {
              if (!needClip(r)) return false;
              duplicateSelection();
              r = "Clip duplicado";
+             return true;
+         }},
+        {"clip.stretch", "Velocidad del clip sin cambiar el tono (100 = normal)", "%", [this, needClip](const std::string& a, std::string& r) {
+             float v;
+             if (!needClip(r)) return false;
+             if (!parseFloat(a, v) || v < 25 || v > 400) {
+                 r = "Indica un porcentaje entre 25 y 400 (200 = el doble de rápido)";
+                 return false;
+             }
+             const int n = clips::change(*this, "Velocidad del clip", [v](auto& s, bool midi) { s.ratio = midi ? s.ratio * 100.0 / v : 100.0 / v; });
+             r = n ? "Velocidad: " + a + " %" : "Ya va a esa velocidad";
+             return n > 0;
+         }},
+        {"clip.pitch", "Tono del clip (semitonos arriba o abajo del original)", "semitonos", [this, needClip](const std::string& a, std::string& r) {
+             float v;
+             if (!needClip(r)) return false;
+             if (!parseFloat(a, v) || v < -24 || v > 24) {
+                 r = "Indica semitonos entre -24 y +24";
+                 return false;
+             }
+             const int n = clips::change(*this, "Tono del clip", [v](auto& s, bool) { s.semitones = v; });
+             r = n ? "Tono: " + a + " semitonos" : "Ya está en ese tono";
+             return n > 0;
+         }},
+        {"clip.reverse", "Poner el clip al revés", "", [this, needClip](const std::string&, std::string& r) {
+             if (!needClip(r)) return false;
+             const int n = clips::change(*this, "Al revés", [](auto& s, bool) { s.reverse = !s.reverse; });
+             r = n ? "Al revés" : "No se puede dar la vuelta a ese clip";
+             return n > 0;
+         }},
+        {"clip.fit_tempo", "Ajustar el clip al tempo de la canción (se mide solo, o escribe sus BPM)", "bpm", [this, needClip](const std::string& a, std::string& r) {
+             float v = 0;
+             if (!needClip(r)) return false;
+             if (!a.empty() && (!parseFloat(a, v) || v < 20 || v > 400)) {
+                 r = "Indica los BPM del audio, entre 20 y 400, o nada para medirlos";
+                 return false;
+             }
+             clips::fitTempo(*this, v);
+             r = v > 0 ? "Ajustando de " + a + " BPM" : "Midiendo el tempo del clip";
+             return true;
+         }},
+        {"clip.adopt_tempo", "Poner la canción al tempo del clip", "", [this, needClip](const std::string&, std::string& r) {
+             if (!needClip(r)) return false;
+             clips::adoptTempo(*this);
+             r = "Midiendo el tempo del clip";
+             return true;
+         }},
+        {"clip.repeat", "Repetir el clip varias veces seguidas", "veces", [this, needClip](const std::string& a, std::string& r) {
+             float v = 1;
+             if (!needClip(r)) return false;
+             if (!a.empty() && (!parseFloat(a, v) || v < 1 || v > 128)) {
+                 r = "Indica cuántas copias, de 1 a 128";
+                 return false;
+             }
+             clips::repeat(*this, int(v));
+             r = v < 2 ? "Clip repetido" : "Clip repetido " + std::to_string(int(v)) + " veces";
+             return true;
+         }},
+        {"clip.normalize", "Normalizar el clip (sube o baja hasta que su pico quede a -1 dB)", "dB", [this, needClip](const std::string& a, std::string& r) {
+             float v = -1;
+             if (!needClip(r)) return false;
+             if (!a.empty() && (!parseFloat(a, v) || v < -40 || v > 0)) {
+                 r = "Indica un nivel entre -40 y 0 dB";
+                 return false;
+             }
+             clips::normalize(*this, v);
+             r = "Normalizado a " + formatDb(v) + " dB";
+             return true;
+         }},
+        {"clip.consolidate", "Unir los clips elegidos en uno solo (uno por pista)", "", [this, needClip](const std::string&, std::string& r) {
+             if (!needClip(r)) return false;
+             clips::consolidate(*this);
+             r = "Uniendo los clips";
+             return true;
+         }},
+        {"section.create", "Empezar una parte de la canción en el cursor: intro, verso, estribillo...", "nombre", [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             if (a.empty()) {
+                 r = "Indica el nombre: Intro, Verso, Estribillo, Puente, Drop, Final...";
+                 return false;
+             }
+             sections::create(*this, snapPosition(engine_.position(), false), a.substr(0, 40));
+             r = "Empieza " + a;
+             return true;
+         }},
+        {"section.duplicate", "Duplicar la parte de la canción en la que está el cursor, con todas sus pistas", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             const int64_t at = engine_.position();
+             for (const auto& b : sections::list(project_))
+                 if (b.from <= at && at < b.to) {
+                     beginEdit("Duplicar: " + b.name);
+                     setClipSelection(edit::duplicateTime(project_, b.from, b.to, b.to));
+                     endEdit();
+                     r = "Duplicada: " + b.name;
+                     return true;
+                 }
+             r = "El cursor no está en ninguna parte: márcalas con doble clic encima de la regla";
+             return false;
+         }},
+        {"time.insert", "Insertar compases vacíos en el cursor, en todas las pistas", "compases", [this, needProject](const std::string& a, std::string& r) {
+             float v = 0;
+             if (!needProject(r)) return false;
+             if (!parseFloat(a, v) || v < 1 || v > 256) {
+                 r = "Indica cuántos compases, de 1 a 256";
+                 return false;
+             }
+             beginEdit("Insertar compases");
+             edit::insertTime(project_, snapPosition(engine_.position(), false), std::llround(std::floor(v) * project_.samplesPerBar()));
+             endEdit();
+             r = "Insertados " + std::to_string(int(v)) + " compases";
+             return true;
+         }},
+        {"time.delete", "Borrar la zona de bucle en todas las pistas y cerrar el hueco", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             if (project_.loopEnd <= project_.loopStart) {
+                 r = "Marca antes la zona: Mayúsculas y arrastrar en la regla";
+                 return false;
+             }
+             beginEdit("Borrar y cerrar el hueco");
+             edit::deleteTime(project_, project_.loopStart, project_.loopEnd);
+             endEdit();
+             r = "Zona borrada (Ctrl+Z la recupera)";
              return true;
          }},
         {"clip.set_gain", "Ganancia del clip (dB)", "dB", [this, needClip](const std::string& a, std::string& r) {
@@ -951,7 +1082,7 @@ void App::registerCommands() {
              return false;
          }},
         {"preset.save_chain", "Guardar la cadena de la pista seleccionada como preajuste", "Nombre",
-         [this, needTrack](const std::string& arg, std::string& r) {
+         [needTrack](const std::string& arg, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
              if (!saveChainPreset(presetsDirectory(), arg, t->inserts, r)) return false;
@@ -1000,6 +1131,24 @@ void App::registerCommands() {
              }
              r = "Parametros de " + t->name + ":";
              for (const AutoTargetInfo& ti : automationTargets(*t)) r += " " + ti.label + ";";
+             return false;
+         }},
+        {"view.appearance", "Mostrar Apariencia y luces: temas, colores, luces RGB y respuesta al clic", "",
+         [this](const std::string&, std::string& r) {
+             showAppearance_ = true;
+             r = "Apariencia y luces";
+             return true;
+         }},
+        {"view.lights", "Luces RGB: apagadas | suaves | espectro | musica | color", "modo",
+         [this](const std::string& a, std::string& r) {
+             static const char* names[5] = {"apagadas", "suaves", "espectro", "musica", "color"};
+             for (int i = 0; i < 5; ++i)
+                 if (a == names[i]) {
+                     settings_.rgbMode = i;
+                     r = std::string("Luces: ") + names[i];
+                     return true;
+                 }
+             r = "Modos: apagadas, suaves, espectro, musica o color";
              return false;
          }},
         {"view.fx_editor", "Mostrar el editor de efectos", "", [this](const std::string&, std::string& r) {
@@ -1300,34 +1449,52 @@ void App::registerCommands() {
              return true;
          }},
         {"view.voice_lab", "Mostrar Voice Lab (conversion de voz)", "", [this](const std::string&, std::string& r) {
-             showVoiceLab_ = true;
+             openVoiceLab("");
              r = "Voice Lab";
              return true;
          }},
-        {"voice.convert", "Convertir el clip seleccionado con el modelo de voz elegido en Voice Lab", "",
-         [this, needProject](const std::string&, std::string& r) {
+        {"voice.convert", "Convertir el clip elegido con la voz de Voice Lab", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              showVoiceLab_ = true;
              if (platform::kIsWeb) {
-                 r = "La conversion de voz solo funciona en la version para Windows";
+                 r = "Convertir voces solo funciona en la versión para Windows";
                  return false;
              }
              voiceRefreshInstall();
-             if (!vl_.install.installed || vl_.install.outdated) {
-                 r = "Instala primero el motor de voz en Voice Lab";
+             if (!vl_.voicesListed) voiceRefreshLibrary();
+             vl_.scope = 0;
+             if (const std::string why = voiceui::convertBlocked(*this); !why.empty()) {
+                 r = why;
                  return false;
              }
-             if (vl_.model.empty() || !vl_.consent.count(vl_.model)) {
-                 r = "Elige el modelo en Voice Lab y confirma que tienes permiso para usar esa voz";
-                 return false;
-             }
-             if (!project_.findClip(selectedClip_)) {
+             if (voiceTakes().empty()) {
                  r = "Selecciona antes un clip de voz";
                  return false;
              }
              voiceStartConvert();
-             r = vl_.converting ? "Convirtiendo la voz..." : "No se pudo empezar la conversion";
+             r = vl_.converting ? "Convirtiendo la voz..." : "No se pudo empezar la conversión";
              return vl_.converting;
+         }},
+        {"voice.library", "Mis voces (biblioteca de Voice Lab)", "", [this](const std::string&, std::string& r) {
+             openVoiceLab("voces");
+             r = "Biblioteca de voces";
+             return true;
+         }},
+        {"voice.train", "Entrenar una voz con vídeos, archivos o clips", "", [this](const std::string&, std::string& r) {
+             openVoiceLab("entrenar");
+             r = "Entrenar una voz";
+             return true;
+         }},
+        {"media.links", "Audio desde enlaces (YouTube y otros): bajar en WAV o MP3", "[enlaces]", [this](const std::string& a, std::string& r) {
+             if (platform::kIsWeb) {
+                 r = "Solo en la app de escritorio: el navegador no deja bajar audio de otras webs.";
+                 return false;
+             }
+             if (!hasProject_) newUntitledProject();
+             showLinks_ = true;
+             if (!a.empty()) lk_.text = a;
+             r = "Audio desde enlaces";
+             return true;
          }},
         {"voice.ab", "Comparar A/B la voz original y la convertida", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
@@ -1546,82 +1713,210 @@ bool App::runCommand(const std::string& line, std::string& result) {
         arg = line.substr(sp + 1);
         while (!arg.empty() && arg.front() == ' ') arg.erase(0, 1);
     }
-    for (auto& c : commands_)
-        if (c.name == name) return c.run(arg, result);
+    for (auto& c : commands_) {
+        if (c.name != name) continue;
+        // Las ventanas de trabajo viven dentro de una canción: desde el inicio se abre antes una nueva.
+        const bool window = name.rfind("view.", 0) == 0 && name != "view.appearance" && name != "view.lights" && name != "view.voice_lab";
+        if (window && !hasProject_) newUntitledProject();
+        return c.run(arg, result);
+    }
     result = "Comando desconocido: " + name;
     return false;
 }
 
+// Una fila del buscador: icono, frase, valor en gris y tecla a la derecha. Devuelve true al hacer clic.
+static bool paletteRow(int id, Icon icon, const std::string& text, const std::string& value, const char* keys, bool selected,
+                       bool scroll, bool& hovered, float s) {
+    const float h = ImGui::GetTextLineHeight() + 14.0f * s;
+    const float w = ImGui::GetContentRegionAvail().x;
+    ImGui::PushID(id);
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("##fila", ImVec2(w, h));
+    hovered = ImGui::IsItemHovered();
+    if (scroll && selected) ImGui::SetScrollHereY(0.5f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 b(a.x + w, a.y + h);
+    if (selected) {
+        dl->AddRectFilled(a, b, col(kViolet, 0.20f), 7.0f * s);
+        dl->AddRectFilled(ImVec2(a.x, a.y + h * 0.25f), ImVec2(a.x + 3.0f * s, b.y - h * 0.25f), col(kViolet), 2.0f);
+    }
+    const float y = a.y + (h - ImGui::GetTextLineHeight()) * 0.5f, pad = 12.0f * s;
+    drawIcon(dl, icon, ImVec2(a.x + pad + 8.0f * s, a.y + h * 0.5f), 15.0f * s,
+             col(selected ? kVioletHi : kText2));
+    float right = b.x - pad;
+    if (keys && *keys) {
+        const ImVec2 ks = ImGui::CalcTextSize(keys);
+        const float kx = right - ks.x - 12.0f * s;
+        dl->AddRectFilled(ImVec2(kx, a.y + h * 0.18f), ImVec2(right, b.y - h * 0.18f), col(kText, 0.07f), 5.0f * s);
+        dl->AddText(ImVec2(kx + 6.0f * s, y), col(kText2), keys);
+        right = kx - pad;
+    }
+    const float x = a.x + pad + 28.0f * s;
+    const std::string shown = fitText(text.c_str(), std::max(40.0f, right - x));
+    dl->AddText(ImVec2(x, y), col(kText, selected ? 1.0f : 0.92f), shown.c_str());
+    const float after = x + ImGui::CalcTextSize(shown.c_str()).x + 10.0f * s;
+    if (!value.empty() && after + 24.0f < right)
+        dl->AddText(ImVec2(after, y), col(kText2), fitText(value.c_str(), right - after).c_str());
+    ImGui::PopID();
+    return clicked;
+}
+
+// Buscador de ordenes (Ctrl+K): se escribe lo que se quiere hacer, con el valor detras si lo lleva.
 void App::drawCommandPalette() {
     if (showCommandPalette_) {
         ImGui::OpenPopup("##palette");
         showCommandPalette_ = false;
         paletteQuery_[0] = 0;
+        paletteResult_.clear();
+        paletteSel_ = 0;
+        paletteAsk_ = -1;
+        paletteFailed_ = false;
+        paletteFocus_ = true;
     }
     const float s = uiScale();
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x / 2, vp->WorkPos.y + 60 * s), ImGuiCond_Always,
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x / 2, vp->WorkPos.y + (narrowScreen() ? 8 : 70) * s), ImGuiCond_Always,
                             ImVec2(0.5f, 0));
-    ImGui::SetNextWindowSize(ImVec2(dialogWidth(620), 0));
-    if (ImGui::BeginPopup("##palette")) {
-        ImGui::PushFont(fonts().semibold);
-        ImGui::TextUnformatted("Comandos de SURGE");
-        ImGui::PopFont();
-        ImGui::SameLine();
-        ImGui::TextDisabled("Escribe el comando y su valor, p. ej.  track.set_volume -3");
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::SetNextItemWidth(-1);
-        bool enter = ImGui::InputTextWithHint("##q", "Buscar o escribir un comando...", paletteQuery_, sizeof paletteQuery_,
-                                              ImGuiInputTextFlags_EnterReturnsTrue);
-        std::string q = paletteQuery_;
-        std::string qlow = q;
-        std::transform(qlow.begin(), qlow.end(), qlow.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-        std::string head = qlow.substr(0, qlow.find(' '));
-        std::vector<const Command*> matches;
-        for (auto& c : commands_) {
-            std::string lbl = c.label;
-            std::transform(lbl.begin(), lbl.end(), lbl.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
-            if (head.empty() || c.name.find(head) != std::string::npos || lbl.find(qlow) != std::string::npos)
-                matches.push_back(&c);
+    ImGui::SetNextWindowSize(ImVec2(dialogWidth(680), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * s, 12 * s));
+    const bool open = ImGui::BeginPopup("##palette");
+    ImGui::PopStyleVar();
+    if (!open) return;
+
+    // --- Caja de texto ---
+    const bool asking = paletteAsk_ >= 0 && paletteAsk_ < int(commands_.size());
+    const ImVec2 box = ImGui::GetCursorScreenPos();
+    const float boxH = ImGui::GetTextLineHeight() + 24 * s;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(40 * s, 12 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9 * s);
+    ImGui::SetNextItemWidth(-1);
+    if (paletteFocus_) ImGui::SetKeyboardFocusHere();
+    struct Arrows {
+        int move = 0;
+        static int callback(ImGuiInputTextCallbackData* d) {
+            if (d->EventFlag == ImGuiInputTextFlags_CallbackHistory)
+                static_cast<Arrows*>(d->UserData)->move += d->EventKey == ImGuiKey_UpArrow ? -1 : 1;
+            return 0;
         }
-        if (enter) {
-            std::string line = q;
-            bool exact = std::any_of(commands_.begin(), commands_.end(), [&](const Command& c) { return c.name == head; });
-            if (!exact && matches.size() >= 1) line = matches.front()->name;
-            bool ok = runCommand(line, paletteResult_);
-            toast(paletteResult_, ok ? kGreen : kYellow, 4);
-            if (ok) ImGui::CloseCurrentPopup();
-        }
-        ImGui::BeginChild("##list", ImVec2(0, std::min<float>(320 * s, 26 * s * float(matches.size()) + 8)));
-        for (auto* c : matches) {
-            ImGui::PushID(c->name.c_str());
-            if (ImGui::Selectable("##sel", false, 0, ImVec2(0, ImGui::GetTextLineHeight()))) {
-                if (c->argHint.empty()) {
-                    bool ok = runCommand(c->name, paletteResult_);
-                    toast(paletteResult_, ok ? kGreen : kYellow, 4);
-                    ImGui::CloseCurrentPopup();
-                } else {
-                    std::snprintf(paletteQuery_, sizeof paletteQuery_, "%s ", c->name.c_str());
-                }
-            }
-            ImGui::SameLine(8 * s);
-            ImGui::PushFont(fonts().mono);
-            ImGui::TextColored(vec(kVioletHi), "%s", c->name.c_str());
-            ImGui::PopFont();
-            ImGui::SameLine(260 * s);
-            ImGui::TextUnformatted(c->label.c_str());
-            if (!c->argHint.empty()) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("<%s>", c->argHint.c_str());
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndChild();
-        ImGui::Separator();
-        ImGui::TextDisabled("Ultimo resultado: %s", paletteResult_.empty() ? "-" : paletteResult_.c_str());
-        ImGui::TextDisabled("Tambien puedes pedirlo con palabras en SURGE PRODUCER (view.producer).");
-        ImGui::EndPopup();
+    } arrows;
+    const std::string before = paletteQuery_;
+    const std::string ask = asking ? commands_[size_t(paletteAsk_)].label + ": escribe el valor (" +
+                                         commands_[size_t(paletteAsk_)].argHint + ")"
+                                   : std::string("¿Qué quieres hacer?");
+    const bool enter = ImGui::InputTextWithHint(
+        asking ? "##valor" : "##orden", ask.c_str(), paletteQuery_, sizeof paletteQuery_,
+        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory, Arrows::callback, &arrows);
+    ImGui::PopStyleVar(2);
+    drawIcon(dl, asking ? Icon::Forward : Icon::Search, ImVec2(box.x + 21 * s, box.y + boxH * 0.5f), 17 * s, col(kVioletHi));
+    if (paletteFocus_ && ImGui::IsItemActive()) paletteFocus_ = false;
+    if (before != paletteQuery_) {
+        paletteSel_ = 0;
+        paletteFailed_ = false;
     }
+    ImGui::SetCursorScreenPos(ImVec2(box.x, box.y + boxH + 8 * s));
+
+    // --- Filas ---
+    struct Row {
+        Icon icon;
+        std::string text, value, line;  // line: lo que se ejecuta
+        const char* keys = "";
+        int askFor = -1;                // falta el valor de esta orden
+        bool producer = false;
+    };
+    std::vector<Row> rows;
+    const std::string query = paletteQuery_;
+    if (asking) {
+        const Command& c = commands_[size_t(paletteAsk_)];
+        const std::vector<std::string> options = commandOptions(c.argHint);
+        std::string low = query;
+        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+        for (const std::string& o : options)
+            if (o.find(low) != std::string::npos) rows.push_back({Icon::Check, o, "", c.name + " " + o});
+        if (options.empty() && !query.empty()) rows.push_back({Icon::Check, c.label, query, c.name + " " + query});
+        if (query.empty() && !c.argHint.empty() && c.argHint.front() == '[')
+            rows.insert(rows.begin(), Row{Icon::Check, c.label, "sin valor", c.name});
+    } else {
+        std::vector<CommandText> all;
+        all.reserve(commands_.size());
+        for (const Command& c : commands_) all.push_back({c.name, c.label, c.argHint});
+        for (const CommandHit& h : searchCommands(query, all, paletteRecent_)) {
+            const Command& c = commands_[size_t(h.index)];
+            const bool recent = query.empty() && h.score > 0;
+            Row r{recent ? Icon::Undo : Icon::Forward, c.label, h.value.empty() ? c.argHint : h.value,
+                  h.value.empty() ? c.name : c.name + " " + h.value, commandShortcut(c.name)};
+            if (h.value.empty() && !c.argHint.empty()) r.askFor = h.index;
+            rows.push_back(std::move(r));
+        }
+        if (!query.empty() && hasProject_)
+            rows.push_back({Icon::Spark, "Pedírselo a SURGE PRODUCER", "«" + query + "»", query, "", -1, true});
+    }
+    if (arrows.move != 0 && !rows.empty())
+        paletteSel_ = (paletteSel_ + arrows.move + int(rows.size())) % int(rows.size());
+    paletteSel_ = std::clamp(paletteSel_, 0, std::max(0, int(rows.size()) - 1));
+
+    int chosen = enter && !rows.empty() ? paletteSel_ : -1;
+    const float rowH = ImGui::GetTextLineHeight() + 14.0f * s;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2 * s));
+    ImGui::BeginChild("##filas", ImVec2(0, std::min(float(rows.size()), narrowScreen() ? 6.0f : 9.0f) * (rowH + 2 * s) + 2));
+    for (int i = 0; i < int(rows.size()); ++i) {
+        const Row& r = rows[size_t(i)];
+        bool hovered = false;
+        if (paletteRow(i, r.icon, r.text, r.value, r.keys, i == paletteSel_, arrows.move != 0, hovered, s)) chosen = i;
+        if (hovered && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0)) paletteSel_ = i;
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    if (rows.empty())
+        ImGui::TextDisabled(asking ? "Escribe el valor y pulsa Intro." : "No hay ninguna orden con esas palabras.");
+
+    if (chosen >= 0) {
+        const Row r = rows[size_t(chosen)];
+        if (r.askFor >= 0 && !(commands_[size_t(r.askFor)].argHint.front() == '[' &&
+                               commandOptions(commands_[size_t(r.askFor)].argHint).empty())) {
+            paletteAsk_ = r.askFor;
+            paletteQuery_[0] = 0;
+            paletteSel_ = 0;
+            paletteFailed_ = false;
+            paletteFocus_ = true;
+        } else if (r.producer) {
+            showProducer_ = true;
+            producer_.focusInput = true;
+            producerAsk(r.line);
+            ImGui::CloseCurrentPopup();
+        } else {
+            const bool ok = runCommand(r.line, paletteResult_);
+            paletteFailed_ = !ok;
+            if (ok) {
+                const std::string name = r.line.substr(0, r.line.find(' '));
+                paletteRecent_.erase(std::remove(paletteRecent_.begin(), paletteRecent_.end(), name), paletteRecent_.end());
+                paletteRecent_.insert(paletteRecent_.begin(), name);
+                if (paletteRecent_.size() > 6) paletteRecent_.resize(6);
+                toast(paletteResult_, kGreen, 4);
+                ImGui::CloseCurrentPopup();
+            } else {
+                paletteFocus_ = true;
+            }
+        }
+    }
+    if (paletteFailed_ && !paletteResult_.empty()) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(vec(kYellow), "%s", paletteResult_.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Spacing();
+    if (asking) {
+        if (ImGui::SmallButton("Volver")) {
+            paletteAsk_ = -1;
+            paletteQuery_[0] = 0;
+            paletteSel_ = 0;
+            paletteFailed_ = false;
+            paletteFocus_ = true;
+        }
+        ImGui::SameLine();
+    }
+    if (!narrowScreen()) ImGui::TextDisabled("Flechas: elegir     Intro: hacerlo     Esc: cerrar     El valor va detrás: «volumen de pista -3»");
+    ImGui::EndPopup();
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,9 +1999,9 @@ void App::drawQuitConfirm() {
     }
     if (ImGui::BeginPopupModal("Cambios sin guardar", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("El proyecto \"%s\" tiene cambios sin guardar.", project_.name.c_str());
-        if (vt_.busy == "train") ImGui::TextDisabled("El entrenamiento de voz en curso se pausara y se guardara.");
+        if (voiceTrainingNow()) ImGui::TextDisabled("El entrenamiento de voz en curso se pausará y se guardará.");
         ImGui::Separator();
-        if (ImGui::Button("Guardar y salir")) {
+        if (primaryButton("Guardar y salir")) {
             if (saveProject()) quitConfirmed_ = true;
             ImGui::CloseCurrentPopup();
         }

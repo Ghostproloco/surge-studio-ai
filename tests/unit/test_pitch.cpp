@@ -320,9 +320,9 @@ TEST(tono_notas_ligadas_y_rapidez) {
     }
     // 20 s de audio: tiempo de analisis.
     auto longV = voice({{20.0, 57}}, 30.0);
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     Track tl = analyze(longV.data(), int64_t(longV.size()), kSr);
-    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double secs = std::chrono::duration<double>(surgetest::CpuClock::now() - t0).count();
     std::printf("  [info] analisis de 20 s de voz: %.2f s\n", secs);
     CHECK(tl.size() == 4000);
     CHECK(secs < 10.0);
@@ -330,9 +330,9 @@ TEST(tono_notas_ligadas_y_rapidez) {
     std::vector<float> sh(tl.size(), 2.0f), out(longV.size());
     const float* ip[1] = {longV.data()};
     float* op[1] = {out.data()};
-    const auto t1 = std::chrono::steady_clock::now();
+    const auto t1 = surgetest::CpuClock::now();
     CHECK(renderShift(ip, 1, int64_t(longV.size()), kSr, tl, sh, op));
-    const double secs2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+    const double secs2 = std::chrono::duration<double>(surgetest::CpuClock::now() - t1).count();
     std::printf("  [info] PSOLA de 20 s: %.2f s\n", secs2);
     CHECK(secs2 < 10.0);
 }
@@ -506,9 +506,9 @@ TEST(afinacion_compensada_en_la_mezcla) {
 TEST(afinacion_coste_en_tiempo_real) {
     auto v = voice({{10.0, 57}}, 30.0);
     surge::FxParams p = surge::fxDefaults(FxType::Tune);
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     auto out = tuneFx(v, p, 256);
-    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double secs = std::chrono::duration<double>(surgetest::CpuClock::now() - t0).count();
     std::printf("  [info] afinacion automatica: 10 s de audio en %.3f s (%.1f %% de un nucleo)\n", secs, secs * 10.0);
     CHECK(out.size() == v.size());
     CHECK(secs < 2.0);

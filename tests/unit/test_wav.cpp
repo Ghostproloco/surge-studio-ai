@@ -1,5 +1,6 @@
 // Pruebas de escritura/lectura WAV, exportacion verificada y medicion.
 #include <cmath>
+#include <fstream>
 
 #include "dsp/analysis/loudness.h"
 #include "engine/audio/media_decoder.h"
@@ -101,6 +102,87 @@ TEST(exportacion_refleja_volumen_y_se_verifica) {
         if (!res.verify.allOk()) std::printf("    detalle: %s\n", res.verify.detail.c_str());
         CHECK_NEAR(res.levels.samplePeakDb, 20 * std::log10(0.4), 0.05);
     }
+}
+
+// AIFF escrito a mano, como lo dejan Logic y Pro Tools: enteros con el byte alto primero y la frecuencia en 80 bits.
+static void writeAiff(const fs::path& path, const AudioBuffer& b, int bits, bool littleEndian) {
+    std::string out;
+    const auto be = [&](uint64_t v, int bytes) {
+        for (int i = bytes - 1; i >= 0; --i) out += char(v >> (8 * i) & 255);
+    };
+    const int bytes = bits / 8;
+    const uint32_t data = uint32_t(b.frames * b.numChannels() * bytes), comm = littleEndian ? 24 : 18;
+    out += "FORM", be(4 + 8 + comm + 8 + 8 + data, 4), out += littleEndian ? "AIFC" : "AIFF";
+    out += "COMM", be(comm, 4), be(uint64_t(b.numChannels()), 2), be(uint64_t(b.frames), 4), be(uint64_t(bits), 2);
+    int e = 0;
+    for (uint32_t r = uint32_t(b.sampleRate); r > 1; r >>= 1) ++e;
+    be(uint64_t(16383 + e), 2), be(uint64_t(b.sampleRate) << (63 - e), 8);
+    if (littleEndian) out += "sowt", be(0, 2);
+    out += "SSND", be(8 + data, 4), be(0, 8);
+    for (int64_t i = 0; i < b.frames; ++i)
+        for (const auto& ch : b.channels) {
+            const uint32_t v = uint32_t(int32_t(std::lround(double(ch[size_t(i)]) * ((1 << (bits - 1)) - 1))));
+            for (int k = 0; k < bytes; ++k) out += char(v >> (8 * (littleEndian ? k : bytes - 1 - k)) & 255);
+        }
+    std::ofstream(path, std::ios::binary) << out;
+}
+
+TEST(se_abren_los_aiff) {
+    const auto dir = tempDir("aiff");
+    const auto b = sine(2, 44100, 44100, 440, 0.7f);
+    struct Case {
+        const char* name;
+        int bits;
+        bool little;
+    };
+    for (const Case& c : {Case{"Logic.aif", 24, false}, Case{"Pro Tools.aiff", 16, false}, Case{"Mac.aifc", 16, true}}) {
+        writeAiff(dir / c.name, *b, c.bits, c.little);
+        std::string err;
+        MediaInfo info;
+        const auto back = decodeMedia(dir / c.name, 0, err, nullptr, &info);
+        CHECK(back != nullptr);
+        if (!back) {
+            std::printf("    %s: %s\n", c.name, err.c_str());
+            continue;
+        }
+        CHECK(info.sampleRate == 44100 && info.channels == 2 && back->frames == b->frames);
+        double worst = 0;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int64_t i = 0; i < b->frames; ++i)
+                worst = std::max(worst, std::fabs(double(back->channels[size_t(ch)][size_t(i)]) - double(b->channels[size_t(ch)][size_t(i)])));
+        CHECK(worst < (c.bits == 24 ? 1e-6 : 1e-4));
+    }
+}
+
+TEST(exportar_a_otra_frecuencia) {
+    // Ruido fuerte limitado por el master: el caso en que quitar los agudos mas altos puede subir un pico.
+    Project p;
+    MediaPool pool;
+    TrackSlots slots;
+    auto b = std::make_shared<AudioBuffer>();
+    b->allocate(2, 96000, 48000);
+    uint32_t r = 7;
+    for (auto& ch : b->channels)
+        for (float& x : ch) x = ((r = r * 1664525u + 1013904223u) >> 16) & 1 ? 0.9f : -0.9f;
+    auto m = mediaFrom(b, "ruido.wav");
+    pool.add(m);
+    edit::addClip(p, edit::addTrack(p, "ruido", TrackRole::Other).id, *m, 0);
+    auto g = buildRenderGraph(p, pool, slots);
+    ExportRequest req;
+    req.end = p.contentEnd();
+    req.path = tempDir("export_frecuencia") / "igual.wav";
+    const ExportResult same = exportMix(*g, req);
+    req.sampleRate = 44100;
+    req.path = req.path.parent_path() / "44100.wav";
+    const ExportResult out = exportMix(*g, req);
+    CHECK(out.ok && out.verify.allOk());
+    CHECK((out.verify.framesRead) == (int64_t(88200)));
+    CHECK_NEAR(out.verify.seconds, 2.0, 1e-9);  // lo que se enseña al terminar: la duración real, no la de la canción a 48 kHz
+    CHECK(out.levels.truePeakDb <= same.levels.truePeakDb + 0.01);
+    // Normalizar cuenta sobre lo convertido.
+    req.normalize = true;
+    req.normalizeTargetDb = -3;
+    CHECK_NEAR(exportMix(*g, req).levels.samplePeakDb, -3, 0.01);
 }
 
 TEST(exportar_rango_vacio_falla_con_mensaje) {

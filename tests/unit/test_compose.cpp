@@ -185,10 +185,10 @@ TEST(bateria_redoble_denso_sin_valores_invalidos_y_rapido) {
     for (int i = 0; i < 400; ++i) notes.push_back({int64_t(i) * 4000, 1000, uint8_t(pcs[i % 8]), 0.5f + 0.5f * float(i % 3) / 2.0f});
     const int n = 10 * kSr;
     std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     for (int d = 0; d < n; d += 256)
         ip.render(notes.data(), notes.size(), d, std::min(256, n - d), true, p, {}, L.data() + d, R.data() + d);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const double ms = std::chrono::duration<double, std::milli>(surgetest::CpuClock::now() - t0).count();
     std::printf("    10 s de bateria densa en %.1f ms (%.0fx tiempo real)\n", ms, 10000.0 / std::max(0.01, ms));
     CHECK(finite(L) && finite(R));
     CHECK(peakOf(L) < 1.5f);

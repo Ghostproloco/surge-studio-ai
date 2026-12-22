@@ -44,25 +44,6 @@ bool regionMatches(const App::TuneUi& t, const std::string& media, int64_t off, 
 
 }  // namespace
 
-// Medios en uso por el proyecto (los que suenan, los originales y las versiones afinadas
-// o restauradas).
-std::set<std::string> referencedMedia(const Project& p) {
-    std::set<std::string> r;
-    for (auto& t : p.tracks)
-        for (auto& c : t.clips) {
-            r.insert(c.mediaId);
-            if (!c.tune.empty()) {
-                r.insert(c.tune.sourceMediaId);
-                r.insert(c.tune.tunedMediaId);
-            }
-            if (!c.restore.empty()) {
-                r.insert(c.restore.sourceMediaId);
-                r.insert(c.restore.restoredMediaId);
-            }
-        }
-    return r;
-}
-
 namespace {
 
 std::string centsText(float midi) {
@@ -81,8 +62,11 @@ std::string centsText(float midi) {
 
 void App::tuneReset() {
     const int s = tune_.session + 1;
+    DerivedAudio audio = std::move(tune_.audio);
+    audio.reset();
     tune_ = TuneUi();
     tune_.session = s;
+    tune_.audio = std::move(audio);
 }
 
 void App::tuneOpen(const std::string& clipId, bool show) {
@@ -205,121 +189,28 @@ void App::tuneEnsureRendered() {
         for (auto& c : tr.clips) {
             if (c.tune.empty()) continue;
             const std::string want = tune::tuneMediaId(c.tune);
-            auto m = pool_.get(want);
-            if (m && m->buffer) {
-                if (c.tune.tunedMediaId != want) {
-                    c.tune.tunedMediaId = want;
-                    if (c.tune.active) c.mediaId = want;
-                    changed = true;
-                }
-                if (!c.tune.active && tune_.activateOnRender.erase(c.id) > 0) {
-                    edit::setClipTuneActive(project_, c.id, true);
-                    changed = true;
-                }
-                continue;
+            DerivedRequest q{want, c.tune.sourceMediaId, "SURGE TUNE: calculando", "_afinado",
+                             "SURGE TUNE: no se pudo calcular la afinacion de", 6, {}, {}};
+            // El analisis del editor solo vale si es de este mismo tramo.
+            q.render = [tu = c.tune, track = regionMatches(tune_, c.tune.sourceMediaId, c.tune.sourceOffset, c.tune.length)
+                                                 ? tune_.track
+                                                 : nullptr](const AudioBuffer& b, const std::function<bool(float)>& progress) {
+                return tune::renderTuned(b, tu, track.get(), progress);
+            };
+            if (!derivedReady(tune_.audio, std::move(q))) continue;
+            if (c.tune.tunedMediaId != want) {
+                c.tune.tunedMediaId = want;
+                if (c.tune.active) c.mediaId = want;
+                changed = true;
             }
-            if (tune_.rendering.count(want) || tune_.failed.count(want)) continue;
-            auto src = pool_.get(c.tune.sourceMediaId);
-            if (!src || !src->buffer) continue;
-            // Lanzar el calculo.
-            auto prog = std::make_shared<std::atomic<float>>(0.0f);
-            tune_.rendering.insert(want);
-            tune_.renderProgress[want] = prog;
-            std::shared_ptr<const pitch::Track> track =
-                regionMatches(tune_, c.tune.sourceMediaId, c.tune.sourceOffset, c.tune.length) ? tune_.track : nullptr;
-            AudioBufferPtr buf = src->buffer;
-            ClipTune tu = c.tune;
-            const std::string name = src->name;
-            const int session = tune_.session;
-            jobs_.submit("SURGE TUNE: calculando " + name,
-                         [this, buf, tu, track, want, name, session, prog](Job& job) -> std::function<void()> {
-                             auto out = tune::renderTuned(*buf, tu, track.get(), [&](float f) {
-                                 prog->store(f);
-                                 job.progress.store(f);
-                                 return !job.cancel.load();
-                             });
-                             AudioBufferPtr res = out;
-                             auto peaks = res ? std::make_shared<PeakCache>(res) : nullptr;
-                             const bool cancelled = job.cancel.load();
-                             return [this, res, peaks, want, name, session, cancelled]() {
-                                 if (session != tune_.session) return;
-                                 tune_.rendering.erase(want);
-                                 tune_.renderProgress.erase(want);
-                                 if (!res) {
-                                     if (!cancelled) {
-                                         tune_.failed.insert(want);
-                                         toast("SURGE TUNE: no se pudo calcular la afinacion de " + name, kRed, 8);
-                                     }
-                                     return;
-                                 }
-                                 auto item = pool_.get(want);
-                                 if (!item) {
-                                     item = std::make_shared<MediaItem>();
-                                     item->id = want;
-                                     pool_.add(item);
-                                 }
-                                 item->name = pathToUtf8(pathFromUtf8(name).stem()) + "_afinado.wav";
-                                 item->buffer = res;
-                                 item->peaks = peaks;
-                                 item->info.ok = true;
-                                 item->info.sampleRate = res->sampleRate;
-                                 item->info.channels = res->numChannels();
-                                 item->info.frames = res->frames;
-                                 item->missing = false;
-                                 item->error.clear();
-                                 item->derived = true;
-                                 item->pendingWrite = true;
-                                 // Liberar versiones viejas que ya no usa el proyecto (si deshaces
-                                 // hasta ellas se vuelven a calcular).
-                                 tune_.derivedOrder.erase(
-                                     std::remove(tune_.derivedOrder.begin(), tune_.derivedOrder.end(), want),
-                                     tune_.derivedOrder.end());
-                                 tune_.derivedOrder.push_back(want);
-                                 const auto used = referencedMedia(project_);
-                                 int unused = 0;
-                                 for (auto& id : tune_.derivedOrder)
-                                     if (!used.count(id) && id != want) ++unused;
-                                 for (auto it = tune_.derivedOrder.begin(); unused > 6 && it != tune_.derivedOrder.end();) {
-                                     if (!used.count(*it) && *it != want) {
-                                         auto old = pool_.get(*it);
-                                         if (old && old->derived && old->pendingWrite) pool_.remove(*it);
-                                         it = tune_.derivedOrder.erase(it);
-                                         --unused;
-                                     } else {
-                                         ++it;
-                                     }
-                                 }
-                                 republish();
-                             };
-                         });
+            if (!c.tune.active && tune_.activateOnRender.erase(c.id) > 0) {
+                edit::setClipTuneActive(project_, c.id, true);
+                changed = true;
+            }
         }
     if (changed) {
         dirty_ = true;
         republish();
-    }
-}
-
-void App::tuneFlushPending(const std::string& projectDirUtf8) {
-    const auto used = referencedMedia(project_);
-    const fs::path dir = pathFromUtf8(projectDirUtf8) / "Audio" / "Edited";
-    bool made = false;
-    for (auto& [id, m] : pool_.items()) {
-        if (!m->derived || !m->pendingWrite || !m->buffer || !used.count(id)) continue;
-        std::error_code ec;
-        if (!made) {
-            fs::create_directories(dir, ec);
-            made = true;
-        }
-        // El nombre lleva el id de contenido: el mismo nombre siempre es el mismo audio.
-        const std::string stem = pathToUtf8(pathFromUtf8(m->name).stem());
-        const fs::path f = dir / pathFromUtf8(sanitizeFileName(stem + "_" + id.substr(id.size() > 5 ? 5 : 0)) + ".wav");
-        std::string err;
-        if (writeWav(f, *m->buffer, WavWriteOptions{WavFormat::Float32, false}, err)) {
-            m->path = pathToUtf8(f);
-            m->pendingWrite = false;
-        } else {
-            toast("No se pudo escribir el audio afinado: " + err + ". Se volvera a calcular al abrir.", kYellow, 8);
-        }
     }
 }
 
@@ -401,18 +292,17 @@ void drawTune(App& app) {
     const std::string want = tuned ? tune::tuneMediaId(c->tune) : std::string();
     if (!tuned) {
         ImGui::TextDisabled("sin afinar: mueve una nota o usa \"Notas a la escala\"");
-    } else if (T.rendering.count(want)) {
-        auto it = T.renderProgress.find(want);
+    } else if (T.audio.rendering.count(want)) {
         ImGui::TextColored(ImColor(col(kYellow)), "Calculando... %d %%",
-                           int(100 * (it != T.renderProgress.end() ? it->second->load() : 0.0f)));
-    } else if (T.failed.count(want)) {
+                           int(100 * T.audio.progressOf(want)));
+    } else if (T.audio.failed.count(want)) {
         ImGui::TextColored(ImColor(col(kRed)), "Error al calcular");
     } else {
         ImGui::TextColored(ImColor(col(c->tune.active ? kGreen : kText2)), c->tune.active ? "Suena: afinado" : "Suena: original");
     }
 
     ImGui::SetNextItemWidth(70 * s);
-    if (ImGui::BeginCombo("##tkey", pitch::pitchClassName(W.key))) {
+    if (ui::beginCombo("##tkey", pitch::pitchClassName(W.key))) {
         for (int k = 0; k < 12; ++k)
             if (ImGui::Selectable(pitch::pitchClassName(k), k == W.key)) {
                 W.key = k;
@@ -423,7 +313,7 @@ void drawTune(App& app) {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(150 * s);
-    if (ImGui::BeginCombo("##tscale", pitch::scaleName(pitch::Scale(W.scale)))) {
+    if (ui::beginCombo("##tscale", pitch::scaleName(pitch::Scale(W.scale)))) {
         for (int k = 0; k < int(pitch::Scale::Count); ++k)
             if (ImGui::Selectable(pitch::scaleName(pitch::Scale(k)), k == W.scale)) {
                 W.scale = k;
@@ -577,8 +467,8 @@ void drawTune(App& app) {
     dl->PopClipRect();
     // Fuera del tramo del clip (tras dividirlo): sombreado.
     const double clipA = double(edit::clipSourceOffset(*c) - off) / sr, clipB = clipA + double(c->length) / sr;
-    if (clipA > T.viewStart) dl->AddRectFilled(ImVec2(x0, y0), ImVec2(std::min(xOf(clipA), x0 + w), y0 + h), col(0x000000, 0.45f));
-    if (xOf(clipB) < x0 + w) dl->AddRectFilled(ImVec2(std::max(xOf(clipB), x0), y0), ImVec2(x0 + w, y0 + h), col(0x000000, 0.45f));
+    if (clipA > T.viewStart) dl->AddRectFilled(ImVec2(x0, y0), ImVec2(std::min(xOf(clipA), x0 + w), y0 + h), col(currentPalette().light ? kText2 : 0x000000, currentPalette().light ? 0.22f : 0.45f));
+    if (xOf(clipB) < x0 + w) dl->AddRectFilled(ImVec2(std::max(xOf(clipB), x0), y0), ImVec2(x0 + w, y0 + h), col(currentPalette().light ? kText2 : 0x000000, currentPalette().light ? 0.22f : 0.45f));
     // Regla (segundos).
     dl->AddRectFilled(p0, ImVec2(p0.x + avail.x, y0), col(kPanel));
     {

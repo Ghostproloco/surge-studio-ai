@@ -14,26 +14,27 @@ entorno original):
  5. Envolvente de volumen (mezcla entre la de entrada y la convertida) y
     remuestreo a la frecuencia pedida.
 La salida tiene exactamente la duracion de la entrada.
-"""
-import math
 
+Ese es el modo "clasico". El modo natural (por defecto) usa el mismo modelo
+pero cuida lo que hacia que sonara a robot: ver natural.py.
+"""
 import numpy as np
 import torch
 import torch.nn.functional as F
 from scipy import signal
 
+from . import natural as nat
+from .resample import resample
+
 SR16 = 16000
 WINDOW = 160
 X_PAD, X_QUERY, X_CENTER, X_MAX = 1, 6, 38, 41
 F0_MIN, F0_MAX = 50.0, 1100.0
+FADE = 0.04  # s: fundido entre trozos
+NOISE = 0.66666  # cuanto varia la voz de una pasada a otra (el valor de RVC)
+# modo natural: ruido real en lo sordo; dinamica de cada silaba; variacion; ondulacion que quita los tonos fijos
+NATURAL = {"consonants": 0.5, "syllables": 0.5, "noise": nat.VARIATION, "wobble": nat.WOBBLE}
 _BH, _AH = signal.butter(N=5, Wn=48, btype="high", fs=SR16)
-
-
-def resample(x, sr_in, sr_out):
-    if sr_in == sr_out:
-        return x.astype(np.float32)
-    g = math.gcd(int(sr_in), int(sr_out))
-    return signal.resample_poly(x, sr_out // g, sr_in // g).astype(np.float32)
 
 
 def f0_to_coarse(f0):
@@ -90,42 +91,61 @@ class Index:
         npy = np.sum(self.big[ix] * w[:, :, None], axis=1)
         return torch.from_numpy(npy).unsqueeze(0).to(feats.device) * rate + (1 - rate) * feats
 
+    def blend_smooth(self, feats, rate):
+        """Como blend(), pero sin tirones: los vecinos pesan segun lo cerca que estan de verdad del mejor (con 1/d^2
+        un solo vecino casi identico se lleva todo el peso y salta de una trama a otra) y la correccion se suaviza
+        en 100 ms."""
+        npy = feats[0].cpu().numpy().astype(np.float32)
+        score, ix = self.index.search(npy, k=8)
+        ix = np.maximum(ix, 0)
+        near = np.maximum(score[:, :1], 1e-6)
+        w = np.exp(-(score - near) / (0.15 * near))
+        w /= w.sum(axis=1, keepdims=True)
+        delta = np.sum(self.big[ix] * w[:, :, None], axis=1) - npy
+        return feats + rate * torch.from_numpy(nat.smooth_frames(delta, 5)).unsqueeze(0).to(feats.device)
+
 
 class Converter:
     def __init__(self, hubert, rmvpe, device="cpu"):
         self.hubert, self.rmvpe, self.device = hubert, rmvpe, device
 
-    def f0(self, audio_pad, p_len, transpose, progress):
-        """F0 por trozos de ~32 s con 0,64 s de contexto a cada lado."""
+    def track(self, audio_pad, p_len, progress, natural=False):
+        """Tono (Hz) cada 10 ms, por trozos de ~32 s con 0,64 s de contexto a cada lado."""
         hop = WINDOW
         chunk = 32 * 100  # tramas
         ctx = 64
         n_frames = len(audio_pad) // hop + 1
         out = np.zeros(n_frames, dtype=np.float64)
         starts = list(range(0, n_frames, chunk))
+        cents, power = [], []
         for ci, s in enumerate(starts):
             e = min(n_frames, s + chunk)
             a0 = max(0, (s - ctx) * hop)
             a1 = min(len(audio_pad), (e + ctx) * hop)
-            f = self.rmvpe.f0(audio_pad[a0:a1])
             off = s - a0 // hop
-            seg = f[off : off + (e - s)]
-            out[s : s + len(seg)] = seg
+            if natural:
+                c, w = nat.pitch_peaks(self.rmvpe.salience(audio_pad[a0:a1])[off : off + (e - s)])
+                cents.append(c)
+                power.append(w)
+            else:
+                seg = self.rmvpe.f0(audio_pad[a0:a1])[off : off + (e - s)]
+                out[s : s + len(seg)] = seg
             progress((ci + 1) / len(starts))
+        if natural:
+            out = nat.tidy_pitch(nat.track_pitch(np.concatenate(cents), np.concatenate(power)))
         out = out[:p_len]
         if len(out) < p_len:
             out = np.pad(out, (0, p_len - len(out)))
-        out = out * pow(2, transpose / 12)
-        return f0_to_coarse(out.copy()), out.astype(np.float32)
+        return out
 
-    def vc(self, synth, version, sid, audio0, pitch, pitchf, index, index_rate, protect):
+    def vc(self, synth, version, sid, audio0, pitch, pitchf, index, index_rate, protect, natural=None, step=None):
         wav = torch.from_numpy(audio0).float().view(1, -1).to(self.device)
         feats = self.hubert.extract(wav, version)
         has_f0 = pitch is not None
         if protect < 0.5 and has_f0:
             feats0 = feats.clone()
         if index is not None and index_rate > 0:
-            feats = index.blend(feats, index_rate)
+            feats = index.blend(feats, index_rate) if natural is None else index.blend_smooth(feats, index_rate)
         feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)
         if protect < 0.5 and has_f0:
             feats0 = F.interpolate(feats0.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)
@@ -140,48 +160,93 @@ class Converter:
             m = pitchf.clone()
             m[pitchf > 0] = 1
             m[pitchf < 1] = protect
+            if natural is not None:
+                m = torch.from_numpy(nat.soft_protect(pitchf[0].cpu().numpy(), protect)).to(m)[None]
             m = m.unsqueeze(-1)
             feats = feats * m + feats0 * (1 - m)
         lengths = torch.tensor([p_len], device=self.device).long()
-        out = synth.infer(feats, lengths, pitch, pitchf, sid)
-        return out[0, 0].float().cpu().numpy()
+        if natural is None:
+            return synth.infer(feats, lengths, pitch, pitchf, sid, NOISE, step)[0, 0].float().cpu().numpy()
+        sway = nat.wobble(p_len, natural["wobble"]) if has_f0 else np.zeros(0)
+        if sway.any():
+            pitchf = pitchf * (1 + torch.from_numpy(sway).to(pitchf))
+        out = synth.infer(feats, lengths, pitch, pitchf, sid, natural["noise"], step)[0, 0].float().cpu().numpy()
+        return nat.steady(out, sway, synth.sr // 100) if sway.any() else out
 
-    def convert(self, audio, sr_in, synth, version, out_sr, transpose=0.0, index=None, index_rate=0.0, protect=0.33,
-                rms_mix=0.25, speaker=0, seed=0, progress=None, cancelled=None):
-        progress = progress or (lambda stage, v: None)
-        cancelled = cancelled or (lambda: False)
-        torch.manual_seed(seed)
+    def prepare(self, audio, sr_in, f0=True, natural=None, progress=None):
+        """Lo que solo depende de la toma (nivel, donde hay voz, tono): sirve para varias conversiones."""
         if audio.ndim == 2:
             audio = audio.mean(axis=1)
-        n_in = len(audio)
         x = resample(audio, sr_in, SR16)
-        x16_raw = x.copy()
         if len(x) < SR16 // 10:
             raise ValueError("El clip es demasiado corto (minimo 0,1 s).")
+        take = {"audio": audio, "sr": sr_in, "x16": x, "act": None, "pitch": None, "natural": natural is not None}
         x = signal.filtfilt(_BH, _AH, x).astype(np.float32)
+        if natural is not None:
+            take["act"] = nat.activity(x)
+            x = nat.level_ride(x)
+        take["x"] = x
+        take["pad"] = np.pad(x, (SR16 * X_PAD, SR16 * X_PAD), mode="reflect")
+        if f0:
+            progress = progress or (lambda v: None)
+            progress(0.0)  # que se vea en que esta desde el principio
+            take["pitch"] = self.track(take["pad"], len(take["pad"]) // WINDOW, progress, natural is not None)
+        return take
+
+    @staticmethod
+    def sung(take):
+        """Tono de la toma sin los margenes."""
+        return take["pitch"][X_PAD * 100 : len(take["pitch"]) - X_PAD * 100]
+
+    def convert(self, audio, sr_in, synth, version, out_sr, transpose=0.0, index=None, index_rate=0.0, protect=0.33,
+                rms_mix=0.25, speaker=0, seed=0, progress=None, cancelled=None, natural=None, voice_range=None):
+        """natural: None = modo clasico (igual que RVC); {} o ajustes = modo natural (consonants, syllables, noise).
+        transpose: semitonos, o "auto" / "auto_free" para llevar la toma al registro `voice_range` de la voz por octavas
+        o por semitonos. Lo que se uso queda en self.used."""
+        progress = progress or (lambda stage, v: None)
+        take = self.prepare(audio, sr_in, synth.f0, natural, lambda v: progress("Escuchando la entonación", 0.25 * v))
+        self.used = {"transpose": 0.0, "take_range": None}
+        if synth.f0:
+            if transpose in ("auto", "auto_free"):
+                transpose = nat.best_shift(self.sung(take), voice_range, 12 if transpose == "auto" else 1)
+            self.used = {"transpose": float(transpose), "take_range": nat.pitch_range(self.sung(take))}
+        return self.render(take, synth, version, out_sr, transpose, index, index_rate, protect, rms_mix, speaker, seed,
+                           lambda stage, v: progress(stage, 0.25 + 0.75 * v), cancelled, natural)
+
+    def render(self, take, synth, version, out_sr, transpose=0.0, index=None, index_rate=0.0, protect=0.33, rms_mix=0.25,
+               speaker=0, seed=0, progress=None, cancelled=None, natural=None):
+        """Convierte una toma ya preparada. `transpose` en semitonos."""
+        progress = progress or (lambda stage, v: None)
+        cancelled = cancelled or (lambda: False)
+        if take["natural"] != (natural is not None):
+            raise ValueError("La toma se preparo para otro modo.")
+        torch.manual_seed(seed)
+        if natural is not None:
+            natural = dict(NATURAL, **natural)
+        x, audio_pad, sr_in, act = take["x"], take["pad"], take["sr"], take["act"]
         tgt = synth.sr
         t_pad, t_pad_tgt = SR16 * X_PAD, tgt * X_PAD
         t_pad2, t_query, t_center, t_max = t_pad * 2, SR16 * X_QUERY, SR16 * X_CENTER, SR16 * X_MAX
-        audio_pad = np.pad(x, (WINDOW // 2, WINDOW // 2), mode="reflect")
         cuts = []
-        if audio_pad.shape[0] > t_max:
+        if x.shape[0] + WINDOW // 2 * 2 > t_max:
+            wide = np.pad(x, (WINDOW // 2, WINDOW // 2), mode="reflect")
             s = np.zeros_like(x)
             for i in range(WINDOW):
-                s += np.abs(audio_pad[i : i - WINDOW])
+                s += np.abs(wide[i : i - WINDOW])
             for t in range(t_center, x.shape[0], t_center):
                 seg = s[t - t_query : t + t_query]
                 cuts.append(t - t_query + int(np.argmin(seg)))
-        audio_pad = np.pad(x, (t_pad, t_pad), mode="reflect")
         p_len = audio_pad.shape[0] // WINDOW
         sid = torch.tensor([int(speaker)], device=self.device).long()
         pitch = pitchf = None
         if synth.f0:
-            c, f = self.f0(audio_pad, p_len, transpose, lambda v: progress("Detectando la entonacion", 0.25 * v))
-            pitch = torch.from_numpy(c).unsqueeze(0).to(self.device)
-            pitchf = torch.from_numpy(f).unsqueeze(0).to(self.device)
+            f = take["pitch"] * pow(2, float(transpose) / 12)
+            pitch = torch.from_numpy(f0_to_coarse(f.copy())).unsqueeze(0).to(self.device)
+            pitchf = torch.from_numpy(f.astype(np.float32)).unsqueeze(0).to(self.device)
         if cancelled():
             raise KeyboardInterrupt
         pieces, s, t = [], 0, None
+        half = int(tgt * FADE) // 2 if natural is not None else 0  # cada trozo se pasa un poco para fundirlo con el siguiente
         bounds = [tt // WINDOW * WINDOW for tt in cuts]
         total = len(bounds) + 1
         for k, t in enumerate(bounds + [None]):
@@ -193,18 +258,34 @@ class Converter:
                 ps = slice(s // WINDOW, (t + t_pad2) // WINDOW)
             p = pitch[:, ps] if pitch is not None else None
             pf = pitchf[:, ps] if pitchf is not None else None
-            y = self.vc(synth, version, sid, seg, p, pf, index, index_rate, protect)
-            pieces.append(y[t_pad_tgt:-t_pad_tgt])
+
+            progress("Convirtiendo la voz", 0.94 * k / total)
+
+            def step(v, k=k):  # escuchar lo que se dice es una decima parte del trabajo; lo demas, generar la voz
+                progress("Convirtiendo la voz", 0.94 * (k + 0.1 + 0.9 * v) / total)
+                if cancelled():
+                    raise KeyboardInterrupt
+
+            y = self.vc(synth, version, sid, seg, p, pf, index, index_rate, protect, natural, step)
+            pieces.append(y[t_pad_tgt - (half if k else 0) : len(y) - t_pad_tgt + (half if t is not None else 0)])
             if t is not None:
                 s = t
-            progress("Convirtiendo la voz", 0.25 + 0.7 * (k + 1) / total)
-            if cancelled():
-                raise KeyboardInterrupt
-        out = np.concatenate(pieces).astype(np.float32)
-        out = mix_rms(x16_raw, out, tgt, rms_mix)
-        out = resample(out, tgt, out_sr)
-        want = int(round(n_in * out_sr / sr_in))
+        want = int(round(len(take["audio"]) * out_sr / sr_in))
+        if natural is None:
+            out = np.concatenate(pieces).astype(np.float32)
+            out = mix_rms(take["x16"], out, tgt, rms_mix)
+            out = resample(out, tgt, out_sr)
+        else:
+            out = resample(nat.join(pieces, 2 * half), tgt, out_sr)
+            if synth.f0 and natural["consonants"] > 0:
+                src = resample(take["audio"], sr_in, out_sr)
+                m = min(len(src), len(out))
+                f = pitchf[0].cpu().numpy()[X_PAD * 100 : p_len - X_PAD * 100]
+                out[:m] = nat.real_consonants(out[:m], src[:m], out_sr, f, natural["consonants"], tgt, act)
+            keep = 1.0 - rms_mix
+            out = nat.follow_dynamics(out, out_sr, take["x16"], keep, keep * natural["syllables"], act)
         if len(out) < want:
             out = np.pad(out, (0, want - len(out)))
         progress("Terminando", 1.0)
         return out[:want]
+

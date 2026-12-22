@@ -15,8 +15,10 @@
 #include <string>
 #include <vector>
 
+#include "engine/audio/audio_buffer.h"
 #include "json.hpp"
 #include "services/util/paths.h"
+#include "services/voice/voice_library.h"
 
 namespace surge::voice {
 
@@ -85,6 +87,14 @@ struct InstallState {
 };
 InstallState readInstallState(const Paths& p);
 
+// Crea el entorno de Python aislado si aún no está. Lo usan el motor de voz y las herramientas de enlaces.
+using LineSink = std::function<void(const std::string& line)>;
+bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, const LineSink& onLine,
+               const std::atomic<bool>* cancel, std::string& error);
+// Instala paquetes en ese entorno: 'args' es lo que se le pasa a su Python ("-m", "pip", "install"...).
+bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<std::string>& args, const LineSink& onLine,
+                  const std::atomic<bool>* cancel, std::string& error);
+
 // Instala o repara el motor: entorno virtual, paquetes fijados (solo binarios)
 // y modelos base verificados. 'onStep' recibe el paso (1..4), su texto y la
 // ultima linea de salida. Bloquea: llamar desde un trabajo en segundo plano.
@@ -96,18 +106,71 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
 // Borra la carpeta del motor (solo si es la carpeta esperada).
 bool uninstallEngine(const Paths& p, std::string& error);
 
+// Como se decide el tono de la conversion.
+enum class KeyMode {
+    Manual,     // los semitonos que diga la persona
+    Octaves,    // automatico, de octava en octava: la cancion sigue en su tonalidad
+    Semitones,  // automatico, al semitono: para voz hablada o a capela
+};
+
 // Parametros de una conversion.
 struct ConvertParams {
     std::string model, index;
-    double transpose = 0.0;  // semitonos
-    double indexRate = 0.75;
+    bool natural = true;  // false: RVC clasico, sin nada de lo que evita el sonido robotico
+    KeyMode key = KeyMode::Octaves;
+    double transpose = 0.0;  // semitonos (con KeyMode::Manual)
+    double indexRate = 0.5;
     double protect = 0.33;
     double rmsMix = 0.25;
+    // Solo en modo natural.
+    double consonants = 0.5;    // cuanto de las consonantes y respiraciones reales de la toma
+    double syllables = 0.5;     // cuanto sigue la fuerza de cada silaba de la toma
+    double noise = 0.4;         // variacion del modelo: menos = mas estable, mas = mas aire (RVC usa 0.67)
     int speaker = 0;
     bool embeddedIndex = false;  // modelo .surgevoice con el indice dentro
+    nlohmann::json voiceRange;   // registro de la voz si el modelo no lo dice ({"low","mid","high"} en Hz)
 };
 nlohmann::json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::string& input,
                                   const std::string& output, int outRate);
+
+// Varias tomas de una vez (una pista entera): el tono automatico se decide una sola vez para todas.
+// 'own': ajustes solo para esa toma (sirve para comparar estilos con la misma frase).
+struct ConvertItem {
+    std::string input, output;
+    const ConvertParams* own = nullptr;
+};
+nlohmann::json makeBatchRequest(const Paths& p, const ConvertParams& c, const std::vector<ConvertItem>& items, int outRate);
+struct Converted {
+    std::string output;
+    double transpose = 0.0, peak = 0.0, inputSeconds = 0.0;
+};
+// Resultado de "convert" (de una toma o de varias, en orden).
+bool parseConverted(const nlohmann::json& result, std::vector<Converted>& out);
+
+// Estilos listos para elegir.
+struct VoicePreset {
+    const char *id, *label, *tip;
+    bool natural;
+    double indexRate, protect, rmsMix, consonants, syllables, noise;
+};
+const std::vector<VoicePreset>& voicePresets();
+void applyPreset(const VoicePreset& v, ConvertParams& c);
+// Estilo que corresponde a estos ajustes, o nullptr si se han tocado a mano.
+const VoicePreset* matchPreset(const ConvertParams& c);
+
+// Registro de una toma: se mide aquí mismo, al momento, sin arrancar el motor. El tono definitivo lo decide el motor al
+// convertir con las mismas reglas (surge_voice/natural.py: pitch_range y best_shift).
+struct PitchReport {
+    double takeMid = 0, voiceMid = 0;  // Hz (0 = no se sabe)
+    int octaves = 0, semitones = 0;
+};
+// Notas (MIDI) de la voz en un trozo de audio, un valor cada 5 ms de lo que suena con tono.
+std::vector<double> sungNotes(const AudioBuffer& audio, int64_t offset, int64_t frames);
+// Semitonos que hay que mover esas notas para que la voz trabaje en su registro; step 12 = por octavas, 1 = libre.
+int bestShift(const std::vector<double>& notes, const VoiceRange& voice, int step);
+PitchReport reportPitch(std::vector<double> notes, const VoiceRange& voice);
+// "Tu toma está en torno a 210 Hz y la voz se entrenó alrededor de 118 Hz: se baja una octava."
+std::string explainKey(const PitchReport& r, KeyMode key, double transpose);
 
 // Busca el indice (.index) que acompana a un modelo en la misma carpeta:
 // primero el que contiene el nombre del modelo, despues el unico que haya.

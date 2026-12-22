@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "dsp/analysis/peak_cache.h"
+#include "engine/timeline/clip_stretch.h"
 #include "services/restore/clip_restore.h"
 #include "services/util/paths.h"
 #include "ui/app.h"
@@ -23,8 +24,11 @@ using namespace surge::ui;
 
 void App::restoreReset() {
     const int s = restore_.session + 1;
+    DerivedAudio audio = std::move(restore_.audio);
+    audio.reset();
     restore_ = RestoreUi();
     restore_.session = s;
+    restore_.audio = std::move(audio);
 }
 
 void App::restoreOpen(const std::string& clipId, bool show) {
@@ -52,7 +56,7 @@ void App::restoreApply() {
     ClipRestore d = restore_.draft;
     if (c->restore.empty()) {
         // Primera vez: empieza sonando el original y pasa a lo restaurado al terminar.
-        d.sourceMediaId = c->mediaId;
+        d.sourceMediaId = edit::stretchSource(*c);
         d.active = false;
         d.restoredMediaId = restore::restoreMediaId(d);
         beginEdit("Restaurar clip");
@@ -79,79 +83,23 @@ void App::restoreEnsureRendered() {
         for (auto& c : tr.clips) {
             if (c.restore.empty()) continue;
             const std::string want = restore::restoreMediaId(c.restore);
-            auto m = pool_.get(want);
-            if (m && m->buffer) {
-                if (c.restore.restoredMediaId != want && c.tune.empty()) {
-                    c.restore.restoredMediaId = want;
-                    if (c.restore.active) c.mediaId = want;
-                    changed = true;
-                }
-                if (!c.restore.active && restore_.activateOnRender.erase(c.id) > 0) {
-                    edit::setClipRestoreActive(project_, c.id, true);
-                    changed = true;
-                }
-                continue;
+            // Sin guardar versiones sin uso: cada una es el archivo entero en memoria.
+            DerivedRequest q{want, c.restore.sourceMediaId, "Restaurando", "_restaurado", "Restauracion: no se pudo calcular", 0, {}, {}};
+            auto report = std::make_shared<restore::Report>();
+            q.render = [r = c.restore, report](const AudioBuffer& b, const std::function<bool(float)>& progress) {
+                return restore::renderRestored(b, r, report.get(), progress);
+            };
+            q.done = [this, want, report] { restore_.reports[want] = *report; };
+            if (!derivedReady(restore_.audio, std::move(q))) continue;
+            if (c.restore.restoredMediaId != want && c.tune.empty()) {
+                c.restore.restoredMediaId = want;
+                if (c.restore.active) edit::setBaseMedia(c, want);
+                changed = true;
             }
-            if (restore_.rendering.count(want) || restore_.failed.count(want)) continue;
-            auto src = pool_.get(c.restore.sourceMediaId);
-            if (!src || !src->buffer) continue;
-            auto prog = std::make_shared<std::atomic<float>>(0.0f);
-            restore_.rendering.insert(want);
-            restore_.renderProgress[want] = prog;
-            AudioBufferPtr buf = src->buffer;
-            ClipRestore r = c.restore;
-            const std::string name = src->name;
-            const int session = restore_.session;
-            jobs_.submit("Restaurando " + name, [this, buf, r, want, name, session, prog](Job& job) -> std::function<void()> {
-                auto rep = std::make_shared<restore::Report>();
-                std::shared_ptr<AudioBuffer> out = restore::renderRestored(*buf, r, rep.get(), [&](float f) {
-                    prog->store(f);
-                    job.progress.store(f);
-                    return !job.cancel.load();
-                });
-                AudioBufferPtr res = out;
-                auto peaks = res ? std::make_shared<PeakCache>(res) : nullptr;
-                const bool cancelled = job.cancel.load();
-                return [this, res, peaks, rep, want, name, session, cancelled]() {
-                    if (session != restore_.session) return;
-                    restore_.rendering.erase(want);
-                    restore_.renderProgress.erase(want);
-                    if (!res) {
-                        if (!cancelled) {
-                            restore_.failed.insert(want);
-                            toast("Restauracion: no se pudo calcular " + name, kRed, 8);
-                        }
-                        return;
-                    }
-                    auto item = pool_.get(want);
-                    if (!item) {
-                        item = std::make_shared<MediaItem>();
-                        item->id = want;
-                        pool_.add(item);
-                    }
-                    item->name = pathToUtf8(pathFromUtf8(name).stem()) + "_restaurado.wav";
-                    item->buffer = res;
-                    item->peaks = peaks;
-                    item->info.ok = true;
-                    item->info.sampleRate = res->sampleRate;
-                    item->info.channels = res->numChannels();
-                    item->info.frames = res->frames;
-                    item->missing = false;
-                    item->error.clear();
-                    item->derived = true;
-                    item->pendingWrite = true;
-                    restore_.reports[want] = *rep;
-                    // Liberar versiones restauradas viejas sin uso (ocupan todo el archivo en
-                    // memoria); si se deshace hasta ellas, se vuelven a calcular.
-                    const auto used = referencedMedia(project_);
-                    std::vector<std::string> drop;
-                    for (auto& [id, it] : pool_.items())
-                        if (id != want && id.rfind("rest-", 0) == 0 && it->derived && it->pendingWrite && !used.count(id))
-                            drop.push_back(id);
-                    for (auto& id : drop) pool_.remove(id);
-                    republish();
-                };
-            });
+            if (!c.restore.active && restore_.activateOnRender.erase(c.id) > 0) {
+                edit::setClipRestoreActive(project_, c.id, true);
+                changed = true;
+            }
         }
     if (changed) {
         dirty_ = true;
@@ -166,8 +114,7 @@ void App::restoreEnsureRendered() {
 void drawRestore(App& app) {
     auto& R = app.restore_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(520 * s, 460 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Restaurar audio###restore", &app.showRestore_)) {
+    if (!ui::beginTool("Restaurar audio###restore", &app.showRestore_, ImVec2(520 * s, 460 * s), ui::Icon::Wave)) {
         ImGui::End();
         return;
     }
@@ -185,7 +132,7 @@ void drawRestore(App& app) {
     }
     const bool restored = !c->restore.empty();
     const bool tuned = !c->tune.empty();
-    const std::string srcId = restored ? c->restore.sourceMediaId : (tuned ? c->tune.sourceMediaId : c->mediaId);
+    const std::string srcId = restored ? c->restore.sourceMediaId : edit::stretchSource(*c);
     auto src = app.pool_.get(srcId);
     ClipRestore& D = R.draft;
 
@@ -194,11 +141,10 @@ void drawRestore(App& app) {
     const std::string want = restored ? restore::restoreMediaId(c->restore) : std::string();
     if (!restored) {
         ImGui::TextDisabled("sin restaurar");
-    } else if (R.rendering.count(want)) {
-        auto it = R.renderProgress.find(want);
+    } else if (R.audio.rendering.count(want)) {
         ImGui::TextColored(ImColor(col(kYellow)), "Calculando... %d %%",
-                           int(100 * (it != R.renderProgress.end() ? it->second->load() : 0.0f)));
-    } else if (R.failed.count(want)) {
+                           int(100 * R.audio.progressOf(want)));
+    } else if (R.audio.failed.count(want)) {
         ImGui::TextColored(ImColor(col(kRed)), "Error al calcular");
     } else {
         ImGui::TextColored(ImColor(col(c->restore.active ? kGreen : kText2)),
@@ -242,8 +188,9 @@ void drawRestore(App& app) {
         }
         ImGui::BeginDisabled(!loopOk);
         if (ImGui::RadioButton("Perfil del tramo en bucle", fromLoop && loopOk) && loopOk) {
-            D.profileStart = c->offset + (loopA - c->start);
-            D.profileLength = loopB - loopA;
+            const edit::SourceRange r = edit::sourceRange(*c, loopA, loopB);
+            D.profileStart = r.start;
+            D.profileLength = r.length;
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -270,7 +217,7 @@ void drawRestore(App& app) {
         const char* items[] = {"No quitar zumbido", "Zumbido de 50 Hz (Europa)", "Zumbido de 60 Hz (America)"};
         int cur = D.humHz == 50 ? 1 : D.humHz == 60 ? 2 : 0;
         ImGui::SetNextItemWidth(230 * s);
-        if (ImGui::Combo("##hum", &cur, items, 3)) D.humHz = cur == 1 ? 50 : cur == 2 ? 60 : 0;
+        if (ui::combo("##hum", &cur, items, 3)) D.humHz = cur == 1 ? 50 : cur == 2 ? 60 : 0;
         ImGui::SameLine();
         ImGui::BeginDisabled(R.detecting);
         if (ImGui::Button(R.detecting ? "Detectando..." : "Detectar")) {

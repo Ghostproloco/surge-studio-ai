@@ -24,6 +24,7 @@
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
 
 namespace surge {
 
@@ -335,17 +336,38 @@ bool App::producerAutoStart(const std::string& preset, std::string& error) {
 void drawProducer(App& app) {
     auto& P = app.producer_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(560 * s, 560 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("SURGE PRODUCER###producer", &app.showProducer_)) {
+    if (!ui::beginTool("SURGE PRODUCER###producer", &app.showProducer_, ImVec2(620 * s, 640 * s), ui::Icon::Spark)) {
         ImGui::End();
         return;
     }
-    ImGui::PushFont(fonts().semibold);
-    ImGui::TextColored(vec(kYellow), "SURGE PRODUCER");
-    ImGui::PopFont();
-    ImGui::TextWrapped(
-        "Pidelo con palabras. Entiende ordenes de produccion en espanol y las convierte en acciones reales del "
-        "programa: te ensena el plan y no hace nada hasta que lo confirmas. Funciona en tu ordenador, sin internet.");
+    // Insignia del productor: un orbe con la luz de la aplicacion; gira mientras piensa o mide.
+    auto orb = [&](ImDrawList* dl, ImVec2 c, float r, bool busy) {
+        const auto& L = fx::light();
+        const float br = std::max(L.brightness(), busy ? 0.6f : 0.0f), sp = busy && !L.cfg.reduceMotion ? float(std::fmod(ImGui::GetTime() * 0.55, 1.0)) : 0.0f;
+        const unsigned c0 = L.off() ? kViolet : L.colorAt(0.00f), c1 = L.off() ? kVioletHi : L.colorAt(0.20f);
+        fx::additive(dl);
+        fx::glowDot(dl, c, r * 2.1f, col(c0, 0.40f * br));
+        fx::normal(dl);
+        fx::gradientV(dl, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), mix(c1, 0xFFFFFF, 0.12f), mix(c0, 0x000000, 0.18f), r);
+        if (busy) {
+            dl->PathArcTo(c, r + 2.5f * s, sp * 6.2832f, sp * 6.2832f + 1.9f, 20);
+            dl->PathStroke(col(mix(c1, 0xFFFFFF, 0.4f)), 0, 2.0f * s);
+        }
+        drawIcon(dl, Icon::Spark, c, r * 1.15f, col(0xFFFFFF));
+    };
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        orb(dl, ImVec2(p.x + 21 * s, p.y + 21 * s), 17 * s, P.thinking || P.autoRunning);
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 3 * s));
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted("Que hacemos con la cancion?");
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 22 * s));
+        ImGui::TextDisabled("Te ensena el plan antes de tocar nada. En tu ordenador, sin internet.");
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 48 * s));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
     const bool local = !platform::kIsWeb;
     if (local) {
         if (!P.fieldsLoaded) {
@@ -363,7 +385,7 @@ void drawProducer(App& app) {
         ImGui::SetNextItemWidth(270 * s);
         static const char* engines[] = {"Reglas (sin modelo de lenguaje)", "Modelo local en este ordenador"};
         int eng = std::clamp(app.settings_.producerEngine, 0, 1);
-        if (ImGui::Combo("##engine", &eng, engines, 2)) {
+        if (ui::combo("##engine", &eng, engines, 2)) {
             app.settings_.producerEngine = eng;
             save();
         }
@@ -418,37 +440,60 @@ void drawProducer(App& app) {
     ImGui::Separator();
 
     // Conversacion.
-    const float inputH = ImGui::GetFrameHeightWithSpacing() * 2.6f + (P.hasPending ? 34 * s : 0) +
+    const float inputH = ImGui::GetFrameHeightWithSpacing() * 2.6f + (P.hasPending ? 42 * s : 0) + 10 * s +
                          ((P.autoRunning || P.thinking) ? ImGui::GetFrameHeightWithSpacing() : 0);
     ImGui::BeginChild("##plog", ImVec2(0, -inputH), ImGuiChildFlags_Borders);
+    ImDrawList* cdl = ImGui::GetWindowDrawList();
     if (P.log.empty()) {
-        ImGui::TextDisabled("Ejemplos:");
+        ImGui::TextDisabled("Prueba con una de estas:");
+        ImGui::Dummy(ImVec2(0, 2 * s));
         static const char* ex[] = {"produce la cancion", "masteriza para Spotify", "sube la voz 2 dB y ponle reverb",
                                    "crea una pista de voz llamada Coro", "exporta en mp3", "haz una bateria de reggaeton", "que puedes hacer"};
-        for (const char* e : ex) {
-            ImGui::PushID(e);
-            if (ImGui::SmallButton(e)) app.producerAsk(e);
-            ImGui::PopID();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        float x = 0;
+        for (const char* e : ex) {  // pastillas en varias filas
+            const float w = ImGui::CalcTextSize(e).x + 26 * s;
+            if (x > 0 && x + 8 * s + w < right) ImGui::SameLine(0, 8 * s);
+            if (ImGui::Button(e)) app.producerAsk(e);
+            x = ImGui::GetItemRectMax().x;
         }
+        ImGui::PopStyleVar(2);
     }
     for (const auto& m : P.log) {
-        if (m.user) {
-            ImGui::Spacing();
-            ImGui::PushFont(fonts().semibold);
-            ImGui::TextColored(vec(kVioletHi), "Tu:");
-            ImGui::PopFont();
-            ImGui::SameLine();
-            ImGui::TextWrapped("%s", m.text.c_str());
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, vec(m.color ? m.color : kText));
-            ImGui::TextWrapped("%s", m.text.c_str());
-            ImGui::PopStyleColor();
+        // Burbujas: lo que pides a la derecha con el acento; las respuestas a la izquierda con su insignia.
+        const float full = ImGui::GetContentRegionAvail().x, padX = 12 * s, padY = 8 * s, av = m.user ? 0.0f : 34 * s, ind = 18 * s;
+        const float wrap = std::min((full - av) * (m.user ? 0.78f : 0.94f), 640 * s) - 2 * padX;
+        ImVec2 ts = ImGui::CalcTextSize(m.text.c_str(), nullptr, false, wrap);
+        float w = ts.x, h = ts.y;
+        for (const auto& l : m.lines) {
+            const ImVec2 z = ImGui::CalcTextSize(l.c_str(), nullptr, false, wrap - ind);
+            w = std::max(w, z.x + ind);
+            h += z.y + 6 * s;
+        }
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const ImVec2 q0(m.user ? p.x + full - w - 2 * padX : p.x + av, p.y), q1(q0.x + w + 2 * padX, p.y + h + 2 * padY);
+        if (ImGui::IsRectVisible(ImVec2(p.x, q0.y), ImVec2(p.x + full, q1.y))) {
+            if (m.user) {
+                fx::gradientV(cdl, q0, q1, mix(kViolet, 0xFFFFFF, 0.10f), mix(kViolet, 0x000000, 0.12f), 12 * s);
+            } else {
+                orb(cdl, ImVec2(p.x + 13 * s, p.y + 15 * s), 11 * s, false);
+                cdl->AddRectFilled(q0, q1, col(kPanelHi), 12 * s);
+                cdl->AddRect(q0, q1, col(m.color ? mix(kBorder, m.color, 0.45f) : kBorder), 12 * s);
+            }
+            float y = p.y + padY;
+            cdl->AddText(nullptr, 0.0f, ImVec2(q0.x + padX, y), col(m.user ? textOnAccent() : (m.color ? m.color : kText)), m.text.c_str(), nullptr, wrap);
+            y += ts.y;
             for (const auto& l : m.lines) {
-                ImGui::Indent(14 * s);
-                ImGui::TextWrapped("%s", l.c_str());
-                ImGui::Unindent(14 * s);
+                y += 6 * s;
+                const float lh = ImGui::CalcTextSize(l.c_str(), nullptr, false, wrap - ind).y;
+                cdl->AddCircleFilled(ImVec2(q0.x + padX + 5 * s, y + ImGui::GetTextLineHeight() * 0.5f), 2.6f * s, col(fx::light().off() ? kViolet : fx::light().colorAt(0.1f)));
+                cdl->AddText(nullptr, 0.0f, ImVec2(q0.x + padX + ind, y), col(kText2), l.c_str(), nullptr, wrap - ind);
+                y += lh;
             }
         }
+        ImGui::Dummy(ImVec2(full, q1.y - p.y + 6 * s));
     }
     if (P.scrollDown) {
         ImGui::SetScrollHereY(1.0f);
@@ -457,9 +502,9 @@ void drawProducer(App& app) {
     ImGui::EndChild();
 
     if (P.hasPending) {
-        if (ImGui::Button("Ejecutar", ImVec2(130 * s, 0))) app.producerExecute();
+        if (primaryButton("Ejecutar el plan", ImVec2(190 * s, 30 * s))) app.producerExecute();
         ImGui::SameLine();
-        if (ImGui::Button("Descartar", ImVec2(110 * s, 0))) {
+        if (ImGui::Button("Descartar", ImVec2(110 * s, 30 * s))) {
             P.hasPending = false;
             app.producerSay("Plan descartado.", kText2);
         }
@@ -488,11 +533,15 @@ void drawProducer(App& app) {
         ImGui::SetKeyboardFocusHere();
         P.focusInput = false;
     }
-    ImGui::SetNextItemWidth(-100 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * s, 8 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * s);
+    ImGui::SetNextItemWidth(-104 * s);
     const bool enter = ImGui::InputTextWithHint("##pin", "Escribe que quieres hacer...", P.input, sizeof P.input,
                                                 ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopStyleVar(2);
+    const float inH = ImGui::GetItemRectSize().y;
     ImGui::SameLine();
-    if ((ImGui::Button("Enviar", ImVec2(-1, 0)) || enter) && P.input[0]) {
+    if ((primaryButton("Enviar", ImVec2(-1, inH)) || enter) && P.input[0]) {
         const std::string req = P.input;
         P.input[0] = 0;
         app.producerAsk(req);

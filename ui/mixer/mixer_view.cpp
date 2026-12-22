@@ -7,6 +7,7 @@
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
 
 namespace surge {
 
@@ -30,7 +31,7 @@ static void dbReadout(float db, float width) {
 
 void drawMixer(App& app) {
     const float s = app.uiScale();
-    if (!ImGui::Begin("Mezclador###mixer", &app.showMixer_, ImGuiWindowFlags_HorizontalScrollbar)) {
+    if (!ImGui::Begin("Mezclador###mixer", &app.showMixer_, ImGuiWindowFlags_NoNavInputs | (ImGui::GetMainViewport()->WorkSize.x < 900 * s ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))) {
         ImGui::End();
         return;
     }
@@ -38,7 +39,20 @@ void drawMixer(App& app) {
     const float stripW = 86 * s;
     const float availH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
     const float stripH = std::max(220 * s, availH);
+    const bool split = ImGui::GetContentRegionAvail().x > 640 * s;
+    if (split) ImGui::BeginChild("##tracks", ImVec2(-(stripW + 26 * s + 236 * s), 0), 0, ImGuiWindowFlags_HorizontalScrollbar);
     ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    // Todos los canales reservan las mismas filas de efectos y envios: los faders miden lo mismo y sus 0 dB
+    // quedan a la misma altura.
+    auto rowsOf = [](const std::vector<Effect>& fxs, const Track* t, bool bus) {
+        int r = int(fxs.size()) + (int(fxs.size()) < kMaxInserts ? 1 : 0);
+        if (t) r += 1 + int(t->sends.size()) + (int(t->sends.size()) < kMaxSends ? 1 : 0);
+        return r + (bus ? 1 : 0);
+    };
+    int rowsMax = rowsOf(P.masterInserts, nullptr, false);
+    for (const Track& t : P.tracks) rowsMax = std::max(rowsMax, rowsOf(t.inserts, &t, false));
+    for (const Bus& b : P.buses) rowsMax = std::max(rowsMax, rowsOf(b.inserts, nullptr, true));
 
     std::string removeBusId;
     auto strip = [&](const char* id, const std::string& name, unsigned color, float* volDb, float* pan, bool* mute,
@@ -47,9 +61,17 @@ void drawMixer(App& app) {
         ImGui::PushID(id);
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImGui::BeginGroup();
-        dl->AddRectFilled(p0, ImVec2(p0.x + stripW, p0.y + stripH), col(selected ? kPanelHi : kPanel), 4.0f);
-        dl->AddRectFilled(p0, ImVec2(p0.x + stripW, p0.y + 4 * s), col(color), 4.0f, ImDrawFlags_RoundCornersTop);
-        if (selected) dl->AddRect(p0, ImVec2(p0.x + stripW, p0.y + stripH), col(kViolet, 0.7f), 4.0f);
+        const ImVec2 p1(p0.x + stripW, p0.y + stripH);
+        const float rr = 8 * s, lv = std::clamp((std::max(meter.db[0], meter.db[1]) + 48.0f) / 48.0f, 0.0f, 1.0f);
+        const unsigned base = selected ? kPanelHi : kPanel;
+        fx::gradientV(dl, p0, p1, mix(base, 0xFFFFFF, currentPalette().light ? 0.4f : 0.035f), mix(base, kBg, 0.25f), rr);
+        // Luz del color de la pista bajo su linea: crece con el nivel real del canal.
+        const float k0 = (currentPalette().light ? 0.12f : 0.10f) + 0.20f * lv;
+        dl->AddRectFilledMultiColor(ImVec2(p0.x + 1, p0.y + 4 * s), ImVec2(p1.x - 1, p0.y + 62 * s), col(color, k0), col(color, k0), col(color, 0), col(color, 0));
+        dl->PushClipRect(p0, ImVec2(p1.x, p0.y + 4 * s), true);
+        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + 2 * rr), col(color), rr);
+        dl->PopClipRect();
+        dl->AddRect(p0, p1, col(selected ? mix(color, currentPalette().light ? 0x000000 : 0xFFFFFF, 0.2f) : kBorder, selected ? 0.95f : 0.8f), rr, 0, selected ? 1.6f * s : 1.0f);
         ImGui::Dummy(ImVec2(stripW, 6 * s));
         // Nombre.
         ImGui::SetCursorScreenPos(ImVec2(p0.x + 6 * s, p0.y + 8 * s));
@@ -57,7 +79,7 @@ void drawMixer(App& app) {
         ImGui::PushFont(fonts().semibold);
         ImGui::InvisibleButton("##name", ImVec2(stripW - 12 * s, ImGui::GetTextLineHeight()));
         dl->PushClipRect(p0, ImVec2(p0.x + stripW - 4 * s, p0.y + stripH), true);
-        dl->AddText(ImVec2(p0.x + 6 * s, p0.y + 8 * s), col(kText), name.c_str());
+        dl->AddText(ImVec2(p0.x + 6 * s, p0.y + 8 * s), col(kText), fitText(name.c_str(), stripW - 11 * s).c_str());
         dl->PopClipRect();
         ImGui::PopFont();
         {
@@ -143,18 +165,18 @@ void drawMixer(App& app) {
 
         // Efectos (inserciones), salida y envios.
         if (chain) {
-            const float rowH = 17 * s + ImGui::GetStyle().ItemSpacing.y * 0.5f;
-            int rows = int(chain->size()) + (int(chain->size()) < kMaxInserts ? 1 : 0);
-            if (track) rows += 1 + int(track->sends.size()) + (int(track->sends.size()) < kMaxSends ? 1 : 0);
-            if (bus) rows += 1;
+            const float rowH = 17 * s;
             // El fader conserva al menos 100 px; si no cabe todo, la lista se desplaza con la rueda.
             const float faderRoom = p0.y + stripH - (ImGui::GetFrameHeight() + 12 * s) - y - 6 * s;
-            const float areaH = std::min(rows * (rowH + 2 * s) + 4 * s, std::max(36 * s, faderRoom - 100 * s));
+            const float step = rowH + 2 * s;
+            // Filas enteras (nada cortado por la mitad), las mismas en todos los canales.
+            const int fit = std::max(2, int((faderRoom - 120 * s - 4 * s) / step));
+            const float areaH = float(std::min(rowsMax, fit)) * step + (rowsMax <= fit ? 4 * s : 2 * s);
             ImGui::SetCursorScreenPos(ImVec2(p0.x + 4 * s, y));
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * s, 2 * s));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
             ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 5 * s);
-            ImGui::BeginChild("fx", ImVec2(stripW - 8 * s, areaH), ImGuiChildFlags_None);
+            ImGui::BeginChild("fx", ImVec2(stripW - 8 * s, areaH), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs);
             drawFxChain(app, *chain, "ins", true, track != nullptr);
             if (track) {
                 ImGui::Dummy(ImVec2(1, 2 * s));
@@ -219,7 +241,7 @@ void drawMixer(App& app) {
         MeterState ms = slot >= 0 ? app.trackMeters_[slot] : MeterState();
         strip(t.id.c_str(), t.name, t.color, &t.volumeDb, &t.pan, &t.mute, &t.solo, &t.polarityInvert, ms,
               app.selectedTrack_ == t.id, false, t.id, &t.inserts, &t, nullptr);
-        ImGui::SameLine(0, 0);
+        ImGui::SameLine(0, 6 * s);
     }
     // Buses.
     if (!P.buses.empty()) {
@@ -233,7 +255,7 @@ void drawMixer(App& app) {
         MeterState ms = slot >= 0 ? app.trackMeters_[slot] : MeterState();
         strip(b.id.c_str(), b.name, b.color, &b.volumeDb, &b.pan, &b.mute, nullptr, nullptr, ms, false, false, "",
               &b.inserts, nullptr, &b);
-        ImGui::SameLine(0, 0);
+        ImGui::SameLine(0, 6 * s);
     }
     if (!removeBusId.empty()) {
         app.beginEdit("Quitar bus");
@@ -259,14 +281,20 @@ void drawMixer(App& app) {
         }
         ImGui::Dummy(ImVec2(52 * s, stripH - 26 * s - ImGui::GetStyle().ItemSpacing.y));
         ImGui::EndGroup();
-        ImGui::SameLine(0, 0);
+        ImGui::SameLine(0, P.tracks.empty() ? 12 * s : 0);
     }
     if (P.tracks.empty()) {
         ImGui::BeginGroup();
         ImGui::TextDisabled("Sin pistas.");
-        ImGui::TextDisabled("Importa audio para ver aqui sus canales.");
+        ImGui::TextDisabled("Importa audio para ver aquí sus canales.");
         ImGui::EndGroup();
         ImGui::SameLine(0, 20 * s);
+    }
+    if (split) {
+        ImGui::EndChild();
+        ImGui::SameLine(0, 0);
+        ImGui::BeginChild("##out", ImVec2(0, 0));
+        dl = ImGui::GetWindowDrawList();
     }
     // Separador y master.
     ImVec2 sp = ImGui::GetCursorScreenPos();
@@ -275,7 +303,7 @@ void drawMixer(App& app) {
     ImGui::SameLine(0, 0);
     strip("master", "MASTER", kViolet, &P.masterVolumeDb, nullptr, nullptr, nullptr, nullptr, app.masterMeter_, false,
           true, "", &P.masterInserts, nullptr, nullptr);
-    ImGui::SameLine(0, 0);
+    ImGui::SameLine(0, 14 * s);
     // Sonoridad del master en directo (BS.1770 / EBU R128) y picos.
     ImGui::BeginGroup();
     {
@@ -343,18 +371,19 @@ void drawMixer(App& app) {
         ImGui::SetItemTooltip("Empieza de cero la integrada y los picos maximos (p. ej. antes de reproducir la cancion entera)");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150 * s);
-        if (ImGui::BeginCombo("##target", T.name, ImGuiComboFlags_HeightSmall)) {
+        if (ui::beginCombo("##target", T.name, ImGuiComboFlags_HeightSmall)) {
             for (int k = 0; k < 4; ++k)
                 if (ImGui::Selectable(kTargets[k].name, k == app.loudTarget_)) app.loudTarget_ = k;
             ImGui::EndCombo();
         }
         ImGui::SetItemTooltip("Objetivo de referencia: verde = cerca, amarillo = por encima. Solo colorea, no cambia el sonido.");
         if (L.i > -199.0f && L.i > T.lufs + 1.0f)
-            ImGui::TextColored(vec(kYellow), "%.1f LU por encima: la plataforma lo bajara", L.i - T.lufs);
+            ImGui::TextColored(vec(kYellow), "%.1f LU por encima:\nla plataforma lo bajara", L.i - T.lufs);
         else if (L.tp > T.tp && L.tp > -199.0f)
             ImGui::TextColored(vec(kYellow), "True peak por encima de %.0f dBTP", T.tp);
     }
     ImGui::EndGroup();
+    if (split) ImGui::EndChild();
     ImGui::End();
 }
 

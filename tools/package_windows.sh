@@ -19,6 +19,9 @@ mkdir -p "$OUT/ai_worker"
 cp "$BUILD/ai_worker/voice_worker.py" "$BUILD/ai_worker/requirements.txt" "$OUT/ai_worker/"
 # Motor GPU (NVIDIA CUDA): lista aparte con las ruedas CUDA de PyTorch. Solo se descarga si se elige.
 [ -f "$BUILD/ai_worker/requirements-cuda.txt" ] && cp "$BUILD/ai_worker/requirements-cuda.txt" "$OUT/ai_worker/"
+# Audio desde enlaces: solo la lista con sus huellas. Los paquetes los baja la persona si lo pide: PyAV trae piezas GPL
+# (x264, x265) y no puede ir dentro del programa (ver LICENSES.md).
+cp "$BUILD/ai_worker/requirements-enlaces.txt" "$OUT/ai_worker/"
 mkdir -p "$OUT/ai_worker/surge_voice"
 cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
 # Codigo de Demucs (MIT) para separar pistas, con su licencia. Sin pesos de modelos.
@@ -46,9 +49,10 @@ SURGE STUDIO AI ${VERSION} - RICJURAM STUDIOS - Windows 10/11 x64
 
 Los ajustes se guardan en %APPDATA%\\SURGERAPS\\SurgeStudioAI.
 Los proyectos, por defecto, en Documentos\\SURGE STUDIO AI\\Proyectos.
-No se envia ningun dato a internet. Solo se descarga algo si instalas el motor
-de voz desde Voice Lab (lo pide antes y dice que descarga y de donde). Para eso
-hace falta Python 3.12, 3.13 o 3.14 de python.org.
+No se envia tu audio ni ningun dato tuyo a internet. Solo se descarga algo si
+instalas el motor de voz o las herramientas de "Audio desde enlaces" (lo pide
+antes y dice que descarga y de donde), o si pegas un enlace para bajarlo. Para
+eso hace falta Python 3.12, 3.13 o 3.14 de python.org.
 
 Las funciones marcadas como PENDIENTE llegaran en proximas versiones.
 TXT

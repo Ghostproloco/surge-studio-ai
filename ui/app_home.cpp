@@ -10,6 +10,7 @@
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
 
 namespace surge {
 
@@ -25,14 +26,31 @@ static bool actionCard(const char* id, Icon icon, const char* title, const char*
     bool pressed = ImGui::InvisibleButton("##card", size);
     bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    unsigned bg = pending ? kPanel : (hov ? mix(kPanelHi, accent, 0.12f) : kPanelHi);
-    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), col(bg), 6.0f);
-    dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), col(hov && !pending ? accent : kBorder, hov ? 0.9f : 1.0f), 6.0f);
+    (void)hov;
+    fx::tintItem(accent);
+    const float u = ImGui::GetFontSize() / 15.0f, hv = pending ? 0.0f : fx::hoverOf(ImGui::GetItemID());
+    const bool lt = currentPalette().light;
+    p.y -= 2.0f * u * hv;  // se levanta 2 px y proyecta luz de su color
+    const ImVec2 q(p.x + size.x, p.y + size.y);
+    const float rr = 10 * u;
+    if (hv > 0 && !fx::light().cfg.highContrast) {
+        fx::additive(dl);
+        fx::glow(dl, ImVec2(p.x + 4, p.y + 6 * u), ImVec2(q.x - 4, q.y), 20 * u, col(accent, (lt ? 0.30f : 0.34f) * hv), rr);
+        fx::normal(dl);
+    }
+    const unsigned bg = pending ? kPanel : mix(kPanelHi, accent, 0.05f + 0.07f * hv);
+    fx::gradientV(dl, p, q, mix(bg, 0xFFFFFF, lt ? 0.75f : 0.045f), mix(bg, kBg, lt ? 0.05f : 0.35f), rr);
+    dl->AddRect(p, q, col(pending ? kBorder : mix(kBorder, accent, 0.15f + 0.75f * hv)), rr);
     const float pad = size.y * 0.2f;
     const float ic = size.y - pad * 2;
-    dl->AddRectFilled(ImVec2(p.x + pad, p.y + pad), ImVec2(p.x + pad + ic, p.y + pad + ic),
-                      col(pending ? kBorder : accent, pending ? 0.5f : 0.18f), 6.0f);
-    drawIcon(dl, icon, ImVec2(p.x + pad + ic / 2, p.y + pad + ic / 2), ic * 0.55f, col(pending ? kTextOff : accent));
+    const ImVec2 i0(p.x + pad, p.y + pad), i1(p.x + pad + ic, p.y + pad + ic);
+    if (pending) {
+        dl->AddRectFilled(i0, i1, col(kBorder, 0.5f), 8 * u);
+    } else {
+        fx::gradientV(dl, i0, i1, mix(accent, 0xFFFFFF, 0.16f), mix(accent, 0x000000, 0.22f), 8 * u);
+        dl->AddRect(i0, i1, col(0xFFFFFF, 0.22f), 8 * u);
+    }
+    drawIcon(dl, icon, ImVec2(p.x + pad + ic / 2, p.y + pad + ic / 2), ic * (0.55f + 0.04f * hv), col(pending ? kTextOff : (fx::relativeLuminance(accent) > 0.36f ? 0x0B0D12 : 0xFFFFFF)));
     ImGui::PushFont(fonts().semibold);
     dl->AddText(ImVec2(p.x + pad * 2 + ic, p.y + pad), col(pending ? kTextOff : kText), title);
     ImGui::PopFont();
@@ -43,6 +61,43 @@ static bool actionCard(const char* id, Icon icon, const char* title, const char*
     }
     ImGui::PopID();
     return pressed && !pending;
+}
+
+// Arreglo real del ultimo proyecto (pistas y clips del archivo .surge, sin cargar el audio).
+struct ProjectGlimpse {
+    std::string path;
+    fs::file_time_type stamp{};
+    struct Bar {
+        int row;
+        float x0, x1;  // 0..1 de la duracion
+        unsigned color;
+    };
+    std::vector<Bar> bars;
+    int rows = 0;
+    double seconds = 0, bpm = 0;
+};
+static const ProjectGlimpse& glimpseOf(const fs::path& file) {
+    static ProjectGlimpse g;
+    std::error_code ec;
+    const auto stamp = fs::last_write_time(file, ec);
+    if (g.path == pathToUtf8(file) && g.stamp == stamp) return g;
+    g = {};
+    g.path = pathToUtf8(file);
+    g.stamp = stamp;
+    Project p;
+    std::vector<MediaRef> media;
+    std::string err;
+    if (!loadProjectFile(file, p, media, err)) return g;
+    const double end = double(std::max<int64_t>(1, p.contentEnd()));
+    g.seconds = double(p.contentEnd()) / p.sampleRate;
+    g.bpm = p.bpm;
+    for (const Track& t : p.tracks) {
+        if (g.rows >= 12) break;
+        for (const Clip& c : t.clips)
+            if (!c.muted && g.bars.size() < 400) g.bars.push_back({g.rows, float(double(c.start) / end), float(double(c.end()) / end), t.color});
+        ++g.rows;
+    }
+    return g;
 }
 
 bool App::startFromTemplate(int k, std::string& error) {
@@ -95,16 +150,39 @@ void App::drawHome() {
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    // Fondo: degradado sutil y una onda decorativa generada (no es un dato).
-    dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(mix(kBg, kViolet, 0.09f)), col(mix(kBg, kBlue, 0.06f)), col(kBg),
-                                col(kBg));
+    // Fondo: tres luces grandes que se desplazan muy despacio (una vuelta cada 20 s). Es decoracion, no un dato.
+    const auto& L = fx::light();
+    {
+        const float br = L.brightness(), w0 = std::max(ws.x, 900 * s);
+        dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(mix(kBg, kViolet, 0.07f)), col(mix(kBg, kBlue, 0.05f)), col(kBg), col(kBg));
+        if (br > 0) {
+            fx::additive(dl);
+            for (int k = 0; k < 3; ++k) {
+                const float t = (L.drift() + float(k) / 3.0f) * 6.2831853f;
+                const ImVec2 c(wp.x + ws.x * (0.20f + 0.30f * float(k)) + std::cos(t) * 90 * s, wp.y + 40 * s + std::sin(t) * 50 * s);
+                fx::glowDot(dl, c, w0 * (0.30f + 0.05f * float(k)), col(L.colorAt(float(k) * 0.16f), (currentPalette().light ? 0.10f : 0.13f) * br));
+            }
+            fx::normal(dl);
+        }
+    }
     const bool narrow = ws.x < 700 * s;  // movil: una columna
     const float contentW = narrow ? ws.x - 28 * s : std::min(ws.x - 80 * s, 1080 * s);
     const float x0 = (ws.x - contentW) * 0.5f;
 
     ImGui::SetCursorPos(ImVec2(x0, (narrow ? 18 : 46) * s));
     ImGui::PushFont(fonts().title);
-    ImGui::TextUnformatted("SURGE STUDIO AI");
+    {
+        // Titulo con la luz de la aplicacion: se tinen los vertices de las letras segun su posicion.
+        const int v0 = dl->VtxBuffer.Size;
+        const float tx = ImGui::GetCursorScreenPos().x;
+        ImGui::TextUnformatted("SURGE STUDIO AI");
+        if (!L.off())
+            for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
+                ImDrawVert& v = dl->VtxBuffer[i];
+                const unsigned c = mix(L.colorAt((v.pos.x - tx) / (900 * s)), currentPalette().light ? 0x000000 : 0xFFFFFF, currentPalette().light ? 0.25f : 0.45f);
+                v.col = (col(c) & ~IM_COL32_A_MASK) | (v.col & IM_COL32_A_MASK);
+            }
+    }
     ImGui::PopFont();
     ImGui::SetCursorPosX(x0);
     ImGui::TextColored(vec(kVioletHi), "Tu estudio. Tu voz. Tu sonido.");
@@ -121,9 +199,9 @@ void App::drawHome() {
     ImGui::Dummy(ImVec2(0, 18 * s));
 
     const float gap = 12 * s;
-    const int cols = narrow ? 1 : 2;
     const float colW = narrow ? contentW : (contentW - gap) / 2;
-    const ImVec2 card(colW, 62 * s);
+    const int cols = narrow ? 1 : contentW < 900 * s ? 2 : 3;
+    const ImVec2 card((contentW - gap * float(cols - 1)) / float(cols), 62 * s);
 
     // Continuar con el ultimo proyecto (si sigue en el disco).
     auto ageOf = [](const fs::path& p) -> std::string {
@@ -140,96 +218,92 @@ void App::drawHome() {
         if (fs::exists(lp, ec)) {
             ImGui::SetCursorPosX(x0);
             const std::string title = "Continuar con \"" + pathToUtf8(lp.stem()) + "\"";
-            const std::string sub = "Ultimo proyecto, guardado " + ageOf(lp) + "  -  " + pathToUtf8(lp.parent_path().filename());
-            if (actionCard("continue", Icon::Play, title.c_str(), sub.c_str(), ImVec2(contentW, 56 * s), kGreen))
-                openProject(last);
+            const std::string sub = "Último proyecto, guardado " + ageOf(lp) + "  -  " + pathToUtf8(lp.parent_path().filename());
+            const ProjectGlimpse& gl = glimpseOf(lp);
+            const ImVec2 c0 = ImGui::GetCursorScreenPos();
+            const float ch = 84 * s;
+            if (actionCard("continue", Icon::Play, title.c_str(), sub.c_str(), ImVec2(contentW, ch), kGreen)) openProject(last);
             ImGui::SetItemTooltip("%s", last.c_str());
+            if (gl.rows > 0 && !narrow) {
+                // Mitad derecha: el arreglo de verdad, con el color de cada pista.
+                const ImVec2 a(c0.x + contentW * 0.52f, c0.y + 12 * s), b(c0.x + contentW - 14 * s, c0.y + ch - 26 * s);
+                const float rh = (b.y - a.y) / float(gl.rows);
+                dl->AddRectFilled(ImVec2(a.x - 6 * s, a.y - 5 * s), ImVec2(b.x + 6 * s, b.y + 5 * s), col(kBg, currentPalette().light ? 0.45f : 0.55f), 6 * s);
+                for (const auto& r : gl.bars)
+                    dl->AddRectFilled(ImVec2(a.x + (b.x - a.x) * r.x0, a.y + rh * float(r.row) + 0.5f),
+                                      ImVec2(std::max(a.x + (b.x - a.x) * r.x0 + 1.5f, a.x + (b.x - a.x) * r.x1 - 1), a.y + rh * float(r.row + 1) - 0.5f * s), col(r.color, 0.9f), std::min(2.0f * s, rh * 0.4f));
+                char info[96];
+                std::snprintf(info, sizeof info, "%d pistas   %d:%02d   %.0f BPM", gl.rows, int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
+                dl->AddText(ImVec2(b.x - ImGui::CalcTextSize(info).x, b.y + 7 * s), col(kText2), info);
+            }
             ImGui::Dummy(ImVec2(0, 2 * s));
         }
     }
     const float y0 = ImGui::GetCursorPosY();
 
+    // Voice Lab al frente y la Playlist debajo, en la pestaña que toca.
+    const auto voiceLab = [this](const char* tab) { openVoiceLab(tab); };
     struct Card {
         const char* id;
         Icon icon;
-        const char* t;
-        const char* st;
-        unsigned c;
-        const char* pending;
+        const char *title, *text;
+        unsigned color;
+        bool pcOnly;
+        std::function<void()> go;
     };
     const Card cards[] = {
-        {"new", Icon::Plus, "Nuevo proyecto", "Crea la carpeta del proyecto y empieza a producir", kViolet, nullptr},
-        {"open", Icon::Folder, "Abrir proyecto", "Abre un archivo .surge", kBlue, nullptr},
-        {"import", Icon::Wave, "Importar audio", "Instrumental, voces o stems (WAV, FLAC, MP3)", kGreen, nullptr},
-        {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metronomo, monitorizacion y tomas", kRed, nullptr},
-        {"train", Icon::Spark, "Entrenar mi voz", "Voice Lab: dataset, entrenamiento y validacion", kVioletHi,
-         platform::kIsWeb ? "Solo en la app de PC" : nullptr},
-        {"conv", Icon::Copy, "Convertir una voz", "Voice Lab: tu toma con otro modelo de voz autorizado", kCyan,
-         platform::kIsWeb ? "Solo en la app de PC" : nullptr},
-        {"split", Icon::Scissors, "Separar una cancion", "Voz, bateria, bajo y otros", kYellow,
-         platform::kIsWeb ? "Solo en la app de PC" : nullptr},
-        {"auto", Icon::Mixer, "Producir automaticamente", "SURGE PRODUCER: mezcla y mastering", 0xF28C38, nullptr},
+        {"new", Icon::Plus, "Nuevo proyecto", "Con su carpeta, listo para producir", kViolet, false, [this] { showNewProject_ = true; }},
+        {"open", Icon::Folder, "Abrir proyecto", "Abre un archivo .surge", kBlue, false, [this] { requestOpenProject(); }},
+        {"import", Icon::Wave, "Importar audio", "Canciones, bucles, carpetas o ZIP", kGreen, false,
+         [this] {
+             newUntitledProject();
+             requestImportDialog();
+         }},
+        {"links", Icon::Download, "Audio desde enlaces", "Tus vídeos en WAV o MP3", kCyan, true,
+         [this] {
+             if (!hasProject_) newUntitledProject();
+             showLinks_ = true;
+         }},
+        {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metrónomo y tomas", kRed, false,
+         [this] {
+             newUntitledProject();
+             beginEdit("Nueva pista de voz");
+             const std::string tid = edit::addTrack(project_, "Voz", TrackRole::LeadVocal).id;
+             endEdit();
+             dirty_ = false;  // proyecto recien creado sin contenido: no pedir guardar aun
+             selectedTrack_ = tid;
+             armTrack(tid, true);
+             if (!ensureInput()) return;
+             showAudioSettings_ = true;
+             toast(std::string("Pista «Voz» preparada. Mira que el nivel se mueva al hablar y pulsa el botón rojo (Ctrl+R).") +
+                       (platform::kIsWeb ? " El navegador te pedirá permiso para el micrófono." : ""),
+                   kGreen, 8);
+         }},
+        {"train", Icon::Spark, "Entrenar una voz", "Con vídeos, archivos o grabaciones", kVioletHi, true, [voiceLab] { voiceLab("entrenar"); }},
+        {"conv", Icon::Copy, "Cambiar la voz", "Tu toma con otra voz que puedas usar", 0xE36BD4, true, [voiceLab] { voiceLab("convertir"); }},
+        {"split", Icon::Scissors, "Separar una canción", "Voz, batería, bajo y lo demás", kYellow, true,
+         [this] {
+             if (!hasProject_) newUntitledProject();
+             requestImportDialog();
+             toast("Importa la canción y después haz clic derecho en ella > Separar pistas.", kYellow, 10);
+         }},
+        {"auto", Icon::Mixer, "Producir automáticamente", "SURGE PRODUCER mezcla y masteriza", 0xF28C38, false,
+         [this] {
+             showProducer_ = true;
+             producer_.focusInput = true;
+             if (hasProject_)
+                 producerAsk("produce la cancion");
+             else
+                 toast("Abre o crea un proyecto con audio y pide «produce la canción» en SURGE PRODUCER.", 0xF28C38, 8);
+         }},
     };
-    for (int i = 0; i < 8; ++i) {
-        ImGui::SetCursorPos(ImVec2(x0 + (i % cols) * (colW + gap), y0 + (i / cols) * (card.y + gap)));
-        if (actionCard(cards[i].id, cards[i].icon, cards[i].t, cards[i].st, card, cards[i].c, cards[i].pending)) {
-            if (i == 0) showNewProject_ = true;
-            if (i == 1) requestOpenProject();
-            if (i == 2) {
-                newUntitledProject();
-                requestImportDialog();
-            }
-            if (i == 4) {
-                if (!hasProject_) newUntitledProject();
-                pendingWorkspace_ = "Voice Lab";  // Voice Lab al frente, Playlist debajo
-                vt_.selectTab = true;
-                toast(platform::kIsWeb ? "El entrenamiento de voz funciona en la version para Windows"
-                                       : "Voice Lab > Entrenar: crea un entrenamiento, anade tu voz y prepara el dataset",
-                      kVioletHi, 8);
-            }
-            if (i == 5) {
-                if (!hasProject_) newUntitledProject();
-                pendingWorkspace_ = "Voice Lab";  // Voice Lab al frente, Playlist debajo
-                toast(platform::kIsWeb ? "La conversion de voz funciona en la version para Windows"
-                                       : "Voice Lab: instala el motor, elige un modelo y selecciona el clip de voz",
-                      kCyan, 8);
-            }
-            if (i == 6) {
-                if (platform::kIsWeb) {
-                    toast("Separar pistas funciona en la version para Windows", kYellow, 8);
-                } else {
-                    if (!hasProject_) newUntitledProject();
-                    requestImportDialog();
-                    toast("Importa la cancion y despues haz clic derecho en su clip > Separar pistas", kYellow, 10);
-                }
-            }
-            if (i == 7) {
-                showProducer_ = true;
-                producer_.focusInput = true;
-                if (hasProject_) {
-                    producerAsk("produce la cancion");
-                } else {
-                    toast("Abre o crea un proyecto con audio y pide \"produce la cancion\" en SURGE PRODUCER", 0xF28C38, 8);
-                }
-            }
-            if (i == 3) {
-                newUntitledProject();
-                beginEdit("Nueva pista de voz");
-                std::string tid = edit::addTrack(project_, "Voz", TrackRole::LeadVocal).id;
-                endEdit();
-                dirty_ = false;  // proyecto recien creado sin contenido: no pedir guardar aun
-                selectedTrack_ = tid;
-                armTrack(tid, true);
-                if (ensureInput()) {
-                    showAudioSettings_ = true;
-                    toast(std::string("Pista \"Voz\" armada. Comprueba el nivel de entrada y pulsa el boton rojo de grabar (Ctrl+R).") +
-                              (platform::kIsWeb ? " El navegador pedira permiso para el microfono." : ""),
-                          kGreen, 8);
-                }
-            }
-        }
+    constexpr int kCards = IM_ARRAYSIZE(cards);
+    for (int i = 0; i < kCards; ++i) {
+        const Card& c = cards[i];
+        ImGui::SetCursorPos(ImVec2(x0 + (i % cols) * (card.x + gap), y0 + (i / cols) * (card.y + gap)));
+        if (actionCard(c.id, c.icon, c.title, c.text, card, c.color, platform::kIsWeb && c.pcOnly ? "Solo en la app de PC" : nullptr)) c.go();
     }
-    ImGui::SetCursorPos(ImVec2(x0, y0 + (8 / cols) * (card.y + gap) + 4 * s));
+    ImGui::SetCursorPos(ImVec2(x0, y0 + ((kCards + cols - 1) / cols) * (card.y + gap) + 4 * s));
 
     // Plantillas.
     {
@@ -267,20 +341,22 @@ void App::drawHome() {
     // Recientes + estado del sistema.
     const float y1 = ImGui::GetCursorPosY();
     ImGui::SetCursorPosX(x0);
-    ImGui::BeginChild("##recent", ImVec2(colW, 230 * s), ImGuiChildFlags_Borders);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, vec(kPanel, 0.72f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 11 * s));
+    ImGui::BeginChild("##recent", ImVec2(colW, 268 * s), ImGuiChildFlags_Borders);
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Proyectos recientes");
     ImGui::PopFont();
     ImGui::Separator();
     int shown = 0;
-    std::string removeRecent;
+    std::string removeRecent, openRecent;
     for (auto& r : settings_.recentProjects) {
         std::error_code ec;
         fs::path p = pathFromUtf8(r);
         bool exists = fs::exists(p, ec);
         ImGui::PushID(r.c_str());
         if (ImGui::Selectable(pathToUtf8(p.stem()).c_str(), false, exists ? 0 : ImGuiSelectableFlags_Disabled))
-            openProject(r);
+            openRecent = r;
         ImGui::SetItemTooltip("%s\nClic derecho: quitar de la lista (no borra nada)", r.c_str());
         if (ImGui::BeginPopupContextItem("recentctx")) {
             if (ImGui::MenuItem("Quitar de la lista")) removeRecent = r;
@@ -298,7 +374,8 @@ void App::drawHome() {
         ImGui::PopID();
         ++shown;
     }
-    if (!shown) ImGui::TextDisabled("Todavia no hay proyectos recientes.");
+    if (!shown) ImGui::TextDisabled("Todavía no hay proyectos recientes.");
+    if (!openRecent.empty()) openProject(openRecent);
     if (!removeRecent.empty()) {
         auto& rp = settings_.recentProjects;
         rp.erase(std::remove(rp.begin(), rp.end(), removeRecent), rp.end());
@@ -306,12 +383,16 @@ void App::drawHome() {
         saveSettings(settings_, err);
     }
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 
     if (narrow)
-        ImGui::SetCursorPos(ImVec2(x0, y1 + 230 * s + gap));
+        ImGui::SetCursorPos(ImVec2(x0, y1 + 268 * s + gap));
     else
         ImGui::SetCursorPos(ImVec2(x0 + colW + gap, y1));
-    ImGui::BeginChild("##status", ImVec2(colW, 230 * s), ImGuiChildFlags_Borders);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, vec(kPanel, 0.72f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 11 * s));
+    ImGui::BeginChild("##status", ImVec2(colW, 268 * s), ImGuiChildFlags_Borders);
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Estado del sistema");
     ImGui::PopFont();
@@ -357,7 +438,8 @@ void App::drawHome() {
         row("Tarjetas graficas", g.empty() ? "Ninguna detectada: la IA usara la CPU" : g, nvidia ? kGreen : kText2);
         const SystemInfo si = querySystemInfo();
         row("CPU y RAM", std::to_string(si.cpuThreads) + " hilos, " + formatBytes(si.totalRamBytes), kText2);
-        if (vl_.installRead && vl_.install.installed)
+        if (!platform::kIsWeb && !vl_.installRead) voiceRefreshInstall();
+        if (vl_.install.installed)
             row("Motor de IA", std::string(vl_.install.flavor == "cuda" ? "GPU (CUDA)" : "CPU") + ", PyTorch " + vl_.install.torch,
                 kText2);
         else
@@ -380,6 +462,8 @@ void App::drawHome() {
         if (!platform::kIsWeb) row("Espacio libre", formatBytes(freeDiskBytes(probe.empty() ? fs::current_path(ec) : probe)), kText2);
     }
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 
     ImGui::SetCursorPosX(x0);
     ImGui::Dummy(ImVec2(0, 6 * s));
@@ -388,7 +472,7 @@ void App::drawHome() {
     if (narrow)
         ImGui::TextDisabled("Con dos dedos: desliza para moverte y pellizca para acercar la playlist.");
     else
-        ImGui::TextDisabled("Arrastra archivos de audio a esta ventana para crear un proyecto con ellos.   Ctrl+K: comandos.");
+        ImGui::TextDisabled("Arrastra aquí audios, vídeos, MIDI, carpetas o un ZIP para empezar una canción con ellos.   Ctrl+I: importar.   Ctrl+K: comandos.");
     if (platform::kIsWeb) {
         ImGui::SetCursorPosX(x0);
         ImGui::TextDisabled("La version completa para Windows (con Voice Lab y mas rendimiento) se descarga desde el "
@@ -414,14 +498,14 @@ void App::drawNewProjectDialog() {
         ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::InputText("##name", newProjName_, sizeof newProjName_);
-        ImGui::TextUnformatted("Carpeta donde se creara");
+        ImGui::TextUnformatted("Carpeta donde se creará");
         ImGui::SetNextItemWidth(-90 * s);
         ImGui::InputText("##dir", newProjDir_, sizeof newProjDir_);
         ImGui::SameLine();
         if (ImGui::Button("Elegir...", ImVec2(-1, 0))) {
             auto r = platform::pickFolder("Carpeta de proyectos", newProjDir_);
             if (r.accepted && !r.paths.empty()) std::snprintf(newProjDir_, sizeof newProjDir_, "%s", r.paths[0].c_str());
-            if (!r.available) toast("No hay dialogo de carpetas en este sistema: escribe la ruta", kText2);
+            if (!r.available) toast("No hay diálogo de carpetas en este sistema: escribe la ruta", kText2);
         }
         ImGui::Spacing();
         ImGui::TextUnformatted("Frecuencia de muestreo");
@@ -434,7 +518,7 @@ void App::drawNewProjectDialog() {
         ImGui::SetNextItemWidth(120 * s);
         ImGui::InputFloat("BPM##bpm", &newProjBpm_, 1.0f, 10.0f, "%.2f");
         newProjBpm_ = std::clamp(newProjBpm_, 20.0f, 999.0f);
-        ImGui::TextUnformatted("Compas");
+        ImGui::TextUnformatted("Compás");
         labelGap(200);
         ImGui::SetNextItemWidth(120 * s);
         ImGui::InputInt2("##ts", newProjTs_);
@@ -442,11 +526,15 @@ void App::drawNewProjectDialog() {
         newProjTs_[1] = newProjTs_[1] == 8 ? 8 : (newProjTs_[1] == 2 ? 2 : (newProjTs_[1] == 16 ? 16 : 4));
         ImGui::Spacing();
         std::string safe = sanitizeFileName(newProjName_);
-        ImGui::TextDisabled("Se creara: %s/%s/%s.surge", newProjDir_, safe.c_str(), safe.c_str());
+        const std::string made = std::string(newProjDir_) + "/" + safe + "/" + safe + ".surge";
+        ImGui::TextDisabled("Se creará:");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", fitPath(made, ImGui::GetContentRegionAvail().x).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", made.c_str());
         ImGui::Separator();
         bool ok = newProjName_[0] && newProjDir_[0];
         if (!ok) ImGui::BeginDisabled();
-        if (ImGui::Button("Crear proyecto", ImVec2(160 * s, 0)) ||
+        if (primaryButton("Crear proyecto", ImVec2(180 * s, 0)) ||
             (ok && ImGui::IsKeyPressed(ImGuiKey_Enter) && !ImGui::IsItemActive())) {
             if (dirty_ && hasProject_ && !saveProject()) {
                 toast("No se pudo guardar el proyecto actual; no se crea el nuevo", kRed);
@@ -493,7 +581,7 @@ void App::drawFirstRun() {
         static std::vector<std::string> outs;
         if (ImGui::IsWindowAppearing()) outs = engine_.outputDevices();
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
+        if (ui::beginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
                                                                       : settings_.outputDevice.c_str())) {
             if (ImGui::Selectable("Predeterminada del sistema", settings_.outputDevice.empty()))
                 settings_.outputDevice.clear();
@@ -513,7 +601,7 @@ void App::drawFirstRun() {
         labelGap(200);
         static const int sizes[] = {64, 128, 256, 512, 1024};
         ImGui::SetNextItemWidth(140 * s);
-        if (ImGui::BeginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
+        if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
             for (int b : sizes)
                 if (ImGui::Selectable((std::to_string(b) + " muestras").c_str(), b == settings_.bufferFrames))
                     settings_.bufferFrames = b;

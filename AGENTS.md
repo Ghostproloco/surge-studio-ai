@@ -97,6 +97,12 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   `scBuf_` del renderer), sobremuestreo de la saturación (`SatFx`, `kSatLatency`), preajustes en
   `services/projects/fx_presets.h` y automatización genérica (`ParamLane`, `automationTargets`, `edit::setLanePoint`,
   `Renderer::processFx`). Pruebas en `tests/unit/test_mix.cpp`. Progreso real: `SURGE_2_PROGRESS.md` (solo los estados permitidos, sin porcentajes).
+  1.10: `dsp/util/resampler.*` (**único** conversor de frecuencia; no usar el de miniaudio, es lineal), `dsp/stretch/` y `services/stretch/` (estirar y cambiar de tono),
+  `ui/media/derived_audio.*` (audio calculado: restaurado → estirado → afinado; un solo calculador y nombres por contenido), `engine/timeline/{clip_stretch,clip_grid,edit_time}.*`
+  (edición pura del tiempo), `services/import/` + `ui/import/` (importar), `services/media/links.*` + `ui/links/` (enlaces), `services/voice/{voice_library,voice_auto}.*` (voces, permisos y
+  entrenamiento guiado) y `ui/fx/` (luces y efectos: no dibujar brillos a mano, usar `fx::`). En el trabajador: `natural.py` (voz natural), `resample.py` (mismo conversor en Python), `auto*.py`,
+  `clean.py`, `pick.py`, `links*.py`. Normas: una voz sin permiso completo (`VoiceRights::complete`) no se usa; los audios de un enlace llevan su declaración de derechos.
+  Ver `docs/EDITING.md`, `docs/LINKS.md` y `docs/VOICE_LAB.md`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

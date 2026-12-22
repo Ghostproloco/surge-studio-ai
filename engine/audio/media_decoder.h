@@ -1,11 +1,12 @@
 #pragma once
-// Decodificacion de archivos de audio (WAV, FLAC, MP3) a un AudioBuffer en
+// Decodificacion de archivos de audio (WAV, AIFF, FLAC, MP3) a un AudioBuffer en
 // la frecuencia de muestreo del proyecto. Usa los decodificadores de
-// miniaudio; el remuestreo se hace con su remuestreador lineal con filtro
-// paso bajo (orden 8). Se ejecuta fuera del hilo de audio.
+// miniaudio y el remuestreador propio (dsp/util/resampler). Se ejecuta fuera
+// del hilo de audio.
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "engine/audio/audio_buffer.h"
@@ -19,7 +20,7 @@ struct MediaInfo {
     int sampleRate = 0;       // frecuencia original del archivo
     int channels = 0;         // canales originales
     int64_t frames = 0;       // duracion original en muestras (puede ser estimada en MP3)
-    std::string format;       // "wav", "flac", "mp3"
+    std::string format;       // "wav", "aiff", "flac", "mp3"
     double durationSeconds() const { return sampleRate > 0 ? double(frames) / sampleRate : 0.0; }
 };
 
@@ -36,6 +37,11 @@ struct DecodeProgress {
 // Devuelve nullptr y rellena 'error' si falla.
 std::shared_ptr<AudioBuffer> decodeMedia(const fs::path& file, int targetRate, std::string& error,
                                          DecodeProgress* progress = nullptr, MediaInfo* infoOut = nullptr);
+
+// Lee el archivo por trozos, sin cargarlo entero en memoria (una hora de audio ocuparia mas de 1 GB). 'sink' recibe las
+// muestras entrelazadas (1 o 2 canales, a la frecuencia original) y devuelve false para parar.
+using MediaSink = std::function<bool(const float* interleaved, size_t frames)>;
+bool streamMedia(const fs::path& file, const MediaInfo& info, const MediaSink& sink, std::string& error);
 
 bool isSupportedAudioExtension(const fs::path& file);
 

@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "dsp/analysis/live_spectrum.h"
 #include "engine/rendering/renderer.h"
 
 namespace surge {
@@ -100,12 +101,18 @@ public:
     void collectGarbage();
 
     Meters& meters() { return meters_; }
+    LiveSpectrum& spectrum() { return spectrum_; }  // salida en directo, para la interfaz
+    int outputRate() const { return rtSampleRate_.load(std::memory_order_relaxed); }
 
     // Preescucha independiente del transporte (navegador de archivos).
     // El llamador mantiene vivo el bufer hasta despues de reemplazarlo.
-    void setPreview(const AudioBuffer* buffer);
+    // 'keepPlace': sigue por donde iba el anterior, con un fundido de 5 ms (comparar dos versiones de la misma toma).
+    void setPreview(const AudioBuffer* buffer, bool keepPlace = false);
+    void setPreviewLoop(bool loop) { previewLoop_.store(loop, std::memory_order_relaxed); }
     bool previewActive() const { return previewBuf_.load() != nullptr; }
     double previewProgress() const;
+    // Sigue desde otro punto (0..1 de lo que suena), con un fundido de 5 ms.
+    void seekPreview(double fraction);
 
     // ---- Entrada ----
     bool inputActive() const;
@@ -157,6 +164,7 @@ private:
     AudioDeviceConfig config_;
     Renderer renderer_;
     Meters meters_;
+    LiveSpectrum spectrum_;
 
     std::atomic<const RenderGraph*> latest_{nullptr};
     std::atomic<uint64_t> ackGeneration_{0};
@@ -179,8 +187,11 @@ private:
     float metR_[Renderer::kMaxBlock];
 
     std::atomic<const AudioBuffer*> previewBuf_{nullptr};
-    std::atomic<bool> previewRestart_{false};
+    std::atomic<bool> previewRestart_{false}, previewLoop_{false};
+    const AudioBuffer* previewNow_ = nullptr;  // solo el hilo de audio: el que sonaba en el bloque anterior
+    float previewLast_[2] = {0.0f, 0.0f};      // y su ultima muestra, para apagarla sin chasquido al parar
     std::atomic<int64_t> previewPos_{0};
+    std::atomic<double> previewSeek_{-1.0};  // < 0: nada pedido
 
     // Entrada.
     std::atomic<float> inPeak_[kMaxInputChannels] = {};

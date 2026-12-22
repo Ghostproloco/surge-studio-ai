@@ -15,6 +15,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -24,10 +25,13 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
 #include "ui/app.h"
+#include "ui/fx/fx.h"
 #include "ui/theme/theme.h"
 
 #ifdef _WIN32
 #include <windows.h>
+#elif !defined(__EMSCRIPTEN__)
+#include <unistd.h>
 #endif
 
 static std::string baseDirectory() {
@@ -207,12 +211,29 @@ struct MainLoop {
     std::vector<std::string> droppedFiles, startupFiles;
     TouchGestures touch;
     int busyFrames = 3;
+    double lastInput = 0;  // ms del ultimo evento
     bool running = true;
 
     bool idle() const {
-        return !app->engine_.isPlaying() && !app->engine_.playRequested() && !app->jobs_.busy() &&
+        return !app->engine_.isPlaying() && !app->engine_.playRequested() &&
                !app->engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
                busyFrames == 0 && !touch.waitingLongPress() && !app->needsContinuousFrames();
+    }
+
+    // Milisegundos que se puede esperar a un evento antes del fotograma siguiente.
+    //   0    suena, se graba, se arrastra o hay una transicion: al ritmo de la pantalla
+    //   33   solo se mueve la luz de ambiente, hay un aviso o acaba de haber un gesto (globos de ayuda)
+    //   60   hay un trabajo en marcha y nadie toca nada: basta para las barras, y el ordenador queda para el trabajo
+    //   250  reposo: cuatro fotogramas por segundo (avisos de tareas, autoguardado)
+    int waitMs(double now) const {
+        const bool working = app->jobs_.busy();
+#ifdef __EMSCRIPTEN__
+        if (working) return 0;  // en el navegador los trabajos avanzan con los fotogramas
+#endif
+        if (!idle() || surge::fx::need() == surge::fx::Need::Smooth) return 0;
+        if (working && now - lastInput > 1500) return 60;
+        if (surge::fx::need() == surge::fx::Need::Ambient || app->toastsVisible() || now - lastInput < 900) return 33;
+        return 250;
     }
 
     void handle(SDL_Event& ev) {
@@ -248,10 +269,12 @@ struct MainLoop {
         ImGui::NewFrame();
         app->frame();
         ImGui::Render();
+        surge::fx::decorate(ImGui::GetDrawData());
         int dw, dh;
         SDL_GL_GetDrawableSize(window, &dw, &dh);
         glViewport(0, 0, dw, dh);
-        glClearColor(0.043f, 0.051f, 0.071f, 1.0f);
+        const ImVec4 bg = surge::theme::vec(surge::theme::kBg);
+        glClearColor(bg.x, bg.y, bg.z, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         SDL_GL_SwapWindow(window);
@@ -283,9 +306,9 @@ struct MainLoop {
         }
         // Tras cualquier evento se dibujan varios fotogramas seguidos: ImGui necesita
         // uno o dos para asentar los cambios (cerrar un dialogo, soltar un boton).
-        if (any) busyFrames = 10;
         const double now = emscripten_get_now();
-        if (idle() && now - lastFrame < 250) return;  // en reposo: 4 fotogramas por segundo
+        if (any) busyFrames = 10, lastInput = now;
+        if (const int w = waitMs(now); w > 0 && now - lastFrame < w - 4) return;
         if (busyFrames > 0) --busyFrames;
         lastFrame = now;
         render();
@@ -332,8 +355,12 @@ int main(int argc, char** argv) {
     // SDL2main entrega argv en UTF-8 tambien en Windows.
     for (int i = 1; i < argc; ++i)
         if (argv[i] && argv[i][0] != '-') loop.startupFiles.emplace_back(argv[i]);
+    // Los procesos de ayuda (voces, enlaces) miran este numero y se cierran si el programa se cierra de golpe.
 #ifdef _WIN32
+    SDL_setenv("SURGE_APP_PID", std::to_string(GetCurrentProcessId()).c_str(), 1);
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#elif !defined(__EMSCRIPTEN__)
+    SDL_setenv("SURGE_APP_PID", std::to_string(getpid()).c_str(), 1);
 #endif
     SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_EVENTS) != 0) {
@@ -403,8 +430,10 @@ int main(int argc, char** argv) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    io.ConfigDebugHighlightIdConflicts = std::getenv("SURGE_UI_CHECK") != nullptr;  // aviso para quien programa, no para quien usa
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.ConfigDockingWithShift = false;
+    io.MouseDoubleClickTime = 0.45f;  // como en Windows: con 0,3 s, un ordenador cargado se lo pierde
 
     ImGui_ImplSDL2_InitForOpenGL(window, loop.gl);
     ImGui_ImplOpenGL3_Init(glslVersion);
@@ -437,10 +466,10 @@ int main(int argc, char** argv) {
         // En reposo se espera a eventos (no gasta CPU). Pero ImGui reparte
         // las pulsaciones en varios fotogramas: mientras queden en su cola,
         // o justo despues de un evento, se siguen dibujando fotogramas.
-        const bool idle = loop.idle();
+        const int wait = loop.waitMs(double(SDL_GetTicks()));
         if (loop.busyFrames > 0) --loop.busyFrames;
-        bool got = idle ? SDL_WaitEventTimeout(&ev, 50) : SDL_PollEvent(&ev);
-        if (got) loop.busyFrames = 3;
+        bool got = wait > 0 ? SDL_WaitEventTimeout(&ev, wait) : SDL_PollEvent(&ev);
+        if (got) loop.busyFrames = 3, loop.lastInput = double(SDL_GetTicks());
         while (got) {
             loop.handle(ev);
             got = SDL_PollEvent(&ev);

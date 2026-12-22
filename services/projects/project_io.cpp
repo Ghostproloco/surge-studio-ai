@@ -1,4 +1,5 @@
 #include "services/projects/project_io.h"
+#include "engine/timeline/clip_stretch.h"
 #include "services/projects/fx_presets.h"
 #include "services/settings/settings.h"
 
@@ -186,7 +187,11 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     for (auto& b : p.buses) usesV5 = usesV5 || !b.outputBus.empty() || hasSc(b.inserts);
     for (auto& t : p.tracks) usesV5 = usesV5 || hasSc(t.inserts) || !t.paramAuto.empty();
     usesV5 = usesV5 || hasSc(p.masterInserts);
-    j["version"] = usesV5 ? 5 : (usesV4 ? 4 : (usesV3 ? 3 : (usesV2 ? 2 : 1)));
+    // 6: clips estirados. Una version anterior los abriria, pero al guardar perderia el estirado.
+    bool usesV6 = false;
+    for (auto& t : p.tracks)
+        for (auto& c : t.clips) usesV6 = usesV6 || !c.stretch.empty();
+    j["version"] = usesV6 ? 6 : (usesV5 ? 5 : (usesV4 ? 4 : (usesV3 ? 3 : (usesV2 ? 2 : 1))));
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;
     j["name"] = p.name;
@@ -209,8 +214,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
             used.push_back(t.instrument.sampleMediaId);
     for (auto& t : p.tracks)
         for (auto& c : t.clips)
-            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId,
-                                           &c.restore.sourceMediaId, &c.restore.restoredMediaId})
+            for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId, &c.restore.sourceMediaId,
+                                          &c.restore.restoredMediaId, &c.stretch.sourceMediaId, &c.stretch.stretchedMediaId})
                 if (!id->empty() && std::find(used.begin(), used.end(), *id) == used.end()) used.push_back(*id);
     json media = json::array();
     for (auto& id : used) {
@@ -289,6 +294,13 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                                         {"flatten", tu.flatten},        {"transitionMs", tu.transitionMs},
                                         {"notes", notes}};
             }
+            if (!c.stretch.empty()) {
+                const ClipStretch& st = c.stretch;
+                clips.back()["stretch"] = {{"source", st.sourceMediaId}, {"stretched", st.stretchedMediaId},
+                                           {"frames", st.sourceFrames},  {"ratio", st.ratio},
+                                           {"semitones", st.semitones},  {"mode", st.mode},
+                                           {"reverse", st.reverse}};
+            }
             if (!c.restore.empty()) {
                 const ClipRestore& r = c.restore;
                 clips.back()["restore"] = {{"source", r.sourceMediaId},
@@ -355,7 +367,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                           {"lufsBefore", m.lufsBefore}, {"lufsAfter", m.lufsAfter}, {"tpBefore", m.tpBefore},
                           {"tpAfter", m.tpAfter},     {"maxGrDb", m.maxGrDb},       {"notes", m.notes}};
     }
-    return j.dump(2);
+    return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 bool deserializeProject(const std::string& text, const fs::path& projectDir, Project& out,
@@ -486,6 +498,22 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                         c.mediaId == (tu.active ? tu.tunedMediaId : tu.sourceMediaId))
                         c.tune = std::move(tu);
                 }
+                if (jc.contains("stretch") && jc["stretch"].is_object()) {
+                    const json& js = jc["stretch"];
+                    ClipStretch st;
+                    st.sourceMediaId = js.value("source", "");
+                    st.stretchedMediaId = js.value("stretched", "");
+                    st.sourceFrames = js.value("frames", int64_t(0));
+                    st.ratio = js.value("ratio", 1.0);
+                    st.semitones = js.value("semitones", 0.0);
+                    st.mode = std::clamp(js.value("mode", 0), 0, 2);
+                    st.reverse = js.value("reverse", false);
+                    const std::string& used = c.tune.empty() ? c.mediaId : c.tune.sourceMediaId;
+                    const bool sane = st.ratio >= edit::kStretchMin && st.ratio <= edit::kStretchMax &&
+                                      std::fabs(st.semitones) <= edit::kPitchMax && st.sourceFrames > 0 && !st.neutral();
+                    // Con datos danados el clip se queda con el audio que ya tiene.
+                    if (sane && !st.sourceMediaId.empty() && used == st.stretchedMediaId) c.stretch = std::move(st);
+                }
                 if (jc.contains("restore") && jc["restore"].is_object()) {
                     const json& jr = jc["restore"];
                     ClipRestore r;
@@ -504,7 +532,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                     r.humHarmonics = std::clamp(jr.value("humHarmonics", 8), 1, 20);
                     r.declip = jr.value("declip", false);
                     // Coherencia: el medio de partida del clip (o de su afinacion) es el que dice.
-                    const std::string& base = c.tune.empty() ? c.mediaId : c.tune.sourceMediaId;
+                    const std::string& base = edit::stretchSource(c);
                     if (!r.sourceMediaId.empty() && !r.restoredMediaId.empty() &&
                         base == (r.active ? r.restoredMediaId : r.sourceMediaId))
                         c.restore = std::move(r);
@@ -514,6 +542,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                     c.mediaId.clear();
                     c.tune = ClipTune{};
                     c.restore = ClipRestore{};
+                    c.stretch = ClipStretch{};
                     c.fadeIn = c.fadeOut = 0;
                     for (auto& jn : jc.value("notes", json::array())) {
                         if (!jn.is_array() || jn.size() != 4) continue;
@@ -772,7 +801,7 @@ static bool writePreset(const fs::path& dir, const std::string& name, bool chain
     std::error_code ec;
     fs::create_directories(dir, ec);
     const fs::path file = dir / pathFromUtf8(presetFileStem(n, chain, fxInfo(fx[0].type).key) + ".surgepreset");
-    return writeFileAtomic(file, j.dump(2), error);
+    return writeFileAtomic(file, j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), error);
 }
 
 bool saveEffectPreset(const fs::path& dir, const std::string& name, const Effect& e, std::string& error) {

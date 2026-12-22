@@ -117,6 +117,21 @@ def write_surgevoice(path, weights, manifest, index_bytes=None):
     return man
 
 
+def read_manifest(path):
+    """Solo el manifiesto, sin leer los pesos (para mostrar datos; al cargar la voz se comprueba todo)."""
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            info = z.getinfo("manifest.json")
+            if info.file_size > NAMES["manifest.json"]:
+                raise ValueError("El manifiesto del .surgevoice es demasiado grande.")
+            man = json.loads(z.read("manifest.json").decode("utf-8"))
+    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("El archivo .surgevoice esta danado.")
+    if not isinstance(man, dict) or man.get("format") != FORMAT:
+        raise ValueError("El archivo .surgevoice esta danado.")
+    return man
+
+
 def read_surgevoice(path):
     """Devuelve (ckpt_rvc, manifest, index_bytes|None) tras validarlo todo."""
     try:

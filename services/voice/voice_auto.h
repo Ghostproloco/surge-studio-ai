@@ -1,0 +1,126 @@
+#pragma once
+// Entrenar una voz de principio a fin (orden "auto" del trabajador, ai/worker/surge_voice/autovoice.py): lo que se le
+// pide, lo que va contando y las preguntas que hace. El trabajador mide el ordenador, escucha los audios, limpia la voz,
+// elige las mejores frases, entrena y guarda la voz; se puede parar en cualquier momento y seguir otro día.
+//
+// Lo elegido se guarda en entrenamiento.json (clave "auto"); el punto exacto en el que va, en auto.json, que escribe el
+// trabajador. Sin interfaz ni procesos.
+#include <string>
+#include <vector>
+
+#include "json.hpp"
+#include "services/voice/voice_library.h"
+#include "services/voice/voice_training.h"
+
+namespace surge::voice {
+
+// Qué hacer con la música y el ruido de un audio.
+enum class Treat { Auto, Music, Noise, Keep };
+// "Decide SURGE", "Quitar la música", "Quitar el ruido", "Dejarlo como está".
+const char* treatLabel(Treat t);
+
+struct AutoSource {
+    std::string path;   // lo que se añadió (vacío si era un clip del proyecto)
+    std::string wav;    // copia en WAV dentro del entrenamiento, si hizo falta
+    std::string id, title;
+    Treat treat = Treat::Auto;
+    double seconds = 0;
+    // Lo que cuenta el trabajador:
+    std::string state, stateText, note;  // waiting | listening | ready | cleaning | done | enough | failed
+    double value = 0, good = 0, regular = 0;
+    const std::string& file() const { return wav.empty() ? path : wav; }
+    bool working() const { return state == "listening" || state == "cleaning"; }
+};
+
+struct AutoQuality {
+    std::string id, label;  // fast | good | best
+    double minutes = 0;     // voz limpia que busca
+    double eta = -1;        // segundos en este ordenador (-1 = aún no se sabe)
+};
+std::vector<AutoQuality> autoQualities();
+// Tiempos medidos (resultado de la orden cuando solo se le pide el plan).
+void readQualityTimes(const nlohmann::json& result, std::vector<AutoQuality>& out);
+
+// Lo que elige la persona antes de empezar.
+struct AutoDraft {
+    std::string name;
+    std::string quality = "good";
+    VoiceRights rights;
+    std::vector<AutoSource> sources;
+    double seconds() const;
+    std::string freeId() const;  // identificador sin usar para un audio nuevo
+};
+nlohmann::json draftToJson(const AutoDraft& d);
+AutoDraft draftFromJson(const nlohmann::json& j);
+// Lo primero que falta para poder empezar, o vacío. 'more': hay vídeos pendientes de bajar, así que audio va a haber.
+std::string draftMissing(const AutoDraft& d, bool more = false);
+
+// Permiso tal como lo pide el trabajador, con la huella del documento. 'folder': donde está el documento.
+bool autoConsent(const AutoDraft& d, const fs::path& folder, nlohmann::json& out, std::string& error);
+// 'answer': respuesta a la última pregunta (nulo si no hay). 'planOnly': medir y escuchar, sin entrenar.
+nlohmann::json makeAutoRequest(const Paths& p, const Training& t, const AutoDraft& d, const nlohmann::json& consent,
+                               const fs::path& output, const std::string& version, const nlohmann::json& answer, bool planOnly);
+fs::path autoPauseFile(const Training& t);
+fs::path autoCancelFile(const Training& t);
+bool isGuided(const Training& t);
+// Dónde se guardará la voz: se decide una vez y se apunta en el entrenamiento, para que al seguir otro día sea la misma.
+fs::path autoOutput(Training& t, const fs::path& modelsDir);
+
+struct AutoPhase {
+    const char *id, *label;
+};
+extern const AutoPhase kAutoPhases[7];
+
+// Cómo va: se actualiza con cada aviso del trabajador.
+struct AutoStatus {
+    int phase = 0;  // 1..7 (0 = todavía no ha empezado)
+    std::string message, etaText;
+    double phaseValue = 0, value = 0, eta = -1;
+    double good = 0, goal = 0;  // segundos de voz limpia que hay y que se buscan
+    int epoch = 0, epochs = 0;
+    std::string preview, previewReal;
+    std::vector<nlohmann::json> finished;  // vueltas terminadas desde la última vez que se recogieron
+    // true si era un aviso de progreso ("auto"). Actualiza también el estado de cada audio.
+    bool apply(const nlohmann::json& event, std::vector<AutoSource>& sources);
+};
+// Apunta una vuelta en el historial; si se repite (al seguir desde un guardado anterior) sustituye a la que hubiera.
+void addEpoch(nlohmann::json& history, const nlohmann::json& epoch);
+// Cuánto se ha acercado a la voz real tras cada vuelta (0 = como al empezar, 0,25 = un 25 % más cerca).
+std::vector<float> learningCurve(const nlohmann::json& history);
+
+// Lo que el trabajador no puede decidir solo.
+struct AutoSpeaker {
+    struct Sample {
+        std::string path, title, at;
+        double seconds = 0;
+    };
+    std::string id;
+    double seconds = 0, tone = 0;
+    bool chosen = false;
+    std::vector<Sample> samples;
+};
+struct AutoQuestion {
+    std::string what;  // "" = ninguna | speaker | more_audio | stems_model
+    std::string message;
+    std::vector<AutoSpeaker> speakers;
+    bool canContinue = false;  // more_audio: se puede seguir con lo que hay
+    double usable = 0;         // more_audio: segundos que sirven
+    double megabytes = 0;      // stems_model: lo que ocupa la descarga
+    explicit operator bool() const { return !what.empty(); }
+};
+bool parseQuestion(const nlohmann::json& event, AutoQuestion& out);
+nlohmann::json questionToJson(const AutoQuestion& q);
+// {"speaker": [...]} con las voces marcadas; nulo si no hay ninguna.
+nlohmann::json speakerAnswer(const AutoQuestion& q);
+
+// Cuando termina.
+struct AutoDone {
+    std::string output, message, preview, previewReal;
+    std::vector<std::string> tips;
+    double voiceSeconds = 0;
+    int phrases = 0, epochs = 0, bestEpoch = 0;
+    bool stopped = false;  // paró solo porque ya no mejoraba
+};
+bool parseDone(const nlohmann::json& result, AutoDone& out);
+
+}  // namespace surge::voice

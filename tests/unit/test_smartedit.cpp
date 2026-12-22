@@ -313,9 +313,9 @@ TEST(edicion_alinear_doble_con_la_voz) {
     dub.allocate(2, n, kSr);
     for (int c = 0; c < 2; ++c) std::copy(s.dub.begin(), s.dub.end(), dub.channels[size_t(c)].begin());
     const double before = onsetError(s.dub, s.guideOn);
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     const auto r = align(s.guide.data(), n, dub, AlignOptions{});
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const double ms = std::chrono::duration<double, std::milli>(surgetest::CpuClock::now() - t0).count();
     CHECK(r.ok && r.audio && r.audio->frames == n && r.audio->numChannels() == 2);
     if (!r.ok) return;
     const double after = onsetError(r.audio->channels[0], s.guideOn);
@@ -379,9 +379,9 @@ TEST(edicion_alinear_rapido) {
     AudioBuffer dub;
     dub.allocate(1, int64_t(d.size()), kSr);
     std::copy(d.begin(), d.end(), dub.channels[0].begin());
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     const auto r = align(g.data(), int64_t(g.size()), dub, AlignOptions{});
-    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double s = std::chrono::duration<double>(surgetest::CpuClock::now() - t0).count();
     std::printf("    60 s alineados en %.2f s (desfase %.1f -> %.1f ms)\n", s, r.beforeMs, r.afterMs);
     CHECK(r.ok && s < 15.0 && r.afterMs < r.beforeMs);
 }

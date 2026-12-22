@@ -8,6 +8,8 @@
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
+#include "ui/timeline/clip_tools.h"
 
 namespace surge {
 
@@ -23,7 +25,7 @@ static void vsep() {
     ImGui::SameLine();
 }
 
-static void drawLogo(float s, bool withText = true) {
+static bool drawLogo(float s, bool withText = true) {  // true: se ha pulsado
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetFrameHeight();
@@ -31,18 +33,37 @@ static void drawLogo(float s, bool withText = true) {
     ImVec2 c(p.x + h * 0.5f, p.y + h * 0.5f);
     const float r = h * 0.46f;
     ImVec2 dia[4] = {ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y)};
-    dl->AddConvexPolyFilled(dia, 4, col(kViolet));
+    {
+        // Rombo con degradado de luz y halo; con la musica, el golpe de graves lo agranda.
+        const auto& L = fx::light();
+        const float br = L.brightness();
+        if (br > 0) {
+            fx::additive(dl);
+            fx::glowDot(dl, c, r * (1.9f + 0.6f * L.pulse()), col(L.colorAt(0.0f), 0.45f * br));
+            fx::normal(dl);
+        }
+        const unsigned k0 = L.off() ? kVioletHi : L.colorAt(0.0f), k1 = L.off() ? kViolet : L.colorAt(0.10f), k2 = L.off() ? kViolet : L.colorAt(0.22f);
+        const ImU32 k[4] = {col(k0), col(k1), col(k2), col(k1)};
+        const ImVec2 w = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        dl->PrimReserve(6, 4);
+        const ImDrawIdx b0 = ImDrawIdx(dl->_VtxCurrentIdx);
+        for (int i : {0, 1, 2, 0, 2, 3}) dl->PrimWriteIdx(ImDrawIdx(b0 + i));
+        for (int i = 0; i < 4; ++i) dl->PrimWriteVtx(dia[i], w, k[i]);
+        dl->AddPolyline(dia, 4, col(mix(k1, 0xFFFFFF, 0.35f), 0.85f), ImDrawFlags_Closed, 1.0f);
+    }
     ImVec2 z[5] = {ImVec2(c.x - r * 0.5f, c.y + r * 0.05f), ImVec2(c.x - r * 0.2f, c.y - r * 0.35f),
                    ImVec2(c.x + r * 0.05f, c.y + r * 0.35f), ImVec2(c.x + r * 0.3f, c.y - r * 0.2f),
                    ImVec2(c.x + r * 0.5f, c.y + r * 0.05f)};
-    dl->AddPolyline(z, 5, col(kText), 0, std::max(1.5f, 1.8f * s));
-    ImGui::Dummy(ImVec2(h, h));
-    if (!withText) return;
+    dl->AddPolyline(z, 5, col(0xFFFFFF), 0, std::max(1.5f, 1.8f * s));
+    const bool hit = ImGui::InvisibleButton("##logo", ImVec2(h, h));
+    ImGui::SetItemTooltip("Apariencia y luces");
+    if (!withText) return hit;
     ImGui::SameLine();
     ImGui::PushFont(fonts().semibold);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("SURGE");
     ImGui::PopFont();
+    return hit;
 }
 
 void App::drawTempoControls(bool vertical) {
@@ -50,16 +71,44 @@ void App::drawTempoControls(bool vertical) {
     if (vertical) ImGui::PushItemWidth(150 * s);
     if (vertical) ImGui::TextDisabled("Tempo");
     ImGui::SetNextItemWidth((vertical ? 170.0f : 70.0f) * s);
-    float bpm = float(project_.bpm);
+    // El tempo se aplica al soltar: mueve la cancion entera, y con el audio estirado hay que calcularlo.
+    static float bpm = 0;
+    static bool held = false;
+    if (!held) bpm = float(project_.bpm);
     ImGui::PushFont(fonts().mono);
-    const bool bpmChanged = ImGui::DragFloat("##bpm", &bpm, 0.05f, 20.0f, 999.0f, "%.2f BPM");
-    if (ImGui::IsItemActivated()) beginEdit("Tempo");  // antes de aplicar el cambio
-    if (bpmChanged) {
-        project_.bpm = std::clamp<double>(bpm, 20.0, 999.0);
-        dirty_ = true;
-    }
+    ImGui::DragFloat("##bpm", &bpm, 0.05f, 20.0f, 999.0f, "%.2f BPM", ImGuiSliderFlags_AlwaysClamp);
+    held = ImGui::IsItemActive();
+    if (ImGui::IsItemDeactivatedAfterEdit()) setTempo(std::round(double(bpm) * 100) / 100);
     ImGui::PopFont();
-    ImGui::SetItemTooltip("Tempo del proyecto (arrastra o doble clic para escribir)");
+    ImGui::SetItemTooltip("Tempo de la canción: arrastra, o doble clic para escribir.\nClic derecho: qué pasa con los clips, y marcarlo con golpes.");
+    ImGui::OpenPopupOnItemClick("##tempoctx", ImGuiPopupFlags_MouseButtonRight);
+    if (ImGui::BeginPopup("##tempoctx")) {
+        ImGui::TextDisabled("Al cambiar el tempo");
+        static const char* const kModes[] = {"Cambiar solo la cuadrícula", "Mover los clips con los compases", "Mover los clips y estirar el audio"};
+        for (int m : {1, 2, 0})
+            if (ImGui::MenuItem(kModes[m], nullptr, settings_.tempoMode == m)) {
+                settings_.tempoMode = m;
+                std::string err;
+                saveSettings(settings_, err);
+            }
+        ImGui::Separator();
+        // Marcar el tempo: la media de los ultimos golpes.
+        static std::vector<double> taps;
+        const double t = ImGui::GetTime();
+        if (!taps.empty() && t - taps.back() > 2.5) taps.clear();
+        char tap[48];
+        const double beat = taps.size() > 1 ? (taps.back() - taps.front()) / double(taps.size() - 1) : 0;
+        std::snprintf(tap, sizeof tap, beat > 0 ? "Sigue... %.1f BPM###tap" : "Marcar con golpes###tap", beat > 0 ? 60 / beat : 0.0);
+        if (ImGui::Button(tap, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
+            taps.push_back(t);
+            if (taps.size() > 9) taps.erase(taps.begin());
+            if (taps.size() > 3) setTempo(std::round(600 * double(taps.size() - 1) / (taps.back() - taps.front())) / 10);
+        }
+        ImGui::SetItemTooltip("Púlsalo al ritmo de la música, cuatro veces o más");
+        const Clip* c = project_.findClip(selectedClip_);
+        if (ImGui::MenuItem("Coger el tempo del clip elegido", nullptr, false, c && !c->midi)) clips::adoptTempo(*this);
+        ImGui::EndPopup();
+    }
     if (!vertical) ImGui::SameLine();
     if (vertical) ImGui::TextDisabled("Compas");
     ImGui::SetNextItemWidth((vertical ? 170.0f : 54.0f) * s);
@@ -68,7 +117,7 @@ void App::drawTempoControls(bool vertical) {
     int cur = 0;
     for (int i = 0; i < 7; ++i)
         if (project_.timeSigNum == sigN[i] && project_.timeSigDen == sigD[i]) cur = i;
-    if (ImGui::Combo("##ts", &cur, sigs, 7)) {
+    if (ui::combo("##ts", &cur, sigs, 7)) {
         beginEdit("Compas");
         project_.timeSigNum = sigN[cur];
         project_.timeSigDen = sigD[cur];
@@ -84,7 +133,7 @@ void App::drawTempoControls(bool vertical) {
     int kc = 0;
     for (int i = 0; i < IM_ARRAYSIZE(keys); ++i)
         if (project_.key == keys[i]) kc = i;
-    if (ImGui::Combo("##key", &kc, keys, IM_ARRAYSIZE(keys))) {
+    if (ui::combo("##key", &kc, keys, IM_ARRAYSIZE(keys))) {
         beginEdit("Tonalidad");
         project_.key = kc == 0 ? "" : keys[kc];
         endEdit();
@@ -102,12 +151,46 @@ void App::drawSnapControl() {
     ImGui::TextDisabled("Ajuste");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(108 * s);
-    if (ImGui::BeginCombo("##snap", snapModeName(snap_))) {
+    if (ui::beginCombo("##snap", snapModeName(snap_))) {
         for (int i = 0; i < int(SnapMode::Count); ++i)
             if (ImGui::Selectable(snapModeName(SnapMode(i)), int(snap_) == i)) snap_ = SnapMode(i);
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Ajuste a cuadricula (manten Alt para moverte libremente)");
+}
+
+// Fondo de la barra y tira de luz de su borde inferior. En "con la musica" la tira ES el espectro real de la
+// salida: graves en el centro y agudos hacia los lados; en silencio queda una linea fina.
+static void drawLightStrip(ImDrawList* dl, ImVec2 a, ImVec2 b, float s) {
+    const unsigned top = mix(kBg, kPanelHi, 0.60f);
+    dl->AddRectFilledMultiColor(a, b, col(top), col(top), col(kBg), col(kBg));
+    const auto& L = fx::light();
+    const float br = L.brightness();
+    if (br <= 0) {
+        dl->AddRectFilled(ImVec2(a.x, b.y - 1), b, col(kBorder));
+        return;
+    }
+    const float cx = (a.x + b.x) * 0.5f, half = (b.x - a.x) * 0.5f;
+    fx::additive(dl);
+    const bool music = L.cfg.mode == fx::RgbMode::Music && !L.cfg.reduceMotion;
+    const int n = music ? 96 : 24;
+    auto tone = [&](float x) { return L.colorAt((x - a.x) / (1500.0f * s)); };
+    for (int i = 0; i < n; ++i) {
+        const float x0 = a.x + 2 * half * float(i) / float(n), x1 = a.x + 2 * half * float(i + 1) / float(n);
+        const unsigned c0 = tone(x0), c1 = tone(x1);
+        if (music) {
+            const float e = L.band(std::fabs((x0 + x1) * 0.5f - cx) / half);
+            const float al = br * (0.30f + 0.70f * e), h = (2.0f + 15.0f * e * e) * s, g = (8.0f + 26.0f * e) * s;
+            dl->AddRectFilledMultiColor(ImVec2(x0, b.y - g), ImVec2(x1, b.y), col(c0, 0), col(c1, 0), col(c1, 0.40f * al), col(c0, 0.40f * al));
+            dl->AddRectFilled(ImVec2(x0 + 0.75f * s, b.y - h), ImVec2(x1 - 0.75f * s, b.y), col(c0, al));
+        } else {
+            auto al = [&](float x) { const float d = std::fabs(x - cx) / half; return br * (1.0f - 0.45f * d * d); };
+            const float g = 22 * s;
+            dl->AddRectFilledMultiColor(ImVec2(x0, b.y - g), ImVec2(x1, b.y - 2 * s), col(c0, 0), col(c1, 0), col(c1, 0.30f * al(x1)), col(c0, 0.30f * al(x0)));
+            dl->AddRectFilledMultiColor(ImVec2(x0, b.y - 2 * s), ImVec2(x1, b.y), col(c0, al(x0)), col(c1, al(x1)), col(c1, al(x1)), col(c0, al(x0)));
+        }
+    }
+    fx::normal(dl);
 }
 
 void App::drawTopBar() {
@@ -118,14 +201,21 @@ void App::drawTopBar() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 6 * s));
     if (ImGui::BeginViewportSideBar("##TopBar", vp, ImGuiDir_Up, h,
                                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                                        ImGuiWindowFlags_NoScrollWithMouse)) {
+                                        ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         const float btn = ImGui::GetFrameHeight() + 2 * s;
+        {
+            ImDrawList* bl = ImGui::GetWindowDrawList();
+            const ImVec2 b(vp->Pos.x + vp->Size.x, vp->Pos.y + h);
+            bl->PushClipRect(vp->Pos, b, false);
+            drawLightStrip(bl, vp->Pos, b, s);
+            bl->PopClipRect();
+        }
         // Pantallas estrechas (movil): solo transporte y acciones; el resto pasa al menu.
         const bool compact = vp->Size.x < 1100 * s;
         const bool medium = !compact && vp->Size.x < 1640 * s;  // sin estadisticas ni botones pendientes
         const bool tiny = vp->Size.x < 520 * s;
         ImGui::SetCursorPosY((h - btn) * 0.5f);
-        drawLogo(s, !tiny);
+        if (drawLogo(s, !tiny)) showAppearance_ = !showAppearance_;
         vsep();
 
         // Proyecto y estado de guardado.
@@ -254,8 +344,8 @@ void App::drawTopBar() {
             ImGui::PopFont();
             float bw = ts.x + bs.x + 34 * s;
             float bh = btn;
-            dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), col(displayBg()), 4.0f);
-            dl->AddRect(p0, ImVec2(p0.x + bw, p0.y + bh), col(kBorder), 4.0f);
+            dl->AddRectFilled(p0, ImVec2(p0.x + bw, p0.y + bh), col(displayBg()), 6.0f * s);
+            dl->AddRect(p0, ImVec2(p0.x + bw, p0.y + bh), col(playing ? mix(kBorder, kGreen, 0.45f) : kBorder), 6.0f * s);
             ImGui::PushFont(fonts().monoLarge);
             dl->AddText(ImVec2(p0.x + 10 * s, p0.y + (bh - ts.y) * 0.5f), col(playing ? kGreen : kText), t.c_str());
             ImGui::PopFont();
@@ -398,6 +488,7 @@ void App::drawTopBar() {
                 }
             }
             if (ImGui::MenuItem("Importar audio...", "Ctrl+I", false, true)) requestImportDialog();
+            if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) showLinks_ = true;
             if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
             if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
             if (hp && beginSubmenu("Nueva pista de instrumento")) {
@@ -424,6 +515,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Editor de efectos", nullptr, &showFxEditor_);
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
+                ImGui::MenuItem("Audio desde enlaces", nullptr, &showLinks_);
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", nullptr, &showStems_);
@@ -498,31 +590,7 @@ void App::drawTopBar() {
                 }
                 endSubmenu();
             }
-            if (beginSubmenu("Apariencia")) {
-                for (auto& p : palettes())
-                    if (ImGui::MenuItem(p.name, nullptr, settings_.theme == p.key)) {
-                        settings_.theme = p.key;
-                        styleRebuild_ = true;
-                    }
-                ImGui::Separator();
-                ImGui::TextDisabled("Color de acento");
-                for (auto& a : accents()) {
-                    if (a.color) {
-                        ImGui::ColorButton((std::string("##acc") + a.key).c_str(), vec(a.color),
-                                           ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
-                                           ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()));
-                        ImGui::SameLine();
-                    }
-                    if (ImGui::MenuItem(a.name, nullptr, settings_.accent == a.key)) {
-                        settings_.accent = a.key;
-                        styleRebuild_ = true;
-                    }
-                }
-                ImGui::Separator();
-                ImGui::SetNextItemWidth(160 * uiScale());
-                if (ImGui::SliderFloat("Contraste", &settings_.contrast, 0.0f, 1.0f, "%.2f")) styleRebuild_ = true;
-                endSubmenu();
-            }
+            if (ImGui::MenuItem("Apariencia y luces...")) showAppearance_ = true;
             ImGui::MenuItem("Seguir el cursor al reproducir", nullptr, &followPlayhead_);
             ImGui::MenuItem("Copiar audio importado al proyecto al guardar", nullptr, &settings_.copyMediaIntoProject);
             ImGui::Separator();
@@ -549,7 +617,7 @@ void App::drawStatusBar() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(kBg));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 3 * s));
     if (ImGui::BeginViewportSideBar("##StatusBar", vp, ImGuiDir_Down, ImGui::GetFrameHeight() + 2 * s,
-                                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavInputs)) {
         auto st = engine_.stats();
         ImGui::AlignTextToFramePadding();
         if (narrowScreen()) {

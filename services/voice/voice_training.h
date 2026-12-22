@@ -53,10 +53,12 @@ fs::path sourceTarget(const Training& t, const std::string& label);
 // Peticiones para el trabajador.
 nlohmann::json makeDatasetRequest(const Paths& p, const Training& t);
 struct TrainParams {
-    int epochs = 100;
+    int epochs = 100;  // con 'automatic', el maximo
     int batchSize = 4;
     int saveEvery = 5;
     bool resume = false;
+    bool natural = true;    // cuida lo que hace sonar robotica una voz (false: RVC clasico)
+    bool automatic = true;  // para solo cuando deja de mejorar
 };
 nlohmann::json makeTrainRequest(const Paths& p, const Training& t, const TrainParams& tp);
 nlohmann::json makeExportRequest(const Training& t, const fs::path& output, const std::string& appVersion);
@@ -66,14 +68,32 @@ struct TrainStep {
     int epoch = 0, epochs = 0, step = 0, steps = 0, globalStep = 0;
     double secPerStep = 0.0;
     double lossMel = 0.0, lossKl = 0.0, lossFm = 0.0, lossGen = 0.0, lossDisc = 0.0;
+    double eta = -1.0;      // segundos que faltan, medidos por el motor (-1 = no lo dice)
 };
 bool parseTrainStep(const WorkerEvent& ev, TrainStep& out);
 // Evento "epoch": se guarda tal cual en el historial.
 bool isEpochEvent(const WorkerEvent& ev);
 
-// Segundos que faltan con el ritmo medido (pasos restantes x segundos por
-// paso). -1 si aun no hay medida.
+// Segundos que faltan: lo que mide el motor (cuenta tambien las comprobaciones de cada epoca) o, si no lo dice,
+// pasos restantes x segundos por paso. -1 si aun no hay medida.
 double etaSeconds(const TrainStep& s);
+
+// Como va el entrenamiento, a partir de su historial de epocas.
+struct TrainQuality {
+    int epoch = 0;             // epocas hechas
+    int bestEpoch = 0;         // la que se exporta (0 = no se sabe: entrenamiento antiguo)
+    double start = 0, best = 0, last = 0;  // distancia de la conversion a las grabaciones reales (menor = mejor)
+    bool stopped = false;      // ha parado solo porque ya no mejoraba
+    bool known() const { return bestEpoch > 0 && start > 0; }
+    double improvement() const { return known() ? 1.0 - best / start : 0.0; }  // 0..1
+    int sinceBest() const { return epoch - bestEpoch; }
+};
+TrainQuality trainQuality(const nlohmann::json& history);
+// "Mejorando: la voz se parece un 23 % más que al empezar", "Ya no mejora desde hace 6 épocas: puedes parar"...
+std::string qualityText(const TrainQuality& q);
+// Audio de muestra de la mejor epoca (y la grabacion real con la que se compara), si existen.
+fs::path previewFile(const Training& t);
+fs::path previewRealFile(const Training& t);
 // "2 h 05 min", "12 min", "45 s".
 std::string formatDuration(double seconds);
 

@@ -21,7 +21,7 @@ static std::string lowerExt(const fs::path& p) {
 }
 
 bool saveTraining(const Training& t, std::string& error) {
-    return writeFileAtomic(t.dir / kTrainingFile, t.meta.dump(1), error);
+    return writeFileAtomic(t.dir / kTrainingFile, t.meta.dump(1, ' ', false, nlohmann::json::error_handler_t::replace), error);
 }
 
 bool loadTraining(const fs::path& dir, Training& out, std::string& error) {
@@ -71,7 +71,7 @@ bool createTraining(const fs::path& root, const std::string& name, const std::st
                 {"created_at", timestampIso()},
                 {"sources", json::array()},
                 {"report", nullptr},
-                {"params", {{"epochs", 100}, {"batch_size", 4}, {"save_every", 5}}},
+                {"params", {{"epochs", 200}, {"batch_size", 4}, {"save_every", 5}, {"natural", true}, {"automatic", true}}},
                 {"history", json::array()},
                 {"status", "new"},
                 {"exports", json::array()}};
@@ -135,6 +135,8 @@ json makeDatasetRequest(const Paths& p, const Training& t) {
 json makeTrainRequest(const Paths& p, const Training& t, const TrainParams& tp) {
     return {{"run_dir", pathToUtf8(t.dir)},
             {"base_dir", pathToUtf8(p.base)},
+            {"mode", tp.natural ? "natural" : "classic"},
+            {"auto", tp.automatic},
             {"epochs", std::clamp(tp.epochs, 1, 2000)},
             {"batch_size", std::clamp(tp.batchSize, 1, 32)},
             {"save_every", std::clamp(tp.saveEvery, 1, 100)},
@@ -175,6 +177,7 @@ bool parseTrainStep(const WorkerEvent& ev, TrainStep& out) {
     out.lossFm = num(j, "loss_fm");
     out.lossGen = num(j, "loss_gen");
     out.lossDisc = num(j, "loss_disc");
+    out.eta = j.contains("eta") && j["eta"].is_number() ? j["eta"].get<double>() : -1.0;
     return out.epochs > 0 && out.steps > 0;
 }
 
@@ -183,6 +186,7 @@ bool isEpochEvent(const WorkerEvent& ev) {
 }
 
 double etaSeconds(const TrainStep& s) {
+    if (s.eta >= 0) return s.eta;
     if (s.secPerStep <= 0 || s.steps <= 0 || s.epochs <= 0) return -1;
     const double left = double(s.epochs - s.epoch) * s.steps + double(s.steps - s.step);
     return std::max(0.0, left) * s.secPerStep;
@@ -202,6 +206,43 @@ std::string formatDuration(double seconds) {
         std::snprintf(b, sizeof b, "%ld h %02ld min", s / 3600, (s % 3600) / 60);
     return b;
 }
+
+TrainQuality trainQuality(const json& history) {
+    TrainQuality q;
+    if (!history.is_array()) return q;
+    for (const json& e : history) {
+        if (!e.is_object()) continue;
+        q.epoch = std::max(q.epoch, e.value("epoch", 0));
+        const double v = num(e, "val_conv");
+        if (q.start <= 0) q.start = num(e, "val_start");
+        if (v > 0) q.last = v;
+        const int b = e.contains("best_epoch") && e["best_epoch"].is_number_integer() ? e["best_epoch"].get<int>() : 0;
+        if (b > 0) {
+            q.bestEpoch = b;
+            if (e.contains("best") && e["best"].is_boolean() && e["best"].get<bool>() && v > 0) q.best = v;
+        }
+        q.stopped = e.contains("stopped") && e["stopped"].is_boolean() && e["stopped"].get<bool>();
+    }
+    if (q.best <= 0) q.bestEpoch = 0;
+    return q;
+}
+
+std::string qualityText(const TrainQuality& q) {
+    if (!q.known()) return q.epoch > 0 ? std::to_string(q.epoch) + (q.epoch == 1 ? " época hecha" : " épocas hechas") : std::string();
+    const int pct = int(std::lround(100.0 * q.improvement()));
+    std::string s;
+    if (pct <= 0)
+        s = "Todavía no mejora la voz de partida";
+    else
+        s = "Se acerca un " + std::to_string(pct) + " % más a la voz real que al empezar";
+    const int n = q.sinceBest();
+    if (q.stopped) return s + ". Ha parado solo: ya no mejoraba.";
+    if (n >= 5) return s + ". Lleva " + std::to_string(n) + " épocas sin mejorar.";
+    return s + ".";
+}
+
+fs::path previewFile(const Training& t) { return t.dir / "checkpoints" / "preview.wav"; }
+fs::path previewRealFile(const Training& t) { return t.dir / "checkpoints" / "preview_real.wav"; }
 
 std::string trainingStatusText(const Training& t) {
     const std::string st = t.meta.value("status", std::string("new"));

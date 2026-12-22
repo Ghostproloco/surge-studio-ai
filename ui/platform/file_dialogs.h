@@ -22,6 +22,9 @@ DialogResult openAudioFiles(const std::string& title, bool multiple);
 DialogResult openProjectFile();
 DialogResult openLyricsFile();  // .lrc / .txt
 DialogResult openMidiFile();    // .mid / .midi
+// Un archivo cualquiera: 'extensions' sin punto ({"pdf", "jpg"}); vacio = todos.
+DialogResult openAnyFile(const std::string& title, const std::string& filterName, const std::vector<std::string>& extensions,
+                         bool multiple = false);
 DialogResult saveFile(const std::string& title, const std::string& defaultName, const std::string& filterName,
                       const std::string& extension);
 DialogResult pickFolder(const std::string& title, const std::string& initialDir);
@@ -39,6 +42,9 @@ bool runProcessCapture(const std::vector<std::string>& args, std::string& output
 // se pudo lanzar. exitCode = -1 si se termino a la fuerza.
 bool runProcessStreaming(const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine,
                          const std::atomic<bool>* cancel, int& exitCode, int timeoutMs = 0);
+
+// Que el ordenador no se suspenda solo mientras hay un trabajo largo (la pantalla si se puede apagar). En Linux no hace nada.
+void keepAwake(bool on);
 
 // Abre una direccion web en el navegador del sistema.
 void openUrl(const std::string& url);

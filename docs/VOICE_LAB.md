@@ -82,8 +82,7 @@ id de voz (casi siempre 0).
 - Velocidad del trabajador: 20 s de audio con un modelo v2 40k de tamaño real en 16,3 s (CPU).
 
 ### NO verificado
-- **Ningún modelo RVC real**: no se ha probado con un modelo entrenado de verdad, así que la
-  calidad del resultado con modelos reales no está comprobada.
+- En la v0.5 no se había probado con ningún modelo entrenado de verdad. Desde la v1.10 sí (ver «Voces naturales»).
 - Windows real (la compilación cruzada se hace, pero el `.exe` no se ha ejecutado aquí), GPU.
 
 ### Pendiente
@@ -179,8 +178,8 @@ huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetens
   reanudar, terminar y exportar.
 
 ### NO verificado (v0.6)
-- **Con una voz real**: solo se ha entrenado con voces sintéticas y pocas épocas; la calidad
-  de un modelo entrenado con grabaciones reales no está comprobada.
+- En la v0.6 solo se había entrenado con voces sintéticas. Desde la v1.10 también con grabaciones reales de una persona
+  (corpus libre, 70 frases, 10 épocas en CPU; ver «Voces naturales»).
 - Windows real y GPU (CUDA). En CPU es lento: con 10 minutos de voz y lote 4, unas 43
   pasadas por época a ~6 s cada una ≈ 4–5 min por época (100 épocas ≈ 7–8 h).
 - Preentrenados de 32k y 48k: no se han descargado en el contenedor (solo se usó el de 40k).
@@ -229,6 +228,83 @@ necesario para inferencia; `openunmix` y `julius` opcionales, no se usan).
   batería sintéticos, 10 s: voz −13,7 dB en la mezcla → 16,5 dB tras separar; bajo 28,4 dB; batería 26,4 dB;
   la suma de las partes reproduce la mezcla con 31,8 dB. Velocidad en CPU (4 núcleos): 2,5× tiempo real.
 - **Licencia de los pesos**: no está clara (ver `LICENSES.md`); la app lo dice antes de descargar.
+
+## Voces naturales (v1.10)
+
+### Por qué sonaba a robot
+El generador de RVC deja una **rejilla de tonos fijos**: rayas finas y constantes en múltiplos exactos de 100 Hz (una por cada paso de 10 ms de la red), que no siguen a la voz. Se oye
+como un zumbido metálico. Está en cualquier modelo RVC, también en los hechos con otros programas, y no se quita entrenando más.
+
+**Cómo se quita** (`natural.py`, `steady`): antes de generar, el tiempo se ondula muy poco (±1,5 %, entre 2 y 12 Hz) y la voz generada se devuelve después a su tiempo exacto. Lo que sigue a la voz vuelve
+a su sitio; los tonos fijos, que no la siguen, quedan repartidos y dejan de oírse. Vale para cualquier modelo y no hay que volver a entrenar.
+
+### Lo demás del modo natural
+- **Variación 0,40** en la síntesis (RVC usa 0,667): menos aspereza y más parecido a la persona.
+- **Consonantes de verdad**: las eses, las efes y las respiraciones salen en parte de la propia toma.
+- **Fuerza de cada sílaba**: la voz convertida sigue la dinámica de la toma, y entre frase y frase queda silencio.
+- **Índice suave**: la mezcla con el índice no salta de un vecino a otro.
+- **Cuatro estilos**: Natural, Rap, Canto y **Clásico** (RVC sin cambios, para comparar). «Probar 8 s de cada estilo» los pone uno al lado del otro.
+- **Tono automático**: compara el registro de la toma con el de la voz (guardado al entrenar o medido del modelo) y propone octavas, o semitonos con «Automático fino».
+
+### Medido
+Conversión completa, clásico frente a natural, con el código definitivo y un modelo entrenado con grabaciones reales de una persona. Ocho frases que el modelo no había visto (cuatro de esa persona, dos de otras y dos
+cantadas). Son medidas de señal propias; **nadie las ha escuchado todavía**.
+
+| Medida | Clásico | Natural |
+|---|---|---|
+| Fuerza de la rejilla en cada frase (0 = no hay) | 0,14 a 0,73 | −0,06 a 0,12 |
+| Distancia al timbre real de la persona (MCD, menos es mejor) | 4,10 | 3,95 |
+| Error al seguir la fuerza, otras personas | 2,11 dB | 1,82 dB |
+| Error al seguir la fuerza, canto | 3,02 dB | 2,02 dB |
+| Ruido de fondo entre frases, frente a la grabación | +6,7 dB | −21 dB |
+| Error de tono, canto | 3,5 cents | 5,6 cents |
+
+El error de tono al cantar sube 2 cents por la ondulación.
+
+Repetido en el programa, convirtiendo desde la ventana un clip entero de 32 segundos: rejilla −0,07 en «Canto» y −0,06 en «Natural», sin ningún tono fijo en ninguna de las dos. En la
+prueba de 8 segundos, «Clásico» deja 26 tonos fijos y los otros tres estilos, ninguno.
+
+La voz se genera por partes de 5 segundos (20 con tarjeta gráfica) con un margen a cada lado: así avanza la barra, se puede cancelar y no gasta más memoria con una toma larga. Con la misma semilla, el resultado es idéntico
+al de generarla de una vez (diferencia 0 en doble precisión).
+
+### Entrenar
+El aprendizaje es el de RVC v2, con las mismas pérdidas. Lo que cambia es cómo se elige y se guarda el modelo:
+- media móvil de los pesos (0,998) y se queda **la mejor época**, no la última (`checkpoints/best.pt`);
+- **para solo** cuando la voz deja de mejorar;
+- trozos de silencio en el material, para que el modelo sepa callar;
+- el registro de la voz viaja en el modelo, para el tono automático;
+- `preview.wav`: una frase con la mejor copia hasta el momento, para oír cómo va.
+
+Probado y **descartado porque medía peor o igual**: pérdidas con varias ventanas o contra la rejilla, empezar desde la voz base más parecida, igualar la fase, filtros detrás de la voz, y suavizar la fuente del tono o el contenido.
+
+## Entrenar una voz con un solo botón (v1.10)
+Pestaña **Entrenar** (la de siempre sigue en «Manual»). Orden `auto` del trabajador: `ai/worker/surge_voice/{autovoice,autobase,clean,pick,voicefeat,wavstream}.py`; en C++, `services/voice/voice_auto.{h,cpp}` y `ui/voice_lab/voice_auto_panel.cpp`.
+
+1. **Escuchar**: qué tiene cada audio (música, ruido, eco, varias personas).
+2. **Limpiar**: quita la música con el separador del programa, el ruido y el eco. Solo si hace falta.
+3. **Elegir**: corta en frases, les pone nota, separa a las personas por el sonido de su voz y se queda con las mejores de quien toca.
+4. **Preparar, entrenar y guardar** la voz en «Mis voces».
+
+| Calidad | Voz limpia que busca | Vueltas como mucho |
+|---|---|---|
+| Rápida | 5 min | 40 |
+| Buena | 15 min | 80 |
+| La mejor | 40 min | 150 |
+
+- Antes de empezar dice **cuánto va a tardar en ese ordenador** y lo corrige sobre la marcha. En CPU son horas; con una NVIDIA, mucho menos (sin medir: no hay una aquí).
+- **Pregunta** solo si hay varias personas, si falta voz (menos de 3 minutos) o si hay que bajar el separador.
+- Se puede pausar, cerrar el programa y seguir otro día; añadir o quitar audios y cambiar la calidad. Solo se repite lo que cambia.
+- **Una voz ya terminada** se puede mejorar en la misma carpeta:
+
+| Qué se cambia | Qué hace |
+|---|---|
+| Nada, o una calidad más baja | Contesta en segundos y la voz se queda como está |
+| Una calidad más alta | Limpia más audio si hace falta y sigue entrenando |
+| Se añade audio que sirve | Limpia lo nuevo y entrena otra vez desde el principio |
+| Se añade audio que no sirve | La voz se queda como está y dice por qué no ha servido cada audio |
+
+  Al sustituir una voz, la de antes se copia en la carpeta «anteriores» del entrenamiento.
+- **De quién es la voz** se dice antes de abrir ningún archivo. Si no es propia, se adjunta el permiso por escrito, que se copia junto a la voz. Sin permiso completo una voz no se puede usar en el programa.
 
 ## Ética y permisos
 Solo voces propias o con autorización expresa: la conversión exige marcar la casilla de

@@ -50,7 +50,8 @@ static void filesTab(App& app) {
     }
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##filter", "Buscar en esta carpeta...", app.browseFilter_, sizeof app.browseFilter_);
-    ImGui::TextDisabled("%s", app.browseDir_.c_str());
+    ImGui::TextDisabled("%s", fitPath(app.browseDir_, ImGui::GetContentRegionAvail().x).c_str());
+    ImGui::SetItemTooltip("%s", app.browseDir_.c_str());
     if (!app.browseError_.empty()) ImGui::TextColored(vec(kRed), "%s", app.browseError_.c_str());
 
     std::string filt = lowerStr(app.browseFilter_);
@@ -105,8 +106,11 @@ static void filesTab(App& app) {
         }
         ImGui::PopID();
     }
-    if (app.browseEntries_.empty() && app.browseError_.empty())
-        ImGui::TextDisabled("No hay audio compatible (WAV, FLAC, MP3) en esta carpeta.");
+    if (app.browseEntries_.empty() && app.browseError_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+        ImGui::TextWrapped("No hay audio compatible (WAV, FLAC, MP3) en esta carpeta.");
+        ImGui::PopStyleColor();
+    }
     ImGui::EndChild();
     if (!navigateTo.empty()) app.browseTo(navigateTo);
     (void)s;
@@ -162,15 +166,17 @@ void drawBrowser(App& app) {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Recientes")) {
+            std::string open;
             for (auto& r : app.settings_.recentProjects) {
                 if (ImGui::Selectable(pathToUtf8(pathFromUtf8(r).stem()).c_str())) {
                     if (app.dirty_)
                         app.toast("Guarda el proyecto actual antes de abrir otro", kYellow);
                     else
-                        app.openProject(r);
+                        open = r;
                 }
                 ImGui::SetItemTooltip("%s", r.c_str());
             }
+            if (!open.empty()) app.openProject(open);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

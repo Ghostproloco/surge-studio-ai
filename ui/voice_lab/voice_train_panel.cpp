@@ -23,6 +23,7 @@
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/voice_lab/voice_ui.h"
 
 namespace surge {
 
@@ -47,6 +48,8 @@ static void loadParams(App& app) {
     vt.params.epochs = pr.value("epochs", 100);
     vt.params.batchSize = pr.value("batch_size", 4);
     vt.params.saveEvery = pr.value("save_every", 5);
+    vt.params.natural = pr.value("natural", true);
+    vt.params.automatic = pr.value("automatic", true);
 }
 
 static void saveMeta(App& app) {
@@ -57,7 +60,9 @@ static void saveMeta(App& app) {
 void App::voiceTrainRefresh() {
     vt_.list = voice::listTrainings(trainRoot());
     vt_.listed = true;
-    if (!vt_.hasCur && !vt_.list.empty()) voiceTrainSelect(pathToUtf8(vt_.list.front().dir));
+    if (vt_.hasCur) return;
+    for (const auto& t : vt_.list)
+        if (!voice::isGuided(t)) return voiceTrainSelect(pathToUtf8(t.dir));
 }
 
 void App::voiceTrainSelect(const std::string& dirUtf8) {
@@ -272,7 +277,7 @@ void App::voiceTrainRemoveSource(const std::string& pathUtf8) {
 
 void App::voiceTrainDataset() {
     voiceEnsurePaths();
-    if (!vt_.busy.empty() || !vt_.hasCur || vl_.converting || vl_.installing) return;
+    if (!vt_.busy.empty() || va_.run != VoiceAuto::Run::None || !vt_.hasCur || vl_.converting || vl_.installing) return;
     if (voice::listSources(vt_.cur).empty()) {
         toast("Anade primero audio de la voz", kYellow, 5);
         return;
@@ -348,7 +353,7 @@ void App::voiceTrainDrainEpochs() {
 
 void App::voiceTrainStart(bool resume) {
     voiceEnsurePaths();
-    if (!vt_.busy.empty() || !vt_.hasCur || vl_.converting || vl_.installing) return;
+    if (!vt_.busy.empty() || va_.run != VoiceAuto::Run::None || !vt_.hasCur || vl_.converting || vl_.installing) return;
     if (!vt_.cur.meta.value("report", json()).is_object()) {
         toast("Prepara primero el dataset", kYellow, 5);
         return;
@@ -361,7 +366,7 @@ void App::voiceTrainStart(bool resume) {
     std::error_code ec;
     fs::remove(voice::pauseFile(vt_.cur), ec);
     vt_.cur.meta["params"] = {{"epochs", vt_.params.epochs}, {"batch_size", vt_.params.batchSize},
-                              {"save_every", vt_.params.saveEvery}};
+                              {"save_every", vt_.params.saveEvery}, {"natural", vt_.params.natural}, {"automatic", vt_.params.automatic}};
     vt_.cur.meta["status"] = "training";
     saveMeta(*this);
     vt_.busy = "train";
@@ -520,11 +525,8 @@ void App::voiceTrainExport() {
                 ex.push_back({{"file", o}, {"epochs", r.result.value("epochs", 0)}, {"at", timestampIso()}});
                 saveMeta(*this);
             }
-            vl_.model = o;
-            vl_.index.clear();
-            vl_.inspect.erase(o);
-            voiceInspect(o);
-            toast("Modelo exportado: " + pathToUtf8(out.filename()) + ". Ya esta elegido en Convertir.", kGreen, 10);
+            if (vt_.hasCur) voiceKeep(out, vt_.cur, voice::rightsFromConsent(vt_.cur.meta.value("consent", json())), voice::previewFile(vt_.cur));
+            toast("Voz lista: " + pathToUtf8(out.stem()) + ". Ya está elegida en Convertir.", kGreen, 10);
         };
     });
 }
@@ -569,7 +571,7 @@ static void newTrainingForm(App& app) {
     ImGui::InputTextWithHint("##tcreator", "Creador (opcional; queda en el modelo)", vt.newCreator, sizeof vt.newCreator);
     ImGui::SetNextItemWidth(-1);
     const char* rates[] = {"40 kHz (recomendado)", "48 kHz", "32 kHz"};
-    ImGui::Combo("##trate", &vt.newRate, rates, 3);
+    ui::combo("##trate", &vt.newRate, rates, 3);
     ImGui::SetItemTooltip("Frecuencia del modelo. 40 kHz es la opcion equilibrada; 48 kHz da algo mas de brillo y\n"
                           "entrena un poco mas lento.");
     ImGui::Spacing();
@@ -915,9 +917,10 @@ void drawVoiceTrain(App& app) {
     // Selector de entrenamiento.
     const std::string cur = vt.hasCur ? vt.cur.name() : std::string("Ninguno");
     ImGui::BeginDisabled(!vt.busy.empty());
-    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 120 * app.uiScale()));
-    if (ImGui::BeginCombo("##trainings", ("Entrenamiento: " + cur).c_str())) {
+    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 190 * app.uiScale()));
+    if (ui::beginCombo("##trainings", ("Entrenamiento: " + cur).c_str())) {
         for (auto& t : vt.list) {
+            if (voice::isGuided(t)) continue;  // esos se siguen en el modo guiado
             const std::string d = pathToUtf8(t.dir);
             const std::string label = t.name() + "  -  " + voice::trainingStatusText(t) + "##" + d;
             if (ImGui::Selectable(label.c_str(), vt.hasCur && vt.cur.dir == t.dir)) app.voiceTrainSelect(d);
@@ -926,6 +929,9 @@ void drawVoiceTrain(App& app) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Nuevo...")) vt.newForm = true;
+    ImGui::SameLine();
+    if (ImGui::Button("Guiado")) app.va_.manual = false;
+    ImGui::SetItemTooltip("Un solo botón: escucha, limpia, elige y entrena sin que tengas que ajustar nada.");
     ImGui::EndDisabled();
     if (vt.hasCur) {
         if (ImGui::SmallButton("Abrir carpeta del entrenamiento")) platform::revealInFileManager(pathToUtf8(vt.cur.dir));

@@ -79,6 +79,22 @@ TEST(actualizaciones_desactivadas_por_defecto_y_una_vez_al_dia) {
     CHECK(body.empty());
 }
 
+TEST(recientes_abrir_uno_de_la_propia_lista) {
+    // Al pulsar un reciente se pasa un texto que vive dentro de la lista que va a cambiar.
+    const std::vector<std::string> list = {"/a/Una canción con un nombre bastante largo.surge", "/b/Otra, también con un nombre largo de verdad.surge",
+                                           "/c/Y la tercera, tan larga como las demás.surge"};
+    for (size_t n = 1; n <= list.size(); ++n)
+        for (size_t i = 0; i < n; ++i) {
+            Settings s;
+            s.recentProjects.assign(list.begin(), list.begin() + std::ptrdiff_t(n));
+            std::vector<std::string> want = {list[i]};
+            for (size_t k = 0; k < n; ++k)
+                if (k != i) want.push_back(list[k]);
+            s.addRecent(s.recentProjects[i]);
+            CHECK(s.recentProjects == want);
+        }
+}
+
 TEST(recientes_sin_el_autoguardado_de_recuperacion) {
     Settings s;
     s.addRecent("/home/x/Proyectos/Cancion/Cancion.surge");

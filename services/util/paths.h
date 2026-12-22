@@ -43,5 +43,7 @@ std::string newId();
 
 // Formato de tiempo "m:ss.mmm".
 std::string formatTime(double seconds);
+// Huella rapida de un archivo (tamano y fecha): cambia si se vuelve a guardar. 0 si no se puede leer.
+uint64_t fileStamp(const fs::path& file);
 
 }  // namespace surge

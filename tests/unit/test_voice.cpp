@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "services/voice/voice_engine.h"
+#include "services/voice/voice_library.h"
 #include "services/voice/voice_training.h"
 #include "test_framework.h"
 #include "test_helpers.h"
@@ -231,6 +232,7 @@ TEST(voz_peticion_e_indices) {
     auto p = testPaths("voz_req");
     voice::ConvertParams c;
     c.model = "/m/a.pth";
+    c.key = voice::KeyMode::Manual;
     c.transpose = 40;
     c.protect = 0.9;
     c.indexRate = 0.6;
@@ -302,6 +304,247 @@ TEST(voz_convertida_en_pista_nueva) {
     // Clip inexistente: no cambia nada.
     CHECK(edit::addConvertedVoice(p, "nada", *conv, "x", true).trackId.empty());
     CHECK(p.tracks.size() == 4);
+}
+
+TEST(voz_pista_entera_en_una_sola_pista_nueva) {
+    Project p;
+    p.sampleRate = 48000;
+    const std::string vozId = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    auto src = mediaFrom(sine(1, 48000, 48000, 220, 0.5f), "voz.wav");
+    const std::string a = edit::addClip(p, vozId, *src, 0), b = edit::addClip(p, vozId, *src, 96000);
+    p.findClip(b)->muted = true;
+    p.findClip(b)->fadeOut = 300;
+    auto conv = mediaFrom(sine(1, 48000, 48000, 330, 0.5f), "voz - Ric.wav");
+    auto first = edit::addConvertedVoice(p, a, *conv, "Voz (Ric)", true);
+    auto second = edit::addConvertedVoice(p, b, *conv, "no se usa", true, first.trackId);
+    CHECK(p.tracks.size() == 2 && second.trackId == first.trackId && second.clipId != first.clipId);
+    const Track& n = p.tracks[1];
+    CHECK(n.clips.size() == 2 && n.clips[1].start == 96000 && n.clips[1].muted && n.clips[1].fadeOut == 300);
+    CHECK(p.findTrack(vozId)->clips.size() == 2);  // la original no se toca
+    // Nunca encima de la pista original ni en una que no existe.
+    CHECK(edit::addConvertedVoice(p, a, *conv, "x", true, vozId).trackId.empty());
+    CHECK(edit::addConvertedVoice(p, a, *conv, "x", true, "nada").trackId.empty());
+    CHECK(p.findTrack(vozId)->clips.size() == 2 && p.tracks.size() == 2);
+}
+
+TEST(voz_modo_natural_estilos_y_varias_tomas) {
+    auto p = testPaths("voz_natural");
+    voice::ConvertParams c;
+    c.model = "/m/a.surgevoice";
+    c.embeddedIndex = true;
+    json j = voice::makeConvertRequest(p, c, "/in.wav", "/out.wav", 48000);
+    CHECK(j["mode"] == "natural" && j["transpose"] == "auto" && j["consonants"].get<double>() == 0.5);
+    CHECK(!j.contains("voice_range"));
+    c.key = voice::KeyMode::Semitones;
+    c.voiceRange = {{"low", 80}, {"mid", 110}, {"high", 170}};
+    j = voice::makeConvertRequest(p, c, "/in.wav", "/out.wav", 48000);
+    CHECK(j["transpose"] == "auto_free" && j["voice_range"]["mid"].get<double>() == 110);
+
+    // Los estilos se reconocen; en cuanto se toca algo, dejan de ser un estilo.
+    CHECK(voice::voicePresets().size() == 4 && std::string(voice::voicePresets()[0].id) == "natural");
+    for (const auto& v : voice::voicePresets()) {
+        voice::applyPreset(v, c);
+        CHECK(voice::matchPreset(c) == &v);
+    }
+    CHECK(!c.natural && c.indexRate == 0.75);  // el ultimo es el clasico: los valores de RVC
+    j = voice::makeConvertRequest(p, c, "/in.wav", "/out.wav", 48000);
+    CHECK(j["mode"] == "classic" && !j.contains("noise") && !j.contains("consonants"));
+    c.protect = 0.1;
+    CHECK(voice::matchPreset(c) == nullptr);
+    voice::applyPreset(voice::voicePresets()[0], c);
+    CHECK(voice::matchPreset(c) == &voice::voicePresets()[0]);
+
+    // Varias tomas: ajustes comunes y, si hace falta, propios.
+    voice::ConvertParams rap = c;
+    voice::applyPreset(voice::voicePresets()[1], rap);
+    j = voice::makeBatchRequest(p, c, {{"/1.wav", "/a.wav"}, {"/1.wav", "/b.wav", &rap}}, 48000);
+    CHECK(!j.contains("input") && !j.contains("output") && j["items"].size() == 2);
+    CHECK(!j["items"][0].contains("consonants") && j["items"][1]["consonants"].get<double>() == 0.7);
+    CHECK(j["items"][1]["input"] == "/1.wav" && j["items"][1]["output"] == "/b.wav");
+
+    std::vector<voice::Converted> got;
+    CHECK(voice::parseConverted(json::parse(R"({"output":"/x.wav","transpose":-12,"peak":0.8,"input_seconds":3.5})"), got));
+    CHECK(got.size() == 1 && got[0].transpose == -12 && got[0].inputSeconds == 3.5);
+    CHECK(voice::parseConverted(json::parse(R"({"output":"/a","items":[{"output":"/a"},{"output":"/b","peak":1.2}]})"), got));
+    CHECK(got.size() == 2 && got[1].output == "/b" && got[1].peak == 1.2);
+    CHECK(!voice::parseConverted(json::parse(R"({"items":[{"output":3}]})"), got));
+    CHECK(!voice::parseConverted(json::parse(R"({"items":[]})"), got));
+    CHECK(!voice::parseConverted(json(), got));
+}
+
+TEST(voz_registro_de_la_toma_sin_motor) {
+    // Media octava alrededor de 220 Hz, con pausas: el detector propio lee las notas y las reglas son las del motor.
+    AudioBuffer b;
+    b.allocate(2, 48000 * 6, 48000);
+    double ph = 0;
+    for (int64_t i = 0; i < b.frames; ++i) {
+        const double t = double(i) / 48000, hz = 220.0 * std::pow(2.0, 0.25 * std::sin(t * 1.3));
+        ph += hz / 48000;
+        double v = 0;
+        for (int k = 1; k <= 8; ++k) v += std::sin(2 * 3.14159265358979 * k * ph) / k;
+        const float g = std::fmod(t, 1.5) < 1.2 ? 0.1f : 0.0f;
+        b.channels[0][size_t(i)] = b.channels[1][size_t(i)] = float(v) * g;
+    }
+    const std::vector<double> notes = voice::sungNotes(b, 0, b.frames);
+    CHECK(notes.size() > 700);  // 4,8 s con voz, a 200 valores por segundo
+    const voice::VoiceRange low{90, 118, 170}, same{180, 221, 300};
+    voice::PitchReport r = voice::reportPitch(notes, low);
+    CHECK(std::abs(r.takeMid - 220) < 12 && r.voiceMid == 118);
+    CHECK(r.octaves == -12 && r.semitones <= -9 && r.semitones >= -12);
+    CHECK(voice::reportPitch(notes, same).octaves == 0 && voice::reportPitch(notes, same).semitones == 0);
+    // Los mismos casos que comprueba el motor (test_natural.py, RangeTest): ambos deciden igual.
+    struct { double hz; int octaves, semitones; } cases[] = {{240, -12, -12}, {130, 0, -1}, {62, 12, 11}, {440, -24, -22}, {170, 0, -6}};
+    for (const auto& c : cases) {
+        std::vector<double> take;
+        for (int i = 0; i < 400; ++i) take.push_back(69 + 12 * std::log2(c.hz / 440) - 4 + 8.0 * i / 399);
+        const voice::VoiceRange v{90, 120, 180};
+        CHECK(voice::bestShift(take, v, 12) == c.octaves && std::abs(voice::bestShift(take, v, 1) - c.semitones) <= 2);
+    }
+    CHECK(voice::sungNotes(b, b.frames, 100).empty() && voice::sungNotes(b, -1, 100).empty());
+    CHECK(voice::bestShift({}, low, 12) == 0 && voice::bestShift(notes, voice::VoiceRange(), 12) == 0);
+    CHECK(voice::reportPitch({60, 61}, low).takeMid == 0);  // demasiado poco para decidir
+}
+
+TEST(voz_tono_automatico_explicado) {
+    voice::PitchReport r{221.4, 118, -12, -11};
+    CHECK(voice::explainKey(r, voice::KeyMode::Octaves, 0) ==
+          "Tu toma está en torno a 221 Hz y la voz se entrenó alrededor de 118 Hz: se baja una octava.");
+    CHECK(voice::explainKey(r, voice::KeyMode::Semitones, 0).find("se baja 11 semitonos.") != std::string::npos);
+    // A mano y lejos de su registro: se avisa.
+    CHECK(voice::explainKey(r, voice::KeyMode::Manual, 0).find("no se cambia el tono. Aun así queda aguda") != std::string::npos);
+    CHECK(voice::explainKey(r, voice::KeyMode::Manual, -24).find("queda grave") != std::string::npos);
+    // Modelo sin registro y toma sin nota.
+    CHECK(voice::explainKey({200, 0, 0, 0}, voice::KeyMode::Octaves, 0).find("no dice en qué registro") != std::string::npos);
+    CHECK(voice::explainKey(voice::PitchReport(), voice::KeyMode::Octaves, 0).find("No se ha encontrado voz") != std::string::npos);
+}
+
+TEST(voz_progreso_del_entrenamiento_y_calidad) {
+    voice::WorkerEvent ev;
+    CHECK(voice::parseWorkerLine(
+        R"({"event":"step","epoch":2,"epochs":50,"step":3,"steps":10,"global_step":13,"sec_per_step":2.0,"eta":95.5})", ev));
+    voice::TrainStep st;
+    CHECK(voice::parseTrainStep(ev, st) && voice::etaSeconds(st) == 95.5);
+    json h = json::array({{{"epoch", 1}, {"val_conv", 0.8}, {"val_start", 1.0}, {"best", true}, {"best_epoch", 1}},
+                          {{"epoch", 2}, {"val_conv", 0.7}, {"val_start", 1.0}, {"best", true}, {"best_epoch", 2}}});
+    auto q = voice::trainQuality(h);
+    CHECK(q.known() && q.bestEpoch == 2 && q.best == 0.7 && q.start == 1.0 && q.sinceBest() == 0);
+    CHECK(voice::qualityText(q) == "Se acerca un 30 % más a la voz real que al empezar.");
+    for (int e = 3; e <= 8; ++e)
+        h.push_back({{"epoch", e}, {"val_conv", 0.75}, {"val_start", 1.0}, {"best", false}, {"best_epoch", 2}});
+    q = voice::trainQuality(h);
+    CHECK(q.best == 0.7 && q.last == 0.75 && q.sinceBest() == 6);
+    CHECK(voice::qualityText(q).find("Lleva 6 épocas sin mejorar") != std::string::npos);
+    h.back()["stopped"] = true;
+    CHECK(voice::qualityText(voice::trainQuality(h)).find("Ha parado solo") != std::string::npos);
+    // Entrenamientos de versiones anteriores: sin esas medidas no se inventa nada.
+    q = voice::trainQuality(json::array({{{"epoch", 1}, {"loss_mel", 20}}, {{"epoch", 2}, {"loss_mel", 19}}}));
+    CHECK(!q.known() && voice::qualityText(q) == "2 épocas hechas");
+    CHECK(voice::qualityText(voice::trainQuality(json())).empty());
+}
+
+TEST(voz_biblioteca_y_permiso) {
+    fs::path dir = tempDir("voz_biblioteca"), otra = tempDir("voz_otra_carpeta");
+    std::ofstream(otra / "Ana ñ.pth") << "pesos";
+    std::ofstream(otra / "added_Ana ñ_v2.index") << "indice";
+    std::ofstream(otra / "permiso firmado.PDF") << "firma";
+    std::string err;
+    fs::path in;
+    CHECK(!voice::addVoice(otra / "permiso firmado.PDF", dir, in, err) && !err.empty());
+    CHECK(voice::addVoice(otra / "Ana ñ.pth", dir, in, err));
+    CHECK(fs::exists(otra / "Ana ñ.pth"));  // se copia, no se mueve
+    fs::path again;
+    CHECK(voice::addVoice(otra / "Ana ñ.pth", dir, again, err) && again != in);  // nunca se sobrescribe
+    fs::remove(again);
+    CHECK(voice::addVoice(in, dir, again, err) && again == in);  // ya estaba en la biblioteca
+
+    auto list = voice::listVoices(dir);
+    CHECK(list.size() == 1 && list[0].name == "Ana ñ" && !list[0].surgevoice && list[0].bytes == 5);
+    CHECK(pathToUtf8(pathFromUtf8(list[0].index).filename()) == "Ana ñ.index");
+    voice::VoiceCard c = list[0];
+    CHECK(!c.rights.complete() && voice::rightsLabel(c.rights) == "Falta el permiso");
+    c.rights.basis = "written_permission";
+    CHECK(c.rights.missing() == "Escribe de quién es la voz");
+    c.rights.owner = "Ana";
+    CHECK(c.rights.missing() == "Adjunta el permiso por escrito");
+    CHECK(!voice::attachDocument(c, otra / "no existe.pdf", err));
+    // La ventana del permiso ya ha apuntado la ruta del documento elegido: aun así hay que dejar una copia junto a la voz.
+    c.rights.document = pathToUtf8(otra / "permiso firmado.PDF");
+    CHECK(voice::attachDocument(c, otra / "permiso firmado.PDF", err));
+    const std::string attached = c.rights.document;
+    CHECK(pathFromUtf8(attached) == pathFromUtf8(attached).filename() && fs::is_regular_file(dir / pathFromUtf8(attached)));
+    CHECK(voice::attachDocument(c, otra / "permiso firmado.PDF", err) && c.rights.document == attached);  // el mismo: sin copiarlo otra vez
+    CHECK(c.rights.missing() == "Confirma que es cierto");
+    c.rights.confirmed = true;
+    CHECK(c.rights.complete() && voice::rightsLabel(c.rights) == "Con permiso de Ana");
+    c.registerName = "aguda";
+    c.info = {{"version", "v2"}, {"f0", true}, {"sample_rate", 40000}};
+    CHECK(voice::saveCard(c, err));
+
+    voice::VoiceCard back = voice::loadCard(in);
+    CHECK(back.rights.complete() && back.rights.owner == "Ana" && back.info["sample_rate"] == 40000);
+    CHECK(back.registerName == "aguda" && !back.rangeFromModel() && voice::registerOf(back.range()) == "aguda");
+    // El permiso viaja con la voz: si alguien borra el documento, deja de estar completo.
+    fs::remove(dir / pathFromUtf8(back.rights.document));
+    CHECK(voice::loadCard(in).rights.missing() == "Adjunta el permiso por escrito");
+    // Si el archivo del modelo cambia, lo leido antes ya no vale; lo declarado por la persona se conserva.
+    std::ofstream(in) << "otros pesos distintos";
+    back = voice::loadCard(in);
+    CHECK(back.info.is_null() && back.rights.owner == "Ana");
+    // Una ficha rota no impide ver la voz.
+    std::ofstream(voice::cardFile(in)) << "{roto";
+    CHECK(voice::loadCard(in).name == "Ana ñ" && !voice::loadCard(in).rights.complete());
+    CHECK(voice::listVoices(dir / "no existe").empty());
+}
+
+// ZIP sin comprimir con un solo archivo, como los que escribe el motor.
+static void writeStored(const fs::path& f, const std::string& name, const std::string& body) {
+    std::string h = {'P', 'K', 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < 2; ++k)
+        for (int i = 0; i < 4; ++i) h.push_back(char(body.size() >> (8 * i)));
+    for (size_t n : {name.size(), size_t(0)})
+        for (int i = 0; i < 2; ++i) h.push_back(char(n >> (8 * i)));
+    std::ofstream(f, std::ios::binary) << h << name << body;
+}
+
+TEST(voz_ficha_desde_el_manifiesto) {
+    fs::path dir = tempDir("voz_manifiesto");
+    const json man = {{"format", "surgevoice"},
+                      {"name", "Mía"},
+                      {"consent", {{"own_voice", true}, {"confirmed_at", "2026-12-01"}}},
+                      {"range", {{"low", 90}, {"mid", 120}, {"high", 200}}},
+                      {"rvc", {{"version", "v2"}, {"sample_rate", 48000}}},
+                      {"files", {{"model.index", {{"bytes", 3}}}}}};
+    writeStored(dir / "Mía.surgevoice", "manifest.json", man.dump());
+    voice::VoiceCard c = voice::loadCard(dir / "Mía.surgevoice");
+    CHECK(c.info["sample_rate"] == 48000 && c.rangeFromModel() && c.hasIndex() && c.error().empty());
+    CHECK(c.rights.complete() && voice::rightsLabel(c.rights) == "Tu voz");
+    // Las versiones anteriores dejaban usar una voz ajena sin documento: ahora se pide.
+    json old = man;
+    old["consent"] = {{"authorized", true}};
+    writeStored(dir / "Ajena.surgevoice", "manifest.json", old.dump());
+    CHECK(voice::loadCard(dir / "Ajena.surgevoice").rights.missing() == "Escribe de quién es la voz");
+    // Lo que no es un .surgevoice se dice; lo que no se entiende se le pregunta al motor.
+    std::ofstream(dir / "Rota.surgevoice") << "PK no soy un zip, solo texto suficiente para la cabecera";
+    CHECK(!voice::loadCard(dir / "Rota.surgevoice").error().empty());
+    std::ofstream(dir / "Vacia.surgevoice") << "";
+    CHECK(!voice::loadCard(dir / "Vacia.surgevoice").error().empty());
+    writeStored(dir / "Otro orden.surgevoice", "model.safetensors", "pesos");
+    CHECK(voice::loadCard(dir / "Otro orden.surgevoice").info.is_null());
+    writeStored(dir / "Otra cosa.surgevoice", "manifest.json", "{\"format\":\"otro\"}");
+    CHECK(!voice::loadCard(dir / "Otra cosa.surgevoice").error().empty());
+}
+
+TEST(voz_registro_del_modelo) {
+    voice::VoiceCard c;
+    CHECK(!c.range().known() && voice::registerOf(c.range()).empty());
+    c.registerName = "grave";
+    CHECK(c.range().known() && voice::registerOf(c.range()) == "grave" && voice::registerOf(voice::rangeForRegister("media")) == "media");
+    c.info = {{"range", {{"low", 190.0}, {"mid", 230.0}, {"high", 420.0}}}};  // manda lo que dice el modelo
+    CHECK(c.rangeFromModel() && voice::registerOf(c.range()) == "aguda");
+    c.info["range"] = {{"low", 300}, {"mid", 100}, {"high", 50}};  // imposible: se ignora
+    CHECK(!c.rangeFromModel() && voice::registerOf(c.range()) == "grave");
+    voice::VoiceRange r;
+    CHECK(!voice::parseRange(json::parse(R"({"low":"a","mid":1,"high":2})"), r) && !voice::parseRange(json(), r));
 }
 
 // ---------------------------------------------------------------- fase 6

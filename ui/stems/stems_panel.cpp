@@ -219,8 +219,7 @@ void App::stemsStart() {
 void drawStems(App& app) {
     auto& S = app.stems_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(480 * s, 360 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Separar pistas###stems", &app.showStems_)) {
+    if (!ui::beginTool("Separar pistas###stems", &app.showStems_, ImVec2(480 * s, 360 * s), ui::Icon::Scissors)) {
         ImGui::End();
         return;
     }
@@ -281,7 +280,7 @@ void drawStems(App& app) {
         if (ImGui::Button("Cancelar") && S.cancel) S.cancel->store(true);
     } else {
         ImGui::BeginDisabled(!engineOk || !c);
-        if (ImGui::Button("Separar", ImVec2(140 * s, 0))) {
+        if (ui::primaryButton("Separar", ImVec2(160 * s, 0))) {
             if (voice::stemsModelPresent(vl.paths))
                 app.stemsStart();
             else

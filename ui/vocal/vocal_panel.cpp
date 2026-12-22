@@ -425,8 +425,7 @@ void App::vocalSetBypass(bool bypass) {
 void drawVocal(App& app) {
     auto& V = app.vocal_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(620 * s, 640 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Voz inteligente###vocal", &app.showVocal_)) {
+    if (!ui::beginTool("Voz inteligente###vocal", &app.showVocal_, ImVec2(620 * s, 640 * s), ui::Icon::Mic)) {
         ImGui::End();
         return;
     }
@@ -455,7 +454,7 @@ void drawVocal(App& app) {
     }
     const Track* cur = app.project_.findTrack(V.trackId);
     ImGui::SetNextItemWidth(280 * s);
-    if (ImGui::BeginCombo("Pista", cur ? cur->name.c_str() : "(elige la pista de la voz)")) {
+    if (ui::beginCombo("Pista", cur ? cur->name.c_str() : "(elige la pista de la voz)")) {
         for (const Track& t : app.project_.tracks) {
             if (t.isInstrument()) continue;
             if (ImGui::Selectable(t.name.c_str(), t.id == V.trackId)) V.trackId = t.id;
@@ -466,7 +465,7 @@ void drawVocal(App& app) {
     if (V.running) {
         ImGui::ProgressBar(float(V.progress ? V.progress->load() : 0.0), ImVec2(-1, 0), "Analizando...");
         if (ImGui::Button("Cancelar") && V.cancel) V.cancel->store(true);
-    } else if (ImGui::Button("Analizar toma")) {
+    } else if (ui::primaryButton("Analizar toma")) {
         std::string err;
         if (!app.vocalStart(V.trackId, true, false, err)) app.toast(err, kYellow, 5);
     }
@@ -551,7 +550,7 @@ void drawVocal(App& app) {
         ImGui::SetNextItemWidth(260 * s);
         int st = std::clamp(V.style, 0, int(vocal::Style::Count) - 1);
         bool changed = false;
-        if (ImGui::BeginCombo("Estilo", vocal::styleName(vocal::Style(st)))) {
+        if (ui::beginCombo("Estilo", vocal::styleName(vocal::Style(st)))) {
             for (int i = 0; i < int(vocal::Style::Count); ++i)
                 if (ImGui::Selectable(vocal::styleName(vocal::Style(i)), i == st)) {
                     V.style = i;
@@ -615,7 +614,7 @@ void drawVocal(App& app) {
         if (V.partsKey >= 0) keyLbl = pitch::keyName(V.partsKey, V.partsMinor ? pitch::Scale::Minor : pitch::Scale::Major);
         else if (fresh && R->keyOk) keyLbl = "Detectar (" + R->keyText + ")";
         ImGui::SetNextItemWidth(260 * s);
-        if (ImGui::BeginCombo("Tonalidad de las armonias", keyLbl.c_str())) {
+        if (ui::beginCombo("Tonalidad de las armonias", keyLbl.c_str())) {
             if (ImGui::Selectable("Detectar en la toma", V.partsKey < 0)) V.partsKey = -1;
             for (int minor = 0; minor < 2; ++minor)
                 for (int k = 0; k < 12; ++k) {
@@ -632,7 +631,7 @@ void drawVocal(App& app) {
                                "Creando voces...");
             ImGui::SameLine();
             if (ImGui::Button("Cancelar##parts") && V.partsCancel) V.partsCancel->store(true);
-        } else if (ImGui::Button("Crear las voces")) {
+        } else if (ui::primaryButton("Crear las voces")) {
             std::vector<vocal::PartKind> kinds;
             for (int i = 0; i < int(vocal::PartKind::Count); ++i)
                 if (V.partOn[i]) kinds.push_back(vocal::PartKind(i));

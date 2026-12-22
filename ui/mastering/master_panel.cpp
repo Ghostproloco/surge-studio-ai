@@ -165,8 +165,7 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
 void drawMastering(App& app) {
     auto& M = app.master_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(560 * s, 520 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Mastering###mastering", &app.showMaster_)) {
+    if (!ui::beginTool("Mastering###mastering", &app.showMaster_, ImVec2(560 * s, 520 * s), ui::Icon::Monitor)) {
         ImGui::End();
         return;
     }
@@ -184,7 +183,7 @@ void drawMastering(App& app) {
     const auto& presets = masterPresets();
     M.preset = std::clamp(M.preset, 0, int(presets.size()) - 1);
     ImGui::SetNextItemWidth(320 * s);
-    if (ImGui::BeginCombo("Objetivo", presets[size_t(M.preset)].name)) {
+    if (ui::beginCombo("Objetivo", presets[size_t(M.preset)].name)) {
         for (int i = 0; i < int(presets.size()); ++i) {
             char lbl[160];
             std::snprintf(lbl, sizeof lbl, "%s  (%.0f LUFS)", presets[size_t(i)].name, presets[size_t(i)].lufs);
@@ -203,7 +202,7 @@ void drawMastering(App& app) {
         ImGui::ProgressBar(float(M.progress ? M.progress->load() : 0.0), ImVec2(-1, 0), "Analizando y calculando...");
         if (ImGui::Button("Cancelar") && M.cancel) M.cancel->store(true);
     } else {
-        if (ImGui::Button(app.project_.mastering.active ? "Volver a masterizar" : "Masterizar")) {
+        if (primaryButton(app.project_.mastering.active ? "Volver a masterizar" : "Masterizar")) {
             std::string err;
             if (!app.masteringStart(presets[size_t(M.preset)].key, err)) app.toast(err, kYellow, 5);
         }

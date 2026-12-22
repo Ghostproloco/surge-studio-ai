@@ -1,0 +1,49 @@
+# Audio desde enlaces (SURGE STUDIO AI). Va aparte de requirements.txt: solo se instala si la persona lo pide.
+# Python 3.12, 3.13 o 3.14 en Windows x64 (o Linux x64). Se bajan unos 79 MB de pypi.org (91 si no está el motor de
+# voz, porque entonces falta NumPy); instalado ocupa unos 240 MB. No necesita PyTorch.
+#
+#   Instalar o reparar:   python -m pip install --only-binary=:all: -r requirements-enlaces.txt
+#   Actualizar yt-dlp:    la orden exacta la prepara "links-check" con {"online": true} (campo update.args)
+#   Volver a esta lista:  la misma orden de instalar: pip regresa a las versiones de aquí
+#
+# Solo paquetes ya compilados y con su huella: pip se niega a instalar un archivo que no sea exactamente este.
+--only-binary=:all:
+
+# Descargador. Licencia Unlicense (dominio público). 3,2 MB.
+yt-dlp==2026.12.12 \
+    --hash=sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974
+
+# Guiones para los retos de JavaScript de YouTube. Tiene que ser la versión que pide yt-dlp.
+# Licencias Unlicense, MIT e ISC. 0,05 MB.
+yt-dlp-ejs==0.9.0 \
+    --hash=sha256:26645e3c6ef8cf9fe1ecd99fbbc56c4e2571ee00d0e405bf042b8ceeed55659b
+
+# Motor de JavaScript que los ejecuta, sin acceso a disco ni a red. Licencia MIT. 43 MB (Windows y Linux).
+deno==2.9.9 \
+    --hash=sha256:76e2b0446b16010c93a6e21c7f690d6111056e9f072bcb2dc21731fe1654d22b \
+    --hash=sha256:f7ecb463b29d75a766566ef8cb70b1c0ca22985c99e6039fcf1155157eaf3cd1
+
+# PyAV: abre audio y vídeo. Licencia BSD-3-Clause; trae dentro FFmpeg y otras bibliotecas (LGPL y GPL). 30 MB.
+av==19.1.0 \
+    --hash=sha256:08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7 \
+    --hash=sha256:11b038fd6a842030fb7d2bc9bb43c1fe3fe57009f98fe7c9ac9a5c26e1c4c190
+
+# Cifrado AES. Muchas webs reparten el audio en trozos cifrados con una clave que dan a cualquiera (no es DRM); sin esto,
+# yt-dlp los descifra unas mil veces más despacio. Licencias BSD-2-Clause y dominio público. 2,3 MB (1,8 en Windows).
+pycryptodomex==3.24.2 \
+    --hash=sha256:e340408a601003f235b50117cd16f87b2a5b4760765aafe93340eeaadeb0414d \
+    --hash=sha256:6e912e3a21061bf8f4ce89223cb46f5e98a6b32420d08d770605891a2be266c6
+
+# NumPy, la misma versión que requirements.txt (hay una prueba que lo vigila): con el motor de voz ya instalado no se
+# baja nada. Licencia BSD-3-Clause. 13 MB.
+numpy==2.5.5 \
+    --hash=sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30 \
+    --hash=sha256:e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68 \
+    --hash=sha256:20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710 \
+    --hash=sha256:704d819265e5d1064d932968e9ee85fff2103ccc78c05b878c06943ba27b8507 \
+    --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4 \
+    --hash=sha256:c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe
+
+# Certificados de Mozilla: a un Windows recién instalado le faltan algunos. Licencia MPL-2.0. 0,1 MB.
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f

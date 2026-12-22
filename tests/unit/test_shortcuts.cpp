@@ -1,5 +1,6 @@
 // Atajos globales frente a campos de texto (1.0.1): Ctrl+Z escribiendo es del texto; Ctrl+Alt+Z del proyecto.
 #include "test_framework.h"
+#include "ui/command_search.h"
 #include "ui/shortcut_policy.h"
 
 using namespace surge::ui;
@@ -39,4 +40,59 @@ TEST(atajos_guardar) {
     CHECK(!saveShortcut(true, true, false, true));   // Ctrl+Mayus+S: no
     CHECK(!saveShortcut(true, false, true, true));   // Ctrl+Alt+S (AltGr): no
     CHECK(!saveShortcut(false, false, false, true));
+}
+
+// ---- Buscador de ordenes (Ctrl+K) ----
+namespace {
+const std::vector<CommandText> kOrders = {
+    {"project.set_tempo", "Cambiar tempo", "bpm"},
+    {"track.create", "Crear pista de audio", "nombre"},
+    {"track.set_volume", "Volumen de pista (dB)", "dB"},
+    {"mixer.master_volume", "Volumen master (dB)", "dB"},
+    {"clip.fade", "Fundidos del clip (ms entrada, ms salida)", "ms ms"},
+    {"fx.add", "Anadir un efecto SURGE a la pista seleccionada", "eq|compressor|reverb"},
+    {"view.stems", "Mostrar Separar pistas (voz, bateria, bajo y otros con IA local) con el clip seleccionado", ""},
+    {"history.undo", "Deshacer", ""},
+};
+std::string first(const std::string& q) {
+    const auto r = searchCommands(q, kOrders);
+    return r.empty() ? "" : kOrders[size_t(r.front().index)].name + "=" + r.front().value;
+}
+}  // namespace
+
+TEST(buscador_encuentra_por_palabras_sin_tildes_ni_orden) {
+    CHECK((first("deshac")) == (std::string("history.undo=")));
+    CHECK((first("a\xC3\xB1" "adir efecto")) == (std::string("fx.add=")));  // con enye
+    CHECK((first("pista crear")) == (std::string("track.create=")));
+    CHECK((first("separar")) == (std::string("view.stems=")));
+    CHECK((first("master volumen")) == (std::string("mixer.master_volume=")));
+    CHECK(searchCommands("xilofono", kOrders).empty());
+}
+
+TEST(buscador_entiende_el_valor_del_final) {
+    CHECK((first("volumen de pista -3")) == (std::string("track.set_volume=-3")));
+    CHECK((first("tempo 96.5")) == (std::string("project.set_tempo=96.5")));
+    CHECK((first("fundidos 10 250")) == (std::string("clip.fade=10 250")));
+    CHECK((first("crear pista Mi voz")) == (std::string("track.create=Mi voz")));  // el nombre, tal como se escribe
+    CHECK(searchCommands("tempo hola", kOrders).empty());                        // un tempo es un numero
+    CHECK(searchCommands("deshacer 3", kOrders).empty());                        // no admite valor
+}
+
+TEST(buscador_identificador_exacto_y_recientes) {
+    CHECK((first("track.set_volume  -6 ")) == (std::string("track.set_volume=-6")));
+    CHECK((first("Track.Create Coro 2")) == (std::string("track.create=Coro 2")));
+    CHECK((first("view.")) == (std::string("view.stems=")));
+    const auto all = searchCommands("", kOrders, {"clip.fade", "ya.no.existe"});
+    CHECK((all.size()) == (kOrders.size()));
+    CHECK((kOrders[size_t(all.front().index)].name) == (std::string("clip.fade")));
+}
+
+TEST(buscador_opciones_para_elegir) {
+    CHECK((commandOptions("eq|compressor|reverb").size()) == (size_t(3)));
+    CHECK((commandOptions("[wav|mp3v0]").back()) == (std::string("mp3v0")));
+    CHECK(commandOptions("nombre").empty());
+    CHECK(commandOptions("Bombo|ninguna").empty());  // un ejemplo, no una lista cerrada
+    CHECK(commandOptions("dB|quitar").empty());
+    CHECK((std::string(commandShortcut("project.save"))) == (std::string("Ctrl+S")));
+    CHECK((std::string(commandShortcut("fx.add"))) == (std::string("")));
 }

@@ -1,15 +1,20 @@
 """SURGE VOICE LAB - proceso trabajador (RICJURAM STUDIOS).
 
 Uso: python -I voice_worker.py <orden> <peticion.json>
-Ordenes: check, fetch-base, inspect, convert, dataset, train, export, separate.
+Ordenes: hw, check, fetch-base, inspect, pitch, convert, dataset, train, export, separate.
 Escribe una linea JSON por evento en la salida estandar:
   {"event": "progress", "stage": "...", "value": 0..1}
   {"event": "result", ...}
   {"event": "error", "message": "..."}
 Solo usan la red fetch-base, train (la primera vez, para bajar los
 modelos preentrenados de esa frecuencia) y separate (la primera vez, para
-bajar el modelo de separacion oficial de Meta), siempre con archivos fijados
-por huella SHA-256. Nunca se envia audio a ningun sitio.
+bajar el modelo de separacion oficial de Meta), tambien cuando los lanza auto,
+siempre con archivos fijados por huella SHA-256; links-info y links-get, que visitan los enlaces que pega la
+persona usuaria; y links-check, solo si se le pide buscar una version nueva en
+pypi.org. Nunca se envia audio a ningun sitio.
+Las ordenes de audio desde enlaces (links-check, links-info, links-get,
+links-clean y media-decode) estan en surge_voice/commands_links.py; auto y
+clean, que limpian la voz y la entrenan solas, en surge_voice/commands_auto.py.
 """
 import json
 import os
@@ -18,6 +23,8 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from surge_voice import commands_auto, commands_links  # noqa: E402  (solo biblioteca estandar: no retrasan el arranque)
 
 BASE_FILES = {
     "hubert_base.pt": {
@@ -272,13 +279,13 @@ def cmd_fetch_base(req):
     spec_h, spec_r = BASE_FILES["hubert_base.pt"], BASE_FILES["rmvpe.pt"]
     rm = os.path.join(base, "rmvpe.pt")
     if not (os.path.isfile(rm) and sha256_file(rm) == spec_r["sha256"]):
-        download(spec_r["url"], rm, spec_r["size"], spec_r["sha256"], "RMVPE (entonacion)", 0.0, 0.48)
+        download(spec_r["url"], rm, spec_r["size"], spec_r["sha256"], "el detector de tono", 0.0, 0.48)
     hub_t = os.path.join(base, HUBERT_TENSORS)
     if not os.path.isfile(hub_t):
         hub = os.path.join(base, "hubert_base.pt")
         if not (os.path.isfile(hub) and sha256_file(hub) == spec_h["sha256"]):
-            download(spec_h["url"], hub, spec_h["size"], spec_h["sha256"], "HuBERT (contenido)", 0.48, 0.96)
-        progress("Preparando HuBERT", 0.97)
+            download(spec_h["url"], hub, spec_h["size"], spec_h["sha256"], "el motor de voz", 0.48, 0.96)
+        progress("Preparando el motor de voz", 0.97)
         sd = load_pinned_fairseq_state(hub, spec_h["sha256"])
         torch.save(sd, hub_t + ".tmp")
         os.replace(hub_t + ".tmp", hub_t)
@@ -320,6 +327,8 @@ def cmd_inspect(req):
     info["parameters"] = int(params)
     if man is not None:
         info["surgevoice"] = {k: man.get(k) for k in ("name", "creator", "created_at", "app", "consent", "training")}
+        if man.get("range"):
+            info["range"] = man["range"]
     if emb_index is not None:
         info["index"] = _index_info(emb_index, info["version"])
         info["index"]["embedded"] = True
@@ -334,12 +343,68 @@ def cmd_inspect(req):
     emit(event="result", **info)
 
 
+def _natural(r):
+    """Ajustes del modo natural, o None para el modo clasico (identico a RVC)."""
+    if r.get("mode", "natural") == "classic":
+        return None
+    return {k: float(r[k]) for k in ("consonants", "syllables", "noise") if r.get(k) is not None}
+
+
+def _voice_range(req, man):
+    r = req.get("voice_range") or (man or {}).get("range")
+    if not isinstance(r, dict) or not all(isinstance(r.get(k), (int, float)) and 20 < r[k] < 3000 for k in ("low", "mid", "high")):
+        return None
+    return r
+
+
+def _shift(value, takes, voice, conv):
+    """Semitonos pedidos; con "auto" (octavas) o "auto_free" (semitonos) se decide una sola vez para todas las tomas,
+    asi una pista entera queda en el mismo registro."""
+    import numpy as np
+
+    from surge_voice.natural import best_shift
+
+    if value not in ("auto", "auto_free"):
+        return float(value)
+    if not voice:
+        return 0.0
+    return float(best_shift(np.concatenate([conv.sung(t) for t in takes]), voice, 12 if value == "auto" else 1))
+
+
+def cmd_pitch(req):
+    """En que registro esta una toma y cuanto habria que moverla para una voz. Rapido: no carga el modelo de voz."""
+    import numpy as np
+
+    from surge_voice.audio_io import read_wav
+    from surge_voice.natural import best_shift, pitch_range
+    from surge_voice.pipeline import Converter
+    from surge_voice.surgevoice import read_manifest
+
+    _threads(req)
+    device = pick_device(req.get("device", "auto"))
+    model = req.get("model") or ""
+    voice = _voice_range(req, read_manifest(model) if model.lower().endswith(".surgevoice") else None)
+    progress("Escuchando la entonación", 0.0)
+    conv = Converter(None, _load_base(req["base_dir"], device, hubert=False)[1], device)
+    paths = req.get("inputs") or [req["input"]]
+    sung = []
+    for i, path in enumerate(paths):
+        audio, sr = read_wav(path)
+        sung.append(conv.sung(conv.prepare(audio, sr, True, {}, lambda v: progress("Escuchando la entonación", (i + v) / len(paths)))))
+    f0 = np.concatenate(sung)
+    emit(event="result", take_range=pitch_range(f0), voice_range=voice, voiced_seconds=round(float((f0 > 0).sum()) / 100, 2),
+         auto=best_shift(f0, voice, 12) if voice else None, auto_free=best_shift(f0, voice, 1) if voice else None)
+
+
 def cmd_convert(req):
+    """Convierte una toma (`input`, `output`) o varias (`items`: lista de {input, output, ...}). En `items` cada una puede
+    llevar sus propios ajustes: sirve para una pista entera o para comparar varias formas de convertir la misma frase."""
     import numpy as np
     import torch
 
     from surge_voice.audio_io import read_wav, write_wav_float
     from surge_voice.hubert import HubertBase
+    from surge_voice.natural import pitch_range
     from surge_voice.pipeline import Converter, Index
     from surge_voice.rmvpe import RMVPE
 
@@ -348,15 +413,16 @@ def cmd_convert(req):
     st = base_status(base)
     if not st["ready"]:
         raise ValueError("Faltan los modelos base. Instala el motor de Voice Lab.")
+    items = [dict(req, **it) for it in req["items"]] if req.get("items") else [req]
     threads = int(req.get("threads", 0))
     if threads > 0:
         torch.set_num_threads(threads)
     device = pick_device(req.get("device", "auto"))
     progress("Cargando el modelo de voz", 0.0)
-    synth, info, emb_index, _man = load_voice_model(req["model"])
+    synth, info, emb_index, man = load_voice_model(req["model"])
     synth.to(device)
     index = None
-    if float(req.get("index_rate", 0)) > 0:
+    if any(float(r.get("index_rate", 0)) > 0 for r in items):
         if emb_index is not None:
             index = Index(index=emb_index)
         elif req.get("index"):
@@ -365,38 +431,59 @@ def cmd_convert(req):
         want = 768 if info["version"] == "v2" else 256
         if index.dim != want:
             raise ValueError("El indice es de %d dimensiones y el modelo necesita %d." % (index.dim, want))
-    progress("Cargando HuBERT", 0.01)
+    progress("Cargando el motor de voz", 0.01)
     hub = HubertBase()
     hub.load_state_dict(HubertBase.remap(torch.load(os.path.join(base, HUBERT_TENSORS), map_location="cpu", weights_only=True)))
     hub.eval().to(device)
     rm = None
     if info["f0"]:
         rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device)
-    audio, sr = read_wav(req["input"])
     apply_gpu_limits(req, device)
+    voice = _voice_range(req, man)
+    if info["f0"] and not voice and any(r.get("transpose") in ("auto", "auto_free") for r in items):
+        notice("Este modelo no dice en que registro se entreno: no se cambia el tono. Puedes ajustarlo a mano.")
+    done = []
+    total = float(sum(_wav_seconds(r["input"]) for r in items)) or 1.0
 
     def run_on(dev):
         conv = Converter(hub, rm, dev)
-        return conv.convert(
-            audio,
-            sr,
-            synth,
-            info["version"],
-            int(req.get("out_sr", 48000)),
-            transpose=float(req.get("transpose", 0)),
-            index=index,
-            index_rate=float(req.get("index_rate", 0)),
-            protect=float(req.get("protect", 0.33)),
-            rms_mix=float(req.get("rms_mix", 0.25)),
-            speaker=int(req.get("speaker", 0)),
-            seed=int(req.get("seed", 0)),
-            progress=progress,
-        )
+        takes, before = [], 0.0
+        for r in items:  # primero se escuchan todas; el tono automatico se decide con el conjunto
+            key = (r["input"], _natural(r) is not None)
+            old = next((t for t in takes if t["key"] == key), None)
+            if old is None:
+                audio, sr = read_wav(r["input"])
+                sec = len(audio) / sr
+                old = conv.prepare(audio, sr, info["f0"], _natural(r),
+                                   lambda v: progress("Escuchando la entonación", 0.02 + 0.23 * (before + v * sec) / total))
+                old["key"] = key
+                before += sec
+            takes.append(old)
+        before = 0.0
+        for i, r in enumerate(items[len(done):], len(done)):
+            sec, seen = len(takes[i]["audio"]) / takes[i]["sr"], {id(t): t for t in takes}
+            shift = _shift(r.get("transpose", 0), list(seen.values()), voice, conv) if info["f0"] else 0.0
+            out_sr = int(r.get("out_sr", 48000))
+
+            def say(stage, v, what="Convirtiendo %d de %d" % (i + 1, len(items)) if len(items) > 1 else None):
+                progress(what or stage, 0.25 + 0.75 * min(1.0, (before + v * sec) / total))
+
+            say("Convirtiendo la voz", 0.0)
+            out = conv.render(takes[i], synth, info["version"], out_sr, shift, index, float(r.get("index_rate", 0)),
+                              float(r.get("protect", 0.33)), float(r.get("rms_mix", 0.25)), int(r.get("speaker", 0)),
+                              int(r.get("seed", 0)), say, None, _natural(r))
+            before += sec
+            write_wav_float(r["output"], out, out_sr)
+            done.append({"output": r["output"], "frames": int(len(out)), "sample_rate": out_sr, "transpose": shift,
+                         "peak": float(np.max(np.abs(out))) if len(out) else 0.0, "input_seconds": round(sec, 3),
+                         "take_range": pitch_range(conv.sung(takes[i])) if info["f0"] else None})
+            if len(items) > 1:
+                emit(event="item", index=i, count=len(items), **done[-1])
 
     try:
-        out = run_on(device)
+        run_on(device)
     except Exception as e:  # noqa: BLE001
-        # Sin memoria en la GPU: un unico reintento en la CPU, avisando (nunca en bucle).
+        # Sin memoria en la GPU: un unico reintento en la CPU, avisando (nunca en bucle). Lo ya convertido se conserva.
         if device != "cuda" or not is_oom(e) or not req.get("cpu_fallback", True):
             raise
         import gc
@@ -409,15 +496,20 @@ def cmd_convert(req):
         hub.to(device)
         if rm is not None:
             rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device)
-        out = run_on(device)
-    peak = float(np.max(np.abs(out))) if len(out) else 0.0
-    write_wav_float(req["output"], out, int(req.get("out_sr", 48000)))
-    emit(event="result", output=req["output"], frames=int(len(out)), sample_rate=int(req.get("out_sr", 48000)),
-         seconds=round(time.time() - t0, 2), input_seconds=round(len(audio) / sr, 3), device=device, peak=peak,
-         model=info)
+        run_on(device)
+    extra = {"items": done} if req.get("items") else {}
+    first = dict(done[0], input_seconds=round(sum(d["input_seconds"] for d in done), 3))
+    emit(event="result", seconds=round(time.time() - t0, 2), device=device, model=info, voice_range=voice, **first, **extra)
 
 
-def _load_base(base, device, need_rmvpe=True):
+def _wav_seconds(path):
+    from surge_voice.audio_io import wav_info
+
+    rate, frames = wav_info(path)
+    return frames / rate
+
+
+def _load_base(base, device, need_rmvpe=True, hubert=True):
     import torch
 
     from surge_voice.hubert import HubertBase
@@ -425,9 +517,11 @@ def _load_base(base, device, need_rmvpe=True):
 
     if not base_status(base)["ready"]:
         raise ValueError("Faltan los modelos base. Instala el motor de Voice Lab.")
-    hub = HubertBase()
-    hub.load_state_dict(HubertBase.remap(torch.load(os.path.join(base, HUBERT_TENSORS), map_location="cpu", weights_only=True)))
-    hub.eval().to(device)
+    hub = None
+    if hubert:
+        hub = HubertBase()
+        hub.load_state_dict(HubertBase.remap(torch.load(os.path.join(base, HUBERT_TENSORS), map_location="cpu", weights_only=True)))
+        hub.eval().to(device)
     rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device) if need_rmvpe else None
     return hub, rm
 
@@ -471,11 +565,15 @@ def cmd_dataset(req):
                                  lambda v: progress("Limpiando y cortando el audio", 0.25 * v))
     if not ids:
         raise ValueError("No queda audio util: revisa que haya voz (no solo silencio) y que no este saturada.")
-    progress("Cargando HuBERT y RMVPE", 0.25)
+    progress("Cargando el motor de voz", 0.25)
     hub, rm = _load_base(req["base_dir"], device)
-    dsm.extract_features(ds_dir, ids, hub, rm, device, lambda st, v: progress(st, 0.25 + 0.75 * v))
+    natural = req.get("mode", "natural") != "classic"
     train, val = dsm.split_ids(ids)
-    rep["train_pieces"], rep["val_pieces"] = len(train), len(val)
+    quiet = dsm.add_silence(ds_dir, train, CONFIGS[sr_name]["sr"]) if natural else []
+    dsm.extract_features(ds_dir, ids + quiet, hub, rm, device, lambda st, v: progress(st, 0.25 + 0.75 * v), natural=natural)
+    rep["train_pieces"], rep["val_pieces"], rep["silence_pieces"] = len(train), len(val), len(quiet)
+    rep["range"] = dsm.voice_range(ds_dir, ids)
+    train = train + quiet
     rep["seconds"] = round(time.time() - t0, 2)
     dsm.write_filelist(ds_dir, sr_name, train, val, rep)
     progress("Listo", 1.0)
@@ -508,7 +606,7 @@ def cmd_train(req):
     _threads(req)
     device = pick_device(req.get("device", "auto"))
     apply_gpu_limits(req, device)
-    req = dict(req, device=device, on_notice=notice)
+    req = dict(req, device=device, on_notice=notice, natural=req.get("mode", "natural") != "classic")
     run_dir = req["run_dir"]
     fl = read_filelist(_run_subdir(run_dir, "dataset"))
     ck = os.path.join(_run_subdir(run_dir, "checkpoints"), trainer.CKPT)
@@ -522,7 +620,8 @@ def cmd_train(req):
              sec_per_step=round(sec, 3), **{k: round(v, 4) for k, v in losses.items()})
 
     def on_epoch(entry):
-        emit(event="epoch", **entry)
+        extra = {"preview": os.path.join(run_dir, "checkpoints", trainer.PREVIEW)} if entry.get("best") else {}
+        emit(event="epoch", **entry, **extra)
 
     status = trainer.run(req, on_step, on_epoch, pretrained=pre)
     emit(event="result", status=status, device=device)
@@ -535,7 +634,7 @@ def cmd_export(req):
     import torch
 
     from surge_voice import trainer
-    from surge_voice.dataset import read_filelist
+    from surge_voice.dataset import QUIET, read_filelist, voice_range
     from surge_voice.surgevoice import build_index, index_to_bytes, write_surgevoice
     from surge_voice.train_model import CONFIGS
 
@@ -545,13 +644,15 @@ def cmd_export(req):
     sr_name = fl["sample_rate"]
     progress("Leyendo el punto de control", 0.05)
     ck = trainer.load_checkpoint_weights(run_dir)
-    weights = {k: v.half() for k, v in ck["G"].items() if not k.startswith("enc_q.")}
+    best = None if req.get("which") == "last" else trainer.load_best(run_dir)
+    weights = {k: v.half() if v.is_floating_point() else v for k, v in (best or ck)["G"].items() if not k.startswith("enc_q.")}
     cfg = list(ck["config"])
     hist = ck["state"]["history"]
     epochs_done = ck["state"]["epoch"] - 1
     name = str(req["name"])[:80]
     progress("Creando el indice", 0.2)
-    feats = [np.load(os.path.join(ds_dir, "3_feature768", pid + ".npy"), allow_pickle=False) for pid in fl["train"] + fl["val"]]
+    feats = [np.load(os.path.join(ds_dir, "3_feature768", pid + ".npy"), allow_pickle=False) 
+             for pid in fl["train"] + fl["val"] if not pid.startswith(QUIET)]
     index, n_ivf = build_index(np.concatenate(feats, 0))
     ib = index_to_bytes(index)
     progress("Guardando el modelo", 0.7)
@@ -578,6 +679,7 @@ def cmd_export(req):
         "app": "%s %s" % (APP, req.get("app_version", "")),
         "consent": req.get("consent") or {},
         "rvc": {"version": "v2", "f0": True, "sample_rate": sr_int, "sr": sr_name, "config": cfg},
+        "range": voice_range(ds_dir, fl["train"] + fl["val"]),
         "training": {
             "epochs": epochs_done,
             "steps": ck["state"]["global_step"],
@@ -586,12 +688,14 @@ def cmd_export(req):
             "train_pieces": len(fl["train"]),
             "val_pieces": len(fl["val"]),
             "last_epoch": last,
+            "best_epoch": best["epoch"] if best else None,
         },
     }
     write_surgevoice(req["output"], weights, manifest, ib)
     progress("Listo", 1.0)
     emit(event="result", output=req["output"], pth=pth, index=idx_path, vectors=int(index.ntotal), n_ivf=int(n_ivf),
-         epochs=epochs_done, bytes=os.path.getsize(req["output"]))
+         epochs=epochs_done, best_epoch=best["epoch"] if best else None, range=manifest["range"],
+         bytes=os.path.getsize(req["output"]))
 
 
 def cmd_separate(req):
@@ -657,14 +761,73 @@ def cmd_separate(req):
     emit(event="result", stems=out, device=device, model="htdemucs", samplerate=sr)
 
 
-COMMANDS = {"hw": cmd_hw, "check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "convert": cmd_convert,
+COMMANDS = {"hw": cmd_hw, "check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "pitch": cmd_pitch,
+            "convert": cmd_convert,
             "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export, "separate": cmd_separate}
+commands_links.register(COMMANDS, emit)
+commands_auto.register(sys.modules[__name__])
+
+
+LONG = ("auto", "dataset", "train")  # duran minutos u horas y se sigue trabajando mientras
+
+
+def yield_cpu():
+    """Prioridad baja: el sonido y la ventana de SURGE van antes que un entrenamiento."""
+    # Los hilos de calculo que esperan duermen en vez de dar vueltas. Con el ordenador ocupado en otra cosa, separar la
+    # voz de 4 s de musica tardo 31 s en vez de 40 (4 nucleos). Hay que decirlo antes de cargar torch.
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            k = ctypes.windll.kernel32
+            k.GetCurrentProcess.restype = ctypes.c_void_p
+            k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(5)
+    except Exception:  # noqa: BLE001  (sin permiso para cambiarla: se entrena igual)
+        pass
+
+
+def watch_app():
+    """Si SURGE se cierra de golpe, esto no sigue trabajando solo por detras: lo que haya en disco vale para continuar."""
+    pid = int(os.environ.get("SURGE_APP_PID") or 0)
+    if pid <= 0:
+        return
+    if os.name == "nt":
+        import ctypes
+
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        app = k.OpenProcess(0x00100000, 0, pid)  # SYNCHRONIZE
+        if not app:
+            return
+
+        def closed():
+            k.WaitForSingleObject(app, 0xFFFFFFFF)  # hasta que se cierre
+    else:
+        if os.getppid() != pid:
+            return
+
+        def closed():
+            while os.getppid() == pid:
+                time.sleep(1.0)
+
+    import threading
+
+    threading.Thread(target=lambda: (closed(), os._exit(3)), daemon=True).start()
 
 
 def main():
     if len(sys.argv) < 3 or sys.argv[1] not in COMMANDS:
         emit(event="error", message="Uso: voice_worker.py <%s> <peticion.json>" % "|".join(COMMANDS))
         return 2
+    watch_app()
+    if sys.argv[1] in LONG:
+        yield_cpu()
     try:
         with open(sys.argv[2], "r", encoding="utf-8") as f:
             req = json.load(f)

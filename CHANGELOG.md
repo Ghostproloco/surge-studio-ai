@@ -1,5 +1,65 @@
 # Cambios
 
+## 1.10.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+Voces que no suenan a robot, entrenar una voz con un solo botón, audio desde enlaces, importar y editar mucho mejor, y diseño nuevo.
+
+### Voces
+- **Sin sonido metálico.** Los modelos RVC dejaban una rejilla de tonos fijos cada 100 Hz (el zumbido "de robot"), también con modelos hechos en otros programas.
+  La voz convertida se ondula ahora un pelo antes de generarla y se deshace después: la rejilla desaparece y el timbre no cambia. No hay que volver a entrenar nada.
+- **Más humana**: menos aleatoriedad en la síntesis, las eses y las respiraciones salen de tu propia toma, cada sílaba conserva su fuerza, la entonación se
+  sigue mejor y el fondo entre frases queda limpio. Cuatro estilos (Natural, Rap, Canto y Clásico, que es el RVC de siempre) y "Probar 8 s de cada estilo".
+- **Convertir va por partes**: la barra avanza de verdad, se cancela al momento y gasta menos memoria con tomas largas. El resultado es idéntico al de una sola vez.
+- Convertir otra vez parte siempre de tu toma original, nunca de una voz ya convertida.
+- **Tono automático**: compara el registro de tu toma con el de la voz del modelo y propone las octavas o semitonos que hacen falta.
+- **Mis voces**: biblioteca con su registro, de quién es cada voz, el permiso guardado y un botón para oírla. Acepta `.surgevoice` y `.pth`.
+
+### Entrenar una voz
+- **Ventana nueva con un solo botón**: nombre, de quién es la voz, de dónde sale el audio (enlaces, archivos o clips) y calidad (Rápida, Buena o La mejor). El programa
+  separa la voz de la música, quita el ruido y el eco, descarta lo que no es esa persona, elige las mejores frases, entrena y se para solo cuando ya no mejora.
+- Dice **cuánto va a tardar** en tu ordenador (lo mide antes) y lo va corrigiendo. Se puede pausar, apagar el ordenador y seguir otro día.
+- **Pregunta cuando hace falta**: si hay varias personas, si falta voz o si tiene que descargar el separador.
+- Antes de empezar hay que decir de quién es la voz. Si no es tuya, se adjunta el permiso por escrito y se guarda junto a la voz.
+- **Mejorar una voz ya hecha**: con más audio o más calidad se vuelve a entrenar, y la versión de antes no se borra (carpeta «anteriores»). Si el audio nuevo no aporta nada, la voz se queda como está y te dice por qué.
+- El modelo que se queda es el mejor de todo el entrenamiento, no el último, y se puede oír cómo va sin esperar a que acabe.
+
+### Audio desde enlaces
+- **Pega uno o varios enlaces** y elige WAV o MP3, y si quieres la voz sola, la música sola o la voz sin ruido. Cada uno se escucha antes de usarlo en la canción o para entrenar.
+- Con varios ya bajados, un botón los manda **todos a entrenar una voz** y otro los lleva a la canción.
+- Solo para vídeos tuyos o con permiso de su dueño: hay que decirlo antes de bajar y queda apuntado con el archivo. Las herramientas se instalan aparte, la primera vez.
+
+### Importar
+- **Suelta lo que sea**: audios, carpetas, ZIP, MIDI, letras o vídeos. Con varios archivos sale una ventana con nombre, tipo, tempo y tonalidad de cada uno, y se colocan de una vez.
+- La canción coge el tempo de lo primero que importas; lo demás se ajusta si quieres, y lo melódico se puede llevar a la tonalidad de la canción.
+- Se abren también AIFF y, en Windows, M4A, OGG, WMA y vídeos.
+
+### Edición
+- **Estirar** un clip con Alt + borde sin cambiar el tono, **cambiar el tono** sin cambiar la duración, ponerlo **al revés**, **ajustarlo al tempo**, **repetirlo** tirando de
+  su esquina, **mover el audio por dentro**, normalizar y **unir** varios clips. Todo se cancela con Esc y se deshace.
+- **Cambiar el tempo** puede estirar también los audios. Se marca con golpes o se coge de un clip.
+- **Partes** (intro, verso, estribillo...): se mueven, se copian y se duplican con todas sus pistas; insertar y borrar compases.
+- **Buscador de comandos** (Ctrl+K): escribe lo que quieres hacer, con o sin tildes.
+- **Exportar a 44,1 kHz** aunque la canción vaya a 48.
+
+### Sonido
+- **Conversor de frecuencia nuevo.** Todas las versiones anteriores apagaban un poco los agudos de los archivos de 44,1 kHz (−3,4 dB a 15 kHz) y añadían tonos falsos muy débiles pero
+  medibles. Ahora el resultado es plano hasta 20 kHz y limpio. Las canciones ya hechas sonarán algo más abiertas al abrirlas.
+- **Oír antes de usar**: se puede saltar a cualquier punto del audio, y al parar o cambiar no hay chasquidos.
+
+### Diseño
+- **Luces RGB** en toda la interfaz: borde del panel en el que trabajas, tira bajo la barra superior, faders, perillas, medidores, cursor de reproducción y pantalla de inicio. Cinco modos: apagadas, suaves (vecinas del acento), espectro (todos los colores), **con la música** y un color fijo, con intensidad regulable.
+- **Con la música** las luces siguen el sonido de verdad: la tira de la barra superior es el espectro real de la salida (48 bandas de 40 Hz a 16 kHz, graves en el centro) y el golpe es la subida real de los graves. Si no suena nada, no se mueve.
+- **Cada clic responde**: el control se hunde, sale una onda de luz desde el punto exacto y unas chispas. También al pulsar clips y notas, al abrir ventanas y menús, y al usar el teclado. Tres niveles: nada, discreto y completo.
+- **Apariencia y luces** (menú principal, clic en el logotipo, `view.appearance` o `view.lights apagadas|suaves|espectro|musica|color`): los seis temas en miniatura, acento, modo de luz, intensidad, respuesta al clic, movimiento, contraste y tamaño.
+- **Cuidado con la vista**: la luz nunca da más de tres destellos por segundo (lo comprueba una prueba con la peor música posible). "Reducir movimiento y destellos" deja las luces quietas; si el sistema ya lo pide, sale activado. El tema de alto contraste usa contornos sólidos en lugar de luces.
+- **Pantalla de inicio**: "Continuar" enseña el arreglo real del último proyecto (pistas, clips, duración y tempo).
+- **SURGE PRODUCER** como conversación, con ejemplos que se pulsan.
+- **Mezclador y clips** con más volumen: faders con tapa, medidores con degradado por nivel, clips con cabecera y formas de onda más claras. Los tiradores de los fundidos ya no tapan el nombre del clip y se cogen justo donde se ven.
+- Las ventanas de herramientas se abren centradas en la zona de trabajo y no una encima de otra; los desplegables recortan los textos largos con puntos suspensivos.
+- **Recuerda la pantalla como la dejas**: qué ventanas tenías abiertas y dónde. Antes, al volver a abrir el programa, el mezclador podía quedar flotando y la Playlist escondida.
+- Con el buscador se abre cualquier ventana también desde la pantalla de inicio, y al crear o abrir un proyecto la Playlist queda delante.
+- **Arreglado: abrir una canción desde los recientes podía cerrar el programa** o desordenar la lista. Pasaba también en la 1.0.
+- En reposo no gasta: sin música ni ratón la luz se para y la app vuelve a cuatro fotogramas por segundo. Mientras hay un trabajo largo en marcha también dibuja menos, para dejarle el ordenador.
+
 ## 1.9.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Optimización medida, instalador final y aviso de versiones nuevas.
 - **Medidas de rendimiento** con `surge_bench` (audio sintético): carga del motor bloque a bloque con búfer 256 y 1024 en tres proyectos (16 pistas, 48 pistas con saturaciones 4x, audio + instrumentos), coste de cada efecto, velocidad de exportación, guardar/abrir un proyecto de 48 pistas, forma de onda, sonoridad y alinear. Resultados en `docs/PERFORMANCE.md`. Para Windows, `surge_bench.exe` va en un zip aparte (`...-Medidas-x64.zip`), no en el instalador.

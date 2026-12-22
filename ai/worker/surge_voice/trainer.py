@@ -10,6 +10,17 @@
   guarda el punto de control y sale.
 - Validacion al final de cada epoca: la voz reservada se reconstruye desde
   su espectrograma y se mide la distancia mel (L1, menor es mejor).
+
+Modo natural (`natural`: true, el que usa la app). El aprendizaje es el
+mismo (se probaron perdidas propias contra el pitido metalico y con varias
+ventanas, y la voz salia peor: ese defecto se quita al convertir, en
+natural.steady) y ademas:
+- media movil de los pesos (EMA): suena mas estable que el ultimo paso;
+- cada epoca se convierte de verdad la voz reservada, como en una cancion, y
+  se guarda aparte la mejor copia (checkpoints/best.pt), que es la que se
+  exporta: entrenar de mas ya no estropea la voz;
+- con `auto`: true para solo cuando lleva un buen rato sin mejorar;
+- deja en checkpoints/preview.wav una frase con la mejor copia.
 """
 import contextlib
 import gc
@@ -21,7 +32,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .audio_io import read_wav
+from . import natural as nat
+from .audio_io import read_wav, write_wav_float
 from .dataset import read_filelist
 from .mel import mel_from_spec, mel_spectrogram, spectrogram
 from .train_model import (
@@ -40,13 +52,30 @@ LR, BETAS, EPS, LR_DECAY = 1e-4, (0.8, 0.99), 1e-9, 0.999875
 MAX_FRAMES = 900
 LOSS_KEYS = ("loss_mel", "loss_kl", "loss_fm", "loss_gen", "loss_disc")
 CKPT = "latest.pt"
+BEST = "best.pt"
+PREVIEW = "preview.wav"  # y preview_real.wav: las mismas frases en la voz de verdad
+EMA_DECAY = 0.998
+MIN_GAIN = 0.002  # mejora relativa para dar por buena una epoca nueva
+CACHE_BYTES = 1 << 30
 
 
 class Data:
     def __init__(self, ds_dir, hop):
         self.dir, self.hop = ds_dir, hop
+        self.cache, self.bytes = {}, 0
 
     def item(self, pid):
+        """Un trozo del dataset; se queda en memoria (hasta 1 GB) para no leer el disco en cada epoca."""
+        it = self.cache.get(pid)
+        if it is None:
+            it = self._read(pid)
+            size = sum(a.nbytes for a in it[:4])
+            if self.bytes + size <= CACHE_BYTES:
+                self.cache[pid] = it
+                self.bytes += size
+        return it
+
+    def _read(self, pid):
         wav, _ = read_wav(os.path.join(self.dir, "0_gt", pid + ".wav"))
         wav = wav[:, 0]
         feat = np.repeat(np.load(os.path.join(self.dir, "3_feature768", pid + ".npy"), allow_pickle=False), 2, axis=0)
@@ -282,10 +311,88 @@ def validate(G, data, val_ids, cfg, device, seed):
     return total / max(1, frames)
 
 
+class Ema:
+    """Media movil de los pesos. Al principio sigue de cerca al modelo y despues promedia cada vez mas pasos."""
+
+    def __init__(self, model, decay=EMA_DECAY):
+        self.decay, self.n = decay, 0
+        self.shadow = {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+    @torch.no_grad()
+    def update(self, model):
+        self.n += 1
+        d = min(self.decay, (1 + self.n) / (10 + self.n))
+        for k, v in model.state_dict().items():
+            if v.is_floating_point():
+                self.shadow[k].lerp_(v, 1 - d)
+            else:
+                self.shadow[k].copy_(v)
+
+    def state(self):
+        return {"n": self.n, "shadow": self.shadow}
+
+    def load(self, st):
+        self.n = int(st["n"])
+        for k, v in st["shadow"].items():
+            self.shadow[k].copy_(v)
+
+
+def speak(G, phone, lens, pitch, pitchf, sid, hop):
+    """Lo mismo que hara una conversion: misma variacion y con la ondulacion que deshace los tonos fijos (natural.steady)."""
+    sway = nat.wobble(pitchf.shape[1])
+    y = G.convert(phone, lens, pitch, pitchf * (1 + torch.from_numpy(sway).to(pitchf)), sid, nat.VARIATION).squeeze(1).float().cpu().numpy()
+    return np.stack([nat.steady(v, sway, hop) for v in y])
+
+
+def validate_conversion(G, data, ids, cfg, device, seed):
+    """Convierte de verdad los trozos reservados (contenido + tono -> voz) y mide lo lejos que quedan de la voz real
+    (distancia mel L1). Menor es mejor."""
+    if not ids:
+        return None
+    G.eval()
+    total, frames = 0.0, 0
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        for i in range(0, len(ids), 4):
+            phone, pitch, pitchf, wav, lens = data.batch(ids[i : i + 4], device)
+            sid = torch.zeros(wav.shape[0], dtype=torch.long, device=device)
+            y = torch.from_numpy(speak(G, phone, lens, pitch, pitchf, sid, cfg["hop"])).to(wav.device)
+            a = mel_spectrogram(wav, cfg["sr"], cfg["n_fft"], cfg["n_mels"], cfg["hop"], cfg["win"])
+            b = mel_spectrogram(y, cfg["sr"], cfg["n_fft"], cfg["n_mels"], cfg["hop"], cfg["win"])
+            t = min(a.shape[-1], b.shape[-1])
+            for j in range(wav.shape[0]):
+                n = int(min(lens[j], t))
+                total += float(torch.sum(torch.abs(a[j, :, :n] - b[j, :, :n])))
+                frames += n * a.shape[1]
+    return total / max(1, frames)
+
+
+def write_preview(G, data, ids, cfg, device, path, seed, seconds=9.0):
+    """Unas frases reservadas dichas por el modelo, para oir como va. Junto a ellas, las mismas en la voz real."""
+    G.eval()
+    fake, real, left = [], [], seconds
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        for pid in ids:
+            phone, pitch, pitchf, wav, lens = data.batch([pid], device)
+            sid = torch.zeros(1, dtype=torch.long, device=device)
+            y = speak(G, phone, lens, pitch, pitchf, sid, cfg["hop"])[0]
+            fake.append(y)
+            real.append(wav[0].cpu().numpy())
+            left -= len(y) / cfg["sr"]
+            if left <= 0:
+                break
+    for name, parts in ((path[:-4] + "_real.wav", real), (path, fake)):
+        write_wav_float(name + ".tmp", np.concatenate(parts).astype(np.float32), cfg["sr"])
+        os.replace(name + ".tmp", name)
+
+
 def run(req, on_step, on_epoch, pretrained=None):
     """Entrena. Devuelve "done" o "paused". req: run_dir, epochs, batch_size,
     save_every, seed, resume, pause_file, device, (config), y desde la 1.1:
-    precision (fp32|fp16|bf16|auto), accum (trozos por lote), max_oom_retries, on_notice(msg)."""
+    precision (fp32|fp16|bf16|auto), accum (trozos por lote), max_oom_retries, on_notice(msg).
+    Modo natural: natural (true), auto (true: `epochs` es el maximo y para solo), patience (epocas sin mejorar que se
+    esperan) y min_epochs."""
     run_dir = req["run_dir"]
     ds_dir = os.path.join(run_dir, "dataset")
     ck_dir = os.path.join(run_dir, "checkpoints")
@@ -306,6 +413,9 @@ def run(req, on_step, on_epoch, pretrained=None):
     accum = max(1, int(req.get("accum", 1)))
     max_retries = max(0, int(req.get("max_oom_retries", 3)))
     notice = req.get("on_notice") or (lambda msg: None)
+    natural = bool(req.get("natural", False))
+    auto = natural and bool(req.get("auto", False))
+    judge_ids = val_ids or train_ids[:: max(1, len(train_ids) // 4)][:4]  # sin voz reservada, unos trozos de muestra
 
     torch.manual_seed(seed)  # mismos pesos iniciales si no hay preentrenados
     G = TrainSynth(cfg["model"], cfg["segment"] // cfg["hop"]).to(device)
@@ -314,9 +424,10 @@ def run(req, on_step, on_epoch, pretrained=None):
     optD = torch.optim.AdamW(D.parameters(), LR, betas=BETAS, eps=EPS)
     schG = torch.optim.lr_scheduler.ExponentialLR(optG, gamma=LR_DECAY)
     schD = torch.optim.lr_scheduler.ExponentialLR(optD, gamma=LR_DECAY)
-    st = {"epoch": 1, "step": 0, "global_step": 0, "history": [], "sums": {}, "count": 0, "elapsed": 0.0}
-    st_keys = tuple(st)
-    ck_path = os.path.join(ck_dir, CKPT)
+    st = {"epoch": 1, "step": 0, "global_step": 0, "history": [], "sums": {}, "count": 0, "elapsed": 0.0,
+          "start": 0.0, "best": 0.0, "best_epoch": 0, "stopped": False}
+    ck_path, best_path = os.path.join(ck_dir, CKPT), os.path.join(ck_dir, BEST)
+    ema = None
     if req.get("resume") and os.path.isfile(ck_path):
         ck = torch.load(ck_path, map_location="cpu", weights_only=True)
         if ck.get("batch_size") != batch or ck.get("sample_rate") != fl["sample_rate"] or ck.get("n_train") != len(train_ids):
@@ -327,17 +438,33 @@ def run(req, on_step, on_epoch, pretrained=None):
         optD.load_state_dict(ck["optD"])
         schG.load_state_dict(ck["schG"])
         schD.load_state_dict(ck["schD"])
-        for k in st_keys:
-            st[k] = ck["state"][k]
+        for k in st:
+            st[k] = ck["state"].get(k, st[k])
         torch.set_rng_state(ck["rng"])
         # Desde la 1.1: trozos por lote tras un fallo de memoria y estado de la precision mixta.
         accum = max(accum, int(ck["state"].get("accum", 1)))
         amp.load(ck.get("amp"))
+        if natural:
+            ema = Ema(G)
+            if ck.get("ema"):
+                ema.load(ck["ema"])
     else:
         if pretrained:
             G.load_state_dict(pretrained["G"], strict=True)
             D.load_state_dict(pretrained["D"], strict=True)
+        if natural:
+            ema = Ema(G)
+        for old in (best_path, os.path.join(ck_dir, PREVIEW), os.path.join(ck_dir, PREVIEW[:-4] + "_real.wav")):
+            if os.path.isfile(old):
+                os.remove(old)
         torch.manual_seed(seed)
+    judge = None
+    if natural:
+        with torch.random.fork_rng(devices=[]):
+            judge = TrainSynth(cfg["model"], cfg["segment"] // cfg["hop"]).to(device)
+        if not st["start"]:  # de donde se parte: sirve para decir cuanto ha aprendido
+            judge.load_state_dict(ema.shadow)
+            st["start"] = validate_conversion(judge, data, judge_ids, cfg, device, seed)
     G.train()
     D.train()
 
@@ -347,10 +474,30 @@ def run(req, on_step, on_epoch, pretrained=None):
             "G": G.state_dict(), "D": D.state_dict(), "optG": optG.state_dict(), "optD": optD.state_dict(),
             "schG": schG.state_dict(), "schD": schD.state_dict(), "rng": torch.get_rng_state(), "state": st,
             "batch_size": batch, "sample_rate": fl["sample_rate"], "n_train": len(train_ids), "config": cfg["model"],
+            "ema": ema.state() if ema else None,
         })
 
+    def judge_epoch(epoch, entry):
+        """Nota de la epoca con la media movil; si es la mejor hasta ahora, se guarda aparte y se deja una muestra."""
+        judge.load_state_dict(ema.shadow)
+        score = validate_conversion(judge, data, judge_ids, cfg, device, seed)
+        entry["val_conv"] = round(score, 5)
+        better = not st["best_epoch"] or score < st["best"] * (1 - MIN_GAIN)
+        if better:
+            st["best"], st["best_epoch"] = score, epoch
+            _save(best_path, {"G": {k: v.half() if v.is_floating_point() else v for k, v in judge.state_dict().items()
+                                    if not k.startswith("enc_q.")},
+                              "config": cfg["model"], "sample_rate": fl["sample_rate"], "epoch": epoch, "score": score,
+                              "step": st["global_step"]})
+            write_preview(judge, data, judge_ids, cfg, device, os.path.join(ck_dir, PREVIEW), seed)
+        entry["best"], entry["best_epoch"], entry["val_start"] = better, st["best_epoch"], round(st["start"], 5)
+
     steps = math.ceil(len(train_ids) / batch)
-    avg_step = None
+    # Para solo cuando lleva sin mejorar un tercio de lo entrenado, y nunca antes de unos 800 pasos (de 10 a 40 epocas).
+    floor_epochs = int(req.get("min_epochs", 0)) or max(10, min(40, math.ceil(800 / steps)))
+    avg_step, avg_val = None, 0.0
+    if auto and st["stopped"]:
+        return "done"
     while st["epoch"] <= epochs:
         epoch = st["epoch"]
         order = np.random.RandomState(seed + epoch).permutation(len(train_ids))
@@ -376,6 +523,8 @@ def run(req, on_step, on_epoch, pretrained=None):
                     accum = min(len(ids), accum * 2)
                     notice("Memoria insuficiente: el lote se procesa ahora en %d trozos (mismo tamano de lote). "
                            "Reintento %d de %d." % (accum, retries, max_retries))
+            if ema:
+                ema.update(G)
             dt = time.time() - t0
             avg_step = dt if avg_step is None else 0.9 * avg_step + 0.1 * dt
             st["global_step"] += 1
@@ -384,6 +533,9 @@ def run(req, on_step, on_epoch, pretrained=None):
             st["elapsed"] += dt
             for k, v in losses.items():
                 st["sums"][k] = st["sums"].get(k, 0.0) + v
+            if natural:
+                left = (epochs - epoch) * steps + steps - (bi + 1)
+                losses = dict(losses, eta=left * avg_step + (epochs - epoch + 1) * avg_val)
             on_step(epoch, epochs, bi + 1, steps, st["global_step"], losses, avg_step)
             if pause_file and os.path.exists(pause_file):
                 save()
@@ -392,6 +544,7 @@ def run(req, on_step, on_epoch, pretrained=None):
                 except OSError:
                     pass
                 return "paused"
+        t0 = time.time()
         val = validate(G, data, val_ids, cfg, device, seed)
         schG.step()
         schD.step()
@@ -399,13 +552,24 @@ def run(req, on_step, on_epoch, pretrained=None):
                  "val_mel": None if val is None else round(val, 5)}
         for k in LOSS_KEYS:
             entry[k] = round(st["sums"].get(k, 0.0) / max(1, st["count"]), 5)
+        if natural:
+            judge_epoch(epoch, entry)
+        dt = time.time() - t0
+        avg_val = dt if avg_val == 0.0 else 0.8 * avg_val + 0.2 * dt
         st["history"].append(entry)
         st.update(epoch=epoch + 1, step=0, sums={}, count=0, elapsed=0.0)
+        if auto and epoch < epochs:
+            wait = int(req.get("patience", 0)) or max(12, epoch // 3)
+            if epoch >= floor_epochs and epoch - st["best_epoch"] >= wait:
+                st["stopped"] = entry["stopped"] = True
         on_epoch(entry)
-        if epoch % save_every == 0 or epoch == epochs:
+        last = epoch == epochs or st["stopped"]
+        if epoch % save_every == 0 or last:
             save()
+        if st["stopped"]:
+            break
         if pause_file and os.path.exists(pause_file):
-            if not (epoch % save_every == 0 or epoch == epochs):
+            if not (epoch % save_every == 0 or last):
                 save()
             try:
                 os.remove(pause_file)
@@ -413,6 +577,12 @@ def run(req, on_step, on_epoch, pretrained=None):
                 pass
             return "paused"
     return "done"
+
+
+def load_best(run_dir):
+    """La mejor copia guardada por el modo natural, o None si no hay."""
+    p = os.path.join(run_dir, "checkpoints", BEST)
+    return torch.load(p, map_location="cpu", weights_only=True) if os.path.isfile(p) else None
 
 
 def load_checkpoint_weights(run_dir):

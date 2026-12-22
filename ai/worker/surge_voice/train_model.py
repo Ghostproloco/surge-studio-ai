@@ -135,6 +135,14 @@ class TrainSynth(Synthesizer):
         _, m_q, _, y_mask = self.enc_q(spec, spec_lengths, g)
         return self.dec(m_q * y_mask, pitchf, g=g)
 
+    @torch.no_grad()
+    def convert(self, phone, lengths, pitch, pitchf, sid, noise=0.66666):
+        """El camino real de una conversion (sin mirar el audio): contenido + tono -> voz."""
+        g = self.emb_g(sid).unsqueeze(-1)
+        mu, logs, m = self.enc_p(phone, pitch, lengths)
+        z = self.flow.reverse((mu + torch.exp(logs) * torch.randn_like(mu) * noise) * m, m, g)
+        return self.dec(z * m, pitchf, g=g)
+
     def export_weights(self):
         """Pesos del modelo pequeno de RVC: sin enc_q, en media precision."""
         return {k: v.detach().half().cpu().clone() for k, v in self.state_dict().items() if not k.startswith("enc_q.")}

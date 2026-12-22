@@ -213,12 +213,12 @@ TEST(restaurar_coste) {
     std::mt19937 rng(5);
     std::normal_distribution<float> nd(0.0f, 0.003f);
     for (auto& s : v) s += nd(rng);
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     auto prof = restore::noiseProfile(v.data(), int64_t(v.size()), kSr, true);
     restore::reduceNoise(v.data(), v.data(), int64_t(v.size()), kSr, prof, {});
-    const auto t1 = std::chrono::steady_clock::now();
+    const auto t1 = surgetest::CpuClock::now();
     restore::removeClicks(v.data(), int64_t(v.size()), kSr, {});
-    const auto t2 = std::chrono::steady_clock::now();
+    const auto t2 = surgetest::CpuClock::now();
     const double a = std::chrono::duration<double>(t1 - t0).count(), b = std::chrono::duration<double>(t2 - t1).count();
     std::printf("  [info] 10 s de audio: ruido %.2f s, clics %.2f s\n", a, b);
     CHECK(a < 5.0 && b < 5.0);

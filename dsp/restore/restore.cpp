@@ -1,3 +1,6 @@
+#include <map>
+
+#include "dsp/util/fft.h"
 #include "dsp/restore/restore.h"
 
 #include <algorithm>
@@ -60,26 +63,14 @@ std::vector<double> lpcRange(const float* x, int64_t n, int64_t a, int64_t b, in
 // ---------------------------------------------------------------------------
 
 void fft(std::complex<float>* x, int n, bool inverse) {
-    for (int i = 1, j = 0; i < n; ++i) {
-        int bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(x[i], x[j]);
-    }
-    for (int len = 2; len <= n; len <<= 1) {
-        const double ang = 2.0 * kPi / len * (inverse ? 1 : -1);
-        const std::complex<double> wl(std::cos(ang), std::sin(ang));
-        for (int i = 0; i < n; i += len) {
-            std::complex<double> w(1.0, 0.0);
-            for (int k = 0; k < len / 2; ++k) {
-                const std::complex<float> u = x[i + k];
-                const std::complex<float> v = x[i + k + len / 2] * std::complex<float>(w);
-                x[i + k] = u + v;
-                x[i + k + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
+    // Las tablas de cada tamano se calculan una vez por hilo. Solo se usa fuera del hilo de audio.
+    thread_local std::map<int, dsp::Fft> cache;
+    auto it = cache.find(n);
+    if (it == cache.end()) it = cache.emplace(n, dsp::Fft(n)).first;
+    if (inverse)
+        it->second.inverse(x);
+    else
+        it->second.forward(x);
 }
 
 // ---------------------------------------------------------------------------

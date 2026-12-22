@@ -19,6 +19,7 @@
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "ui/fx/fx.h"
 
 namespace surge {
 
@@ -175,6 +176,10 @@ void App::importMidiFile(const std::string& path) {
         toast("No se pudo importar el MIDI: " + err, kRed, 8);
         return;
     }
+    importMidi(f, pathToUtf8(pathFromUtf8(path).stem()));
+}
+
+void App::importMidi(const smf::File& f, const std::string& base, int64_t where) {
     size_t notes = 0;
     for (auto& t : f.tracks) notes += t.notes.size();
     if (notes == 0) {
@@ -190,8 +195,7 @@ void App::importMidiFile(const std::string& path) {
         project_.timeSigDen = f.tsDen;
     }
     const double bar = project_.samplesPerBar();
-    const int64_t at = empty ? 0 : int64_t(std::floor(double(engine_.position()) / bar) * bar);
-    const std::string base = pathToUtf8(pathFromUtf8(path).stem());
+    const int64_t at = empty ? 0 : int64_t(std::floor(double(where < 0 ? engine_.position() : where) / bar) * bar);
     auto ids = smf::importToProject(f, project_, at, base);
     if (!ids.empty()) {
         selectedTrack_ = ids.front();
@@ -200,8 +204,8 @@ void App::importMidiFile(const std::string& path) {
     }
     endEdit();
     char msg[256];
-    std::snprintf(msg, sizeof msg, "MIDI importado: %zu notas en %zu pistas%s", notes, ids.size(),
-                  empty ? "" : " (al tempo del proyecto)");
+    std::snprintf(msg, sizeof msg, "MIDI importado: %zu %s en %zu %s%s", notes, notes == 1 ? "nota" : "notas", ids.size(),
+                  ids.size() == 1 ? "pista" : "pistas", empty ? "" : ", al tempo de la canción");
     std::string m = msg;
     if (f.tempos.size() > 1) m += ". El archivo cambia de tempo: se usa uno solo";
     toast(m, kGreen, 8);
@@ -278,7 +282,7 @@ void drawInstrumentEditor(App& app, Track& t) {
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(160 * s);
-    if (ImGui::BeginCombo("##insttype", ii.name)) {
+    if (ui::beginCombo("##insttype", ii.name)) {
         for (int k = 0; k < int(InstrumentType::Count); ++k) {
             const InstrumentInfo& o = instrumentInfo(InstrumentType(k));
             if (ImGui::Selectable(o.name, o.type == in.type) && o.type != in.type) {
@@ -331,7 +335,7 @@ void drawInstrumentEditor(App& app, Track& t) {
         const std::string label = std::string("Instrumento: ") + pi.name;
         if (pi.scale == FxScale::Choice) {
             const int c = int(std::lround(v));
-            if (ImGui::BeginCombo("##c", instrumentFormatParam(in.type, k, v).c_str())) {
+            if (ui::beginCombo("##c", instrumentFormatParam(in.type, k, v).c_str())) {
                 for (int o = 0; o <= int(pi.max); ++o)
                     if (ImGui::Selectable(pi.choices[o], o == c)) {
                         app.beginEdit(label);
@@ -481,7 +485,7 @@ void drawPianoRoll(App& app) {
     };
     auto textW = [&](const char* t) { return ImGui::CalcTextSize(t).x + ImGui::GetStyle().FramePadding.x * 2 + 30 * s; };
     ImGui::SetNextItemWidth(120 * s);
-    if (ImGui::BeginCombo("Rejilla", kGrids[U.grid].name)) {
+    if (ui::beginCombo("Rejilla", kGrids[U.grid].name)) {
         for (int k = 0; k < kNumGrids; ++k)
             if (ImGui::Selectable(kGrids[k].name, k == U.grid)) U.grid = k;
         ImGui::EndCombo();
@@ -581,8 +585,8 @@ void drawPianoRoll(App& app) {
     vlines(bar, kText2, 0.35f);
     // Fuera del clip, oscurecido.
     const float cx0 = xOf(double(clip->start)), cx1 = xOf(double(clip->end()));
-    if (cx0 > gx0) dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(std::min(cx0, gx1), gy1), col(0x000000, 0.45f));
-    if (cx1 < gx1) dl->AddRectFilled(ImVec2(std::max(cx1, gx0), gy0), ImVec2(gx1, gy1), col(0x000000, 0.45f));
+    if (cx0 > gx0) dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(std::min(cx0, gx1), gy1), col(currentPalette().light ? kText2 : 0x000000, currentPalette().light ? 0.22f : 0.45f));
+    if (cx1 < gx1) dl->AddRectFilled(ImVec2(std::max(cx1, gx0), gy0), ImVec2(gx1, gy1), col(currentPalette().light ? kText2 : 0x000000, currentPalette().light ? 0.22f : 0.45f));
     dl->AddLine(ImVec2(cx0, gy0), ImVec2(cx0, gy1), col(color, 0.9f), 1.5f);
     dl->AddLine(ImVec2(cx1, gy0), ImVec2(cx1, gy1), col(color, 0.9f), 1.5f);
 
@@ -597,13 +601,24 @@ void drawPianoRoll(App& app) {
         if (y + keyH < gy0 || y > gy1) continue;
         const bool audible = a >= clip->start && a < clip->end();
         const float v = float(n.velocity) / 127.0f;
-        unsigned c = mix(mix(color, kBg2, 0.35f), mix(color, 0xFFFFFF, 0.35f), v);
-        dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + keyH - 1), col(c, audible ? 1.0f : 0.35f), 2.0f);
+        const bool lt = currentPalette().light;
+        // Mas fuerza = mas viva (oscuro) o mas intensa (claro).
+        const unsigned c = lt ? mix(mix(color, 0xFFFFFF, 0.45f), mix(color, 0x000000, 0.12f), v) : mix(mix(color, kBg2, 0.35f), mix(color, 0xFFFFFF, 0.35f), v);
         const bool sl = inSel(i);
-        dl->AddRect(ImVec2(x0, y + 1), ImVec2(x1, y + keyH - 1), col(sl ? kText : mix(c, kBg, 0.5f), sl ? 1.0f : 0.9f),
-                    2.0f, 0, sl ? 2.0f : 1.0f);
+        const ImVec2 na(x0, y + 1), nb(x1, y + keyH - 1);
+        // La nota que suena se enciende: la posicion real del cursor esta dentro de ella.
+        const int64_t now = app.engine_.position();
+        const bool ring = app.engine_.isPlaying() && audible && now >= a && now < a + n.length;
+        if ((ring || sl) && fx::light().brightness() > 0) {
+            fx::additive(dl);
+            fx::glow(dl, na, nb, (ring ? 11 : 7) * s, col(ring ? mix(color, 0xFFFFFF, 0.25f) : color, ring ? 0.75f : 0.45f), 3 * s);
+            fx::normal(dl);
+        }
+        const unsigned cc = ring ? mix(c, 0xFFFFFF, 0.45f) : c;
+        fx::gradientV(dl, na, nb, mix(cc, 0xFFFFFF, lt ? 0.18f : 0.14f), mix(cc, 0x000000, lt ? 0.02f : 0.12f), 3.0f * s, audible ? 1.0f : 0.35f);
+        dl->AddRect(na, nb, col(sl ? kText : mix(c, lt ? 0x000000 : kBg, lt ? 0.30f : 0.5f), sl ? 1.0f : 0.9f), 3.0f * s, 0, sl ? 2.0f : 1.0f);
         if (x1 - x0 > 34 * s && keyH >= 12 * s)
-            dl->AddText(ImVec2(x0 + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(kBg, 0.85f),
+            dl->AddText(ImVec2(x0 + 4 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(fx::relativeLuminance(cc) > 0.30f ? 0x0B0D12 : 0xFFFFFF, 0.92f),
                         noteLabel(n.pitch).c_str());
     }
     // Cursor de reproduccion.

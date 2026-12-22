@@ -140,9 +140,9 @@ TEST(sonoridad_en_directo_rapida) {
     auto b = stereoSine(48000 * 60, 1000.0, 0.2f);
     LiveLoudness m;
     m.setSampleRate(48000);
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = surgetest::CpuClock::now();
     feed(m, *b, 512);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const double ms = std::chrono::duration<double, std::milli>(surgetest::CpuClock::now() - t0).count();
     std::printf("  [medida] 60 s estereo por el medidor en directo: %.1f ms (%.2f %% de una CPU)\n", ms,
                 ms / 600.0);
     CHECK(ms < 3000.0);  // muy por debajo del tiempo real incluso sin optimizar

@@ -1,0 +1,699 @@
+"""Pruebas de la voz automatica: el recorrido entero, las paradas, las preguntas y el permiso (python -m unittest desde ai/worker).
+
+La limpieza, las frases y el estado en disco son los de verdad, con voces sinteticas. Los modelos se sustituyen por
+Herramientas, que deja en el disco lo mismo que ellos. El entrenador y el exportador de verdad se prueban en
+test_commands_auto.py."""
+import contextlib
+import errno
+import hashlib
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from collections import Counter
+from unittest import mock
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # con mas hilos, las matrices pequenas van mucho mas lentas
+
+import numpy as np  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+import senales_auto as sa  # noqa: E402
+from surge_voice import autobase, autovoice, clean, pick  # noqa: E402
+from surge_voice.audio_io import write_wav_float  # noqa: E402
+from surge_voice.autobase import UserError  # noqa: E402
+from surge_voice.wavstream import WavReader, WavWriter, wav_info  # noqa: E402
+
+SR = 24000
+PERMISO = {"basis": "own", "voice_owner": "Ana", "confirmed": True, "date": "2026-01-15"}
+CLAVES = {"event", "phase", "phase_label", "phase_index", "phases", "value", "phase_value", "eta_seconds", "eta_text", "eta_is_max", "message", "sources",
+          "good_seconds", "goal_seconds"}
+
+
+class Apagon(BaseException):
+    """Lo que ve el programa si se corta la luz: nada mas se ejecuta."""
+
+
+class Herramientas:
+    """Modelos de mentira con el mismo contrato que WorkerTools."""
+
+    def __init__(self, al_emitir=None):
+        self.eventos, self.cuenta, self.al_emitir = [], Counter(), al_emitir
+        self.con_separador, self.separador_listo, self.sep = True, True, sa.Separador()
+
+    def emit(self, **ev):
+        json.dumps(ev)  # todo evento tiene que poder viajar
+        self.eventos.append(ev)
+        if self.al_emitir:
+            self.al_emitir(ev)
+
+    def log(self, text):
+        self.cuenta["registro"] += 1
+
+    def quit(self, ev):
+        raise AssertionError("no se ha pedido cancelar")
+
+    def check_ready(self):
+        pass
+
+    def stems_ready(self):
+        return self.separador_listo
+
+    def stems_mb(self):
+        return 80
+
+    def stems_notice(self):
+        return "Hace falta bajar el modelo que separa la voz."
+
+    def allow_stems(self):
+        self.con_separador = True
+
+    def can_separate(self):
+        return self.con_separador
+
+    def fetch(self, say, with_stems):
+        if with_stems and not self.separador_listo:
+            self.cuenta["descarga"] += 1
+            say("Descargando.", 0.5)
+            self.separador_listo = True
+
+    def signature(self):
+        return "prueba"
+
+    def default_batch(self):
+        return 4
+
+    def checkpoint_bytes(self, run_dir):
+        return 1e6
+
+    def download_bytes(self):
+        return 0
+
+    def separator(self, progress=None):
+        if not self.con_separador:
+            return None
+
+        def separate(x, sr):
+            if progress:
+                progress(0.5)
+            return self.sep.separate(x, sr)
+
+        return types.SimpleNamespace(separate=separate)
+
+    def time_separation(self):
+        self.cuenta["cronometro"] += 1
+        return 0.02
+
+    def time_features(self):
+        return 0.01, 0.001
+
+    def time_training(self, batch, sr_name):
+        return {"step": 0.002, "train_load": 0.01, "epoch_extra": 0.001, "epoch_piece": 0.0001}
+
+    def make_dataset(self, files, sr_name, out, ds, save, step, stop):
+        if not ds.get("ids"):
+            seg = sum(wav_info(f)["seconds"] for f in files)
+            ds.update(ids=["%03d" % i for i in range(max(1, int(seg / 3.4)))], report={}, featured=0)
+            save()
+        while ds["featured"] < len(ds["ids"]):
+            stop.check()
+            ds["featured"] = min(len(ds["ids"]), ds["featured"] + 4)
+            self.cuenta["analizadas"] += 4
+            save()
+            step(ds["featured"] / len(ds["ids"]))
+        with open(os.path.join(out, "dataset.json"), "w") as f:
+            json.dump({"sample_rate": sr_name}, f)
+        return {"train_pieces": len(ds["ids"])}
+
+    def train(self, req, on_event):
+        ck = os.path.join(req["run_dir"], "checkpoints", "latest.pt")
+        os.makedirs(os.path.dirname(ck), exist_ok=True)
+        n = autobase.read_json(os.path.join(req["run_dir"], "auto.json"))["dataset"]["report"]["train_pieces"]
+        steps = math.ceil(n / req["batch_size"])
+        done = autobase.read_json(ck)["done"] if req["resume"] else 0
+        while done < steps * req["epochs"]:
+            done += 1
+            self.cuenta["pasos"] += 1
+            ep, st = (done - 1) // steps + 1, (done - 1) % steps + 1
+            on_event({"event": "step", "epoch": ep, "epochs": req["epochs"], "step": st, "steps": steps, "global_step": done, "sec_per_step": 0.002, "loss_mel": 1.0})
+            if st == steps:
+                on_event({"event": "epoch", "epoch": ep, "seconds": 0.002 * steps, "val_mel": 0.5, "best": ep == 1, "best_epoch": 1, **({"preview": "x.wav"} if ep == 1 else {})})
+            if st == steps or os.path.exists(req["pause_file"]):
+                with open(ck, "w") as f:
+                    json.dump({"done": done}, f)
+            if os.path.exists(req["pause_file"]):
+                os.remove(req["pause_file"])
+                return "paused"
+        return "done"
+
+    def export(self, req, on_event):
+        self.cuenta["exportar"] += 1
+        on_event({"event": "progress", "stage": "Guardando", "value": 0.5})
+        with open(req["output"], "w") as f:
+            json.dump(req, f)
+        return {"output": req["output"], "pth": "", "index": "", "epochs": 2}
+
+
+def huella(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest(), os.stat(path).st_mtime_ns
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """Los audios se hacen una vez: Ana limpia, Ana con musica debajo (estereo) y Leo."""
+        cls.t = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.t.cleanup)
+        cls.a = {}
+        ana, ana2 = sa.voz(70, SR, tono=195, garganta=1.15, semilla=1)[0], sa.voz(70, SR, tono=195, garganta=1.15, semilla=2)[0]
+        _, puesto = sa.suma(ana2, sa.musica(70, SR), 10)
+        for nombre, x in (("ana", ana), ("ana con musica", sa.con_musica(ana2, puesto)), ("leo", sa.voz(80, SR, tono=105, semilla=3)[0]), ("corta", ana[: 50 * SR])):
+            cls.a[nombre] = os.path.join(cls.t.name, nombre + ".wav")
+            with WavWriter(cls.a[nombre], SR, 1 if x.ndim == 1 else 2) as w:
+                w.write(x.T)
+        cls.a["rota"] = os.path.join(cls.t.name, "rota.wav")
+        with open(cls.a["rota"], "w") as f:
+            f.write("nada")
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = os.path.join(d.name, "Mi voz")
+        self.pausa = os.path.join(d.name, "pausa")
+        for modulo, nombre, f in sa.PUROS:
+            p = mock.patch.object(modulo, nombre, f)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def pide(self, fuentes=("ana", "ana con musica"), **kw):
+        r = {"run_dir": self.d, "sources": [{"path": self.a[f], "id": f} for f in fuentes], "quality": "fast", "minutes": 1, "epochs": 2, "name": "Ana",
+             "consent": PERMISO, "answer": {"more_audio": "continue"}, "pause_file": self.pausa}
+        r.update(kw)
+        return r
+
+    def corre(self, req, tools=None, cronometra=False):
+        """cronometra: medir de verdad lo que tarda la limpieza (unos segundos), en vez de darlo por sabido."""
+        self.h = tools or Herramientas()
+        self.cuenta_bloques = Counter()
+        limpia = autovoice.AutoVoice._clean_block
+
+        def espia(auto, s, b, step):
+            limpia(auto, s, b, step)
+            self.cuenta_bloques[(s["id"], b)] += 1
+
+        mide = autovoice.time_cleaning if cronometra else lambda: (0.02, 0.05)
+        with mock.patch.object(autovoice.AutoVoice, "_clean_block", espia), mock.patch.multiple(autovoice, time_cleaning=mide, EVENT_GAP=0):
+            self.vivo = autovoice.AutoVoice(req, self.h)
+            return self.vivo.run()
+
+    def estado(self):
+        with open(os.path.join(self.d, "auto.json")) as f:
+            return json.load(f)
+
+
+class RecorridoTest(Base):
+    def test_de_principio_a_fin(self):
+        antes = {f: huella(self.a[f]) for f in ("ana", "ana con musica", "rota")}
+        r = self.corre(self.pide(("ana", "rota", "ana con musica"), quality="Rápida"), cronometra=True)
+        self.assertEqual(r["status"], "done")
+        self.assertTrue(os.path.isfile(r["output"]) and r["output"].endswith(os.path.join("export", "Ana.surgevoice")))
+        ev = [e for e in self.h.eventos if e["event"] == "auto"]
+        self.assertTrue(all(CLAVES <= set(e) for e in ev))
+        orden = [e["phase_index"] for e in ev]
+        self.assertEqual(sorted(set(orden)), [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([p for p, q in zip(orden, orden[1:]) if q < p], [])  # con una sola persona no se vuelve atras
+        v = [e["value"] for e in ev]
+        self.assertEqual(v, sorted(v))
+        self.assertTrue(all(0 <= x <= 1 for x in v))
+        self.assertTrue(all((e["eta_seconds"] is None) == (e["eta_text"] == "Calculando cuánto va a tardar.") for e in ev))
+        self.assertTrue(all(e["eta_seconds"] is not None for e in ev if e["phase"] != "measure"))
+        # El audio roto se aparta con su motivo y los demas siguen.
+        s = {x["id"]: x for x in r["sources"]}
+        self.assertEqual((s["rota"]["state"], s["rota"]["note"]), ("failed", "No se puede leer: no es un archivo WAV. Vuelve a descargarlo o conviértelo a WAV."))
+        self.assertEqual(set(r["by_source"]), {"ana", "ana con musica"})
+        self.assertIn("música", s["ana con musica"]["note"])
+        # Los originales siguen igual.
+        self.assertEqual(antes, {f: huella(self.a[f]) for f in antes})
+        # El permiso: entero en auto.json y, dentro del modelo, con los campos que la app ya leia.
+        e = self.estado()
+        self.assertEqual(e["consent"], PERMISO)
+        with open(r["output"]) as f:
+            c = json.load(f)["consent"]
+        self.assertEqual((c["basis"], c["voice_owner"], c["own_voice"], c["authorized"], c["confirmed_at"]), ("own", "Ana", True, False, "2026-01-15"))
+        # Lo estimado contra lo que ha tardado.
+        self.assertGreater(r["timing"]["estimated_seconds"], 0)
+        dicho = 100 * (r["timing"]["estimated_seconds"] / r["timing"]["actual_seconds"] - 1)
+        self.assertAlmostEqual(r["timing"]["error_percent"], dicho, delta=2 + 0.05 * abs(dicho))
+        self.assertEqual(set(r["timing"]["by_phase"]), set(autovoice.PHASE_NAMES))
+
+        # Pedir lo mismo otra vez no repite nada.
+        r2 = self.corre(self.pide(("ana", "rota", "ana con musica"), quality="Rápida"))
+        self.assertEqual((r2["status"], r2["output"]), ("done", r["output"]))
+        self.assertEqual((self.cuenta_bloques, self.h.cuenta["pasos"], self.h.cuenta["exportar"], self.h.cuenta["cronometro"]), (Counter(), 0, 0, 0))
+
+    def totales(self):
+        return [e["value"] for e in self.h.eventos if e["event"] == "auto"]
+
+    def test_pausar_en_cada_fase_y_seguir_donde_estaba(self):
+        entera = self.corre(self.pide())
+        pasos, bloques = self.h.cuenta["pasos"], sum(self.cuenta_bloques.values())
+        elegidas = self.estado()["selection"]["key"]
+        for fase in autovoice.PHASE_NAMES[:-1]:
+            shutil.rmtree(self.d)
+            pedida = []
+
+            def aviso(ev, fase=fase, pedida=pedida):
+                if ev["event"] == "auto" and ev["phase"] == fase and ev["phase_value"] >= (0.3 if fase != "pick" else 0.0) and not pedida:
+                    pedida.append(ev["phase_value"])
+                    open(self.pausa, "w").close()
+
+            with self.subTest(fase=fase):
+                r = self.corre(self.pide(), Herramientas(aviso))
+                self.assertEqual((r["status"], r["phase"]), ("paused", fase))
+                self.assertFalse(os.path.exists(self.pausa), "el aviso de pausa tiene que desaparecer")
+                hechos, dados, iba = self.cuenta_bloques, self.h.cuenta["pasos"], self.totales()[-1]
+                r = self.corre(self.pide())
+                self.assertGreaterEqual(self.totales()[0], iba, "al seguir, el total no puede volver atras")
+                self.assertEqual((r["status"], r["voice_seconds"]), ("done", entera["voice_seconds"]))
+                self.assertEqual(self.estado()["selection"]["key"], elegidas)
+                self.assertEqual(hechos & self.cuenta_bloques, Counter(), "un bloque terminado se ha vuelto a limpiar")
+                self.assertEqual(sum((hechos + self.cuenta_bloques).values()), bloques)
+                self.assertEqual(dados + self.h.cuenta["pasos"], pasos, "se han repetido pasos de entrenamiento")
+
+    def test_un_apagon_en_cualquier_momento(self):
+        """Se corta justo antes o justo despues de cada cambio en el disco (de uno en uno, saltando)."""
+        cambia, n = autobase.replace, [0]
+
+        def contada(tmp, path, corte=None, despues=False):
+            n[0] += 1
+            if n[0] == corte and not despues:
+                raise Apagon()
+            cambia(tmp, path)
+            if n[0] == corte:
+                raise Apagon()
+
+        def con(corte, despues):
+            n[0] = 0
+            f = lambda tmp, path: contada(tmp, path, corte, despues)
+            return mock.patch.multiple(autobase, replace=f), mock.patch.multiple(autovoice, replace=f)
+
+        a, b = con(None, False)
+        with a, b:
+            entera = self.corre(self.pide())
+        total, clave = n[0], self.estado()["selection"]["key"]
+        self.assertGreater(total, 12)
+        for corte in range(1, total + 1, max(1, total // 9)):
+            for despues in (False, True):
+                shutil.rmtree(self.d)
+                a, b = con(corte, despues)
+                with self.subTest(corte=corte, despues=despues):
+                    with a, b, self.assertRaises(Apagon):
+                        self.corre(self.pide())
+                    r = self.corre(self.pide())
+                    self.assertEqual((r["status"], r["voice_seconds"], self.estado()["selection"]["key"]), ("done", entera["voice_seconds"], clave))
+                    self.assertEqual([f for _, _, fs in os.walk(self.d) for f in fs if f.endswith(".tmp")], [])
+
+    def test_cambiar_una_opcion_solo_rehace_ese_audio(self):
+        self.corre(self.pide())
+        r = self.pide()
+        r["sources"][0]["noise"] = "sí"
+        self.assertEqual(self.corre(r)["status"], "done")
+        self.assertEqual({k[0] for k in self.cuenta_bloques}, {"ana"})
+        # Quitar un audio y volver a ponerlo tampoco lo limpia otra vez.
+        self.corre(dict(r, sources=r["sources"][1:]))
+        self.assertEqual(self.corre(r)["status"], "done")
+        self.assertEqual(self.cuenta_bloques, Counter())
+
+    def test_mas_vueltas_sigue_el_entrenamiento(self):
+        self.corre(self.pide())
+        antes = self.h.cuenta["pasos"]
+        self.corre(self.pide(epochs=3))
+        self.assertEqual(self.h.cuenta["pasos"], antes // 2)
+
+    def test_una_voz_terminada_mejora_con_el_audio_que_se_anade(self):
+        """Aunque ya hubiera voz de sobra. La de antes sigue en su sitio hasta que termina la nueva."""
+        out = os.path.join(self.d, "Ana.surgevoice")
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            pide = lambda *f, **k: self.pide(f, minutes=0.6, epochs=2, output=out, **k)
+            self.assertEqual(list(self.corre(pide("ana"))["by_source"]), ["ana"])
+            self.assertGreater(sum(s["done"]["0"][1] for s in self.estado()["sources"]), 36 * autovoice.SPARE, "la prueba necesita voz de sobra")
+            antes, vista, previsto = huella(out), [], []
+
+            def aviso(ev):
+                if ev["event"] == "auto" and ev["phase"] == "train":
+                    vista.append(huella(out))
+                if ev["event"] == "auto" and ev["phase"] == "clean":
+                    previsto.append(self.auto_train())
+
+            self.assertEqual(self.corre(pide("ana", "ana con musica", stop_after="analyze"))["status"], "plan")  # la ventana lo pide antes
+            r = self.corre(pide("ana", "ana con musica"), Herramientas(aviso))
+            self.assertEqual((r["status"], sorted(r["by_source"])), ("done", ["ana", "ana con musica"]))
+            self.assertEqual({k[0] for k in self.cuenta_bloques}, {"ana con musica"}, "solo se limpia lo nuevo")
+            self.assertGreater(self.h.cuenta["pasos"], 0)
+            self.assertEqual(set(vista), {antes})
+            self.assertNotEqual(huella(out), antes)
+            self.assertEqual((huella(r["previous"]), os.path.dirname(r["previous"])), (antes, os.path.join(self.d, "anteriores")), "la anterior se guarda")
+            self.assertTrue(any("anteriores" in t for t in r["tips"]), r["tips"])
+            self.assertGreater(min(previsto), 0.0, "el tiempo tiene que contar con que se entrena otra vez")
+            # A partir de ahi ya no se le debe nada: pedirlo otra vez no hace nada.
+            r = self.corre(pide("ana", "ana con musica"))
+            self.assertEqual((sum(self.cuenta_bloques.values()), self.h.cuenta["pasos"], self.h.cuenta["exportar"]), (0, 0, 0))
+            self.assertIn("ya estaba entrenada con estos audios", r["tips"][0])
+            self.assertFalse(any("anteriores" in t for t in r["tips"]), r["tips"])
+            self.assertEqual(len(os.listdir(os.path.join(self.d, "anteriores"))), 1)
+
+    def auto_train(self):
+        """Lo que se calcula que tardara el entrenamiento, con lo que hay apuntado ahora."""
+        return self.vivo.forecast()["train"]
+
+    def test_una_voz_terminada_no_se_cambia_por_una_peor(self):
+        r = self.corre(self.pide(quality="best", minutes=1.6, epochs=3))
+        self.assertEqual(r["status"], "done")
+        antes = huella(r["output"])
+        self.assertEqual(self.corre(self.pide(quality="fast", stop_after="analyze"))["status"], "plan")  # preguntar cuanto tarda no la olvida
+        for borra in (False, True):
+            with self.subTest(sin_archivos_de_trabajo=borra):
+                if borra:  # los que el LEEME dice que se pueden borrar al terminar
+                    for d in ("limpias", "frases", "niveles", "elegidas", "muestras"):
+                        shutil.rmtree(os.path.join(self.d, "auto", d))
+                r2 = self.corre(self.pide(quality="fast"))
+                self.assertEqual((r2["status"], r2["voice_seconds"], huella(r2["output"])), ("done", r["voice_seconds"], antes))
+                self.assertEqual((sum(self.cuenta_bloques.values()), self.h.cuenta["pasos"], self.h.cuenta["exportar"], self.h.cuenta["cronometro"]), (0, 0, 0, 0))
+                self.assertIn("más calidad («La mejor»)", r2["tips"][0])
+        # Con otro audio si se entrena de nuevo, con la calidad que se pide.
+        shutil.copy(self.a["ana"], os.path.join(os.path.dirname(self.d), "otra.wav"))
+        r = self.pide(quality="fast")
+        r["sources"].append({"path": os.path.join(os.path.dirname(self.d), "otra.wav"), "id": "otra"})
+        r = self.corre(r)
+        self.assertGreater(self.h.cuenta["pasos"], 0)
+        self.assertIn("otra", r["by_source"])
+
+    def test_un_audio_de_otra_persona_no_cambia_la_voz_terminada(self):
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            antes = huella(self.corre(self.pide(("ana",), minutes=0.6))["output"])
+            r = self.corre(self.pide(("ana", "leo"), minutes=0.6))
+            self.assertEqual((r["status"], r["what"]), ("need", "speaker"))
+            self.assertIn("Ha aparecido otra voz", r["message"])
+            voces = next(e for e in self.h.eventos if e["event"] == "need")["speakers"]
+            ella = [v["id"] for v in voces if v["chosen_before"]]
+            self.assertEqual((len(voces), len(ella)), (2, 1))
+            r = self.corre(self.pide(("ana", "leo"), minutes=0.6, answer={"speaker": ella, "more_audio": "continue"}))
+        self.assertEqual((r["status"], self.h.cuenta["pasos"], huella(r["output"])), ("done", 0, antes))
+        self.assertEqual(r["tips"][0], "«leo» no ha cambiado la voz. No se ha usado: habla otra persona.")
+        self.assertIn("habla otra persona", r["sources"][1]["note"])
+
+    def test_cambiar_todos_los_audios_empieza_de_nuevo(self):
+        """Lo que se contesto sobre los de antes ya no dice nada: con una sola voz no hay nada que preguntar."""
+        self.assertEqual(self.corre(self.pide(("ana",)))["status"], "done")
+        r = self.corre(self.pide(("leo",)))
+        self.assertEqual((r["status"], list(r["by_source"])), ("done", ["leo"]))
+        self.assertGreater(self.h.cuenta["pasos"], 0)
+        self.assertIn("La que ya tenías se guarda", " ".join(e["message"] for e in self.h.eventos if e["event"] == "notice"))
+
+    def test_borrar_la_voz_limpia_solo_obliga_a_limpiar_otra_vez(self):
+        r = self.corre(self.pide(("ana",)))
+        shutil.rmtree(os.path.join(self.d, "auto", "limpias"))
+        r2 = self.corre(self.pide(("ana", "ana con musica")))
+        self.assertEqual((r2["status"], sorted(r2["by_source"]), {s["state"] for s in r2["sources"]} & {"failed"}), ("done", ["ana", "ana con musica"], set()))
+        self.assertEqual(r["status"], "done")
+
+    def test_dice_que_audio_no_ha_hecho_falta(self):
+        with mock.patch.multiple(autovoice, MIN_SECONDS=20.0, LOOK_SECONDS=10.0):
+            r = self.corre(self.pide(("ana", "ana con musica"), minutes=0.5))
+        self.assertEqual({s["id"]: s["state_text"] for s in r["sources"]}["ana con musica"], "No ha hecho falta")
+        self.assertIn("«ana con musica» no ha hecho falta: con esta calidad basta con 30 s de voz.", r["tips"][0])
+
+    def test_un_audio_que_no_se_encontraba_y_vuelve(self):
+        falta = os.path.join(os.path.dirname(self.d), "vuelve.wav")
+        r = self.pide(("ana",))
+        r["sources"].append({"path": falta, "id": "vuelve"})
+        fin = self.corre(r)
+        self.assertEqual((fin["status"], fin["sources"][1]["state"]), ("done", "failed"))
+        self.assertEqual(self.corre(r)["sources"][1]["note"], fin["sources"][1]["note"])
+        shutil.copy(self.a["ana con musica"], falta)
+        self.assertIn("vuelve", self.corre(r)["by_source"])
+
+    def test_otro_entrenamiento_no_pisa_la_voz_de_antes(self):
+        r = self.corre(self.pide())
+        guardada = huella(r["output"])
+        r2 = self.corre(self.pide(("ana con musica",)))
+        self.assertTrue(r2["output"].endswith("Ana (2).surgevoice"))
+        self.assertEqual(huella(r["output"]), guardada)
+
+    def test_solo_escuchar_devuelve_el_plan_y_los_tiempos(self):
+        r = self.corre(self.pide(stop_after="analyze"))
+        self.assertEqual((r["status"], [q["label"] for q in r["qualities"]]), ("plan", ["Rápida", "Buena", "La mejor"]))
+        t = [q["eta_seconds"] for q in r["qualities"]]
+        self.assertEqual(t, sorted(t))
+        self.assertEqual({s["id"]: s["plan"]["separate"] for s in r["sources"]}, {"ana": "no", "ana con musica": "where"})
+        self.assertEqual(self.cuenta_bloques, Counter())
+
+
+class PreguntasTest(Base):
+    def test_quien_habla(self):
+        r = self.corre(self.pide(("ana", "leo")))
+        self.assertEqual((r["status"], r["what"]), ("need", "speaker"))
+        q = next(e for e in self.h.eventos if e["event"] == "need")
+        self.assertEqual([s["id"] for s in q["speakers"]], ["A", "B"])
+        for s in q["speakers"]:
+            self.assertEqual(len(s["samples"]), 3)
+            for m in s["samples"]:
+                self.assertAlmostEqual(wav_info(m["path"])["seconds"], m["seconds"], delta=0.1)
+        ana = next(s["id"] for s in q["speakers"] if s["sources"] == ["ana"])
+        self.assertEqual(self.corre(self.pide(("ana", "leo")))["status"], "need")  # sin contestar se vuelve a preguntar
+        with self.assertRaises(UserError):
+            self.corre(self.pide(("ana", "leo"), answer={"speaker": ["Z"]}))
+        r = self.corre(self.pide(("ana", "leo"), answer={"speaker": [ana], "more_audio": "continue"}))
+        self.assertEqual((r["status"], list(r["by_source"])), ("done", ["ana"]))
+        self.assertIn("Es la voz de otra persona.", [x["why"] for x in r["left_out"]])
+        # Y con las dos elegidas (si fueran la misma persona) se usan los dos audios.
+        r = self.corre(self.pide(("ana", "leo"), minutes=3, answer={"speaker": "all"}))
+        self.assertEqual(set(r["by_source"]), {"ana", "leo"})
+
+    def test_si_parecia_una_voz_y_son_dos_se_pregunta(self):
+        def todo_junto(ph):
+            for p in ph:
+                p["speaker"] = 0
+            return False
+
+        with mock.patch.object(pick, "group_speakers", todo_junto):  # al escuchar los primeros minutos parecia una sola
+            self.assertEqual(self.corre(self.pide(("ana", "leo")))["status"], "done")
+        self.assertEqual(self.corre(self.pide(("ana", "leo", "ana con musica")))["what"], "speaker")  # al oir mas se ve que son dos
+        q = self.h.eventos[-1]
+        self.assertEqual((q["unsure"], [s["chosen_before"] for s in q["speakers"]]), (False, [False, False]))
+        self.assertIn("Se oyen 2 voces distintas.", q["message"])
+
+    def test_si_no_esta_claro_cuantas_voces_hay_lo_dice(self):
+        real = pick.group_speakers
+        with mock.patch.object(pick, "group_speakers", lambda ph: real(ph) or True):
+            self.assertEqual(self.corre(self.pide(("ana", "leo")))["what"], "speaker")
+        q = self.h.eventos[-1]
+        self.assertTrue(q["unsure"])
+        self.assertIn("No está claro cuántas personas hablan", q["message"])
+        self.assertIn("Si varias son la misma persona, elígelas todas.", q["message"])
+
+    def test_poco_audio(self):
+        r = self.corre(self.pide(("ana", "ana con musica"), answer=None))
+        q = self.h.eventos[-1]
+        self.assertEqual((r["status"], q["what"], q["can_continue"]), ("need", "more_audio", True))
+        self.assertIn("Añade más audios o sigue de todas formas", q["message"])
+        self.assertEqual(self.corre(self.pide(("ana", "ana con musica")))["status"], "done")
+
+    def test_con_menos_de_un_minuto_no_se_puede(self):
+        self.assertEqual(self.corre(self.pide(("corta",)))["status"], "need")  # aunque se conteste que siga
+        q = self.h.eventos[-1]
+        self.assertFalse(q["can_continue"])
+        self.assertIn("al menos 1 minuto", q["message"])
+
+    def test_el_modelo_que_separa(self):
+        h = Herramientas()
+        h.con_separador = h.separador_listo = False
+        self.assertEqual(self.corre(self.pide(), h)["what"], "stems_model")
+        h = Herramientas()
+        h.con_separador = h.separador_listo = False
+        r = self.corre(self.pide(answer={"stems_model": "skip", "more_audio": "continue"}), h)
+        self.assertEqual((r["status"], h.cuenta["descarga"], h.sep.tramos), ("done", 0, 0))
+        self.assertEqual(list(r["by_source"]), ["ana"])  # con musica debajo no se entrena
+        self.assertEqual(r["left_out"][0]["why"], "Tiene música debajo y no se ha podido quitar.")
+        self.assertIn("falta el modelo de separación", next(s["note"] for s in r["sources"] if s["id"] == "ana con musica"))
+        h = Herramientas()
+        h.con_separador = h.separador_listo = False
+        r = self.corre(self.pide(answer={"stems_model": "accept", "more_audio": "continue"}), h)  # ahora si: se escucha otra vez
+        self.assertEqual((r["status"], h.cuenta["descarga"], set(r["by_source"])), ("done", 1, {"ana", "ana con musica"}))
+        self.assertGreater(h.sep.tramos, 0)
+
+
+class PermisoTest(Base):
+    def test_sin_permiso_no_se_abre_ni_un_audio(self):
+        doc = os.path.join(self.t.name, "permiso.pdf")
+        with open(doc, "w") as f:
+            f.write("firmado")
+        bien = hashlib.sha256(b"firmado").hexdigest()
+        escrito = dict(PERMISO, basis="written_permission")
+        malos = [None, {}, "sí", dict(PERMISO, basis="otro"), dict(PERMISO, voice_owner=" "), dict(PERMISO, confirmed=False), dict(PERMISO, confirmed="true"),
+                 dict(PERMISO, date=""), dict(PERMISO, date="ayer"), escrito, dict(escrito, document={"path": doc}), dict(escrito, document={"path": doc, "sha256": "0" * 64}),
+                 dict(escrito, document={"path": doc + "x", "sha256": bien})]
+        abiertos = []
+        with mock.patch.object(WavReader, "__init__", lambda self, path: abiertos.append(path)):
+            for c in malos:
+                with self.subTest(c=c), self.assertRaises(UserError):
+                    self.corre(self.pide(consent=c))
+        self.assertEqual((abiertos, os.path.exists(self.d)), ([], False))
+        c = autobase.check_consent(dict(escrito, document={"path": doc, "sha256": bien.upper()}))
+        self.assertEqual(c["document"], {"path": doc, "sha256": bien})
+        m = autobase.consent_for_model(c)
+        # La biblioteca de voces de la app lee "document" como texto: con otra cosa diria que falta el permiso.
+        self.assertEqual((m["document"], m["document_sha256"], m["own_voice"], m["authorized"]), ("permiso.pdf", bien, False, True))
+
+    def test_cada_permiso_queda_apuntado(self):
+        self.corre(self.pide(stop_after="analyze"))
+        self.corre(self.pide(stop_after="analyze", consent=dict(PERMISO, date="2026-02-01")))
+        self.corre(self.pide(stop_after="analyze", consent=dict(PERMISO, date="2026-02-01")))
+        self.assertEqual([c["date"] for c in self.estado()["consents"]], ["2026-01-15", "2026-02-01"])
+
+
+class FallosTest(Base):
+    def test_si_ningun_audio_vale_lo_dice(self):
+        with self.assertRaisesRegex(UserError, "No se puede usar ningún audio.*no es un archivo WAV"):
+            self.corre(self.pide(("rota",)))
+        with self.assertRaisesRegex(UserError, "Añade al menos uno"):
+            self.corre(self.pide(()))
+
+    def test_la_voz_no_se_guarda_encima_de_un_audio(self):
+        r = self.pide()
+        antes = huella(r["sources"][0]["path"])
+        with self.assertRaisesRegex(UserError, "encima de uno de tus audios"):
+            self.corre(dict(r, output=r["sources"][0]["path"]))
+        self.assertEqual(huella(r["sources"][0]["path"]), antes)
+
+    def test_disco_sin_sitio(self):
+        with mock.patch.object(shutil, "disk_usage", return_value=types.SimpleNamespace(free=10 ** 8)), self.assertRaisesRegex(UserError, "hacen falta .* GB y quedan 0,1 GB"):
+            self.corre(self.pide())
+
+    def test_sin_memoria_lo_dice_y_no_culpa_al_audio(self):
+        lleno = RuntimeError("[enforce fail] DefaultCPUAllocator: can't allocate memory")
+        for metodo, e in (("time_training", lleno), ("separator", MemoryError()), ("train", lleno)):  # en el orden en que hacen falta
+            with self.subTest(metodo=metodo), mock.patch.object(Herramientas, metodo, side_effect=e), self.assertRaisesRegex(UserError, "sin memoria"):
+                self.corre(self.pide())
+        self.assertEqual(self.corre(self.pide())["status"], "done")
+
+    def test_disco_lleno_a_mitad_no_culpa_al_audio(self):
+        escribe, n = WavWriter.write, [0]
+
+        def llena(self, x):
+            n[0] += 1
+            if n[0] > 3:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return escribe(self, x)
+
+        with mock.patch.object(WavWriter, "write", llena), self.assertRaisesRegex(UserError, "Se ha llenado el disco"):
+            self.corre(self.pide())
+        self.assertEqual(self.corre(self.pide())["status"], "done")
+
+    def test_un_audio_que_desaparece_a_medias_deja_lo_que_dio(self):
+        copia = os.path.join(os.path.dirname(self.d), "copia.wav")
+        shutil.copy(self.a["ana con musica"], copia)
+        r = self.pide(("ana",), minutes=1.6)
+        r["sources"].append({"path": copia, "id": "copia"})
+        hecho = []
+
+        def aviso(ev):
+            for s in ev.get("sources", ()):
+                if s["id"] == "copia" and s["good_seconds"] > 0 and not hecho:
+                    hecho.append(1)
+                    open(self.pausa, "w").close()
+
+        self.assertEqual(self.corre(r, Herramientas(aviso))["status"], "paused")
+        os.remove(copia)
+        fin = self.corre(r)
+        self.assertEqual(fin["status"], "done")
+        self.assertIn("copia", fin["by_source"])
+
+    def test_un_video_muy_fuerte_no_se_recorta(self):
+        """El audio de algunos videos pasa de 1,0 (llega en coma flotante): ni se corta ni se toma por saturado."""
+        with WavReader(self.a["ana"]) as r:
+            x = r.read(0, r.frames)[:, 0]
+        x *= 1.35 / np.abs(x).max()
+        fuerte = os.path.join(os.path.dirname(self.d), "fuerte.wav")
+        write_wav_float(fuerte, x, SR)
+        r = self.corre(self.pide(sources=[{"path": fuerte, "noise": "no", "echo": "no"}]))
+        self.assertEqual(r["status"], "done")
+        auto = autovoice.AutoVoice(self.pide(sources=[fuerte]), self.h)
+        auto.s = self.estado()
+        bajadas = [p for p in auto._phrases() if p.get("gain")]
+        self.assertTrue(bajadas)
+        for p in bajadas:
+            y, _ = auto._load(p)
+            ini = round(p["start"] * SR)
+            self.assertGreater(np.abs(y).max(), 1.0)
+            self.assertGreater(sa.si_sdr(y, x[ini : ini + len(y)]), 40)
+        for f in r["clean_files"]:
+            with WavReader(f) as w:
+                self.assertLessEqual(np.abs(w.read(0, w.frames)).max(), 10 ** (-1 / 20) + 1e-4)
+
+    def test_dos_a_la_vez_en_la_misma_carpeta(self):
+        os.makedirs(os.path.join(self.d, "auto"))
+        with autobase.only_one(os.path.join(self.d, "auto", "en_uso.lock")), self.assertRaisesRegex(UserError, "otra ventana"):
+            self.corre(self.pide())
+        self.assertEqual(self.corre(self.pide(stop_after="analyze"))["status"], "plan")
+
+    def test_un_audio_dentro_de_las_carpetas_de_trabajo(self):
+        with self.assertRaisesRegex(UserError, "carpetas de trabajo"):
+            self.corre(self.pide(sources=[{"path": os.path.join(self.d, "dataset", "x.wav")}]))
+
+    def test_estado_estropeado(self):
+        self.corre(self.pide(stop_after="analyze"))
+        with open(os.path.join(self.d, "auto.json"), "w") as f:
+            f.write('{"format": 1, "sources": [{"pa')
+        self.assertEqual(self.corre(self.pide())["status"], "done")
+
+    def test_una_voz_hecha_con_la_version_anterior(self):
+        """A su auto.json le falta lo que ahora se apunta de la voz terminada: vale igual, sin limpiar ni entrenar otra vez."""
+        antes, s = self.corre(self.pide()), self.estado()
+        s["selection"] = {k: v for k, v in s["selection"].items() if k not in ("by", "from")}
+        del s["trained"]
+        with open(os.path.join(self.d, "auto.json"), "w") as f:
+            json.dump(s, f)
+        r = self.corre(self.pide())
+        self.assertEqual([r[k] for k in ("status", "by_source", "output")], [antes[k] for k in ("status", "by_source", "output")])
+        self.assertEqual((self.h.cuenta["pasos"], self.cuenta_bloques), (0, Counter()))
+
+
+class PiezasTest(unittest.TestCase):
+    def test_tiempo_en_palabras(self):
+        casos = [(5, False, "Queda menos de 1 minuto."), (60, False, "Queda alrededor de 1 minuto."), (240, False, "Quedan unos 4 minutos."), (740, False, "Quedan unos 10 minutos."),
+                 (240, True, "Quedan como mucho 4 minutos."), (3600, True, "Queda como mucho 1 hora."), (4300, True, "Queda como mucho 1 hora y 10 minutos."),
+                 (7300, False, "Quedan unas 2 horas."), (16 * 3600, True, "Quedan como mucho 16 horas."), (62 * 3600, True, "Quedan como mucho 2 días y 14 horas.")]
+        for s, m, t in casos:
+            self.assertEqual(autobase.eta_text(s, m), t)
+        self.assertEqual([autobase.minutes_text(s) for s in (8, 60, 95, 1500)], ["8 s", "1 min", "1 min 35 s", "25 min"])
+
+    def test_reparto_por_todo_el_audio(self):
+        for n in (0, 1, 2, 5, 8, 13):
+            self.assertEqual(sorted(autovoice.spread(n)), list(range(n)))
+        self.assertEqual(autovoice.spread(8)[:4], [0, 4, 2, 6])
+
+    def test_json_atomico(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.json")
+            autobase.write_json(p, {"a": 1})
+            with self.assertRaises(TypeError):
+                autobase.write_json(p, {"a": object()})
+            self.assertEqual(autobase.read_json(p), {"a": 1})
+            self.assertIsNone(autobase.read_json(p + "no"))
+
+    def test_la_nota_no_cambia_sin_subir_la_version(self):
+        """Los bloques guardados llevan la nota dentro: si se cambian los umbrales hay que subir CLEAN_VERSION."""
+        self.assertEqual((autovoice.CLEAN_VERSION, pick.GOOD_AT, pick.REGULAR_AT), (1, 70, 45))
+
+
+if __name__ == "__main__":
+    unittest.main()

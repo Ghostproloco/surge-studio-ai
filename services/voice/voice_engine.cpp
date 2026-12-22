@@ -1,4 +1,5 @@
 #include "services/voice/voice_engine.h"
+#include "dsp/pitch/pitch.h"
 #include "services/voice/voice_compute.h"
 
 #include <algorithm>
@@ -95,7 +96,7 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
     fs::create_directories(p.tmp, ec);
     fs::path req = p.tmp / ("peticion_" + newId() + ".json");
     std::string err;
-    if (!writeFileAtomic(req, request.dump(), err)) {
+    if (!writeFileAtomic(req, request.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), err)) {
         r.error = "No se pudo escribir la peticion: " + err;
         return r;
     }
@@ -163,6 +164,43 @@ InstallState readInstallState(const Paths& p) {
     return st;
 }
 
+bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, const LineSink& onLine,
+               const std::atomic<bool>* cancel, std::string& error) {
+    std::error_code ec;
+    if (fs::exists(envPython(p), ec)) return true;
+    if (!py.ok) {
+        error = py.error;
+        return false;
+    }
+    fs::create_directories(p.root, ec);
+    std::string last;
+    int code = -1;
+    std::vector<std::string> args = py.cmd;
+    args.insert(args.end(), {"-m", "venv", pathToUtf8(p.env)});
+    const bool ran = run(args, [&](const std::string& line) {
+        if (!line.empty()) last = line;
+        if (onLine) onLine(last);
+    }, cancel, code, 10 * 60 * 1000);
+    if (ran && code == 0 && fs::exists(envPython(p), ec)) return true;
+    error = (cancel && cancel->load()) ? "Cancelado" : "No se pudo crear el entorno de Python. " + last;
+    return false;
+}
+
+bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<std::string>& args, const LineSink& onLine,
+                  const std::atomic<bool>* cancel, std::string& error) {
+    std::string last;
+    int code = -1;
+    std::vector<std::string> cmd = {pathToUtf8(envPython(p))};
+    cmd.insert(cmd.end(), args.begin(), args.end());
+    const bool ran = run(cmd, [&](const std::string& line) {
+        if (!line.empty()) last = line;
+        if (onLine) onLine(last);
+    }, cancel, code, 0);
+    if (ran && code == 0) return true;
+    error = (cancel && cancel->load()) ? "Cancelado" : last;
+    return false;
+}
+
 bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& run,
                    const std::function<void(int, const std::string&, double, const std::string&)>& onStep,
                    const std::atomic<bool>* cancel, std::string& error, const std::string& flavorKeyStr) {
@@ -179,35 +217,26 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
     }
     fs::create_directories(p.root, ec);
     fs::remove(p.marker(), ec);  // si algo falla a medias, queda como no instalado
-    std::string last;
     auto keepLast = [&](int step, const std::string& text, double frac) {
         return [&, step, text, frac](const std::string& line) {
-            if (!line.empty()) last = line;
-            if (onStep) onStep(step, text, frac, last);
+            if (onStep) onStep(step, text, frac, line);
         };
     };
-    int code = -1;
     // 1. Entorno virtual.
     if (!fs::exists(envPython(p), ec)) {
         const std::string t = "Creando el entorno de Python aislado";
         if (onStep) onStep(1, t, 0.0, "");
-        std::vector<std::string> args = py.cmd;
-        args.insert(args.end(), {"-m", "venv", pathToUtf8(p.env)});
-        if (!run(args, keepLast(1, t, 0.0), cancel, code, 10 * 60 * 1000) || code != 0 || !fs::exists(envPython(p), ec)) {
-            error = (cancel && cancel->load()) ? "Cancelado" : "No se pudo crear el entorno de Python. " + last;
-            return false;
-        }
+        if (!ensureEnv(p, py, run, keepLast(1, t, 0.0), cancel, error)) return false;
     }
     // 2. Paquetes fijados, solo binarios oficiales de PyPI.
     {
         const std::string t = flavor == Flavor::Cuda ? "Instalando PyTorch para GPU NVIDIA y paquetes de audio (descarga muy grande)"
                                                      : "Instalando PyTorch y paquetes de audio (descarga grande)";
         if (onStep) onStep(2, t, 0.05, "");
-        if (!run({pathToUtf8(envPython(p)), "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
-                  "--progress-bar", "off", "--only-binary=:all:", "-r", pathToUtf8(reqFile)},
-                 keepLast(2, t, 0.05), cancel, code, 0) ||
-            code != 0) {
-            error = (cancel && cancel->load()) ? "Cancelado" : "La instalacion de paquetes fallo. " + last;
+        if (!runEnvPython(p, run, {"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
+                                   "--only-binary=:all:", "-r", pathToUtf8(reqFile)},
+                          keepLast(2, t, 0.05), cancel, error)) {
+            if (error != "Cancelado") error = "La instalacion de paquetes fallo. " + error;
             return false;
         }
     }
@@ -242,7 +271,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
                    {"installed_at", timestampIso()},
                    {"requirements", readText(reqFile)}};
     std::string err;
-    if (!writeFileAtomic(p.marker(), marker.dump(2), err)) {
+    if (!writeFileAtomic(p.marker(), marker.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), err)) {
         error = err;
         return false;
     }
@@ -266,21 +295,169 @@ bool uninstallEngine(const Paths& p, std::string& error) {
     return true;
 }
 
+// Ajustes de una toma, tal como los entiende el trabajador.
+static json convertSettings(const ConvertParams& c) {
+    json j = {{"mode", c.natural ? "natural" : "classic"},
+              {"index_rate", c.index.empty() && !c.embeddedIndex ? 0.0 : std::clamp(c.indexRate, 0.0, 1.0)},
+              {"protect", std::clamp(c.protect, 0.0, 0.5)},
+              {"rms_mix", std::clamp(c.rmsMix, 0.0, 1.0)},
+              {"speaker", std::max(0, c.speaker)}};
+    if (c.key == KeyMode::Manual)
+        j["transpose"] = std::clamp(c.transpose, -24.0, 24.0);
+    else
+        j["transpose"] = c.key == KeyMode::Octaves ? "auto" : "auto_free";
+    if (c.natural) {
+        j["consonants"] = std::clamp(c.consonants, 0.0, 1.0);
+        j["syllables"] = std::clamp(c.syllables, 0.0, 1.0);
+        j["noise"] = std::clamp(c.noise, 0.0, 1.0);
+    }
+    return j;
+}
+
 json makeConvertRequest(const Paths& p, const ConvertParams& c, const std::string& input, const std::string& output,
                         int outRate) {
-    return {{"base_dir", pathToUtf8(p.base)},
-            {"model", c.model},
-            {"index", c.index},
-            {"input", input},
-            {"output", output},
-            {"out_sr", outRate},
-            {"transpose", std::clamp(c.transpose, -24.0, 24.0)},
-            {"index_rate", c.index.empty() && !c.embeddedIndex ? 0.0 : std::clamp(c.indexRate, 0.0, 1.0)},
-            {"protect", std::clamp(c.protect, 0.0, 0.5)},
-            {"rms_mix", std::clamp(c.rmsMix, 0.0, 1.0)},
-            {"speaker", std::max(0, c.speaker)},
-            {"device", "auto"},
-            {"seed", 0}};
+    json j = convertSettings(c);
+    j.update({{"base_dir", pathToUtf8(p.base)},
+              {"model", c.model},
+              {"index", c.index},
+              {"input", input},
+              {"output", output},
+              {"out_sr", outRate},
+              {"device", "auto"},
+              {"seed", 0}});
+    if (c.voiceRange.is_object()) j["voice_range"] = c.voiceRange;
+    return j;
+}
+
+json makeBatchRequest(const Paths& p, const ConvertParams& c, const std::vector<ConvertItem>& items, int outRate) {
+    json j = makeConvertRequest(p, c, "", "", outRate);
+    j.erase("input");
+    j.erase("output");
+    j["items"] = json::array();
+    for (const ConvertItem& it : items) {
+        json one = it.own ? convertSettings(*it.own) : json::object();
+        one["input"] = it.input;
+        one["output"] = it.output;
+        j["items"].push_back(one);
+    }
+    return j;
+}
+
+static double number(const json& j, const char* key) {
+    return j.is_object() && j.contains(key) && j[key].is_number() ? j[key].get<double>() : 0.0;
+}
+
+bool parseConverted(const json& result, std::vector<Converted>& out) {
+    out.clear();
+    if (!result.is_object()) return false;
+    const json list = result.contains("items") ? result["items"] : json::array({result});
+    if (!list.is_array()) return false;
+    for (const json& j : list) {
+        if (!j.is_object() || !j.contains("output") || !j["output"].is_string()) return false;
+        out.push_back({j["output"].get<std::string>(), number(j, "transpose"), number(j, "peak"), number(j, "input_seconds")});
+    }
+    return !out.empty();
+}
+
+const std::vector<VoicePreset>& voicePresets() {
+    static const std::vector<VoicePreset> k = {
+        {"natural", "Natural", "Equilibrado. Lo mejor para casi todo.", true, 0.5, 0.33, 0.25, 0.5, 0.5, 0.4},
+        {"rap", "Rap", "Dicción clara: más de las consonantes de tu toma y de la fuerza de cada sílaba.", true, 0.4, 0.33, 0.15, 0.7,
+         0.7, 0.4},
+        {"canto", "Canto", "Notas largas y estables.", true, 0.5, 0.33, 0.25, 0.4, 0.35, 0.3},
+        {"clasico", "Clásico", "RVC sin mejoras, para comparar.", false, 0.75, 0.33, 0.25, 0.5, 0.5, 0.66666},
+    };
+    return k;
+}
+
+void applyPreset(const VoicePreset& v, ConvertParams& c) {
+    c.natural = v.natural;
+    c.indexRate = v.indexRate;
+    c.protect = v.protect;
+    c.rmsMix = v.rmsMix;
+    c.consonants = v.consonants;
+    c.syllables = v.syllables;
+    c.noise = v.noise;
+}
+
+const VoicePreset* matchPreset(const ConvertParams& c) {
+    auto same = [](double a, double b) { return std::abs(a - b) < 0.005; };
+    for (const VoicePreset& v : voicePresets()) {
+        if (v.natural != c.natural || !same(v.indexRate, c.indexRate) || !same(v.protect, c.protect) || !same(v.rmsMix, c.rmsMix)) continue;
+        if (!v.natural || (same(v.consonants, c.consonants) && same(v.syllables, c.syllables) && same(v.noise, c.noise))) return &v;
+    }
+    return nullptr;
+}
+
+std::vector<double> sungNotes(const AudioBuffer& audio, int64_t offset, int64_t frames) {
+    std::vector<double> notes;
+    frames = std::min(frames, audio.frames - offset);
+    if (offset < 0 || frames <= 0 || audio.channels.empty()) return notes;
+    std::vector<float> mono(size_t(frames), 0.0f);
+    const float g = 1.0f / float(audio.channels.size());
+    for (const auto& ch : audio.channels)
+        for (int64_t i = 0; i < frames; ++i) mono[size_t(i)] += g * ch[size_t(offset + i)];
+    const pitch::Track t = pitch::analyze(mono.data(), frames, audio.sampleRate);
+    for (size_t k = 0; k < t.size(); ++k)
+        if (t.voiced(k)) notes.push_back(t.midi[k]);
+    return notes;
+}
+
+static double percentile(const std::vector<double>& sorted, double q) {
+    const double at = q * double(sorted.size() - 1);
+    const size_t i = size_t(at);
+    return i + 1 < sorted.size() ? sorted[i] + (at - double(i)) * (sorted[i + 1] - sorted[i]) : sorted.back();
+}
+
+int bestShift(const std::vector<double>& notes, const VoiceRange& voice, int step) {
+    if (notes.empty() || !voice.known() || step < 1) return 0;
+    std::vector<double> sorted = notes;
+    std::sort(sorted.begin(), sorted.end());
+    const double lo = pitch::hzToMidi(voice.low), mid = pitch::hzToMidi(voice.mid), hi = pitch::hzToMidi(voice.high);
+    const double centre = percentile(sorted, 0.5);
+    int best = 0;
+    double bestCost = 0;
+    // De menos a más: ante la duda, lo que menos cambie la toma.
+    for (int m = 0; m <= 24; m += step)
+        for (const int k : {-m, m}) {
+            double outside = 0;
+            for (const double v : sorted) outside += std::max(lo - 2 - v - k, 0.0) + std::max(v + k - hi - 3, 0.0);
+            const double cost = outside / double(sorted.size()) + 0.25 * std::abs(centre + k - mid);
+            if ((m == 0) || cost < bestCost - 0.25) best = k, bestCost = cost;
+        }
+    return best;
+}
+
+PitchReport reportPitch(std::vector<double> notes, const VoiceRange& voice) {
+    PitchReport r;
+    r.voiceMid = voice.known() ? voice.mid : 0;
+    if (notes.size() < 100) return r;  // menos de medio segundo de voz con nota
+    r.octaves = bestShift(notes, voice, 12);
+    r.semitones = bestShift(notes, voice, 1);
+    std::sort(notes.begin(), notes.end());
+    r.takeMid = pitch::midiToHz(percentile(notes, 0.5));
+    return r;
+}
+
+std::string explainKey(const PitchReport& r, KeyMode key, double transpose) {
+    const std::string take = "Tu toma está en torno a " + std::to_string(int(std::lround(r.takeMid))) + " Hz";
+    const int st = key == KeyMode::Manual ? int(std::lround(transpose)) : key == KeyMode::Octaves ? r.octaves : r.semitones;
+    auto move = [](int n) -> std::string {
+        if (n == 0) return "no se cambia el tono";
+        const std::string way = n > 0 ? "se sube " : "se baja ";
+        const int m = std::abs(n);
+        if (m == 12) return way + "una octava";
+        if (m == 24) return way + "dos octavas";
+        return way + std::to_string(m) + (m == 1 ? " semitono" : " semitonos");
+    };
+    if (r.takeMid <= 0) return "No se ha encontrado voz con nota en la toma.";
+    if (r.voiceMid <= 0) return take + ". Este modelo no dice en qué registro se entrenó: elige abajo cómo es la voz.";
+    std::string s = take + " y la voz se entrenó alrededor de " + std::to_string(int(std::lround(r.voiceMid))) + " Hz: " + move(st) + ".";
+    // Lejos de su registro cualquier voz clonada pierde naturalidad: se avisa con lo que queda de distancia.
+    const double off = 12.0 * std::log2(r.takeMid / r.voiceMid) + st;
+    if (std::abs(off) > 8)
+        s += off > 0 ? " Aun así queda aguda para esta voz y puede sonar forzada." : " Aun así queda grave para esta voz y puede sonar forzada.";
+    return s;
 }
 
 fs::path stemsModelDir(const Paths& p) { return p.root / "stems"; }
@@ -339,6 +516,8 @@ std::string guessIndexFor(const fs::path& model) {
         if (lower(pathToUtf8(e.path().extension())) == ".index") all.push_back(e.path());
     }
     std::sort(all.begin(), all.end());
+    for (auto& f : all)
+        if (lower(pathToUtf8(f.stem())) == stem) return pathToUtf8(f);
     for (auto& f : all)
         if (!stem.empty() && lower(pathToUtf8(f.stem())).find(stem) != std::string::npos) return pathToUtf8(f);
     if (all.size() == 1) return pathToUtf8(all[0]);

@@ -1,7 +1,7 @@
 // Mezcla 1.5: bus a bus, sidechain, sobremuestreo, preajustes y automatizacion de parametros.
 #include <algorithm>
-#include <chrono>
 #include <cmath>
+#include <ctime>
 #include <memory>
 #include <vector>
 
@@ -408,9 +408,10 @@ TEST(rendimiento_saturacion_con_sobremuestreo) {
         FxParams p = fxDefaults(FxType::Saturation);
         p[SatOs] = float(os);
         p[SatDrive] = 12.0f;
-        const auto t0 = std::chrono::steady_clock::now();
+        // Tiempo de procesador, no de reloj: con el equipo ocupado en otra cosa la prueba dice lo mismo.
+        const std::clock_t t0 = std::clock();
         for (int i = 0; i < n; i += 256) proc->process(L.data() + i, R.data() + i, std::min(256, n - i), p, FxContext{});
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double ms = 1000.0 * double(std::clock() - t0) / CLOCKS_PER_SEC;
         std::printf("  saturacion %s: %.1f ms por 10 s de audio (%.0f veces tiempo real)\n",
                     os == 0 ? "sin sobremuestreo" : os == 1 ? "2x" : "4x", ms, 10000.0 / ms);
         CHECK(ms < 500.0);

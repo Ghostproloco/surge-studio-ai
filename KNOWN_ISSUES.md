@@ -5,9 +5,8 @@
 3. El master no lleva limitador por defecto: si la suma pasa de 0 dBFS, el WAV PCM sale recortado (usa el mastering automático o el limitador true peak).
    La app lo avisa en rojo en el informe de exportación. Solución: bajar el master, activar Normalizar
    o (desde la 0.4) poner un Limitador en el master.
-4. Remuestreo al importar con el filtro lineal de miniaudio (orden 8): correcto para trabajar,
-   no de calidad de masterización. Un original que ya llega a 0 dBFS puede superar ligeramente 0 dBFS tras remuestrear.
-   Además retrasa alrededor de 1 muestra (≈ 0,02 ms a 48 kHz; medido al importar 44,1 kHz en un proyecto de 48 kHz).
+4. Resuelto en 1.10.0-alpha.1: el conversor de frecuencia al importar ya no pierde agudos ni añade tonos falsos (`docs/EDITING.md`).
+   Un original que ya llega a 0 dBFS puede superar ligeramente 0 dBFS al convertirlo: es el pico real que ya tenía.
 5. Guardar un proyecto sin título lo guarda como "Proyecto sin titulo" en la carpeta de proyectos
    (sin preguntar nombre). Usa "Guardar como..." para elegir nombre.
 6. Si el sistema no tiene diálogo nativo (Linux sin zenity), se pide la ruta escrita o se usa el Navegador.
@@ -188,3 +187,18 @@
 142. El instalador nuevo no se ha podido ejecutar: no hay Windows y Wine no arranca en el contenedor. Se ha comprobado que contiene exactamente lo mismo que el portable más el desinstalador, y la lógica de actualizar/desinstalar está en `tools/installer/surge.nsi` y `tools/test_installer.sh`, sin ejecutar.
 143. El aviso de versiones nuevas solo funciona en Windows y solo consulta legendcourt.com. Mientras el propietario no publique `surge/version.json`, "Comprobar ahora" dirá que la web respondió 404.
 144. El instalador sigue sin firma digital: SmartScreen avisará al descargarlo.
+
+## Voces, importación y edición (1.10.0-alpha.1)
+145. Nadie ha escuchado todavía las voces nuevas: las mejoras están medidas con señales propias (`docs/VOICE_LAB.md`), no con oídos.
+146. El modo natural sube unos 2 cents el error de tono al cantar. El estilo «Clásico» sigue siendo el RVC de siempre.
+147. Entrenar en CPU son horas. Los tiempos con una tarjeta NVIDIA no se han podido medir.
+148. Separar personas por el sonido de su voz falla con dos voces muy parecidas o con mucha música: por eso pregunta y deja escuchar muestras.
+     Medido con señales de prueba: dos personas del mismo sexo se juntan sin avisar en el 5 % de los casos con audio limpio y el 12 % con ruido y otro vídeo; cuando hablan dos a la vez, se cuela cerca de la mitad de esas frases.
+     Pausar mientras se separa la música puede tardar unos 20 segundos (cancelar es inmediato). El tiempo que anuncia al principio se queda largo a propósito.
+149. Audio desde enlaces: sin probar con YouTube de verdad ni en Windows. YouTube cambia cada pocas semanas y puede dejar de funcionar hasta actualizar la herramienta (`docs/LINKS.md`).
+150. M4A, OGG, WMA y vídeos se abren con lo que trae Windows; sin probar allí. En Linux hacen falta las herramientas de enlaces.
+151. Al poner el primer efecto en una pista que mezcla clips mono y estéreo, los clips mono suben 3 dB: sin efectos cada clip usa su ley de panorama y con efectos la pista entera usa la de estéreo. Viene de la 1.0
+     y no se ha cambiado para no alterar las canciones ya mezcladas.
+152. El tempo de un audio se detecta bien si hay golpes claros. Con voz sola o ambientes puede no salir: entonces lo pregunta.
+153. Estirar mucho (más del doble o menos de la mitad) se nota. Para ritmos usa «Ritmo»; para voces, «Voz».
+154. Una voz terminada se mejora volviendo a entrenar desde el principio, no desde la anterior. La anterior se guarda, pero no se aprovecha para ir más rápido.

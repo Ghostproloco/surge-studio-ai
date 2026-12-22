@@ -28,7 +28,8 @@ SURGE PRODUCER (v1.0) y el mastering automático son código propio, sin modelos
   permite redistribuir el SDK. Pendiente de decisión del propietario; el soporte ASIO queda
   marcado como pendiente. WASAPI cubre la v0.1.
 - **VST3 SDK completo** (`public.sdk`, VSTGUI, ejemplos): no hace falta. Se usan solo las interfaces (MIT, versión 3.8 comprobada en la 0.9); la carga de módulos y los objetos del anfitrión son propios. Los ejemplos de Steinberg (AGain, ADelay) solo se compilaron en el entorno de desarrollo para probar, no se incluyen.
-- **FFmpeg**: LGPL/GPL según compilación; evitado de momento para no condicionar la distribución.
+- **FFmpeg dentro del programa**: LGPL/GPL según compilación; no se distribuye para no condicionar la distribución. Solo
+  llega, dentro de PyAV, si la persona instala "Audio desde enlaces" en su equipo (ver esa sección).
 
 ## Voice Lab (v0.5 y v0.6)
 Código incluido en el programa (`ai_worker/`): implementación propia en Python/PyTorch de HuBERT,
@@ -52,6 +53,35 @@ instalador ni del repositorio):
 
 Los modelos de voz (`.pth`, `.surgevoice`) los aporta o entrena la persona usuaria; el programa no incluye ninguno.
 Los preentrenados se verifican por tamaño y SHA-256 fijados y se cargan con `weights_only=True`.
+
+## Audio desde enlaces (v1.10)
+Código propio en `ai_worker/surge_voice/links*.py`, `media.py` y `commands_links.py`. Los paquetes que usa **no van en el
+programa, el instalador ni el repositorio**: se bajan de pypi.org al equipo de la persona, con su huella SHA-256 fijada en
+`ai_worker/requirements-enlaces.txt`, solo si pulsa instalar.
+
+| Paquete | Versión | Uso | Licencia |
+|---|---|---|---|
+| yt-dlp | 2026.12.12 | Bajar el audio de un enlace | Unlicense |
+| yt-dlp-ejs | 0.9.0 | Guiones que pide YouTube | Unlicense, MIT e ISC |
+| deno | 2.9.9 | Ejecutar esos guiones sin acceso a disco ni a red | MIT |
+| PyAV (`av`) | 19.1.0 | Abrir audio y vídeo | BSD-3-Clause; **dentro lleva FFmpeg y otras bibliotecas LGPL y GPL (x264, x265)** |
+| NumPy | 2.5.5 | Muestras de audio | BSD-3-Clause |
+| certifi | 2026.11.20 | Certificados de Mozilla | MPL-2.0 |
+| pycryptodomex | 3.24.2 | Descifrar el audio que las webs reparten en trozos cifrados (AES-128, no es DRM) | BSD-2-Clause y dominio público |
+
+Por las piezas GPL, PyAV no se puede meter dentro del instalador sin revisarlo antes.
+
+Las condiciones de YouTube no permiten bajar vídeos de otras personas sin su autorización ni con herramientas ajenas a la
+web. La ventana lo dice, pide declarar de quién es cada audio y no tiene cuentas, cookies ni forma de saltarse vídeos
+privados o de pago. Usarlo con YouTube o no es decisión de la empresa.
+
+## Voz automática (v1.10)
+Implementación propia, sin código ni modelos nuevos, a partir de la literatura publicada:
+- Reducción de ruido: log-MMSE (Y. Ephraim y D. Malah, "Speech enhancement using a minimum mean-square error log-spectral
+  amplitude estimator", IEEE TASSP 1985).
+- Reducción de eco: predicción lineal con retardo, WPE (T. Nakatani y otros, "Speech dereverberation based on
+  variance-normalized delayed linear prediction", IEEE TASLP 2010).
+- Separar a las personas que hablan: tono y timbre medidos en la señal. No usa modelos de huella de voz.
 
 ## Separación de pistas (v0.8)
 - **Código de Demucs 4.0.1** (Meta Platforms, Inc.), incluido reducido en `ai_worker/surge_voice/demucs/`:

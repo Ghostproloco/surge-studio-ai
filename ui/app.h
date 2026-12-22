@@ -9,6 +9,7 @@
 //    al hilo de interfaz mediante continuaciones.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <set>
 #include <chrono>
@@ -33,6 +34,7 @@
 #include "services/jobs/job_manager.h"
 #include "services/plugins/vst3_host.h"
 #include "services/library/file_index.h"
+#include "services/media/links.h"
 #include "services/restore/clip_restore.h"
 #include "services/settings/settings.h"
 #include "services/util/gpu_detect.h"
@@ -40,7 +42,10 @@
 #include "services/vocal/vocal_parts.h"
 #include "services/voice/voice_compute.h"
 #include "services/voice/voice_engine.h"
+#include "services/voice/voice_library.h"
+#include "services/voice/voice_auto.h"
 #include "services/voice/voice_training.h"
+#include "ui/media/derived_audio.h"
 #include "imgui.h"
 
 struct SDL_Window;
@@ -61,10 +66,16 @@ struct MeterState {
     float peakMax = -120;  // pico maximo desde el ultimo clic en su lectura (mezclador 2.0)
 };
 
+namespace smf {
+struct File;
+}
+
 struct Toast {
     std::string text;
     unsigned color;
     double until;
+    // Botones del aviso ("Ajustar a 120 BPM"). Al pulsar uno, el aviso se cierra.
+    std::vector<std::pair<std::string, std::function<void()>>> actions = {};
 };
 
 struct Command {
@@ -148,11 +159,19 @@ public:
 
     // Paneles.
     bool showBrowser_ = true, showInspector_ = true, showMixer_ = true, showPlaylist_ = true;
-    bool showHistory_ = false, showVoiceLab_ = false, showMonitor_ = false, showAudioSettings_ = false;
+    bool showHistory_ = false, showVoiceLab_ = false, showMonitor_ = false, showAudioSettings_ = false, showAppearance_ = false;
     bool showExport_ = false, showNewProject_ = false, showCommandPalette_ = false, showAbout_ = false;
     bool showFirstRun_ = false, showSaveWorkspace_ = false, showPathPrompt_ = false;
     bool resetLayout_ = true;
     std::string pendingWorkspace_;
+    // Las ventanas acoplables que se recuerdan de una vez para otra, con el nombre que llevan en el archivo.
+    std::array<std::pair<const char*, bool*>, 12> panels();
+    void rememberPanels();
+    unsigned panelsOpen_ = 0;      // las que había en el fotograma anterior, un bit por ventana
+    bool panelsKnown_ = false;     // el archivo leído las traía apuntadas
+    bool layoutChecked_ = false;   // la distribución guardada ya se ha mirado (una vez por archivo leído)
+    int playlistFirst_ = 0;  // fotogramas en los que se trae la Playlist delante (al crear o abrir un proyecto)
+    float dockWidth_ = 0;  // ancho de la zona de paneles en el fotograma anterior
     // Pellizco de dos dedos (pantallas tactiles): factor de zoom pendiente y su centro.
     float pinchZoom_ = 1.0f;
     float pinchX_ = 0, pinchY_ = 0;
@@ -173,6 +192,9 @@ public:
 
     // ---- Operaciones ----
     void toast(const std::string& text, unsigned color = 0x8965FF, double seconds = 4.0);
+    // Aviso con botones: espera mas y no se va mientras el raton esta encima.
+    void offer(const std::string& text, std::vector<std::pair<std::string, std::function<void()>>> actions, unsigned color = 0x8965FF,
+               double seconds = 14.0);
     // Avisos desde hilos de trabajo (p. ej. "notice" del motor de voz): se muestran en el siguiente fotograma.
     void postNotice(const std::string& text);
     std::mutex noticeM_;
@@ -186,16 +208,18 @@ public:
     void newProject(const std::string& name, const std::string& parentDir, int sampleRate, double bpm,
                     int tsNum, int tsDen);
     void newUntitledProject();
-    bool openProject(const std::string& file);
+    // Voice Lab por la pestaña que toca ("" = la que estuviera). Desde el inicio abre antes una canción nueva.
+    void openVoiceLab(const char* tab);
+    bool openProject(std::string file);  // por copia: suele venir de la lista de recientes, que cambia al abrir
     bool saveProject();
     bool saveProjectAs(const std::string& parentDir, const std::string& name);
     void closeProject();
     void autosaveTick();
 
-    // Importa archivos en segundo plano. Si 'trackId' esta vacio crea una
-    // pista por archivo. 'at' = posicion en muestras.
+    // Importa archivos en segundo plano (ui/import). Uno solo va directo a la pista 'trackId' (vacia = una nueva), en la
+    // muestra 'at'; varios, una carpeta o un ZIP abren la ventana «Importar».
     void importFiles(const std::vector<std::string>& files, const std::string& trackId, int64_t at);
-    void requestImportDialog();
+    void requestImportDialog(const std::string& trackId = {});
     void requestOpenProject();
     bool showProjectList_ = false;
 
@@ -223,8 +247,11 @@ public:
     bool hasClipboard() const { return !clipboard_.empty(); }
     std::string addTrack(TrackRole role, const std::string& name = "");
 
-    int64_t snapPosition(int64_t pos) const;
+    int64_t snapPosition(int64_t pos, bool altOff = true) const;  // altOff: con Alt pulsado no hay iman
     int64_t snapStep() const;
+    double snapGrid() const;  // el paso exacto del iman, en muestras; 0 = sin iman
+    void setTempo(double bpm);  // con lo que diga settings_.tempoMode: mover los clips, estirar el audio o solo la cuadricula
+    bool stretchEdges_ = false;  // tirar de un borde de clip estira en vez de recortar (igual que con Alt)
     double sampleRate() const { return project_.sampleRate; }
     std::string formatBarsBeats(int64_t pos) const;
 
@@ -284,6 +311,10 @@ public:
     void startLatencyMeasurement();
     std::string webMicState() const; // web: "", "pending", "ok" o "error: ..."
     void drawRecordingSection();
+    void beginLights();              // color, nivel y golpe de este fotograma
+    bool reducedMotion() const { return settings_.reduceMotion < 0 ? systemReducedMotion_ : settings_.reduceMotion == 1; }
+    bool systemReducedMotion_ = false;
+    bool toastsVisible() const { return !toasts_.empty(); }
     bool needsContinuousFrames() const {
         return rec_.active || lat_.running || (showAudioSettings_ && engine_.inputActive()) ||
                engine_.inCountIn();
@@ -299,6 +330,7 @@ public:
         int range = 0;            // 0 proyecto, 1 loop, 2 clip seleccionado
         int format = 1;           // 0=16, 1=24, 2=float, 3/4=FLAC 16/24, 5=MP3 320, 6=MP3 V0, 7=MP3 192
         bool dither = true;
+        int rate = 0;             // 0 = la del proyecto, 1 = 44,1 kHz, 2 = 48 kHz
         bool normalize = false;
         float normalizeDb = -1.0f;
         bool stems = false;
@@ -334,6 +366,10 @@ public:
     // Paleta de comandos.
     char paletteQuery_[256] = "";
     std::string paletteResult_;
+    // Buscador de ordenes: fila elegida, orden que espera un valor (-1 = ninguna) y las ultimas usadas.
+    int paletteSel_ = 0, paletteAsk_ = -1;
+    bool paletteFailed_ = false, paletteFocus_ = false;
+    std::vector<std::string> paletteRecent_;
 
     // Entrada de ruta manual (cuando no hay dialogo nativo).
     std::function<void(const std::string&)> pathPromptCallback_;
@@ -369,13 +405,39 @@ public:
         std::shared_ptr<std::atomic<bool>> cancel;
         bool confirmInstall = false, confirmUninstall = false;
         std::string installError;
-        std::string model, index;  // rutas UTF-8 ("" = ninguno)
-        std::map<std::string, nlohmann::json> inspect;  // por ruta de modelo
+        // Biblioteca: una ficha por voz (de quien es, permiso, registro y lo que ha leido el motor).
+        std::vector<voice::VoiceCard> voices;
+        bool voicesListed = false;
+        std::string model;  // ruta UTF-8 de la voz elegida ("" = ninguna)
         std::set<std::string> inspecting;
-        std::set<std::string> consent;  // modelos con permiso confirmado en esta sesion
+        struct RightsForm {
+            bool open = false, confirmed = false, thenConvert = false;
+            std::string path, document, error;
+            int basis = -1;  // 0 mi voz, 1 permiso por escrito, 2 licencia abierta
+            char owner[96] = "", note[200] = "";
+        } rights;
+        std::string forget;  // voz que se quiere quitar de la biblioteca (pide confirmacion)
         voice::ConvertParams params;
-        std::string convClip, lastError;
+        int scope = 0;       // 0 = el clip elegido, 1 = la pista entera
+        bool fine = false;   // ajustes finos a la vista
+        std::string lastError, wantTab;
+        // Registro de la toma (comando "pitch"), para explicar el tono antes de convertir.
+        voice::PitchReport pitch;
+        std::string pitchFor;  // voz y clips a los que corresponde
+        bool pitchBusy = false;
+        // Prueba rapida: la misma frase con varios estilos.
+        struct Trial {
+            std::string label, file;
+            voice::ConvertParams params;
+            double transpose = 0;
+            AudioBufferPtr audio;
+        };
+        std::vector<Trial> trials;  // el primero es la toma original
+        std::string trialFor;
+        int trialOn = -1;
+        bool trying = false;
         std::string abOriginal, abConverted;  // pistas de la ultima conversion
+        std::map<std::string, std::string> madeFrom;  // clip convertido -> su toma original
         // 1.1: hardware segun el motor (comando "hw") y tipo de motor elegido al instalar.
         voice::HwInfo hw;
         bool hwChecking = false, hwChecked = false;
@@ -393,8 +455,110 @@ public:
     void voiceCheckPython();
     void voiceStartInstall();
     void voiceInspect(const std::string& model);
+    // Biblioteca de voces.
+    void voiceRefreshLibrary();
+    // Voz recién entrenada: guarda con ella una muestra, de quién es y su permiso, y la deja elegida.
+    void voiceKeep(const fs::path& out, const voice::Training& from, voice::VoiceRights rights, const fs::path& sample);
+    void voiceSelect(const std::string& model);
+    void voiceAddFile(const std::string& path);
+    void voiceAskRights(const std::string& model, bool thenConvert = false);
+    bool voiceSaveCard(const voice::VoiceCard& card);
+    // Clips que se van a convertir (el elegido o los de su pista) con el audio tal como suena.
+    struct VoiceTake {
+        std::string clipId, name;
+        AudioBufferPtr buffer;
+        int64_t offset = 0, length = 0;
+    };
+    std::vector<VoiceTake> voiceTakes() const;
+    voice::ConvertParams voiceParams() const;  // los de la ventana, completados con los datos de la voz
+    void voiceReadPitch();
+    void voiceTry();                    // prueba de unos segundos con cada estilo
+    void voiceTryListen(int index);     // -1 = parar; cambia de version sin volver al principio
     void voiceStartConvert();
     void voiceToggleAB();
+
+    // ---- Audio desde enlaces ----
+    // Herramientas para bajar audio de enlaces: las mismas en todo el programa.
+    struct LinksTools {
+        links::Tools now;
+        std::string error;
+        bool checking = false, installing = false, askUpdate = false;
+        std::shared_ptr<VoiceProgress> prog;  // instalación
+    } lt_;
+    // Una lista de enlaces: la de su ventana (lk_) y la de «Entrenar una voz» (va_.links).
+    struct LinksUi {
+        links::List list;
+        links::Rights rights;
+        std::string text;        // lo que se está pegando
+        std::string error;
+        int batch = 0, looking = 0;
+        bool getting = false, wantMp3 = false;
+        // Lo que cuenta el trabajador (hilo del trabajo) y aún no se ha pasado a la lista (hilo de la interfaz).
+        struct Inbox {
+            std::mutex m;
+            std::vector<std::pair<std::string, nlohmann::json>> events;
+        };
+        std::shared_ptr<Inbox> inbox = std::make_shared<Inbox>();
+        std::string stopFile;    // archivo con el que se pide parar
+        double stopAt = -1;      // cuándo se pidió parar todo (-1 = no)
+        float footH = 0;         // alto de lo que va bajo la lista
+        std::shared_ptr<std::atomic<bool>> kill;
+        std::set<std::string> toMp3;  // enlaces que se están pasando a MP3
+        std::string take;        // cambio pendiente de la lista: "-id" quitar, "id" añadir los vídeos marcados
+    } lk_;
+    bool showLinks_ = false;
+    std::string linksFolder() const;
+    void linksCheck(bool online = false);
+    void linksInstall(bool update);
+    void linksLook(LinksUi& lk);                       // mira los enlaces pegados
+    void linksGet(LinksUi& lk, const std::vector<std::string>& ids);
+    void linksCancel(LinksUi& lk, const std::string& id);  // "" = todo
+    void linksToMp3(LinksUi& lk, const std::string& id);
+    void linksTick(LinksUi& lk);                       // cada fotograma: lo que ha llegado del trabajador
+    void linksTake(LinksUi& lk);                       // aplica el cambio pendiente de la lista
+
+    // ---- Entrenar una voz de principio a fin (ui/voice_lab/voice_auto_panel.cpp) ----
+    struct VoiceAuto {
+        enum class Run { None, Links, Plan, Train };  // Links: antes se bajan los vídeos pendientes
+        bool manual = false;     // se está usando el modo manual (voice_train_panel.cpp)
+        voice::AutoDraft draft;
+        LinksUi links;           // enlaces pegados que aún no se han bajado
+        bool pasting = false;    // caja para pegar enlaces a la vista
+        voice::Training cur;     // carpeta del entrenamiento, desde que se empieza
+        bool hasCur = false;
+        std::string document;    // permiso elegido que aún no se ha copiado
+        std::map<std::string, std::pair<AudioBufferPtr, std::pair<int64_t, int64_t>>> clips;  // clips aún sin escribir: audio, principio y largo
+        std::vector<voice::AutoQuality> times = voice::autoQualities();
+        Run run = Run::None, next = Run::None;  // next: lo que toca cuando acaben de bajar los vídeos
+        voice::AutoStatus status;
+        voice::AutoQuestion ask;
+        nlohmann::json answer;   // respuesta para la próxima vez
+        voice::AutoDone done;
+        bool finished = false, paused = false, confirmNew = false;
+        std::string error;
+        double pauseAt = -1;     // cuándo se pidió la pausa (-1 = no)
+        double hoverAt = -1;     // última vez que el ratón estuvo encima: lo que se suelte va aquí
+        struct Inbox {
+            std::mutex m;
+            std::vector<nlohmann::json> events;
+        };
+        std::shared_ptr<Inbox> inbox = std::make_shared<Inbox>();
+        std::shared_ptr<std::atomic<bool>> stop, alive;
+    } va_;
+    bool voiceTrainingNow() const { return vt_.busy == "train" || va_.run != VoiceAuto::Run::None; }
+    std::string voiceAutoBlocked() const;               // por qué no se puede empezar ahora, o vacío
+    void voiceAutoNew();
+    void voiceAutoOpen(const std::string& dirUtf8);
+    void voiceAutoAddFiles(const std::vector<std::string>& files);
+    void voiceAutoAddClips(bool wholeTrack);
+    void voiceAutoDrop(const std::vector<std::string>& files);  // soltados encima: audio o el permiso
+    void voiceAutoAddLinks(const std::vector<const links::Link*>& list);  // vídeos ya bajados, desde «Audio desde enlaces»
+    void voiceAutoStart(bool planOnly);
+    void voiceAutoAnswer(const nlohmann::json& answer);
+    void voiceAutoPause();
+    void voiceAutoTick();
+    void voiceAutoShutdown();
+    bool voiceAutoSave();                               // apunta lo elegido en entrenamiento.json
 
     // Voice Lab: entrenamiento (fase 6). El hilo del trabajo escribe en
     // 'VoiceTrainProgress' (protegido por 'm') y la interfaz lo lee.
@@ -470,15 +634,13 @@ public:
         std::string curveKey;
         std::vector<float> curve;
         // Calculo de versiones afinadas.
-        std::set<std::string> rendering, failed, activateOnRender;
-        std::deque<std::string> derivedOrder;  // del mas viejo al mas nuevo
-        std::map<std::string, std::shared_ptr<std::atomic<float>>> renderProgress;
+        DerivedAudio audio;
+        std::set<std::string> activateOnRender;
     } tune_;
     bool showTune_ = false, tuneFocused_ = false;
     void tuneOpen(const std::string& clipId, bool show = true);
     void tuneAnalyze();
     void tuneEnsureRendered();        // cada fotograma
-    void tuneFlushPending(const std::string& projectDir);  // al guardar
     void tuneReset();                 // al cerrar el proyecto
     // Aplica 'next' al clip abierto (deshacer incluido). 'label' para el historial.
     void tuneCommit(const ClipTune& next, const std::string& label);
@@ -490,11 +652,18 @@ public:
         std::string clipId;
         ClipRestore draft;      // ajustes de la ventana (se aplican con el boton)
         bool detecting = false;
-        std::set<std::string> rendering, failed, activateOnRender;
-        std::map<std::string, std::shared_ptr<std::atomic<float>>> renderProgress;
+        DerivedAudio audio;
+        std::set<std::string> activateOnRender;
         std::map<std::string, restore::Report> reports;  // por medio restaurado
     } restore_;
     bool showRestore_ = false;
+
+    // Audio calculado (afinado, restaurado, estirado): ver ui/media/derived_audio.h.
+    DerivedAudio stretch_;
+    // true si el audio pedido ya esta; si no, lo pone a calcular (una vez) y devuelve false.
+    bool derivedReady(DerivedAudio& d, DerivedRequest q);
+    void derivedFlushPending(const std::string& projectDir);  // escribe en disco los que se usan, al guardar
+    void stretchEnsureRendered();                             // cada fotograma
 
     // Letras (fase 8): editor, sincronizacion y apuntador.
     struct LyricsUi {
@@ -545,7 +714,7 @@ public:
         bool focusWin = false;
     } piano_;
     bool showPianoRoll_ = false, pianoFocused_ = false;
-    std::string pendingSampleTrack_;  // web: la proxima muestra elegida va a este Sampler
+    std::string pendingSampleTrack_;  // web: el proximo archivo elegido va a esta pista (o a este Sampler)
     void pianoOpen(const std::string& clipId);
     // Toca o suelta una nota en vivo en el instrumento de la pista.
     void liveNote(const std::string& trackId, bool on, int pitch, float velocity);
@@ -563,6 +732,7 @@ public:
     std::string newMidiClip(const std::string& trackId, int64_t pos);
     void importMidiDialog();
     void importMidiFile(const std::string& path);
+    void importMidi(const smf::File& f, const std::string& name, int64_t at = -1);  // at < 0: en el compas del cursor
     // Un clip; si no, una pista; si tampoco, todas las pistas de instrumento.
     void exportMidi(const std::string& clipId, const std::string& trackId = "");
     void loadSamplerSample(const std::string& trackId);
@@ -742,6 +912,7 @@ private:
     void drawAudioSettings();
     void drawExportDialog();
     void drawMonitor();
+    void drawAppearance();  // ui/fx/appearance_panel.cpp
     void drawCommandPalette();
     void drawHistoryPanel();
     void drawAbout();

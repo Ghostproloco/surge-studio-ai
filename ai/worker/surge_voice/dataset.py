@@ -15,6 +15,10 @@ Para cada archivo de entrada (WAV que escribe la app):
  6. Se guarda a la frecuencia del modelo y a 16 kHz; despues F0 (RMVPE) y
     caracteristicas de contenido (HuBERT, capa 12).
 Uno de cada 20 trozos se reserva para validacion (si hay 10 o mas).
+
+Modo natural (`natural`): el tono se sigue como un camino (natural.py), sin
+saltos de octava aunque quede algo de musica de fondo, y se anaden unos pocos
+trozos con voz y silencio para que la voz aprenda tambien a callar.
 """
 import json
 import os
@@ -22,6 +26,7 @@ import os
 import numpy as np
 from scipy import signal
 
+from . import natural as nat
 from .audio_io import read_wav, write_wav_float
 from .pipeline import SR16, f0_to_coarse, resample
 
@@ -34,6 +39,8 @@ MIN_PIECE = 0.5
 CLIP_LEVEL, CLIP_RUN, CLIP_RUNS = 0.99, 3, 5
 NORM_MAX, NORM_ALPHA = 0.9, 0.75
 VAL_EVERY = 20
+QUIET = "silencio_"  # trozos anadidos para aprender a callar
+QUIET_SHARE, QUIET_SECONDS = 0.04, 1.6
 
 
 def frame_db(x, sr):
@@ -168,7 +175,34 @@ def split_ids(ids):
     return [p for p in ids if p not in set(val)], val
 
 
-def extract_features(out_dir, ids, hubert, rmvpe, device, progress=lambda stage, v: None, cancelled=lambda: False):
+def add_silence(out_dir, train, sr):
+    """Trozos nuevos hechos con voz del propio dataset seguida (o precedida) de silencio. Devuelve sus ids."""
+    gt_dir, w16_dir = os.path.join(out_dir, "0_gt"), os.path.join(out_dir, "1_16k")
+    if not train:
+        return []
+    count = min(len(train), max(2, int(round(len(train) * QUIET_SHARE))))
+    fade, quiet = int(0.01 * sr), np.zeros(int(QUIET_SECONDS * sr), np.float32)
+    out = []
+    for i in range(count):
+        x, _ = read_wav(os.path.join(gt_dir, train[i * len(train) // count] + ".wav"))
+        x = x[: int(2.2 * sr), 0].copy()
+        x[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+        y = np.concatenate((quiet, x) if i % 2 else (x, quiet))
+        pid = "%s%03d" % (QUIET, i)
+        write_wav_float(os.path.join(gt_dir, pid + ".wav"), y, sr)
+        write_wav_float(os.path.join(w16_dir, pid + ".wav"), resample(y, sr, SR16), SR16)
+        out.append(pid)
+    return out
+
+
+def voice_range(out_dir, ids):
+    """Registro de la voz entrenada (natural.pitch_range) a partir del tono ya extraido."""
+    f = [np.load(os.path.join(out_dir, "2b_f0nsf", p + ".npy"), allow_pickle=False) for p in ids if not p.startswith(QUIET)]
+    return nat.pitch_range(np.concatenate(f)) if f else None
+
+
+def extract_features(out_dir, ids, hubert, rmvpe, device, progress=lambda stage, v: None, cancelled=lambda: False,
+                     natural=False):
     import torch
 
     w16_dir = os.path.join(out_dir, "1_16k")
@@ -180,10 +214,10 @@ def extract_features(out_dir, ids, hubert, rmvpe, device, progress=lambda stage,
             raise KeyboardInterrupt
         x, _ = read_wav(os.path.join(w16_dir, pid + ".wav"))
         x = x[:, 0]
-        f0 = rmvpe.f0(x)
+        f0 = nat.tidy_pitch(nat.track_pitch(*nat.pitch_peaks(rmvpe.salience(x)))) if natural else rmvpe.f0(x)
         np.save(os.path.join(dirs["2a_f0"], pid + ".npy"), f0_to_coarse(f0.copy()), allow_pickle=False)
         np.save(os.path.join(dirs["2b_f0nsf"], pid + ".npy"), f0.astype(np.float32), allow_pickle=False)
-        progress("Detectando la entonacion", (i + 1) / len(ids) * 0.5)
+        progress("Escuchando la entonación", (i + 1) / len(ids) * 0.5)
         with torch.no_grad():
             feats = hubert.extract(torch.from_numpy(x).float().view(1, -1).to(device), "v2")
         feats = feats[0].float().cpu().numpy()

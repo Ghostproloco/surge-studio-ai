@@ -131,8 +131,7 @@ void App::lyricsExport(bool lrc) {
 void drawLyrics(App& app) {
     auto& L = app.lyr_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(520 * s, 520 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Letras###lyrics", &app.showLyrics_)) {
+    if (!ui::beginTool("Letras###lyrics", &app.showLyrics_, ImVec2(520 * s, 520 * s), ui::Icon::File)) {
         ImGui::End();
         return;
     }
@@ -261,8 +260,7 @@ void drawLyrics(App& app) {
 void drawPrompter(App& app) {
     auto& L = app.lyr_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(760 * s, 300 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Apuntador###prompter", &app.showPrompter_)) {
+    if (!ui::beginTool("Apuntador###prompter", &app.showPrompter_, ImVec2(760 * s, 300 * s), ui::Icon::File)) {
         ImGui::End();
         return;
     }

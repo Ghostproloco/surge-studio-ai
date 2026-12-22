@@ -81,6 +81,21 @@ struct ClipRestore {
     bool anything() const { return noise || clicks || humHz > 0 || declip; }
 };
 
+// Estirar en el tiempo, cambiar el tono y dar la vuelta (1.10). El medio estirado es el original entero ya cambiado:
+// 'offset' y 'length' del clip van en muestras del estirado. Se calcula a partir del original (o de su version
+// restaurada); si el clip esta afinado, la afinacion parte del medio estirado. Ver engine/timeline/clip_stretch.h.
+struct ClipStretch {
+    std::string sourceMediaId;     // vacio = clip sin estirar
+    std::string stretchedMediaId;
+    int64_t sourceFrames = 0;      // duracion del original en muestras del proyecto
+    double ratio = 1.0;            // duracion nueva / duracion original
+    double semitones = 0.0;        // sin cambiar la duracion (en modo cinta no se usa)
+    int mode = 0;                  // stretch::Mode: 0 ritmo, 1 voz, 2 cinta
+    bool reverse = false;
+    bool empty() const { return sourceMediaId.empty(); }
+    bool neutral() const { return ratio == 1.0 && semitones == 0.0 && !reverse; }
+};
+
 // Nota MIDI de un clip (fase 9). 'start' es relativo al origen del clip (clip.start -
 // clip.offset), igual que una muestra dentro de un medio: recortar o dividir el clip no
 // mueve las notas en el tiempo. Solo suenan las que empiezan dentro del clip; las que
@@ -111,6 +126,7 @@ struct Clip {
     int takeNo = 0;  // 1, 2, 3... en orden de grabacion (0 = no es una toma)
     ClipTune tune;   // SURGE TUNE (vacio si no esta afinado)
     ClipRestore restore;  // restauracion (vacio si no esta restaurado)
+    ClipStretch stretch;  // duracion, tono y sentido (vacio si no se ha cambiado)
     // Clip MIDI (solo en pistas de instrumento): no tiene medio; suena con el instrumento.
     bool midi = false;
     std::vector<MidiNote> notes;  // sin orden fijo (el indice identifica la nota al editar)
@@ -264,8 +280,8 @@ struct MasteringInfo {
 
 struct Project {
     // 2: efectos, envios y buses; 3: instrumentos y MIDI; 4: mastering y limitador true peak;
-    // 5: bus a bus, sidechain y automatizacion de parametros
-    static constexpr int kFormatVersion = 5;
+    // 5: bus a bus, sidechain y automatizacion de parametros; 6: clips estirados
+    static constexpr int kFormatVersion = 6;
 
     std::string id;
     std::string name = "Proyecto sin titulo";
@@ -319,6 +335,7 @@ struct MediaItem {
     PeakCachePtr peaks;
     bool missing = false;
     std::string error;
+    uint64_t stamp = 0;  // fileStamp() al leerlo: si el archivo cambia, volver a importarlo lo lee otra vez
 };
 
 class MediaPool {
@@ -354,11 +371,12 @@ std::string duplicateTrack(Project& p, const std::string& trackId);
 // configuracion (volumen, panorama, efectos clonados, envios y salida) y pone en
 // ella 'media' en la misma posicion, con la ganancia y los fundidos del clip.
 // Si 'muteOriginal', silencia la pista original para escuchar la conversion.
+// 'intoTrack': pista ya creada por una llamada anterior (para convertir una pista entera, clip a clip).
 struct ConvertedPlacement {
     std::string trackId, clipId;
 };
 ConvertedPlacement addConvertedVoice(Project& p, const std::string& clipId, const MediaItem& media,
-                                     const std::string& trackName, bool muteOriginal);
+                                     const std::string& trackName, bool muteOriginal, const std::string& intoTrack = {});
 // Separacion de pistas (fase 8): una pista nueva por cada parte, en orden, justo debajo
 // de la del clip, con clips en la misma posicion. 'muteOriginalClip' silencia el clip
 // original (no la pista). Devuelve una colocacion por parte (vacia si no se pudo).

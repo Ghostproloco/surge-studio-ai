@@ -498,6 +498,7 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
                 pool_.add(m);
                 c->mediaId = m->id;
                 c->offset = 0;
+                c->stretch = ClipStretch{};  // el audio alineado ya lleva dentro el estirado
                 b += o.before;
                 a += o.after;
                 ++n;
@@ -520,8 +521,7 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
 void drawSmartEdit(App& app) {
     auto& S = app.smart_;
     const float s = app.uiScale();
-    ImGui::SetNextWindowSize(ImVec2(660 * s, 720 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Edicion inteligente###smartedit", &app.showSmartEdit_)) {
+    if (!ui::beginTool("Edicion inteligente###smartedit", &app.showSmartEdit_, ImVec2(660 * s, 720 * s), ui::Icon::Scissors)) {
         ImGui::End();
         return;
     }
@@ -555,10 +555,10 @@ void drawSmartEdit(App& app) {
         // Silencio (lo que no es sonido) en oscuro.
         int64_t prev = 0;
         for (const auto& r : S.sound) {
-            if (r.start > prev) dl->AddRectFilled(ImVec2(xAt(prev), p0.y), ImVec2(xAt(r.start), p0.y + h), 0x60000000);
+            if (r.start > prev) dl->AddRectFilled(ImVec2(xAt(prev), p0.y), ImVec2(xAt(r.start), p0.y + h), col(currentPalette().light ? kText2 : 0x000000, currentPalette().light ? 0.25f : 0.38f));
             prev = r.end;
         }
-        if (prev < S.previewLen) dl->AddRectFilled(ImVec2(xAt(prev), p0.y), ImVec2(p0.x + w, p0.y + h), 0x60000000);
+        if (prev < S.previewLen) dl->AddRectFilled(ImVec2(xAt(prev), p0.y), ImVec2(p0.x + w, p0.y + h), col(currentPalette().light ? kText2 : 0x000000, currentPalette().light ? 0.25f : 0.38f));
         for (const auto& r : S.breaths)
             dl->AddRectFilled(ImVec2(xAt(r.start), p0.y), ImVec2(xAt(r.end), p0.y + h), col(kCyan, 0.25f));
         const int cols = int(S.colMin.size());
@@ -671,7 +671,7 @@ void drawSmartEdit(App& app) {
                     break;
                 }
         ImGui::SetNextItemWidth(220 * s);
-        if (ImGui::BeginCombo("Pista guia", g ? g->name.c_str() : "(elige la voz principal)")) {
+        if (ui::beginCombo("Pista guia", g ? g->name.c_str() : "(elige la voz principal)")) {
             for (const auto& t : app.project_.tracks) {
                 if (t.isInstrument() || t.clips.empty()) continue;
                 if (ImGui::Selectable(t.name.c_str(), t.id == S.guideTrack)) S.guideTrack = t.id;

@@ -415,7 +415,7 @@ void App::finishRecording() {
     if (anyEmpty) toast("Alguna pista no recibio audio", kYellow, 6);
 
     beginEdit(done.size() > 1 ? "Grabar tomas (" + std::to_string(done.size()) + " pistas)" : std::string("Grabar toma"));
-    size_t clips = 0, maxTakes = 0, placed = 0;
+    size_t maxTakes = 0, placed = 0;
     std::string lastTrack;
     for (auto& d : done) {
         if (d.segs.empty() || !project_.findTrack(d.trackId)) continue;
@@ -425,7 +425,6 @@ void App::finishRecording() {
         if (ids.empty()) continue;
         ++placed;
         if (ids.size() > 1) takeLanes_.insert(d.trackId);  // varias vueltas: carriles de tomas abiertos para el comping
-        clips += ids.size();
         maxTakes = std::max(maxTakes, ids.size());
         for (auto& id : ids)
             if (const Clip* c = project_.findClip(id); c && !c->muted) selectedClip_ = id;
@@ -519,7 +518,7 @@ void App::drawRecordingSection() {
         ImGui::TextUnformatted("Entrada");
         labelGap(170);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##in", settings_.inputDevice.empty() ? "Predeterminada del sistema"
+        if (ui::beginCombo("##in", settings_.inputDevice.empty() ? "Predeterminada del sistema"
                                                                      : settings_.inputDevice.c_str())) {
             bool changed = false;
             if (ImGui::Selectable("Predeterminada del sistema", settings_.inputDevice.empty())) {

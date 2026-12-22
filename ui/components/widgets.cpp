@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "imgui_internal.h"
+#include "ui/fx/fx.h"
 #include "ui/theme/theme.h"
 
 namespace surge::ui {
@@ -96,17 +97,25 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 color) {
             dl->AddRectFilled(c + ImVec2(-h * 0.7f, -h * 0.3f), c + ImVec2(h * 0.7f, h * 0.55f), color, 1.5f);
             break;
         case Icon::File:
-        case Icon::Wave: {
-            if (icon == Icon::File)
-                dl->AddRect(c + ImVec2(-h * 0.5f, -h * 0.65f), c + ImVec2(h * 0.5f, h * 0.65f), color, 1.0f, 0, t);
-            const float hs[] = {0.2f, 0.5f, 0.35f, 0.6f, 0.25f};
-            for (int i = 0; i < 5; ++i) {
-                float x = -h * 0.32f + i * h * 0.16f;
-                float y = hs[i] * h * (icon == Icon::File ? 0.7f : 1.2f);
+            dl->AddRect(c + ImVec2(-h * 0.5f, -h * 0.65f), c + ImVec2(h * 0.5f, h * 0.65f), color, 1.0f, 0, t);
+            for (int i = 0; i < 3; ++i) {
+                const float x = (i - 1) * h * 0.24f, y = (i == 1 ? 0.36f : 0.2f) * h;
                 dl->AddLine(c + ImVec2(x, -y), c + ImVec2(x, y), color, std::max(1.0f, t * 0.8f));
             }
             break;
+        case Icon::Wave: {
+            const float hs[] = {0.22f, 0.5f, 0.75f, 0.4f, 0.24f}, w = std::max(0.9f, h * 0.085f);
+            for (int i = 0; i < 5; ++i) {
+                const float x = (i - 2) * h * 0.33f, y = hs[i] * h;
+                dl->AddRectFilled(c + ImVec2(x - w, -y), c + ImVec2(x + w, y), color, w);
+            }
+            break;
         }
+        case Icon::Download:
+            dl->AddLine(c + ImVec2(0, -h * 0.68f), c + ImVec2(0, h * 0.05f), color, t * 1.2f);
+            dl->AddTriangleFilled(c + ImVec2(-h * 0.38f, -h * 0.08f), c + ImVec2(h * 0.38f, -h * 0.08f), c + ImVec2(0, h * 0.36f), color);
+            dl->AddLine(c + ImVec2(-h * 0.6f, h * 0.62f), c + ImVec2(h * 0.6f, h * 0.62f), color, t * 1.2f);
+            break;
         case Icon::Plus:
             dl->AddLine(c + ImVec2(-h * 0.55f, 0), c + ImVec2(h * 0.55f, 0), color, t * 1.2f);
             dl->AddLine(c + ImVec2(0, -h * 0.55f), c + ImVec2(0, h * 0.55f), color, t * 1.2f);
@@ -154,6 +163,18 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 color) {
             dl->AddCircle(c + ImVec2(h * 0.35f, h * 0.42f), h * 0.2f, color, 12, t);
             dl->AddLine(c + ImVec2(-h * 0.22f, h * 0.27f), c + ImVec2(h * 0.4f, -h * 0.65f), color, t);
             dl->AddLine(c + ImVec2(h * 0.22f, h * 0.27f), c + ImVec2(-h * 0.4f, -h * 0.65f), color, t);
+            break;
+        case Icon::Stretch:  // dos bordes y una flecha que los separa
+            for (float d : {-1.0f, 1.0f}) {
+                dl->AddLine(c + ImVec2(d * h * 0.78f, -h * 0.55f), c + ImVec2(d * h * 0.78f, h * 0.55f), color, t * 1.2f);
+                dl->AddTriangleFilled(c + ImVec2(d * h * 0.58f, 0), c + ImVec2(d * h * 0.22f, -h * 0.3f), c + ImVec2(d * h * 0.22f, h * 0.3f), color);
+            }
+            dl->AddLine(c + ImVec2(-h * 0.3f, 0), c + ImVec2(h * 0.3f, 0), color, t * 1.2f);
+            break;
+        case Icon::Repeat:  // un clip y su copia detras, con la flecha hacia ella
+            dl->AddLine(c + ImVec2(-h * 0.75f, -h * 0.6f), c + ImVec2(-h * 0.75f, h * 0.6f), color, t * 1.3f);
+            dl->AddLine(c + ImVec2(-h * 0.5f, 0), c + ImVec2(h * 0.25f, 0), color, t * 1.3f);
+            dl->AddTriangleFilled(c + ImVec2(h * 0.8f, 0), c + ImVec2(h * 0.15f, -h * 0.5f), c + ImVec2(h * 0.15f, h * 0.5f), color);
             break;
         case Icon::Copy:
             dl->AddRect(c + ImVec2(-h * 0.6f, -h * 0.6f), c + ImVec2(h * 0.25f, h * 0.25f), color, 1.0f, 0, t);
@@ -220,13 +241,31 @@ bool iconButton(const char* id, Icon icon, float size, bool active, bool disable
     bool held = ImGui::IsItemActive();
     if (disabled) ImGui::EndDisabled();
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    (void)held;
+    if (activeColor == 0) activeColor = kViolet;  // sigue el acento elegido
+    const ImGuiID iid = ImGui::GetItemID();
+    const float hv = fx::hoverOf(iid), pr = fx::pressOf(iid);
+    const bool lt = currentPalette().light;
+    const float u = size / 26.0f, rnd = 7.0f * u, k = 1.0f - 0.05f * pr;  // se hunde un 5 %
+    const ImVec2 cc(pos.x + size * 0.5f, pos.y + size * 0.5f + 0.6f * pr);
+    const float hs = size * 0.5f * k;
+    const ImVec2 a(cc.x - hs, cc.y - hs), b(cc.x + hs, cc.y + hs);
+    if (active && !disabled && fx::light().brightness() > 0) {
+        fx::additive(dl);
+        fx::glow(dl, a, b, 9.0f * u, col(activeColor, lt ? 0.35f : 0.45f), 7.0f * u);
+        fx::normal(dl);
+    }
     unsigned bg = active ? mix(kPanelHi, activeColor, 0.30f) : kPanelHi;
-    if (!disabled && hovered) bg = mix(bg, activeColor, 0.20f);
-    if (!disabled && held) bg = mix(bg, activeColor, 0.35f);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), col(bg), 4.0f);
-    if (active) dl->AddRect(pos, ImVec2(pos.x + size, pos.y + size), col(activeColor, 0.8f), 4.0f);
-    unsigned fg = disabled ? kTextOff : (active ? mix(activeColor, kText, 0.25f) : kText);
-    drawIcon(dl, icon, ImVec2(pos.x + size * 0.5f, pos.y + size * 0.5f), size * 0.62f, col(fg));
+    if (disabled) {
+        dl->AddRectFilled(a, b, col(mix(kBg, kPanelHi, 0.55f)), rnd);
+    } else {
+        // Degradado de arriba abajo, canto claro y borde fino: volumen sin adornos.
+        fx::gradientV(dl, a, b, mix(bg, 0xFFFFFF, lt ? 0.60f : 0.07f + 0.04f * hv), mix(bg, 0x000000, lt ? 0.02f : 0.12f), rnd);
+        dl->AddRect(a, b, col(active ? activeColor : mix(kBorder, kBorderHi, 0.35f + 0.4f * hv), active ? 0.95f : 0.80f), rnd);
+    }
+    const unsigned fg = disabled ? kTextOff : (active ? mix(activeColor, lt ? 0x000000 : 0xFFFFFF, 0.32f) : kText);
+    drawIcon(dl, icon, cc, size * 0.62f * k * (1.0f + 0.05f * hv), col(fg, disabled ? 0.55f : 1.0f));
+    if (activeColor != kViolet) fx::tintItem(activeColor);
     if (tooltip && hovered) ImGui::SetItemTooltip("%s", tooltip);
     ImGui::PopID();
     return pressed && !disabled;
@@ -234,11 +273,12 @@ bool iconButton(const char* id, Icon icon, float size, bool active, bool disable
 
 bool chipButton(const char* label, bool active, unsigned activeColor, ImVec2 size, const char* tooltip) {
     ImGui::PushStyleColor(ImGuiCol_Button, active ? vec(activeColor, 0.9f) : vec(kPanelHi));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? vec(activeColor) : vec(mix(kPanelHi, activeColor, 0.3f)));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, vec(activeColor));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? vec(mix(activeColor, 0xFFFFFF, 0.12f)) : vec(mix(kPanelHi, activeColor, 0.18f)));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, active ? vec(activeColor) : vec(mix(kPanelHi, activeColor, 0.35f)));
     ImGui::PushStyleColor(ImGuiCol_Text, active ? vec(textOnAccent()) : vec(kText2));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, 1));
     bool r = ImGui::Button(label, size);
+    fx::tintItem(activeColor);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(4);
     if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
@@ -281,19 +321,34 @@ bool faderDb(const char* id, float* db, ImVec2 size, bool* started) {
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float cx = p.x + size.x * 0.5f;
-    dl->AddRectFilled(ImVec2(cx - 2, trackTop), ImVec2(cx + 2, trackBot), col(kBg), 2.0f);
+    const float fs = size.x / 40.0f;
+    const bool lt = currentPalette().light;
+    dl->AddRectFilled(ImVec2(cx - 3 * fs, trackTop), ImVec2(cx + 3 * fs, trackBot), col(lt ? kPanelHi : displayBg()), 3.0f * fs);
+    dl->AddRect(ImVec2(cx - 3 * fs, trackTop), ImVec2(cx + 3 * fs, trackBot), col(kBorder, 0.7f), 3.0f * fs);
     // Marcas de escala.
     for (float m : {6.0f, 0.0f, -6.0f, -12.0f, -24.0f, -48.0f}) {
         float y = trackBot - faderPosFromDb(m) * trackH;
         dl->AddLine(ImVec2(p.x + 2, y), ImVec2(p.x + 7, y), col(m == 0.0f ? kText2 : kBorder));
     }
     float y = trackBot - faderPosFromDb(*db) * trackH;
-    dl->AddRectFilled(ImVec2(cx - 2, y), ImVec2(cx + 2, trackBot), col(kViolet, 0.55f), 2.0f);
-    const float capH = 18.0f * (size.x / 40.0f), capW = size.x * 0.62f;
-    bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
-    dl->AddRectFilled(ImVec2(cx - capW / 2, y - capH / 2), ImVec2(cx + capW / 2, y + capH / 2),
-                      col(hot ? mix(kPanelHi, kText, 0.16f) : mix(kPanelHi, kText, 0.08f)), 3.0f);
-    dl->AddLine(ImVec2(cx - capW / 2 + 3, y), ImVec2(cx + capW / 2 - 3, y), col(kText), 1.5f);
+    const auto& L = fx::light();
+    const float br = L.brightness(), turn = p.x / (1400.0f * fs);
+    const unsigned lc = br > 0 ? L.colorAt(turn) : kViolet, lc2 = br > 0 ? L.colorAt(turn + 0.14f) : kViolet;
+    dl->AddRectFilledMultiColor(ImVec2(cx - 1.6f * fs, y), ImVec2(cx + 1.6f * fs, trackBot - 2), col(lc), col(lc), col(lc2, 0.45f), col(lc2, 0.45f));
+    const float hv = fx::hoverOf(ImGui::GetItemID()), pr = ImGui::IsItemActive() ? 1.0f : 0.0f;
+    if (br > 0) {
+        fx::additive(dl);
+        fx::glowDot(dl, ImVec2(cx, y), (18 + 9 * hv + 6 * pr) * fs, col(lc, (0.22f + 0.25f * hv + 0.2f * pr) * br));
+        fx::normal(dl);
+    }
+    // Tapa: sombra, dos caras (luz arriba) y raya de luz.
+    const float capH = 21.0f * fs, capW = size.x * 0.64f;
+    const ImVec2 ca(cx - capW / 2, y - capH / 2), cb(cx + capW / 2, y + capH / 2);
+    dl->AddRectFilled(ImVec2(ca.x, ca.y + 3 * fs), ImVec2(cb.x, cb.y + 3.5f * fs), col(0x000000, lt ? 0.16f : 0.45f), 4.0f * fs);
+    const unsigned c0 = lt ? 0xFFFFFF : mix(kPanelHi, kText, 0.22f + 0.08f * hv), c1 = lt ? mix(kPanelHi, kBorder, 0.6f) : mix(kPanelHi, kText, 0.05f + 0.05f * hv);
+    fx::gradientV(dl, ca, cb, c0, c1, 4.0f * fs);
+    dl->AddRect(ca, cb, col(mix(kBorderHi, kText, 0.20f * hv), 0.9f), 4.0f * fs);
+    dl->AddRectFilled(ImVec2(ca.x + 3 * fs, y - 1.2f * fs), ImVec2(cb.x - 3 * fs, y + 1.2f * fs), col(br > 0 ? mix(lc, lt ? 0x000000 : 0xFFFFFF, 0.22f) : kText), 1.2f * fs);
     ImGui::PopID();
     return changed;
 }
@@ -322,8 +377,14 @@ bool panKnob(const char* id, float* pan, float d, bool* started) {
     dl->PathStroke(col(kBorder), 0, 2.5f);
     const float mid = (a0 + a1) / 2, av = mid + *pan * (a1 - a0) / 2;
     dl->PathArcTo(c, r, std::min(mid, av), std::max(mid, av), 16);
-    dl->PathStroke(col(kCyan), 0, 2.5f);
-    dl->AddCircleFilled(c, r * 0.62f, col(ImGui::IsItemHovered() ? mix(kPanelHi, kText, 0.14f) : mix(kPanelHi, kText, 0.05f)), 20);
+    dl->PathStroke(col(fx::light().off() ? kCyan : fx::light().colorAt(p.x / 1400.0f)), 0, 2.5f);
+    {
+        const float hv = fx::hoverOf(ImGui::GetItemID());
+        const bool lt = currentPalette().light;
+        dl->AddCircleFilled(ImVec2(c.x, c.y + 1.5f), r * 0.66f, col(0x000000, lt ? 0.14f : 0.40f), 24);
+        fx::gradientV(dl, ImVec2(c.x - r * 0.64f, c.y - r * 0.64f), ImVec2(c.x + r * 0.64f, c.y + r * 0.64f), lt ? 0xFFFFFF : mix(kPanelHi, kText, 0.20f + 0.08f * hv),
+                      lt ? mix(kPanelHi, kBorder, 0.5f) : mix(kPanelHi, kText, 0.03f), r * 0.64f);
+    }
     dl->AddLine(c, ImVec2(c.x + std::cos(av) * r * 0.62f, c.y + std::sin(av) * r * 0.62f), col(kText), 2.0f);
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
         int v = int(std::lround(*pan * 100));
@@ -351,20 +412,332 @@ void levelMeter(ImVec2 size, float dbL, float dbR, float holdL, float holdR, boo
     float vals[2] = {dbL, dbR}, holds[2] = {holdL, holdR};
     for (int ch = 0; ch < 2; ++ch) {
         float x0 = p.x + ch * (bw + 1), x1 = x0 + bw;
-        dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bot), col(kBg));
+        const unsigned mbg = currentPalette().light ? mix(kPanelHi, kBorder, 0.35f) : displayBg();
+        dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bot), col(mbg), 2.0f);
         float y = toY(vals[ch]);
-        float yWarn = toY(-6.0f), yHot = toY(0.0f);
-        if (y < bot) {
-            dl->AddRectFilledMultiColor(ImVec2(x0, std::max(y, yWarn)), ImVec2(x1, bot), col(kGreen), col(kGreen),
-                                        col(mix(kGreen, 0x000000, 0.2f)), col(mix(kGreen, 0x000000, 0.2f)));
-            if (y < yWarn) dl->AddRectFilled(ImVec2(x0, std::max(y, yHot)), ImVec2(x1, yWarn), col(kYellow));
-            if (y < yHot) dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, yHot), col(kRed));
+        if (y < bot - 1) {
+            // Degradado continuo por nivel: turquesa, verde, ambar desde -6 y rojo desde 0 dB (mismo significado).
+            struct Stop {
+                float db;
+                unsigned c;
+            };
+            const Stop st[] = {{-60, mix(kCyan, kGreen, 0.35f)}, {-24, kGreen}, {-9, mix(kGreen, kYellow, 0.35f)}, {-5, kYellow},
+                               {-0.5f, mix(kYellow, kRed, 0.55f)}, {0.0f, kRed}, {6, kRed}};
+            auto at = [&](float yy) {
+                const float db = (bot - yy) / h * 66.0f - 60.0f;
+                for (int i = 0; i < 6; ++i)
+                    if (db <= st[i + 1].db) return mix(st[i].c, st[i + 1].c, std::clamp((db - st[i].db) / (st[i + 1].db - st[i].db), 0.0f, 1.0f));
+                return st[6].c;
+            };
+            float ya = bot;
+            for (int i = 1; i < 7 && ya > y; ++i) {
+                const float yb = std::max(y, toY(st[i].db));
+                if (yb >= ya) continue;
+                const ImU32 lo = col(at(ya)), hi = col(at(yb + 0.01f));
+                dl->AddRectFilledMultiColor(ImVec2(x0, yb), ImVec2(x1, ya), hi, hi, lo, lo);
+                ya = yb;
+            }
+            const float br = fx::light().brightness();
+            if (br > 0) {
+                fx::additive(dl);
+                fx::glowDot(dl, ImVec2((x0 + x1) * 0.5f, y), bw * 1.7f, col(at(y), 0.50f * br));
+                fx::normal(dl);
+            }
+            // Segmentos: una raya del fondo cada 3 px sobre la parte encendida.
+            for (float yy = bot - 3; yy > y; yy -= 3.0f) dl->AddRectFilled(ImVec2(x0, yy), ImVec2(x1, yy + 1), col(mbg, 0.55f));
+            dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + 1.5f), col(mix(at(y), 0xFFFFFF, 0.55f)));
         }
         if (holds[ch] > -60.0f) {
             float hy = toY(holds[ch]);
             dl->AddLine(ImVec2(x0, hy), ImVec2(x1, hy), col(holds[ch] > 0 ? kRed : kText), 1.0f);
         }
     }
+}
+
+bool primaryButton(const char* label, ImVec2 size) {
+    const float s = ImGui::GetFontSize() / 15.0f;
+    const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+    if (size.x == 0) size.x = ts.x + 34 * s;
+    if (size.y == 0) size.y = 32 * s;
+    size = ImGui::CalcItemSize(size, 0, 0);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool hit = ImGui::InvisibleButton(label, size);
+    const bool off = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    const float hv = fx::hoverOf(ImGui::GetItemID()), pr = fx::pressOf(ImGui::GetItemID()), k = 1 - 0.03f * pr;
+    const ImVec2 c(p.x + size.x * 0.5f, p.y + size.y * 0.5f + 0.6f * pr), hf(size.x * 0.5f * k, size.y * 0.5f * k);
+    const ImVec2 a(c.x - hf.x, c.y - hf.y), b(c.x + hf.x, c.y + hf.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float r = 8 * s, al = off ? 0.45f : 1.0f;
+    if (!off && !fx::light().cfg.highContrast) {
+        fx::additive(dl);
+        fx::glow(dl, ImVec2(a.x, a.y + 1 * s), ImVec2(b.x, b.y), (11 + 6 * hv) * s, col(kViolet, 0.30f + 0.22f * hv), r);
+        fx::normal(dl);
+    }
+    fx::gradientV(dl, a, b, mix(kViolet, 0xFFFFFF, 0.14f + 0.08f * hv), mix(kViolet, 0x000000, 0.10f), r, al);
+    dl->AddRect(a, b, col(mix(kViolet, 0xFFFFFF, 0.38f), 0.65f * al), r);
+    ImGui::PushFont(fonts().semibold);
+    const ImVec2 t2 = ImGui::CalcTextSize(label, nullptr, true);
+    dl->AddText(ImVec2(c.x - t2.x * 0.5f, c.y - t2.y * 0.5f), col(textOnAccent(), off ? 0.7f : 1.0f), label, ImGui::FindRenderedTextEnd(label));
+    ImGui::PopFont();
+    return hit;
+}
+
+bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindowFlags flags) {
+    const float s = ImGui::GetFontSize() / 15.0f;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    // Hueco de trabajo: el nodo central del acoplamiento (la playlist); si no hay, toda la ventana.
+    ImVec2 lo = vp->WorkPos, sz = vp->WorkSize;
+    if (const ImGuiWindow* pl = ImGui::FindWindowByName("Playlist###playlist"); pl && pl->DockNode && pl->Active) lo = pl->DockNode->Pos, sz = ImVec2(pl->DockNode->Size.x, vp->WorkPos.y + vp->WorkSize.y - pl->DockNode->Pos.y);
+    static int cascade = 0;
+    if (const ImGuiWindow* w = ImGui::FindWindowByName(name); !w || !w->WasActive) ++cascade;
+    size = ImVec2(std::min(size.x, vp->WorkSize.x - 24 * s), std::min(size.y, vp->WorkSize.y - 24 * s));
+    const float off = float(cascade % 5 - 2) * 26 * s;
+    ImVec2 pos(lo.x + (sz.x - size.x) * 0.5f + off, lo.y + (sz.y - size.y) * 0.45f + off);
+    pos.x = std::clamp(pos.x, vp->WorkPos.x + 12 * s, vp->WorkPos.x + vp->WorkSize.x - size.x - 12 * s);
+    pos.y = std::clamp(pos.y, vp->WorkPos.y + 12 * s, vp->WorkPos.y + vp->WorkSize.y - size.y - 12 * s);
+    ImGui::SetNextWindowPos(ImFloor(pos), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * s, 8 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 12 * s));
+    ImGui::PushFont(fonts().semibold);
+    const bool vis = ImGui::Begin(name, open, flags);
+    ImGui::PopFont();
+    ImGui::PopStyleVar(4);
+    if (!vis || ImGui::IsWindowDocked()) return vis;
+    const ImGuiWindow* w = ImGui::GetCurrentWindow();
+    const ImRect tb = w->TitleBarRect();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(tb.Min, tb.Max, false);
+    const float ic = 22 * s;
+    const ImVec2 q(tb.Min.x + 9 * s, tb.GetCenter().y - ic * 0.5f);
+    const auto& L = fx::light();
+    const unsigned c = L.off() ? kViolet : L.colorAt(0.05f);
+    fx::gradientV(dl, q, ImVec2(q.x + ic, q.y + ic), mix(c, 0xFFFFFF, 0.12f), mix(c, 0x000000, 0.18f), 6 * s);
+    drawIcon(dl, icon, ImVec2(q.x + ic * 0.5f, q.y + ic * 0.5f), ic * 0.58f, col(textOnAccent()));
+    dl->PopClipRect();
+    return vis;
+}
+
+static int growText(ImGuiInputTextCallbackData* d) {
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        auto* t = static_cast<std::string*>(d->UserData);
+        t->resize(size_t(d->BufTextLen));
+        d->Buf = t->data();
+    }
+    return 0;
+}
+
+bool inputText(const char* id, std::string* text, const char* hint) {
+    return ImGui::InputTextWithHint(id, hint ? hint : "", text->data(), text->capacity() + 1, ImGuiInputTextFlags_CallbackResize, growText, text);
+}
+
+bool inputMultiline(const char* id, std::string* text, ImVec2 size, const char* hint) {
+    const ImVec2 a = ImGui::GetCursorScreenPos(), pad = ImGui::GetStyle().FramePadding;
+    const bool changed = ImGui::InputTextMultiline(
+        id, text->data(), text->capacity() + 1, size, ImGuiInputTextFlags_CallbackResize, growText, text);
+    if (hint && text->empty())
+        ImGui::GetWindowDrawList()->AddText(ImVec2(a.x + pad.x + 3, a.y + pad.y), col(kTextOff), hint);
+    return changed;
+}
+
+void progressRing(ImDrawList* dl, ImVec2 c, float r, float w, double value) {
+    const float v = float(std::clamp(value, 0.0, 1.0)), from = -1.5707963f, turn = 6.2831853f;
+    dl->AddCircle(c, r, col(kText, 0.08f), 64, w);
+    if (value < 0) {  // aun no se sabe cuanto falta: un arco que da vueltas (quieto si se pidio menos movimiento)
+        const float at = fx::light().cfg.reduceMotion ? 0.0f : float(std::fmod(ImGui::GetTime() * 2.2, double(turn)));
+        for (int i = 0; i < 18; ++i) {
+            dl->PathArcTo(c, r, at + i * 0.09f, at + (i + 1.35f) * 0.09f, 3);
+            dl->PathStroke(col(mix(kViolet, kCyan, i / 17.0f), 0.25f + 0.75f * i / 17.0f), 0, w);
+        }
+        return;
+    }
+    // De violeta a turquesa segun avanza, en tramos cortos que se pisan un poco para que no se vean las uniones.
+    const int n = std::max(1, int(std::ceil(v * 72)));
+    for (int i = 0; i < n && v > 0; ++i) {
+        const float t0 = float(i) / n, t1 = std::min(1.0f, (i + 1.35f) / n);
+        dl->PathArcTo(c, r, from + turn * v * t0, from + turn * v * t1, 3);
+        dl->PathStroke(col(mix(kViolet, kCyan, t0)), 0, w);
+    }
+    const ImVec2 tip(c.x + std::cos(from + turn * v) * r, c.y + std::sin(from + turn * v) * r);
+    if (v > 0) {
+        dl->AddCircleFilled(tip, w * 0.5f, col(mix(kViolet, kCyan, 1)));
+        fx::additive(dl);
+        fx::glowDot(dl, tip, w * 2.2f, col(kCyan, 0.55f));
+        fx::normal(dl);
+    }
+    char t[16];
+    std::snprintf(t, sizeof t, "%d %%", int(std::floor(v * 100 + 1e-6)));
+    // El numero cabe siempre dentro del anillo, tambien con "100 %".
+    ImFont* const font = fonts().semibold;
+    const float size = r * 0.62f;
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0, t);
+    dl->AddText(font, size, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), col(kText), t);
+}
+
+std::string printable(const std::string& text) {
+    std::string out;
+    ImFont* font = ImGui::GetFont();
+    for (const char *p = text.data(), *end = p + text.size(); p < end;) {
+        unsigned c = 0;
+        const int n = ImTextCharFromUtf8(&c, p, end);
+        if (n <= 0) break;
+        // El tono de la piel y las uniones de un emoji tampoco se ven: se van con el.
+        if (c >= 32 && c < 0x10000 && font->FindGlyphNoFallback(ImWchar(c)) && !(c == ' ' && (out.empty() || out.back() == ' '))) out.append(p, size_t(n));
+        p += n;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out.empty() ? text : out;
+}
+
+std::string fitText(const char* text, float width) {
+    if (ImGui::CalcTextSize(text).x <= width) return text;
+    std::string t(text);
+    while (!t.empty() && ImGui::CalcTextSize((t + "...").c_str()).x > width) {
+        size_t n = t.size() - 1;
+        while (n > 0 && (static_cast<unsigned char>(t[n]) & 0xC0) == 0x80) --n;  // letras de varios bytes enteras
+        t.resize(n);
+    }
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    return t + "...";
+}
+
+std::string fitPath(const std::string& path, float width) {
+    if (ImGui::CalcTextSize(path.c_str()).x <= width) return path;
+    for (size_t at = path.find_first_of("/\\", 1); at != std::string::npos; at = path.find_first_of("/\\", at + 1)) {
+        const std::string t = "..." + path.substr(at);
+        if (ImGui::CalcTextSize(t.c_str()).x <= width) return t;
+    }
+    const size_t last = path.find_last_of("/\\");
+    return fitText(("..." + (last == std::string::npos ? path : path.substr(last))).c_str(), width);
+}
+
+bool beginCombo(const char* label, const char* preview, ImGuiComboFlags flags) {
+    const ImGuiWindow* win = ImGui::GetCurrentWindow();
+    const ImVec2 p = win->DC.CursorPos;
+    const float w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight(), s = ImGui::GetFontSize() / 15.0f, room = std::min(h, 22 * s);
+    ImDrawList* dl = win->DrawList;
+    const std::string shown = fitText(preview ? preview : "", w - ImGui::GetStyle().FramePadding.x - room);
+    const ImU32 c = ImGui::GetColorU32(vec(kText2));
+    const bool open = ImGui::BeginCombo(label, shown.c_str(), flags | ImGuiComboFlags_NoArrowButton);
+    if (win->SkipItems) return open;
+    const ImVec2 m(p.x + w - room * 0.55f, p.y + h * 0.5f);
+    const float r = 3.4f * s;
+    const ImVec2 v[3] = {ImVec2(m.x - r, m.y - r * 0.5f), ImVec2(m.x, m.y + r * 0.5f), ImVec2(m.x + r, m.y - r * 0.5f)};
+    dl->AddPolyline(v, 3, c, 0, 1.6f * s);
+    return open;
+}
+
+bool combo(const char* label, int* value, const char* const items[], int count) {
+    bool changed = false;
+    if (!beginCombo(label, *value >= 0 && *value < count ? items[*value] : "")) return false;
+    for (int i = 0; i < count; ++i) {
+        ImGui::PushID(i);
+        const bool cur = i == *value;
+        if (ImGui::Selectable(items[i], cur) && !cur) {
+            *value = i;
+            changed = true;
+        }
+        if (cur) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
+    return changed;
+}
+
+bool segmented(const char* id, int* value, const char* const items[], int count, float width) {
+    const float s = ImGui::GetFontSize() / 15.0f;
+    if (width <= 0) width = ImGui::GetContentRegionAvail().x + width;
+    const float h = 30 * s, r = 8 * s;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), col(kText, 0.06f), r);
+    bool changed = false;
+    ImGui::PushID(id);
+    const float w = width / float(count);
+    const bool off = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    for (int i = 0; i < count; ++i) {
+        ImGui::PushID(i);
+        const ImVec2 a(p.x + w * float(i), p.y), b(a.x + w, p.y + h);
+        ImGui::SetCursorScreenPos(a);
+        if (ImGui::InvisibleButton("##s", ImVec2(w, h)) && *value != i) {
+            *value = i;
+            changed = true;
+        }
+        const bool on = *value == i;
+        const float hv = fx::hoverOf(ImGui::GetItemID()), in = 2.5f * s;
+        const ImVec2 a2(a.x + in, a.y + in), b2(b.x - in, b.y - in);
+        if (on)
+            fx::gradientV(dl, a2, b2, mix(kViolet, 0xFFFFFF, 0.12f), mix(kViolet, 0x000000, 0.10f), r - in, off ? 0.45f : 1.0f);
+        else if (hv > 0)
+            dl->AddRectFilled(a2, b2, col(kText, 0.06f * hv), r - in);
+        ImGui::PushFont(on ? fonts().semibold : fonts().regular);
+        const std::string t = fitText(items[i], w - 10 * s);
+        const ImVec2 ts = ImGui::CalcTextSize(t.c_str());
+        dl->AddText(ImVec2(a.x + (w - ts.x) * 0.5f, a.y + (h - ts.y) * 0.5f), on ? col(textOnAccent()) : col(mix(kText2, kText, hv), off ? 0.5f : 1.0f),
+                    t.c_str());
+        ImGui::PopFont();
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(width, h));
+    return changed;
+}
+
+bool optionTile(const char* id, Icon icon, const char* title, const char* text, bool selected, ImVec2 size) {
+    const float s = ImGui::GetFontSize() / 15.0f, r = 11 * s;
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y);
+    const bool hit = ImGui::InvisibleButton(id, size);
+    const float hv = fx::hoverOf(ImGui::GetItemID()), pr = fx::pressOf(ImGui::GetItemID());
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    fx::gradientV(dl, a, b, mix(kPanelHi, kViolet, selected ? 0.26f : 0.05f + 0.06f * hv), mix(kPanel, kViolet, selected ? 0.12f : 0.03f * hv), r);
+    if (selected)
+        fx::rgbBorder(dl, a, b, r, 1.6f * s, 4 * s, 7 * s, 0.95f);
+    else
+        dl->AddRect(a, b, col(mix(kBorder, kBorderHi, hv)), r);
+    const float x = a.x + 12 * s, y = a.y + 12 * s + pr;
+    drawIcon(dl, icon, ImVec2(x + 9 * s, y + 8 * s), 17 * s, col(selected ? kVioletHi : mix(kText2, kText, hv)));
+    ImGui::PushFont(fonts().semibold);
+    dl->AddText(ImVec2(x + 26 * s, y), col(kText), fitText(title, size.x - 50 * s).c_str());
+    ImGui::PopFont();
+    const ImVec4 clip(a.x, a.y, b.x - 8 * s, b.y - 6 * s);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.92f, ImVec2(x, y + 24 * s), col(kText2), text, nullptr, size.x - 24 * s, &clip);
+    return hit;
+}
+
+void tag(const char* text, unsigned color) {
+    const float s = ImGui::GetFontSize() / 15.0f;
+    if (color == 0) color = kText2;
+    const ImVec2 ts = ImGui::CalcTextSize(text), p = ImGui::GetCursorScreenPos(), size(ts.x + 14 * s, ts.y + 4 * s);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), col(color, 0.13f), size.y * 0.5f);
+    dl->AddText(ImVec2(p.x + 7 * s, p.y + 2 * s), col(mix(color, kText, 0.25f)), text);
+    ImGui::Dummy(size);
+}
+
+bool barSlider(const char* label, float* value, float lo, float hi, float rest, const char* format, ImGuiSliderFlags flags) {
+    const float s = ImGui::GetFontSize() / 15.0f, w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight(), r = ImGui::GetStyle().FrameRounding;
+    const ImVec2 p = ImGui::GetCursorScreenPos(), e(p.x + w, p.y + h);
+    auto at = [&](float v) {
+        v = std::clamp(v, lo, hi);
+        const float t = (flags & ImGuiSliderFlags_Logarithmic) && lo > 0 ? std::log(v / lo) / std::log(hi / lo) : (v - lo) / (hi - lo);
+        return p.x + 3 * s + t * (w - 6 * s);
+    };
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImGuiID id = ImGui::GetID(label);
+    const bool on = GImGui->ActiveId == id, hover = GImGui->HoveredIdPreviousFrame == id;
+    // El fondo y la barra van debajo; la casilla de ImGui se dibuja encima sin fondo ni tirador, solo con su texto.
+    dl->AddRectFilled(p, e, ImGui::GetColorU32(on ? ImGuiCol_FrameBgActive : hover ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), r);
+    const float x = at(*value), x0 = at(rest);
+    if (std::fabs(x - x0) > 0.5f * s) dl->AddRectFilled(ImVec2(std::min(x, x0), p.y + 3 * s), ImVec2(std::max(x, x0), e.y - 3 * s), ImGui::GetColorU32(vec(kViolet, on ? 0.60f : 0.42f)), 3 * s);
+    dl->AddRectFilled(ImVec2(x - 1 * s, e.y - 7 * s), ImVec2(x + 1 * s, e.y - 2 * s), ImGui::GetColorU32(vec(kVioletHi)), 1 * s);
+    dl->AddRectFilled(ImVec2(x - 1 * s, p.y + 2 * s), ImVec2(x + 1 * s, p.y + 7 * s), ImGui::GetColorU32(vec(kVioletHi)), 1 * s);
+    for (ImGuiCol c : {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive}) ImGui::PushStyleColor(c, 0);
+    const bool changed = ImGui::SliderFloat(label, value, lo, hi, format, flags);
+    ImGui::PopStyleColor(5);
+    return changed;
 }
 
 void helpMarker(const char* text) {
@@ -377,7 +750,9 @@ void pendingBadge(const char* text) {
     ImGui::TextUnformatted("PENDIENTE");
     ImGui::PopStyleColor();
     ImGui::SameLine();
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("%s", text);
+    ImGui::PopTextWrapPos();
 }
 
 std::string formatDb(float db) {
