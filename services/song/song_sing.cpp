@@ -345,15 +345,51 @@ double musicLoudness(const Project& p) {
     return songFromText(p.song.recipe, s) && s.musicLufs < 0 && std::fabs(s.mixLufs - now) < 0.01 ? s.musicLufs : now;
 }
 
-std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel) {
+voice::SungRange fitTo(const Song& s, const voice::VoiceRange& v) {
+    voice::SungRange r;
+    if (!v.known()) return r;
+    // Cantar más agudo que hablando es lo normal: solo se avisa si va tan lejos que la voz se estropea.
+    constexpr double kUnder = 4, kOver = 12, kForced = 0.03;
+    const double low = pitch::hzToMidi(v.low), high = pitch::hzToMidi(v.high);
+    std::map<int, double> length;  // cuánto se canta de cada nota
+    double total = 0;
+    for (const VoicePart& p : s.parts)
+        for (const SungLine& l : p.lines)
+            for (const auto& syllable : l.notes)
+                for (const SungNote& n : syllable) length[n.pitch] += n.length, total += n.length;
+    if (total <= 0) return r;
+    const auto below = [&](double edge, int step) { double t = 0; for (const auto& [m, d] : length) if (m + step < edge) t += d; return t / total; };
+    const auto above = [&](double edge, int step) { double t = 0; for (const auto& [m, d] : length) if (m + step > edge) t += d; return t / total; };
+    const auto outside = [&](int step) { return below(low - kUnder, step) + above(high + kOver, step); };
+    r.known = true;
+    r.below = below(low, 0);
+    r.above = above(high, 0);
+    const double now = outside(0);
+    if (now < kForced) return r;
+    int best = 0;
+    double least = std::round(now * 100);
+    for (int k = 1; k <= SongRequest::kMaxTranspose; ++k)
+        for (int step : {-k, k})
+            if (const double o = std::round(outside(step) * 100); o < least) least = o, best = step;
+    if (outside(best) <= 0.5 * now) r.suggest = best;  // si abarca más que la voz, moverla no arregla nada
+    return r;
+}
+
+std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
     using namespace fxp;
     std::vector<VoiceMix> out;
     const Genre g = s.beat.genre;
     const Space space = spaceOf(g);
     const double target = musicLufs + aboveMusic(g);
+    double done = 0;
+    const auto tell = [&](double part) {  // cada voz se oye tres veces: medirla, con su cadena y el nivel que queda
+        if (progress) progress->store((done + part) / double(std::max<size_t>(1, files.size())));
+    };
     for (const SungFile& f : files) {
         if (cancel && cancel->load()) return {};
+        tell(0);
         const auto part = std::find_if(s.parts.begin(), s.parts.end(), [&](const VoicePart& p) { return p.id == f.part; });
+        ++done;
         if (part == s.parts.end() || !f.media || !f.media->buffer) continue;
         VoiceMix m;
         m.part = f.part;
@@ -362,6 +398,7 @@ std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& fil
         m.reverbDb = space.reverb + (lead ? 0.0f : 4.0f);
         m.delayDb = space.delay <= -60 ? -60.0f : space.delay + (adlib ? 7.0f : 0.0f);
         const vocal::Report r = vocal::analyze(*f.media->buffer, cancel);
+        tell(-0.6);
         vocal::ChainOptions o;
         o.style = chainStyle(g);
         o.gate = false;   // la voz sale del trabajador sin ruido de sala; una puerta solo se comería finales

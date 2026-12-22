@@ -535,7 +535,7 @@ void strip(App& app, const voice::SingProgress& w, float h) {
     for (size_t k = d.parts.size(); k-- > 0;) {   // la principal, la última: queda encima
         const song::VoicePart& p = d.parts[k];
         for (const SungLine& l : p.lines) {
-            const auto it = sg.stage == Stage::Singing ? w.lines.find(l.id) : w.lines.end();
+            const auto it = sg.stage == Stage::Singing || sg.stage == Stage::Mixing ? w.lines.find(l.id) : w.lines.end();
             const bool now = it != w.lines.end() && it->second.state == voice::SingProgress::State::Singing;
             const bool todo = sg.now.pending.count(l.id) != 0 && !(it != w.lines.end() && it->second.state == voice::SingProgress::State::Done);
             const unsigned c = k == 0 ? mineColor : mix(mineColor, kCyan, 0.55f);
@@ -715,7 +715,7 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
             ImGui::Dummy(ImVec2(1, lh + 5 * s));
         }
         LineLook k{};
-        const auto it = sg.stage == Stage::Singing ? w.lines.find(l.id) : w.lines.end();
+        const auto it = sg.stage == Stage::Singing || sg.stage == Stage::Mixing ? w.lines.find(l.id) : w.lines.end();
         using State = voice::SingProgress::State;
         k.queued = std::any_of(sg.queue.begin(), sg.queue.end(), [&](const SongUi::Ask& q) { return q.line == l.id; });
         k.todo = sg.now.pending.count(l.id) != 0;
@@ -856,9 +856,25 @@ void songActions(App& app, Act& act) {
     const int left = int(sg.now.pending.size()), total = int(songui::verses(d).size());
     const bool can = songui::blocked(app).empty() && songui::singer(app);
     if (can && left > 0) {
-        const std::string t = left >= total ? "Cantarla entera" : "Cantar lo que falta (" + std::to_string(left) + ")";
-        if (primaryButton((t + "###cantar").c_str(), ImVec2(0, h))) act = [&app] { songui::sing(app); };
-        ImGui::SameLine(0, 8 * s);
+        const voice::VoiceCard& c = *songui::singer(app);
+        // Si se compuso para otra voz, se dice antes de cantarla y no después.
+        const voice::SungRange fit = left >= total ? song::fitTo(d, c.range()) : voice::SungRange{};
+        if (fit.suggest != 0) {
+            voiceui::note(kCyan, "Está " + count(std::abs(fit.suggest), "semitono", "semitonos") + " más " + (fit.suggest < 0 ? "aguda" : "grave") + " que donde canta bien «" + c.name + "». La melodía es la misma: solo cambia de altura, con su música.");
+            if (primaryButton("Ajustarla a su voz y cantarla###cantar", ImVec2(0, h)))
+                act = [&app, range = c.range(), by = fit.suggest] {
+                    SongRequest q = app.sg_->now.song.request;
+                    if (range.low == q.voice.low && range.mid == q.voice.mid && range.high == q.voice.high) q.transpose = std::clamp(q.transpose + by, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
+                    else q.voice = range;
+                    songui::change(app, q, "Ajustar a la voz", true);
+                };
+            ImGui::SameLine(0, 8 * s);
+            if (ImGui::Button("Cantarla así", ImVec2(0, h))) act = [&app] { songui::sing(app); };
+        } else {
+            const std::string t = left >= total ? "Cantarla entera" : "Cantar lo que falta (" + std::to_string(left) + ")";
+            if (primaryButton((t + "###cantar").c_str(), ImVec2(0, h))) act = [&app] { songui::sing(app); };
+        }
+        sameLineIfFits(buttonWidth("Otra versión"));
     }
     if (ImGui::Button("Otra versión", ImVec2(0, h))) ImGui::OpenPopup("##version");
     if (ImGui::BeginPopup("##version")) {
@@ -950,7 +966,7 @@ void songui::window(App& app) {
     }
     checkTools(app);
     voice::SingProgress w;
-    if (sg.stage == Stage::Singing) {
+    if (sg.stage == Stage::Singing || sg.stage == Stage::Mixing) {
         const std::lock_guard<std::mutex> lk(sg.watch->m);
         w = sg.watch->sing;
     }

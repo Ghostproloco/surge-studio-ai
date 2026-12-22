@@ -1234,7 +1234,7 @@ void App::registerCommands() {
          [this](const std::string& a, std::string& r) {
              static const char* names[5] = {"apagadas", "suaves", "espectro", "musica", "color"};
              for (int i = 0; i < 5; ++i)
-                 if (a == names[i]) {
+                 if (producerNormalize(a) == names[i]) {
                      settings_.rgbMode = i;
                      r = std::string("Luces: ") + names[i];
                      return true;
@@ -1684,11 +1684,11 @@ void App::registerCommands() {
              r = "Diálogo de exportación abierto";
              return true;
          }},
-        {"track.select", "Seleccionar una pista (nombre o id; @última = la última)", "nombre",
+        {"track.select", "Seleccionar una pista (nombre o id; @ultima = la última)", "nombre",
          [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              const Track* found = nullptr;
-             if (a == "@ultima" && !project_.tracks.empty()) found = &project_.tracks.back();
+             if ((a == "@ultima" || a == "@última") && !project_.tracks.empty()) found = &project_.tracks.back();
              for (const Track& t : project_.tracks)
                  if (!found && (t.id == a || t.name == a)) found = &t;
              if (!found) {

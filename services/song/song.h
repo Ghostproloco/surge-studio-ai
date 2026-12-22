@@ -27,6 +27,7 @@
 #include "services/beat/beat.h"
 #include "services/mastering/mastering.h"
 #include "services/voice/voice_library.h"
+#include "services/voice/voice_sing.h"
 
 namespace surge::song {
 
@@ -378,6 +379,8 @@ struct SingJob {
     double origin = 0;                         // segundo de la canción en el que empieza el WAV (0 si es entera)
     double seconds = 0;
 };
+// ¿Le queda bien a esa voz? Las mismas cuentas que hace quien canta (singer.py), para decirlo antes de empezar.
+voice::SungRange fitTo(const Song& s, const voice::VoiceRange& v);
 // Prepara la petición. false si la voz no tiene el permiso en regla o no hay nada que cantar (el motivo, en 'error').
 bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions& o, SingJob& out, std::string& error);
 // Líneas que hay que (volver a) cantar: las que no se han cantado o han cambiado desde entonces (ellas, sus coros o sus
@@ -407,7 +410,7 @@ struct VoiceMix {
 // Analiza las voces y decide su cadena, su nivel y sus envíos. Tarda unos segundos: en un hilo de trabajo. 'musicLufs' es
 // la sonoridad de la instrumental antes del master (musicLoudness): la voz se pone respecto a ella.
 double musicLoudness(const Project& p);
-std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel = nullptr);
+std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
 struct PlaceResult {
     std::vector<std::string> trackIds;
     std::vector<std::string> notes;

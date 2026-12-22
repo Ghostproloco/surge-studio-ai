@@ -864,6 +864,37 @@ TEST(cancion_midi_con_letra) {
     CHECK(accents);
 }
 
+TEST(cancion_se_ajusta_a_la_voz_antes_de_cantarla) {
+    const voice::VoiceRange deep{80, 101, 124}, bright{220, 290, 440};
+    const auto height = [](const Song& x) {
+        double sum = 0, n = 0;
+        for (const SungLine& l : x.parts[0].lines)
+            for (const auto& v : l.notes)
+                for (const SungNote& note : v) sum += note.pitch, ++n;
+        return sum / n;
+    };
+    int moved = 0;
+    for (const songtest::Letra& l : songtest::letras()) {
+        SongRequest q = ask(l);
+        q.voice = {};  // «La canto yo»: para nadie en particular
+        const Song s = song::compose(q);
+        CHECK(s.ok && !fitTo(s, {}).known);
+        for (const voice::VoiceRange& v : {deep, bright}) {
+            const voice::SungRange was = fitTo(s, v);
+            q.voice = v;
+            const Song b = recompose(q, s);
+            const voice::SungRange now = fitTo(b, v);
+            CHECK(was.known && now.known && now.suggest == 0);  // compuesta para ella: nada que mover
+            CHECK(fitTo(song::compose(q), v).suggest == 0);
+            if (was.suggest) {
+                ++moved;
+                CHECK((was.suggest < 0) == (was.above > was.below) && (was.suggest < 0) == (height(b) < height(s)));
+            }
+        }
+    }
+    CHECK(moved > 0);
+}
+
 TEST(cancion_lo_cantado_se_va_con_su_verso) {
     for (const char* key : {"reggaeton", "trap", "balada"}) {
         const SongRequest r = ask(letra(key), 3);

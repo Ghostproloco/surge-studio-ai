@@ -249,7 +249,9 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan);
 // La primera vez que se canta entera hay que asentar la voz en la mezcla: se ensaya en una copia y se mide.
 void rehearse(App& app, const std::shared_ptr<Turn>& t) {
     auto& sg = *app.sg_;
+    const auto sung = sg.watch;  // los versos siguen marcados como cantados
     begin(sg, Stage::Mixing);
+    sg.watch = sung;
     const auto cancel = sg.cancel;
     const auto progress = sg.progress;
     const auto copy = std::make_shared<Project>(app.project_);
@@ -257,16 +259,17 @@ void rehearse(App& app, const std::shared_ptr<Turn>& t) {
     app.jobs_.submit("Mezclando la voz", [=, &app](Job& job) -> std::function<void()> {
         const auto plan = std::make_shared<MasterPlan>();
         {
-            std::atomic<double> last{0};
+            std::atomic<double> voices{0}, last{0};
             const ProgressMirror mirror([&] {
-                progress->store(t->mix.empty() ? 0.05 : t->whole ? 0.35 + 0.65 * last.load() : 0.9);
+                progress->store(t->whole ? 0.5 * voices.load() + 0.5 * last.load() : voices.load());
                 job.progress.store(progress->load());
                 if (job.cancel.load()) cancel->store(true);
             });
             std::vector<song::SungFile> need;
             for (const song::SungFile& f : t->files)
                 if (t->whole || !t->have.count(f.part)) need.push_back(f);
-            t->mix = song::planVoices(t->sent, need, t->musicLufs, cancel.get());
+            t->mix = song::planVoices(t->sent, need, t->musicLufs, cancel.get(), &voices);
+            voices.store(1);
             if (t->whole && !cancel->load()) {
                 Song s = t->sent;
                 for (const song::SungFile& f : t->files) pool->add(f.media);
