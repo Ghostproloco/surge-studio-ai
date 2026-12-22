@@ -454,8 +454,8 @@ Track& addInstrumentTrack(Project& p, const std::string& name, InstrumentType ty
     t.kind = TrackKind::Instrument;
     t.instrument.type = type;
     t.instrument.params = instrumentDefaults(type);
-    t.color = type == InstrumentType::Sampler ? 0xF2A93B : type == InstrumentType::Drums ? 0xF87171 : 0x34D399;
-    if (type == InstrumentType::Drums) t.role = TrackRole::Drums;
+    t.color = type == InstrumentType::Sampler ? 0xF2A93B : isDrumMap(type) ? 0xF87171 : 0x34D399;
+    if (isDrumMap(type)) t.role = TrackRole::Drums;
     return t;
 }
 

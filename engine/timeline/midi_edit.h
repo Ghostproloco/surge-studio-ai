@@ -42,6 +42,7 @@ std::vector<int> allNotes(const Clip& c);
 struct AbsNote {
     int64_t start, end;
     int pitch, velocity;
+    std::string text{};
 };
 std::vector<AbsNote> audibleNotes(const Clip& c);
 // Ajusta la duracion del clip para que quepan todas sus notas (minimo 'minLength').

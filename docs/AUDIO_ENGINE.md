@@ -86,6 +86,8 @@ reordenar pistas.
 - **Cebado** (v1.0): si el master o un bus tienen latencia (limitador true peak), la exportación renderiza antes
   `RenderGraph::prerollFrames` (latencia del master + la mayor de los buses) y lo descarta, para que esas
   cadenas empiecen llenas: la primera muestra exportada es igual que en la simulación del mastering.
+  Lo hace el propio `Renderer` en el primer bloque de línea temporal tras `reset()` (`cold_`), así que en directo
+  pasa lo mismo que al exportar; la exportación solo lo hace por su cuenta si el cebado no cabe en `kMaxBlock`.
 
 ## Limitador true peak y mastering (v1.0)
 - **Limitador true peak** (`FxType::TpLimiter`, `TpLimFx` en `dsp/effects/fx_processor.cpp`): estima el pico
@@ -128,7 +130,10 @@ reordenar pistas.
 - **Automatización de parámetros** (`Track::paramAuto`, `ParamLane{target, points}`; target `pan` o
   `fx/<id>/<clave>`; los puntos llevan el valor en las unidades del parámetro). En el render, `GTrack::panAuto`
   se evalúa cada 32 muestras en el bucle del fader, y `GFx::autos` hace que `Renderer::processFx` procese el
-  efecto en tramos de 32 muestras con el valor de cada tramo (posición = la del audio que entra a la cadena).
+  efecto en tramos de 32 muestras con el valor de cada tramo (posición = la del audio que entra a la cadena). Los
+  tramos van al paso del control del propio efecto (`FxProcessor::untilControl()`), no al del bloque: el resultado
+  no depende del tamaño de bloque. El corte de agudos del EQ es un filtro de estado variable (`MovingLowPass`, con
+  la misma respuesta que el biquad): se puede automatizar deprisa sin chasquidos.
   El suavizado propio del efecto (30 ms) evita escalones. Al quitar un efecto se quita su automatización.
 - **Preajustes** (`services/projects/fx_presets.h`): JSON `surge-preset` v1 en `<config>/Preajustes`, uno por
   archivo (`<tipo> - <nombre>.surgepreset` o `cadena - <nombre>.surgepreset`), escritura atómica. Al cargar se
@@ -316,6 +321,12 @@ tiempo). El apuntador busca la línea actual con una búsqueda binaria sobre los
   notas de la línea temporal ordenadas por inicio; el render es por eventos dentro del bloque, así el resultado
   no depende del tamaño de bloque (prueba con bloques distintos). Coste medido: 16 voces del Synth, 10 s de audio
   en 0,17 s (61× tiempo real).
+- **SURGE 808, Kit, Keys, Piano, Cuerdas pulsadas, Conjuntos, Viento, Lead y Transiciones** (`inst_*.cpp`): cada uno
+  es un `InstrumentEngine` (`inst_engine.h`) que `InstrumentProcessor` crea fuera del hilo de audio. Mandos descritos
+  con `FxParamInfo` y preajustes con nombre (`instrumentPresets`). Control por voz cada 16 muestras contadas desde
+  el inicio de la nota, así tampoco dependen del tamaño de bloque. Las piezas del Kit están en `kit_pieces.*`.
+  Al saltar de sitio (`jumpEngine`) las notas que empezaron hace menos de 1024 muestras se tocan desde su principio:
+  con buses de latencia, la primera nota de la canción no pierde el ataque.
 - **En vivo**: las notas del teclado del ordenador y las que suenan al editar van al instrumento por una cola sin
   bloqueos (un productor, la interfaz; un consumidor, el hilo de audio), también con el transporte parado.
 - **Cola**: el final de la exportación incluye la liberación de las notas (`instrumentTailSeconds`).

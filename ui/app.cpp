@@ -20,6 +20,7 @@
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
 #include "ui/import/import_panel.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/links/links_ui.h"
 #include "ui/timeline/clip_tools.h"
 #include "json.hpp"
@@ -45,7 +46,7 @@ const char* snapModeName(SnapMode m) {
 }
 
 App::App(SDL_Window* window, std::string assetsDir, std::string baseDir)
-    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)) {
+    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)), bt_(std::make_shared<BeatUi>()) {
     mp3SetSearchDir(baseDir_);  // libmp3lame-0.dll va junto al ejecutable
 }
 
@@ -574,6 +575,7 @@ std::string App::formatBarsBeats(int64_t pos) const {
 // ---------------------------------------------------------------------------
 
 void App::play() {
+    if (previewPath_.rfind("idea:", 0) == 0) stopPreview();  // una idea de instrumental que se estaba oyendo
     if (!engine_.playRequested()) {
         playStartPos_ = engine_.position();
         engine_.play();
@@ -966,6 +968,19 @@ void App::onDropFiles(const std::vector<std::string>& utf8Paths) {
 // Preescucha
 // ---------------------------------------------------------------------------
 
+void App::previewBuffer(AudioBufferPtr buffer, const std::string& tag, bool loop, double from) {
+    if (!buffer) return;
+    if (!engine_.isRunning()) startAudio();
+    const int rate = engine_.isRunning() ? engine_.stats().sampleRate : buffer->sampleRate;
+    buffer = atRate(buffer, rate);
+    previewPath_ = tag;
+    previewKeep_.push_back(buffer);
+    engine_.setPreviewLoop(loop);
+    engine_.setPreview(buffer.get());
+    if (from > 0) engine_.seekPreview(from);
+    while (previewKeep_.size() > 3) previewKeep_.erase(previewKeep_.begin());
+}
+
 void App::previewFile(const std::string& path) {
     previewPath_ = path;
     const int rate = engine_.isRunning() ? engine_.stats().sampleRate : project_.sampleRate;
@@ -979,6 +994,7 @@ void App::previewFile(const std::string& path) {
             }
             if (previewPath_ != path) return;  // el usuario ya eligio otro
             previewKeep_.push_back(buf);
+            engine_.setPreviewLoop(false);
             engine_.setPreview(buf.get());
             // Los buferes anteriores se liberan cuando ya no pueden estar en uso.
             while (previewKeep_.size() > 3) previewKeep_.erase(previewKeep_.begin());
@@ -1216,6 +1232,9 @@ void App::handleShortcuts() {
     if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
     if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
     if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
+    // Con una idea de instrumental sonando, el espacio la para (y no arranca la cancion encima).
+    const bool idea = previewPath_.rfind("idea:", 0) == 0 && engine_.previewActive();
+    if (idea && pressed(ImGuiKey_Space)) return stopPreview();
     if (!hasProject_) return;
     if (pressed(ImGuiKey_Space)) togglePlay();
     // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
@@ -1255,13 +1274,7 @@ void App::handleShortcuts() {
             endEdit();
         }
     }
-    if (!ctrl && pressed(ImGuiKey_F)) {
-        int64_t end = std::max<int64_t>(project_.contentEnd(), int64_t(project_.sampleRate) * 10);
-        ImGuiWindow* w = ImGui::FindWindowByName("###playlist");
-        float width = w ? w->Size.x - 220 * uiScale() : 1000;
-        spp_ = std::max(1.0, double(end) / std::max(200.0f, width) * 1.05);
-        viewStart_ = 0;
-    }
+    if (!ctrl && pressed(ImGuiKey_F)) fitPending_ = true;
 }
 
 void App::checkUpdates(bool manual) {
@@ -1323,6 +1336,7 @@ void App::drawUpdateMenu() {
 }
 
 void App::frame() {
+    animating_ = false;
     jobs_.poll();
     if (styleRebuild_) {
         settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
@@ -1598,6 +1612,7 @@ void App::drawDockspace() {
     linksTick(lk_);
     voiceAutoTick();
     if (showLinks_) linksui::window(*this);
+    if (showBeat_) beatui::window(*this);
     importui::window(*this);
     if (showTune_) drawTune(*this);
     else tuneFocused_ = false;

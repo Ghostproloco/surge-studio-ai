@@ -73,6 +73,17 @@ add_library(surge_core STATIC
     dsp/pitch/psola.cpp
     dsp/restore/restore.cpp
     dsp/instruments/instrument.cpp
+    dsp/instruments/inst_dsp.cpp
+    dsp/instruments/inst_808.cpp
+    dsp/instruments/inst_kit.cpp
+    dsp/instruments/kit_pieces.cpp
+    dsp/instruments/inst_keys.cpp
+    dsp/instruments/inst_piano.cpp
+    dsp/instruments/inst_plucked.cpp
+    dsp/instruments/inst_ensemble.cpp
+    dsp/instruments/inst_wind.cpp
+    dsp/instruments/inst_lead.cpp
+    dsp/instruments/inst_fx.cpp
     engine/timeline/midi_edit.cpp
     services/midi/smf.cpp
     services/plugins/vst3_host.cpp
@@ -88,6 +99,34 @@ add_library(surge_core STATIC
     services/producer/tool_api.cpp
     services/producer/local_llm.cpp
     services/compose/compose.cpp
+    services/beat/beat_styles.cpp
+    services/beat/beat_parse.cpp
+    services/beat/beat_phrase.cpp
+    services/beat/beat_music.cpp
+    services/beat/beat_form.cpp
+    services/beat/beat_arrange.cpp
+    services/beat/beat_drums.cpp
+    services/beat/beat_bass.cpp
+    services/beat/beat_harmony.cpp
+    services/beat/beat_melody.cpp
+    services/beat/beat_compose.cpp
+    services/beat/beat_mix.cpp
+    services/beat/beat_project.cpp
+    services/song/song_spanish.cpp
+    services/song/song_words.cpp
+    services/song/song_accents.cpp
+    services/song/song_lyrics.cpp
+    services/song/song_request.cpp
+    services/song/song_styles.cpp
+    services/song/song_form.cpp
+    services/song/song_flow.cpp
+    services/song/song_melody.cpp
+    services/song/song_compose.cpp
+    services/song/song_voices.cpp
+    services/song/song_measure.cpp
+    services/song/song_text.cpp
+    services/song/song_sing.cpp
+    services/song/song_project.cpp
     services/smartedit/smart_edit.cpp
     services/projects/templates.cpp
     services/update/update_check.cpp
@@ -219,6 +258,7 @@ if(SURGE_BUILD_APP)
         ui/voice_lab/voice_lab_panel.cpp
         ui/import/import_panel.cpp
         ui/links/links_panel.cpp
+        ui/beat/beat_panel.cpp
         ui/voice_lab/voice_library_panel.cpp
         ui/voice_lab/voice_auto_panel.cpp
         ui/tune/tune_panel.cpp
@@ -279,8 +319,16 @@ endif()
 if(NOT EMSCRIPTEN)
     add_executable(surge_bench tools/bench/surge_bench.cpp)
     target_link_libraries(surge_bench PRIVATE surge_core)
+    # Instrumentales a peticion desde la consola: escribe el WAV y, si se pide, las pistas y el proyecto.
+    add_executable(surge_beat tools/beat/surge_beat.cpp)
+    target_link_libraries(surge_beat PRIVATE surge_core)
+    # Canciones cantadas desde la consola: de una letra a la instrumental, la melodía y la petición para el cantante.
+    add_executable(surge_song tools/song/surge_song.cpp)
+    target_link_libraries(surge_song PRIVATE surge_core)
     if(WIN32 AND MINGW)
         target_link_options(surge_bench PRIVATE -static-libgcc -static-libstdc++ -static)
+        target_link_options(surge_beat PRIVATE -static-libgcc -static-libstdc++ -static)
+        target_link_options(surge_song PRIVATE -static-libgcc -static-libstdc++ -static)
     endif()
 endif()
 
@@ -304,6 +352,10 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_tools.cpp
         tests/unit/test_local_llm.cpp
         tests/unit/test_compose.cpp
+        tests/unit/test_instruments2.cpp
+        tests/unit/test_beat.cpp
+        tests/unit/test_beat_phrase.cpp
+        tests/unit/test_beat_audio.cpp
         tests/unit/test_smartedit.cpp
         tests/unit/test_studio.cpp
         tests/unit/test_update.cpp
@@ -317,6 +369,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_lyrics.cpp
         tests/unit/test_stems.cpp
         tests/unit/test_midi.cpp
+        tests/unit/test_song_lyrics.cpp
+        tests/unit/test_song.cpp
         tests/unit/test_vst3.cpp
         tests/unit/test_master.cpp
         tests/unit/test_mp3.cpp

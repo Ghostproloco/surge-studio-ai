@@ -1,0 +1,940 @@
+// Del plan al proyecto: pistas, buses, efectos, automatizacion y marcadores; niveles medidos y master.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <memory>
+#include <thread>
+#include <tuple>
+
+#include "dsp/analysis/loudness.h"
+#include "engine/rendering/render_graph.h"
+#include "json.hpp"
+#include "services/beat/beat_internal.h"
+#include "services/export/exporter.h"
+#include "services/jobs/job_manager.h"
+#include "services/mastering/mastering.h"
+
+namespace surge::beat {
+
+using namespace fxp;
+
+namespace {
+
+// Aire que queda en la mezcla antes del master.
+constexpr float kHeadroomDb = -6.0f;
+constexpr float kFaderMin = -40.0f, kFaderMax = 6.0f;
+
+int64_t atSample(double samplesPerBeat, int tick) { return int64_t(double(tick) * samplesPerBeat / kTicksPerBeat + 0.5); }
+
+// La tonalidad como la escribe la barra de arriba ("Fm", "Bb"): es la lista en la que la busca para ensenarla.
+std::string projectKey(int key, pitch::Scale s) {
+    static const char* major[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+    static const char* minor[12] = {"Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"};
+    const int k = ((key % 12) + 12) % 12;
+    return s == pitch::Scale::Major || s == pitch::Scale::MajorPentatonic ? major[k] : minor[k];
+}
+
+uint32_t partColor(Part p) {
+    switch (p) {
+        case Part::Kick: return 0xF87171;
+        case Part::Bass: return 0xF5BB4B;
+        case Part::Snare: return 0xFB7185;
+        case Part::Hats: return 0xF2A93B;
+        case Part::Perc: return 0xF28C38;
+        case Part::Chords: return 0x34D399;
+        case Part::Pad: return 0x2EC4B6;
+        case Part::Arp: return 0x3FB8FF;
+        case Part::Lead: return 0x8965FF;
+        case Part::Counter: return 0xC084FC;
+        case Part::Fx: return 0x7C8AA5;
+        default: return 0x9CA5B8;
+    }
+}
+TrackRole partRole(Part p) {
+    switch (p) {
+        case Part::Kick:
+        case Part::Snare:
+        case Part::Hats:
+        case Part::Perc: return TrackRole::Drums;
+        case Part::Bass: return TrackRole::Bass;
+        case Part::Fx:
+        case Part::Ambience: return TrackRole::Ambience;
+        default: return TrackRole::Instrumental;
+    }
+}
+
+Effect makeFx(FxType type, std::initializer_list<std::pair<int, float>> set) {
+    Effect e;
+    e.id = newId();
+    e.type = type;
+    e.params = fxDefaults(type);
+    for (const auto& [i, v] : set) e.params[size_t(i)] = fxClampParam(type, i, v);
+    return e;
+}
+
+struct Buses {
+    std::string drums, music, reverb, delay;
+};
+
+// Los cuatro buses de la instrumental. 'kick' mueve el compresor de la musica en los generos que respiran.
+Buses addBuses(Project& p, const BeatPlan& plan, const std::string& kick) {
+    const GenreDef& g = genreDef(plan.request.genre);
+    const MixDef& m = g.mix;
+    Buses b;
+    auto bus = [&](const char* name, uint32_t color, std::vector<Effect> chain) {
+        Bus x;
+        x.id = newId();
+        x.name = name;
+        x.color = color;
+        x.inserts = std::move(chain);
+        p.buses.push_back(x);
+        return x.id;
+    };
+    const bool dusty = g.genre == Genre::LoFi || g.genre == Genre::BoomBap;
+    if (std::any_of(plan.parts.begin(), plan.parts.end(), [](const PartPlan& x) { return x.inDrumBus; })) {
+        std::vector<Effect> c = {makeFx(FxType::Compressor, {{CompThr, -20.0f}, {CompRatio, 1.0f + 0.5f * m.drumGlue}, {CompAtk, 14.0f}, {CompRel, 110.0f}, {CompKnee, 8.0f}, {CompMakeup, 0.6f * m.drumGlue}}),
+                                 makeFx(FxType::Saturation, {{SatDrive, dusty ? 7.0f : 3.0f}, {SatType, 1}, {SatOut, dusty ? -2.0f : -0.8f}, {SatMix, dusty ? 70.0f : 50.0f}})};
+        if (g.genre == Genre::LoFi) c.push_back(makeFx(FxType::Eq, {{EqLpf, 11000.0f}, {EqHsF, 6000.0f}, {EqHsG, -1.5f}}));
+        b.drums = bus("Batería", 0xF87171, c);
+    }
+    // El bus de musica deja un hueco para la voz alrededor de 2,6 kHz. Donde se juntan muchos instrumentos en el mismo
+    // registro (afrobeat, lo-fi) tambien se vacia un poco ese registro.
+    const bool afro = g.genre == Genre::Afrobeat, lofi = g.genre == Genre::LoFi;
+    std::vector<Effect> c = {makeFx(FxType::Eq, {{EqP1F, lofi ? 620.0f : 320.0f}, {EqP1G, afro ? -2.5f : (lofi ? -2.0f : -0.5f)}, {EqP1Q, 0.8f}, {EqP2F, 2600.0f}, {EqP2G, -1.5f}, {EqP2Q, 0.7f}, {EqHsF, 10000.0f}, {EqHsG, m.airDb}, {EqLpf, g.genre == Genre::LoFi ? 9500.0f : 20000.0f}})};
+    if (dusty) c.push_back(makeFx(FxType::Saturation, {{SatDrive, 5.0f}, {SatType, 1}, {SatOut, -1.5f}, {SatMix, 60.0f}}));
+    if (m.pump > 0 && !kick.empty()) {
+        Effect e = makeFx(FxType::Compressor, {{CompThr, -22.0f}, {CompRatio, 1.0f / (1.0f - m.pump / 18.0f)}, {CompAtk, 2.0f}, {CompRel, float(std::clamp(60000.0 / plan.bpm * 0.38, 90.0, 260.0))}, {CompKnee, 6.0f}});
+        e.sidechain = kick;
+        c.push_back(e);
+    }
+    b.music = bus("Música", 0x34D399, c);
+    b.reverb = bus("Reverb", 0x3FB8FF, {makeFx(FxType::Reverb, {{RevSize, m.reverbSize}, {RevDamp, m.reverbDamp}, {RevPre, 24.0f}, {RevWidth, 100.0f}, {RevLowCut, 240.0f}, {RevHighCut, 9000.0f}, {RevMix, 100.0f}})});
+    p.buses.back().volumeDb = m.reverbDb + 7.0f;
+    b.delay = bus("Delay", 0x8965FF, {makeFx(FxType::Delay, {{DlySync, float(m.delaySync)}, {DlyFb, 32.0f}, {DlyPing, 1.0f}, {DlyLowCut, 320.0f}, {DlyHighCut, 4200.0f}, {DlyMix, 100.0f}})});
+    p.buses.back().volumeDb = -3.0f;
+    return b;
+}
+
+// Proyecto aparte con solo la instrumental. Los faders quedan a 0 dB (los pone balance()).
+Project makeProject(const BeatPlan& plan, int sampleRate) {
+    Project p;
+    p.id = newId();
+    p.name = plan.describe();
+    p.sampleRate = sampleRate;
+    p.bpm = plan.bpm;
+    p.timeSigNum = plan.num;
+    p.timeSigDen = plan.den;
+    p.key = projectKey(plan.key, plan.scale);
+    const double spb = p.samplesPerBeat();
+    const int bar = plan.barTicks();
+    for (const PartPlan& part : plan.parts) {
+        Track& t = edit::addInstrumentTrack(p, part.name, part.type);
+        t.instrument.params = part.params;
+        t.color = partColor(part.part);
+        t.role = partRole(part.part);
+        t.pan = part.pan;
+        for (size_t i = 0; i < plan.sections.size(); ++i) {
+            if (part.notes[i].empty()) continue;
+            const SectionPlan& s = plan.sections[i];
+            const int64_t from = atSample(spb, s.firstBar * bar), to = atSample(spb, (s.firstBar + s.bars) * bar);
+            const std::string id = edit::addMidiClip(p, t.id, from, to - from, s.name);
+            Clip* c = p.findClip(id);
+            for (const Note& n : part.notes[i]) {
+                const int64_t a = atSample(spb, s.firstBar * bar + n.start) - from, b = atSample(spb, s.firstBar * bar + n.start + n.length) - from;
+                c->notes.push_back({a, std::max<int64_t>(1, b - a), n.pitch, n.velocity});
+            }
+        }
+        for (const FxSpec& f : part.chain) {
+            Effect e;
+            e.id = newId();
+            e.type = f.type;
+            e.params = f.params;
+            t.inserts.push_back(e);
+        }
+        for (const AutoLane& a : part.automation) {
+            std::vector<AutoPoint> pts;
+            for (const auto& [tick, v] : a.points) pts.push_back({atSample(spb, tick), v});
+            if (a.target.empty()) {
+                t.volumeAuto = pts;
+            } else if (a.target == "pan") {
+                t.paramAuto.push_back({"pan", pts});
+            } else {
+                const size_t slash = a.target.find('/');
+                const size_t k = size_t(std::atoi(a.target.c_str()));
+                if (k < t.inserts.size()) t.paramAuto.push_back({"fx/" + t.inserts[k].id + "/" + a.target.substr(slash + 1), pts});
+            }
+        }
+    }
+    auto trackOf = [&](Part x) -> std::string {
+        for (size_t k = 0; k < plan.parts.size(); ++k)
+            if (plan.parts[k].part == x) return p.tracks[k].id;
+        return {};
+    };
+    const Buses b = addBuses(p, plan, trackOf(Part::Kick));
+    for (size_t k = 0; k < plan.parts.size(); ++k) {
+        const PartPlan& part = plan.parts[k];
+        Track& t = p.tracks[k];
+        const bool music = part.part == Part::Chords || part.part == Part::Pad || part.part == Part::Arp || part.part == Part::Lead || part.part == Part::Counter;
+        t.outputBus = part.inDrumBus ? b.drums : (music ? b.music : std::string());
+        if (part.reverbDb > kAutoMinDb) t.sends.push_back({b.reverb, part.reverbDb, false});
+        if (part.delayDb > kAutoMinDb) t.sends.push_back({b.delay, part.delayDb, false});
+        for (size_t f = 0; f < part.chain.size(); ++f)
+            if (part.chain[f].key != Part::Count) t.inserts[f].sidechain = trackOf(part.chain[f].key);
+    }
+    for (const SectionPlan& s : plan.sections) p.markers.push_back({newId(), s.name, atSample(spb, s.firstBar * bar)});
+    return p;
+}
+
+// ---- Niveles ----
+struct Solo {
+    double lufs = -200, peakDb = -200;
+};
+// La pista 'k' sola, sin buses ni envios ni lo que le hace el bombo, en su tramo con mas notas.
+Solo measureSolo(const Project& p, const BeatPlan& plan, size_t k, const std::atomic<bool>* cancel) {
+    Project q;
+    q.sampleRate = p.sampleRate;
+    q.bpm = p.bpm;
+    q.timeSigNum = p.timeSigNum;
+    q.timeSigDen = p.timeSigDen;
+    q.tracks.push_back(p.tracks[k]);
+    Track& t = q.tracks[0];
+    t.outputBus.clear();
+    t.sends.clear();
+    t.volumeAuto.clear();
+    t.paramAuto.clear();
+    t.volumeDb = 0;
+    t.pan = 0;
+    std::erase_if(t.inserts, [](const Effect& e) { return !e.sidechain.empty(); });
+    // La seccion mas fuerte: estribillo antes que verso, y dentro la que mas toca.
+    int best = -1;
+    double score = -1;
+    for (size_t i = 0; i < plan.sections.size(); ++i) {
+        const auto& v = plan.parts[k].notes[i];
+        if (v.empty()) continue;
+        double energy = 0;
+        for (const Note& n : v) energy += double(n.velocity) * n.velocity;
+        const double s = energy / plan.sections[i].bars * (1.0 + 0.2 * plan.sections[i].level);
+        if (s > score) {
+            score = s;
+            best = int(i);
+        }
+    }
+    Solo r;
+    if (best < 0) return r;
+    const double spb = p.samplesPerBeat();
+    const SectionPlan& s = plan.sections[size_t(best)];
+    // Hasta ocho compases (dieciseis segundos como mucho) desde donde empieza a tocar.
+    const int firstTick = plan.parts[k].notes[size_t(best)].front().start / plan.barTicks() * plan.barTicks();
+    const int64_t from = atSample(spb, s.firstBar * plan.barTicks() + firstTick);
+    const int64_t to = std::min(atSample(spb, (s.firstBar + s.bars) * plan.barTicks()), from + std::min<int64_t>(atSample(spb, 8 * plan.barTicks()), int64_t(16) * p.sampleRate));
+    TrackSlots slots;
+    MediaPool pool;
+    const auto graph = buildRenderGraph(q, pool, slots);
+    ExportProgress ep;
+    if (cancel && cancel->load()) return r;
+    const auto buf = renderOffline(*graph, from, to, &ep);
+    if (!buf) return r;
+    const LevelReport l = measureLevels(*buf);
+    r.lufs = l.integratedLufs;
+    r.peakDb = l.samplePeakDb;
+    return r;
+}
+
+float halfDb(double v) { return float(std::floor(v * 2.0 + 0.5) * 0.5); }
+
+// Hilos para medir y mezclar. En la version web no hay: todo se hace en el que llama.
+int workers(int asked) {
+#ifdef SURGE_NO_THREADS
+    (void)asked;
+    return 1;
+#else
+    return asked > 0 ? std::min(asked, 16) : std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 4);
+#endif
+}
+
+// Hace las tareas 0..n-1 entre los hilos que toquen. El que llama tambien trabaja.
+void shareOut(size_t n, int threads, const std::function<void(size_t)>& job) {
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t k = next++; k < n; k = next++) job(k);
+    };
+    std::vector<std::thread> pool;
+    for (size_t i = 1; i < std::min(size_t(std::max(1, threads)), n); ++i) pool.emplace_back(work);
+    work();
+    for (std::thread& t : pool) t.join();
+}
+
+// 'only': las unicas partes cuyo nivel hace falta (vacio: todas). El bombo se mide siempre: los compresores le escuchan.
+bool balance(Project& p, const BeatPlan& plan, const std::vector<Part>& only, int threads, const std::atomic<bool>* cancel, std::atomic<double>* progress, double upTo) {
+    std::vector<size_t> todo;
+    for (size_t k = 0; k < p.tracks.size(); ++k) {
+        const Part x = plan.parts[k].part;
+        if (only.empty() || x == Part::Kick || std::find(only.begin(), only.end(), x) != only.end()) todo.push_back(k);
+    }
+    std::vector<Solo> solo(p.tracks.size());
+    std::atomic<size_t> done{0};
+    shareOut(todo.size(), threads, [&](size_t i) {
+        if (cancel && cancel->load()) return;
+        solo[todo[i]] = measureSolo(p, plan, todo[i], cancel);
+        if (progress) progress->store(0.02 + (upTo - 0.02) * double(++done) / double(todo.size()));
+    });
+    if (cancel && cancel->load()) return false;
+    double kickPeak = -200;
+    for (size_t k = 0; k < solo.size(); ++k) {
+        if (plan.parts[k].part == Part::Kick) kickPeak = solo[k].peakDb;
+        if (solo[k].lufs < -90) continue;
+        p.tracks[k].volumeDb = std::clamp(halfDb(plan.parts[k].targetLufs + kHeadroomDb - solo[k].lufs), kFaderMin, kFaderMax);
+    }
+    // Los compresores que escuchan al bombo (antes de su fader) se ajustan a su pico: 18 dB por debajo.
+    if (kickPeak > -60) {
+        auto fix = [&](std::vector<Effect>& chain) {
+            for (Effect& e : chain)
+                if (!e.sidechain.empty()) e.params[CompThr] = fxClampParam(e.type, CompThr, float(kickPeak - 18.0));
+        };
+        for (Track& t : p.tracks) fix(t.inserts);
+        for (Bus& b : p.buses) fix(b.inserts);
+    }
+    return true;
+}
+
+// Por donde cortar la cancion para calcularla a trozos y que salga igual que de un tiron. Cada trozo se empieza a calcular
+// antes de su sitio, para que le lleguen las colas y los compresores de lo anterior. Las dos cosas, al empezar un compas y
+// mejor donde no haya ninguna nota a medias (casi siempre, al cambiar de parte o de acorde): un colchon cogido por la
+// mitad suena con otra fase.
+struct Pieces {
+    std::vector<int64_t> at, from;  // donde empieza cada uno, y desde donde se calcula
+};
+Pieces pieces(const Project& p, int64_t end, size_t n) {
+    const double bar = p.samplesPerBar(), slack = p.sampleRate / 50.0;
+    const int bars = int(double(end) / bar) + 1;
+    std::vector<int> held(size_t(bars) + 1, 0);  // notas que cruzan el principio de cada compas
+    for (const Track& t : p.tracks)
+        for (const Clip& c : t.clips)
+            for (const MidiNote& x : c.notes) {
+                const double a = double(c.start + x.start) + slack, b = double(c.start + x.start + x.length) - slack;
+                for (int k = int(a / bar) + 1; k <= bars && k * bar < b; ++k) ++held[size_t(k)];
+            }
+    Pieces out{{0}, {0}};
+    for (size_t k = 1; k < n; ++k) {
+        const double want = double(end) * double(k) / double(n) / bar, room = double(end) / double(n) / bar / 4.0;
+        int best = std::clamp(int(want + 0.5), 0, bars);
+        for (int j = std::max(1, int(std::ceil(want - room))); j <= std::min(bars, int(want + room)); ++j) {
+            const int d = held[size_t(j)] - held[size_t(best)];
+            if (d < 0 || (d == 0 && std::fabs(j - want) < std::fabs(best - want))) best = j;
+        }
+        const int64_t at = std::min(end, int64_t(best * bar + 0.5));
+        if (at <= out.at.back() || at >= end) continue;  // muy corta: no hay compases para todos
+        int from = std::max(0, int((double(at) - 2.5 * p.sampleRate) / bar));
+        for (int j = from - 1; j >= std::max(0, best - 9) && held[size_t(from)] > 0; --j)
+            if (held[size_t(j)] < held[size_t(from)]) from = j;
+        out.at.push_back(at);
+        out.from.push_back(int64_t(from * bar + 0.5));
+    }
+    return out;
+}
+
+// La cancion entera, para medirla, calcular el master y poder oirla. Va a trozos en varios hilos; cada uno entra con un
+// fundido de 10 ms sobre el final del que va delante. Los trozos dependen de la cancion y no de los hilos: el master sale
+// igual en cualquier equipo.
+std::shared_ptr<AudioBuffer> mixdown(const Project& p, int threads, const std::atomic<bool>* cancel, std::atomic<double>* progress, double from, double upTo) {
+    MediaPool pool;
+    int64_t end = p.contentEnd();
+    {
+        TrackSlots slots;
+        end += buildRenderGraph(p, pool, slots)->tailFrames;
+    }
+    const Pieces cut = pieces(p, end, 4 * size_t(std::max(1.0, double(end) / p.sampleRate / 80.0 + 0.5)));
+    const size_t n = cut.at.size();
+    const int64_t fade = p.sampleRate / 100;
+    std::vector<std::vector<float>> before(n * 2);  // lo que trae cada trozo justo antes de su sitio
+    auto out = std::make_shared<AudioBuffer>();
+    out->allocate(2, end, p.sampleRate);
+    std::vector<ExportProgress> ep(n);
+    const ProgressMirror mirror([&] {
+        double sum = 0;
+        for (ExportProgress& e : ep) {
+            if (cancel && cancel->load()) e.cancel.store(true);
+            sum += std::min(1.0, e.fraction.load() / 0.8);
+        }
+        if (progress) progress->store(from + (upTo - from) * sum / double(n));
+    });
+    std::atomic<bool> bad{false};
+    shareOut(n, threads, [&](size_t k) {
+        if (cancel && cancel->load()) return;
+        const int64_t a = cut.at[k], b = k + 1 < n ? cut.at[k + 1] : end, early = a - cut.from[k];
+        TrackSlots slots;
+        MediaPool none;
+        const auto x = renderOffline(*buildRenderGraph(p, none, slots), a - early, b, &ep[k]);
+        if (!x) {
+            bad.store(true);
+            return;
+        }
+        for (size_t c = 0; c < 2; ++c) {
+            const auto here = x->channels[c].begin() + long(early);
+            std::copy(here, x->channels[c].end(), out->channels[c].begin() + long(a));
+            before[2 * k + c].assign(here - long(std::min(early, fade)), here);
+        }
+    });
+    if (bad.load() || (cancel && cancel->load())) return nullptr;
+    for (size_t k = 1; k < n; ++k)
+        for (size_t c = 0; c < 2; ++c) {
+            const std::vector<float>& v = before[2 * k + c];
+            float* y = out->channels[c].data() + cut.at[k] - int64_t(v.size());
+            for (size_t i = 0; i < v.size(); ++i) y[i] += (v[i] - y[i]) * (float(i) + 0.5f) / float(v.size());
+        }
+    return out;
+}
+
+// Lo que se oye de una idea antes de elegirla: la mezcla pasada por el master que le ha tocado. Una cancion se corta
+// donde deja de oirse; un bucle dura sus compases justos y lleva sus colas al principio, como cuando se repite.
+std::shared_ptr<AudioBuffer> asHeard(const AudioBuffer& mix, const BeatPlan& plan, double samplesPerBeat, const std::vector<Effect>& chain, const std::atomic<bool>* cancel) {
+    const int64_t bars = std::min(mix.frames, atSample(samplesPerBeat, plan.bars() * plan.barTicks()));
+    if (plan.request.loop && bars > 0) {
+        AudioBuffer twice;  // dos vueltas: a la segunda los compresores ya vienen de la primera
+        twice.allocate(2, bars * 2, mix.sampleRate);
+        for (size_t c = 0; c < 2; ++c) {
+            std::vector<float>& y = twice.channels[c];
+            for (int64_t i = 0; i < mix.frames; ++i) y[size_t(i % bars)] += mix.channels[c][size_t(i)];
+            std::copy(y.begin(), y.begin() + long(bars), y.begin() + long(bars));
+        }
+        const std::shared_ptr<AudioBuffer> x = applyChain(twice, chain, plan.bpm, nullptr, cancel);
+        if (!x || x->frames < bars * 2) return nullptr;
+        for (auto& ch : x->channels) ch.erase(ch.begin(), ch.begin() + long(bars)), ch.resize(size_t(bars));
+        x->frames = bars;
+        return x;
+    }
+    const std::shared_ptr<AudioBuffer> x = applyChain(mix, chain, plan.bpm, nullptr, cancel);
+    if (!x) return nullptr;
+    int64_t last = x->frames;
+    const auto quiet = [&](int64_t i) { return std::fabs(x->channels[0][size_t(i)]) < 3e-4f && std::fabs(x->channels[1][size_t(i)]) < 3e-4f; };
+    while (last > bars && quiet(last - 1)) --last;
+    for (auto& ch : x->channels) ch.resize(size_t(last));
+    x->frames = last;
+    return x;
+}
+
+}  // namespace
+
+std::vector<float> wavePeaks(const AudioBuffer& a, int columns) {
+    std::vector<float> v(size_t(std::max(0, columns)));
+    for (size_t k = 0; k < v.size(); ++k) {
+        const int64_t from = a.frames * int64_t(k) / int64_t(v.size()), to = a.frames * int64_t(k + 1) / int64_t(v.size());
+        for (const std::vector<float>& ch : a.channels)
+            for (int64_t i = from; i < to; ++i) v[k] = std::max(v[k], std::fabs(ch[size_t(i)]));
+    }
+    return v;
+}
+
+namespace {
+
+// Lo que tardo la ultima vez en este equipo: cada pista que se mide y cada segundo de musica que se mezcla.
+std::atomic<double> g_perTrack{0.6}, g_perSecond{0.10};
+
+double secondsSince(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); }
+
+}  // namespace
+
+double estimateBuildSeconds(const BeatRequest& r, const BuildOptions& o) {
+    const BeatPlan plan = compose(r);
+    const double tracks = double(o.only.empty() ? plan.parts.size() : std::min(o.only.size() + 1, plan.parts.size()));
+    double s = 0.2;
+    if (o.balance) s += tracks * g_perTrack.load();
+    if (o.master && o.only.empty()) s += plan.seconds() * g_perSecond.load();
+    return s;
+}
+
+BeatBuild build(const BeatRequest& r, const BuildOptions& o, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    BeatBuild b;
+    auto stop = [&] { return cancel && cancel->load(); };
+    auto fail = [&](const char* why) {
+        b.error = why;
+        return b;
+    };
+    if (o.sampleRate < 8000 || o.sampleRate > 384000) return fail("La frecuencia de muestreo del proyecto no es válida. Revísala en Ajustes.");
+    b.plan = compose(r);
+    if (b.plan.parts.empty()) return fail("Con todo lo que has quitado no queda nada que suene. Deja al menos la batería, el bajo o la melodía.");
+    b.project = makeProject(b.plan, o.sampleRate);
+    if (progress) progress->store(0.02);
+    const bool master = o.master && o.only.empty();
+    auto t0 = std::chrono::steady_clock::now();
+    if (o.balance) {
+        if (!balance(b.project, b.plan, o.only, workers(o.threads), cancel, progress, master ? 0.25 : 0.98)) return fail("Creación cancelada.");
+        if (o.only.empty()) g_perTrack.store(secondsSince(t0) / double(b.plan.parts.size()));
+    }
+    if (stop()) return fail("Creación cancelada.");
+    for (Sound s : b.plan.missing) b.notes.push_back(std::string("No ha quedado sitio para «") + soundName(s) + "» en esta idea.");
+    const bool listen = o.listen && o.only.empty();
+    std::shared_ptr<AudioBuffer> mix;
+    if (master || listen) {
+        t0 = std::chrono::steady_clock::now();
+        mix = mixdown(b.project, workers(o.threads), cancel, progress, 0.25, 0.80);
+        if (!mix || stop()) return fail("Creación cancelada.");
+    }
+    if (master) {
+        MasterSettings ms;
+        ms.targetLufs = o.targetLufs;
+        ms.ceilingDb = o.ceilingDb;
+        ms.tonal = false;  // el color de cada genero ya esta en su mezcla
+        ms.glue = true;
+        std::atomic<double> mp{0};
+        MasterPlan plan;
+        {
+            const ProgressMirror mirror([&] {
+                if (progress) progress->store(0.80 + (listen ? 0.15 : 0.19) * mp.load());
+            });
+            plan = planMaster(*mix, ms, b.plan.bpm, cancel, &mp);
+        }
+        if (stop()) return fail("Creación cancelada.");
+        if (!plan.ok) return fail("No se pudo masterizar la instrumental. Prueba a crearla sin master.");
+        MasteringInfo& info = b.project.mastering;
+        info.active = true;
+        info.preset = "streaming";
+        info.targetLufs = ms.targetLufs;
+        info.ceilingDb = ms.ceilingDb;
+        info.tonal = ms.tonal;
+        info.glue = ms.glue;
+        info.lufsBefore = plan.before.lufs;
+        info.tpBefore = plan.before.truePeakDb;
+        info.lufsAfter = b.lufs = plan.lufsAfter;
+        info.tpAfter = b.truePeakDb = plan.truePeakAfter;
+        info.maxGrDb = plan.maxGrDb;
+        info.notes = plan.notes;
+        for (Effect e : plan.chain) {
+            e.id = newId();
+            info.fxIds.push_back(e.id);
+            b.project.masterInserts.push_back(std::move(e));
+        }
+        if (b.plan.seconds() > 5) g_perSecond.store(secondsSince(t0) / b.plan.seconds());
+    }
+    if (listen) {
+        b.audio = asHeard(*mix, b.plan, b.project.samplesPerBeat(), b.project.masterInserts, cancel);
+        if (!b.audio || stop()) return fail("Creación cancelada.");
+    }
+    b.project.beat.recipe = requestToText(b.plan.request);
+    for (size_t k = 0; k < b.plan.parts.size(); ++k) b.project.beat.tracks.emplace_back(partKey(b.plan.parts[k].part), b.project.tracks[k].id);
+    for (const Bus& x : b.project.buses) b.project.beat.busIds.push_back(x.id);
+    for (const Marker& m : b.project.markers) b.project.beat.markerIds.push_back(m.id);
+    b.ok = true;
+    if (progress) progress->store(1.0);
+    return b;
+}
+
+// ---- Meterla en el proyecto ----
+namespace {
+
+struct Placer {
+    Project& p;                         // copia de trabajo
+    const BeatBuild& b;
+    double k;                           // muestras de la instrumental -> muestras de este proyecto
+    int64_t start;
+    std::map<std::string, std::string> ids;  // identificadores de la instrumental -> los de este proyecto
+
+    int64_t at(int64_t pos) const { return start + int64_t(double(pos) * k + 0.5); }
+    std::string fresh(const std::string& old) {
+        auto it = ids.find(old);
+        if (it != ids.end()) return it->second;
+        return ids[old] = newId();
+    }
+    std::string mapped(const std::string& old) const {
+        auto it = ids.find(old);
+        return it == ids.end() ? std::string() : it->second;
+    }
+    std::vector<Clip> clips(const Track& src) {
+        std::vector<Clip> out;
+        for (Clip c : src.clips) {
+            c.id = newId();
+            const int64_t a = at(c.start), e = at(c.end());
+            for (MidiNote& n : c.notes) {
+                const int64_t na = at(c.start + n.start) - a, nb = at(c.start + n.start + n.length) - a;
+                n.start = na;
+                n.length = std::max<int64_t>(1, nb - na);
+            }
+            c.start = a;
+            c.length = e - a;
+            out.push_back(std::move(c));
+        }
+        return out;
+    }
+    std::vector<Effect> chain(const std::vector<Effect>& src) {
+        std::vector<Effect> out = src;
+        for (Effect& e : out) {
+            e.id = fresh(e.id);
+            if (!e.sidechain.empty()) e.sidechain = mapped(e.sidechain);
+        }
+        return out;
+    }
+    // Copia entera de una pista con todo lo suyo. Sus identificadores nuevos ya estan en 'ids'.
+    Track track(const Track& src) {
+        Track t = src;
+        t.id = mapped(src.id);
+        t.clips = clips(src);
+        t.inserts = chain(src.inserts);
+        for (AutoPoint& a : t.volumeAuto) a.pos = at(a.pos);
+        for (ParamLane& l : t.paramAuto) {
+            for (AutoPoint& a : l.points) a.pos = at(a.pos);
+            if (l.target.rfind("fx/", 0) == 0) {
+                const size_t s = l.target.find('/', 3);
+                l.target = "fx/" + mapped(l.target.substr(3, s - 3)) + l.target.substr(s);
+            }
+        }
+        for (Send& s : t.sends) s.busId = mapped(s.busId);
+        if (!t.outputBus.empty()) t.outputBus = mapped(t.outputBus);
+        return t;
+    }
+};
+
+const PartPlan* planOf(const BeatPlan& p, const std::string& key) {
+    for (const PartPlan& x : p.parts)
+        if (key == partKey(x.part)) return &x;
+    return nullptr;
+}
+
+bool masterIsOurs(const Project& p) {
+    if (p.masterInserts.empty()) return true;
+    if (!p.mastering.active || p.beat.empty()) return false;
+    return std::all_of(p.masterInserts.begin(), p.masterInserts.end(), [&](const Effect& e) {
+        return std::find(p.mastering.fxIds.begin(), p.mastering.fxIds.end(), e.id) != p.mastering.fxIds.end();
+    });
+}
+
+std::string tempoText(double v) {
+    char s[32];
+    std::snprintf(s, sizeof s, v == double(int(v)) ? "%.0f" : "%.1f", v);
+    return s;
+}
+
+}  // namespace
+
+bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult& out, std::string& error) {
+    out = ApplyResult{};
+    if (!b.ok || b.project.tracks.empty()) {
+        error = b.error.empty() ? "La instrumental no está terminada. Vuelve a crearla." : b.error;
+        return false;
+    }
+    Project p = dst;
+    const bool again = !p.beat.empty() && std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return p.findTrack(x.second); });
+    // Un cambio parcial solo tiene sentido sobre una instrumental puesta.
+    const bool partial = again && !o.only.empty();
+    const bool other = std::any_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) {
+        return !t.clips.empty() && std::none_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == t.id; });
+    });
+    if (o.setTempoAndKey && !partial) {
+        if (other && std::fabs(p.bpm - b.project.bpm) > 0.01)
+            out.notes.push_back("El tempo del proyecto pasa de " + tempoText(p.bpm) + " a " + tempoText(b.project.bpm) + " BPM.");
+        p.bpm = b.project.bpm;
+        p.timeSigNum = b.project.timeSigNum;
+        p.timeSigDen = b.project.timeSigDen;
+        p.key = b.project.key;
+    } else if (!partial) {
+        // Se queda con el tempo del proyecto; lo que no se puede adaptar (compas y tono) se dice.
+        if (p.timeSigNum * b.project.timeSigDen != b.project.timeSigNum * p.timeSigDen)
+            out.notes.push_back("La instrumental va a " + std::to_string(b.project.timeSigNum) + "/" + std::to_string(b.project.timeSigDen) + " y el proyecto a " +
+                                std::to_string(p.timeSigNum) + "/" + std::to_string(p.timeSigDen) + ": los compases no van a coincidir.");
+        int key = 0;
+        pitch::Scale scale = pitch::Scale::Minor;
+        if (!p.key.empty() && pitch::parseKey(p.key, key, scale) && projectKey(key, scale) != b.project.key)
+            out.notes.push_back("La instrumental está en " + b.plan.keyText() + " y el proyecto en otra tonalidad (" + p.key + "). Pídela en esa si quieres que casen.");
+    }
+    int64_t start = again ? p.beat.start : std::max<int64_t>(0, o.at);
+    if (!again) {
+        const double bar = p.samplesPerBar();
+        start = int64_t(std::floor(double(start) / bar + 0.5) * bar + 0.5);
+    }
+    Placer pl{p, b, p.samplesPerBeat() / b.project.samplesPerBeat(), start, {}};
+
+    // Pistas que ya estaban, por parte.
+    std::map<std::string, std::string> old;
+    if (again)
+        for (const auto& [part, id] : p.beat.tracks)
+            if (p.findTrack(id)) old[part] = id;
+    // Que cambia de verdad en una parte: se compara con lo que puso la receta anterior y no con la pista, porque la
+    // persona puede haberle tocado el sonido y eso se respeta.
+    BeatPlan before;
+    if (BeatRequest was; partial && requestFromText(p.beat.recipe, was)) before = compose(was);
+    auto wanted = [&](const std::string& key) { return !partial || std::any_of(o.only.begin(), o.only.end(), [&](Part x) { return key == partKey(x); }); };
+
+    // Buses: se reutilizan los que haya (puede haber otras pistas del proyecto mandando a su reverb).
+    const size_t need = b.project.buses.size();
+    std::vector<std::string> have;
+    if (again)
+        for (const std::string& id : p.beat.busIds)
+            if (p.findBus(id)) have.push_back(id);
+    if (p.buses.size() + need > size_t(kMaxBuses) + have.size()) {
+        error = "No caben los buses de la instrumental: el proyecto ya tiene " + std::to_string(p.buses.size()) + " de " + std::to_string(kMaxBuses) + ". Quita alguno que no uses.";
+        return false;
+    }
+    if (p.tracks.size() + b.project.tracks.size() > size_t(kMaxTracks) + old.size()) {
+        error = "No caben más pistas en el proyecto. Quita alguna que no uses y vuelve a intentarlo.";
+        return false;
+    }
+    for (const Bus& x : b.project.buses) {
+        auto same = std::find_if(have.begin(), have.end(), [&](const std::string& id) { return p.findBus(id)->name == x.name; });
+        if (same != have.end()) pl.ids[x.id] = *same;
+    }
+    for (const Track& t : b.project.tracks) {
+        const auto it = std::find_if(b.project.beat.tracks.begin(), b.project.beat.tracks.end(), [&](const auto& q) { return q.second == t.id; });
+        const std::string key = it == b.project.beat.tracks.end() ? std::string() : it->first;
+        pl.ids[t.id] = old.count(key) ? old[key] : newId();
+    }
+    for (const Bus& x : b.project.buses) {
+        Bus n = x;
+        const bool existed = pl.ids.count(x.id) > 0;
+        n.id = pl.fresh(x.id);
+        n.inserts = pl.chain(x.inserts);
+        if (!existed) p.buses.push_back(n);
+        else if (!partial) *p.findBus(n.id) = n;
+    }
+
+    // Pistas: en el sitio de las que habia o al final.
+    size_t where = p.tracks.size();
+    for (size_t k = 0; k < p.tracks.size(); ++k)
+        if (std::any_of(old.begin(), old.end(), [&](const auto& x) { return x.second == p.tracks[k].id; })) {
+            where = k;
+            break;
+        }
+    BeatInfo info;
+    std::vector<Track> fresh;
+    for (const Track& src : b.project.tracks) {
+        const auto it = std::find_if(b.project.beat.tracks.begin(), b.project.beat.tracks.end(), [&](const auto& q) { return q.second == src.id; });
+        const std::string key = it->first;
+        const std::string id = pl.mapped(src.id);
+        info.tracks.emplace_back(key, id);
+        Track* was = old.count(key) ? p.findTrack(id) : nullptr;
+        if (was && !wanted(key)) continue;           // no se pide cambiarla: ni se toca
+        const PartPlan *x = planOf(before, key), *y = planOf(b.plan, key);
+        if (was && x && y && x->preset == y->preset && x->params == y->params && x->chain == y->chain) {
+            // Mismo sonido: solo cambian las notas. El fader, los efectos y lo que haya retocado la persona se quedan;
+            // si se pide mas o menos nivel, el fader se mueve desde donde este.
+            if (x->notes != y->notes) was->clips = pl.clips(src);
+            was->volumeDb = std::clamp(was->volumeDb + y->targetLufs - x->targetLufs, kFaderMin, kFaderMax);
+            ++out.replaced;
+            out.trackIds.push_back(id);
+            continue;
+        }
+        Track t = pl.track(src);
+        if (was) {
+            t.mute = was->mute;
+            t.solo = was->solo;
+            t.height = was->height;
+            *was = std::move(t);
+            ++out.replaced;
+        } else {
+            if (partial && !wanted(key)) {
+                info.tracks.pop_back();
+                continue;
+            }
+            fresh.push_back(std::move(t));
+            ++out.added;
+        }
+        out.trackIds.push_back(id);
+    }
+    // Las que ya no hacen falta.
+    for (const auto& [key, id] : old) {
+        const bool still = planOf(b.plan, key) != nullptr;
+        if (still || !wanted(key)) {
+            if (!still) info.tracks.emplace_back(key, id);
+            continue;
+        }
+        edit::removeTrack(p, id);
+        ++out.removed;
+    }
+    where = std::min(where, p.tracks.size());
+    if (!old.empty() && !partial) {
+        // Todas juntas y en orden, en el sitio de la primera.
+        std::vector<Track> all;
+        for (const auto& x : info.tracks) {
+            auto f = std::find_if(fresh.begin(), fresh.end(), [&](const Track& t) { return t.id == x.second; });
+            if (f != fresh.end()) {
+                all.push_back(std::move(*f));
+                continue;
+            }
+            auto q = std::find_if(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return t.id == x.second; });
+            if (q == p.tracks.end()) continue;
+            const size_t at = size_t(q - p.tracks.begin());
+            all.push_back(std::move(*q));
+            p.tracks.erase(q);
+            if (at < where) --where;
+        }
+        fresh = std::move(all);
+    }
+    where = std::min(where, p.tracks.size());
+    p.tracks.insert(p.tracks.begin() + long(where), std::make_move_iterator(fresh.begin()), std::make_move_iterator(fresh.end()));
+
+    // Marcadores de las partes.
+    if (!partial) {
+        if (again) std::erase_if(p.markers, [&](const Marker& m) { return std::find(p.beat.markerIds.begin(), p.beat.markerIds.end(), m.id) != p.beat.markerIds.end(); });
+        for (const Marker& m : b.project.markers) {
+            const Marker n{newId(), m.name, pl.at(m.position)};
+            info.markerIds.push_back(n.id);
+            p.markers.push_back(n);
+        }
+        std::stable_sort(p.markers.begin(), p.markers.end(), [](const Marker& x, const Marker& y) { return x.position < y.position; });
+        for (const Bus& x : b.project.buses) info.busIds.push_back(pl.mapped(x.id));
+    } else {
+        info.markerIds = p.beat.markerIds;
+        info.busIds = p.beat.busIds;
+    }
+
+    // El master solo se toca si esta vacio o si lo puso una instrumental anterior.
+    if (o.useMaster && !partial && b.project.mastering.active) {
+        if (masterIsOurs(p)) {
+            p.masterInserts.clear();
+            p.mastering = b.project.mastering;
+            p.mastering.fxIds.clear();
+            for (Effect e : b.project.masterInserts) {
+                e.id = newId();
+                p.mastering.fxIds.push_back(e.id);
+                p.masterInserts.push_back(std::move(e));
+            }
+        } else {
+            out.notes.push_back("El master ya tenía efectos y no se ha tocado. Si suena demasiado fuerte o flojo, vuelve a masterizar.");
+        }
+    }
+    info.recipe = b.project.beat.recipe;
+    info.start = start;
+    p.beat = std::move(info);
+    dst = std::move(p);
+    return true;
+}
+
+std::vector<Part> changedParts(const BeatRequest& before, const BeatRequest& after) {
+    const BeatPlan a = compose(before), b = compose(after);
+    if (a.bpm != b.bpm || a.num != b.num || a.key != b.key || a.scale != b.scale || a.sections != b.sections) return {};
+    std::vector<Part> out;
+    int same = 0;
+    for (int k = 0; k < int(Part::Count); ++k) {
+        const PartPlan *x = a.find(Part(k)), *y = b.find(Part(k));
+        if (!x && !y) continue;
+        if (x && y && x->notes == y->notes && x->preset == y->preset && x->params == y->params && x->targetLufs == y->targetLufs) {
+            ++same;
+            continue;
+        }
+        out.push_back(Part(k));
+    }
+    return same ? out : std::vector<Part>{};
+}
+
+bool currentRequest(const Project& p, BeatRequest& out) { return !p.beat.empty() && requestFromText(p.beat.recipe, out); }
+
+// ---- La receta en texto ----
+namespace {
+
+template <class E>
+nlohmann::json listOf(const std::vector<E>& v) {
+    nlohmann::json j = nlohmann::json::array();
+    for (E x : v) j.push_back(int(x));
+    return j;
+}
+template <class E>
+void readList(const nlohmann::json& j, const char* key, std::vector<E>& v) {
+    v.clear();
+    if (!j.contains(key) || !j[key].is_array()) return;
+    for (const auto& x : j[key])
+        if (x.is_number_integer() && x.get<int>() >= 0 && x.get<int>() < int(E::Count) && v.size() < 64) v.push_back(E(x.get<int>()));
+}
+// Los instrumentos se guardan por nombre: si un dia cambia el orden de la lista, la receta sigue valiendo.
+nlohmann::json soundsOf(const std::vector<Sound>& v) {
+    nlohmann::json j = nlohmann::json::array();
+    for (Sound s : v) j.push_back(soundName(s));
+    return j;
+}
+void readSounds(const nlohmann::json& j, const char* key, std::vector<Sound>& v) {
+    v.clear();
+    if (!j.contains(key) || !j[key].is_array()) return;
+    for (const auto& x : j[key])
+        for (int s = 0; x.is_string() && s < int(Sound::Count); ++s)
+            if (x.get<std::string>() == soundName(Sound(s))) v.push_back(Sound(s));
+}
+Mood moodFrom(const std::string& k) {
+    for (int m = 1; m < int(Mood::Count); ++m)
+        if (k == moodKey(Mood(m))) return Mood(m);
+    return Mood::None;
+}
+
+}  // namespace
+
+std::string requestToText(const BeatRequest& r) {
+    nlohmann::json j;
+    j["version"] = 1;
+    j["texto"] = r.text;
+    j["genero"] = genreKey(r.genre);
+    j["ambiente"] = {moodKey(r.mood), moodKey(r.mood2)};
+    j["tempo"] = r.bpm;
+    j["tono"] = r.key;
+    j["modo"] = r.mode;
+    j["segundos"] = r.seconds;
+    j["compases"] = r.bars;
+    j["fijo"] = {r.fixedBpm, r.fixedKey, r.fixedMode};
+    j["paleta"] = r.palette;
+    j["energia"] = r.energy;
+    j["densidad"] = r.density;
+    j["grave"] = r.bass;
+    j["brillo"] = r.bright;
+    j["epoca"] = r.year;
+    j["sin"] = {r.noMelody, r.noDrums, r.noBass};
+    j["glide"] = r.glide;
+    j["con"] = soundsOf(r.want);
+    j["quitar"] = soundsOf(r.avoid);
+    j["partes"] = listOf(r.sections);
+    if (!r.sectionBars.empty()) j["compasesPartes"] = r.sectionBars;
+    if (!r.sung.empty()) j["voz"] = r.sung;
+    j["masPartes"] = listOf(r.addSections);
+    j["menosPartes"] = listOf(r.dropSections);
+    j["empiezaEstribillo"] = r.startWithChorus;
+    j["bucle"] = r.loop;
+    j["acordes"] = r.progression;
+    j["semillas"] = {r.seeds.idea, r.seeds.harmony, r.seeds.melody, r.seeds.drums, r.seeds.bass, r.seeds.form, r.seeds.sound};
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+bool requestFromText(const std::string& text, BeatRequest& out) {
+    try {
+        const nlohmann::json j = nlohmann::json::parse(text);
+        BeatRequest r;
+        if (!j.is_object() || j.value("version", 0) != 1 || !genreFromKey(j.value("genero", ""), r.genre)) return false;
+        r.text = j.value("texto", "");
+        const auto mood = j.at("ambiente"), fixed = j.at("fijo"), none = j.at("sin"), seeds = j.at("semillas");
+        r.mood = moodFrom(mood.at(0).get<std::string>());
+        r.mood2 = moodFrom(mood.at(1).get<std::string>());
+        r.bpm = std::clamp(j.value("tempo", 0.0), 0.0, 400.0);
+        r.key = std::clamp(j.value("tono", -1), -1, 11);
+        r.mode = std::clamp(j.value("modo", 0), 0, 2);
+        r.seconds = std::clamp(j.value("segundos", 0.0), 0.0, 600.0);
+        r.bars = std::clamp(j.value("compases", 0), 0, 400);
+        r.fixedBpm = fixed.at(0).get<bool>();
+        r.fixedKey = fixed.at(1).get<bool>();
+        r.fixedMode = fixed.at(2).get<bool>();
+        r.palette = std::clamp(j.value("paleta", -1), -1, 63);
+        r.energy = std::clamp(j.value("energia", 0), -2, 2);
+        r.density = std::clamp(j.value("densidad", 0), -2, 2);
+        r.bass = std::clamp(j.value("grave", 0), -2, 2);
+        r.bright = std::clamp(j.value("brillo", 0), -2, 2);
+        r.year = j.value("epoca", 0);
+        r.noMelody = none.at(0).get<bool>();
+        r.noDrums = none.at(1).get<bool>();
+        r.noBass = none.at(2).get<bool>();
+        r.glide = j.value("glide", false);
+        readSounds(j, "con", r.want);
+        readSounds(j, "quitar", r.avoid);
+        readList(j, "partes", r.sections);
+        for (const auto& [key, to, top] : {std::tuple{"compasesPartes", &r.sectionBars, size_t(64)}, std::tuple{"voz", &r.sung, size_t(4096)}})
+            if (j.contains(key) && j[key].is_array())
+                for (const auto& x : j[key])
+                    if (x.is_number_integer() && x.get<int64_t>() >= 0 && x.get<int64_t>() < 100000000 && to->size() < top) to->push_back(x.get<int>());
+        readList(j, "masPartes", r.addSections);
+        readList(j, "menosPartes", r.dropSections);
+        r.startWithChorus = j.value("empiezaEstribillo", false);
+        r.loop = j.value("bucle", false);
+        r.progression = j.value("acordes", "");
+        uint32_t* const s[] = {&r.seeds.idea, &r.seeds.harmony, &r.seeds.melody, &r.seeds.drums, &r.seeds.bass, &r.seeds.form, &r.seeds.sound};
+        for (size_t k = 0; k < 7; ++k) *s[k] = seeds.at(k).get<uint32_t>();
+        out = std::move(r);
+        return true;
+    } catch (const nlohmann::json::exception&) {
+        return false;
+    }
+}
+
+}  // namespace surge::beat

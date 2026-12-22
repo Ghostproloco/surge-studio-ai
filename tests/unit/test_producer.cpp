@@ -368,3 +368,33 @@ TEST(producer_plantillas_por_frases) {
     expectPlan("crea una pista de voz llamada Coro", "track.create_vocal(Coro)", c);
     expectPlan("crea una pista nueva en el proyecto", "track.create()", c);
 }
+
+// Crear una pista por el nombre del instrumento: con tildes o sin ellas, en plural, a medias o por su sonido.
+TEST(producer_instrumento_por_su_nombre) {
+    const auto find = [](const char* words) -> std::string {
+        InstrumentType t = InstrumentType::Synth;
+        const InstrumentPreset* s = nullptr;
+        if (!findInstrument(words, t, s)) return "-";
+        return std::string(instrumentInfo(t).key) + "/" + (s ? s->key : "");
+    };
+    const std::pair<const char*, const char*> k[] = {
+        {"synth", "synth/"}, {"SURGE Synth", "synth/"}, {"sampler", "sampler/"}, {"drums", "drums/"}, {"SURGE Drums", "drums/"},
+        {"piano de fieltro", "piano/piano_fieltro"}, {"Órgano", "keys/organo_suave"}, {"cuerdas", "ensemble/cuerdas"}, {"piano", "piano/piano_cola"}, {"viento", "wind/flauta"}, {"arpa", "plucked/arpa"}, {"silbido", "wind/silbido"},
+        {"", "-"}, {"theremin", "-"}, {"piano de theremin", "-"}, {"de la", "-"}};
+    for (const auto& [words, want] : k) {
+        if (find(words) != want) std::printf("  «%s» -> %s\n", words, find(words).c_str());
+        CHECK(find(words) == want);
+    }
+    const auto type = [&](const char* w) { return find(w).substr(0, find(w).find('/')); };
+    CHECK(type("piano") == "piano" && type("808") == "bass808" && type("flauta") == "wind" && type("campanas") == "keys" && type("guitarra") == "plucked");
+    CHECK(type("cuerdas") == "ensemble" && type("coro") == "ensemble" && type("trompetas") == "wind" && type("acordeón") == "wind" && type("kit trap") == "kit");
+    // Todos los sonidos se encuentran por el nombre que se ve en el menu.
+    for (int i = 0; i < int(InstrumentType::Count); ++i)
+        for (const InstrumentPreset& q : instrumentPresets(InstrumentType(i))) {
+            InstrumentType t = InstrumentType::Synth;
+            const InstrumentPreset* s = nullptr;
+            const bool ok = findInstrument(q.name, t, s);
+            if (!ok || s != &q) std::printf("  «%s» lleva a %s\n", q.name, s ? s->key : "nada");
+            CHECK(ok && s && s->params == q.params);
+        }
+}

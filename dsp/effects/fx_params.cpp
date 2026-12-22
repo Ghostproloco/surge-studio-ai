@@ -56,7 +56,8 @@ const FxParamInfo kEq[] = {
     P("p3_q", "Banda 3: Q", "", 0.2f, 12, 1, S::Log),
     P("hs_freq", "Agudos: frecuencia", "Hz", 1000, 18000, 8000, S::Log),
     P("hs_gain", "Agudos: ganancia", "dB", -18, 18, 0, S::Linear),
-    Off(P("lpf", "Corte de agudos", "Hz", 2000, 20000, 20000, S::Log), 20000),
+    // Desde 200 Hz: los barridos de filtro (automatizacion) necesitan llegar abajo.
+    Off(P("lpf", "Corte de agudos", "Hz", 200, 20000, 20000, S::Log), 20000),
     P("output", "Salida", "dB", -18, 18, 0, S::Linear),
 };
 

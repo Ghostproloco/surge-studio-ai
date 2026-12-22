@@ -105,8 +105,11 @@ struct MidiNote {
     int64_t length = 0;
     int pitch = 60;     // 0..127
     int velocity = 100; // 1..127
+    // Silaba que se canta en la nota ("" = ninguna). "bai-" = la palabra sigue en la nota siguiente; "-" = la silaba
+    // anterior se alarga hasta aqui (adorno). No cambia como suena la nota.
+    std::string text{};
     bool operator==(const MidiNote& o) const {
-        return start == o.start && length == o.length && pitch == o.pitch && velocity == o.velocity;
+        return start == o.start && length == o.length && pitch == o.pitch && velocity == o.velocity && text == o.text;
     }
 };
 
@@ -278,9 +281,33 @@ struct MasteringInfo {
     bool operator==(const MasteringInfo&) const = default;
 };
 
+// Instrumental creada a peticion (services/beat): que pistas, buses y marcadores son suyos y la receta con la que se
+// hizo, para poder cambiarla otro dia ("mas triste", "cambia solo la melodia") sin tocar lo demas del proyecto.
+struct BeatInfo {
+    std::string recipe;  // vacia = el proyecto no tiene instrumental de este tipo
+    int64_t start = 0;
+    std::vector<std::pair<std::string, std::string>> tracks;  // parte ("bombo", "melodia"...) -> id de pista
+    std::vector<std::string> busIds, markerIds;
+    bool empty() const { return recipe.empty(); }
+    bool operator==(const BeatInfo&) const = default;
+};
+
+// Cancion cantada (services/song): la letra, la melodia y las voces que la cantan. 'recipe' es la cancion entera en texto
+// (song::songToText), para poder cambiar una linea o volver a cantarla.
+struct SongInfo {
+    std::string recipe;    // vacia = el proyecto no tiene ninguna
+    int64_t start = 0;     // donde empieza (muestras)
+    std::string melodyId;  // pista MIDI con la melodia y su letra
+    std::vector<std::pair<std::string, std::string>> tracks;  // voz ("principal", "coro-alto"...) -> id de su pista de audio
+    std::vector<std::string> busIds;
+    bool empty() const { return recipe.empty(); }
+    bool operator==(const SongInfo&) const = default;
+};
+
 struct Project {
     // 2: efectos, envios y buses; 3: instrumentos y MIDI; 4: mastering y limitador true peak;
-    // 5: bus a bus, sidechain y automatizacion de parametros; 6: clips estirados
+    // 5: bus a bus, sidechain y automatizacion de parametros; 6: clips estirados, instrumentos de 2.0 e instrumental
+    // a peticion
     static constexpr int kFormatVersion = 6;
 
     std::string id;
@@ -305,6 +332,8 @@ struct Project {
     std::vector<Marker> markers;
     std::vector<LyricLine> lyrics;  // letra de la cancion (vacia = sin letra)
     MasteringInfo mastering;
+    BeatInfo beat;                  // instrumental creada a peticion
+    SongInfo song;                  // cancion cantada sobre ella
 
     Track* findTrack(const std::string& id);
     const Track* findTrack(const std::string& id) const;

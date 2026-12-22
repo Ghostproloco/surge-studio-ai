@@ -1,0 +1,994 @@
+// La canción entera: tonalidad para esa voz, qué líneas comparten melodía, ritmo y notas de cada una, respiraciones y
+// adornos.
+//
+// Cada parte tiene unas pocas melodías («a?b.a?c.»: la primera y la tercera línea cantan lo mismo y acaban distinto).
+// De cada melodía se escriben muchas versiones y se queda la que mejor suena; las líneas que la comparten la imitan
+// adaptándola a sus sílabas y a sus acordes. El estribillo que vuelve se copia nota por nota.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
+
+#include "services/song/song_internal.h"
+
+namespace surge::song {
+
+int midiOf(double hz) { return hz > 0 ? int(std::lround(pitch::hzToMidi(hz))) : 0; }
+
+int SungLine::start() const {
+    for (const auto& v : notes)
+        if (!v.empty()) return v.front().start;
+    return from;
+}
+int SungLine::end() const {
+    for (size_t i = notes.size(); i-- > 0;)
+        if (!notes[i].empty()) return notes[i].back().end();
+    return from;
+}
+
+namespace {
+const VoicePart* partOf(const Song& s, const std::string& id) {
+    for (const VoicePart& p : s.parts)
+        if (p.id == id) return &p;
+    return nullptr;
+}
+}  // namespace
+
+const SungLine* Song::find(const std::string& lineId, const std::string& part) const {
+    if (const VoicePart* p = partOf(*this, part))
+        for (const SungLine& l : p->lines)
+            if (l.id == lineId) return &l;
+    return nullptr;
+}
+SungLine* Song::find(const std::string& lineId, const std::string& part) { return const_cast<SungLine*>(static_cast<const Song*>(this)->find(lineId, part)); }
+
+int Song::sectionAt(int tick) const {
+    const int bar = tick / std::max(1, barTicks());
+    for (size_t i = 0; i < sections.size(); ++i)
+        if (bar >= sections[i].firstBar && bar < sections[i].firstBar + sections[i].bars) return int(i);
+    return -1;
+}
+
+const compose::Chord& Song::chordAt(int tick) const {
+    static const compose::Chord none{};
+    if (chords.empty()) return none;
+    const int sec = sectionAt(tick);
+    int loop = 0;
+    for (int t : chordTicks) loop += t;
+    int t = tick - (sec >= 0 ? sections[size_t(sec)].firstBar * barTicks() : 0);
+    t = loop > 0 ? ((t % loop) + loop) % loop : 0;
+    for (size_t i = 0; i < chords.size(); ++i) {
+        if (t < chordTicks[i]) return chords[i];
+        t -= chordTicks[i];
+    }
+    return chords[0];
+}
+
+bool Song::operator==(const Song& o) const {
+    if (chords.size() != o.chords.size()) return false;
+    for (size_t i = 0; i < chords.size(); ++i)
+        if (chords[i].root != o.chords[i].root || chords[i].quality != o.chords[i].quality || chords[i].bass != o.chords[i].bass) return false;
+    return ok == o.ok && error == o.error && request == o.request && beat == o.beat && title == o.title && bpm == o.bpm && num == o.num && den == o.den && key == o.key && scale == o.scale &&
+           chordTicks == o.chordTicks && low == o.low && high == o.high && sections == o.sections && parts == o.parts && style == o.style && sungBy == o.sungBy && notices == o.notices;
+}
+
+Stage::Stage(const Song& song) : s(song), f(flowDef(song.beat.genre)), bar(song.barTicks()) {
+    h.chords = song.chords;
+    h.ticks = song.chordTicks;
+    h.key = song.key;
+    h.major = song.scale == pitch::Scale::Major;
+    h.mask = pitch::scaleMask(song.scale, song.key);
+}
+
+int Stage::swung(int tick) const {
+    const float swing = s.num == 3 ? 0.0f : beat::genreDef(s.beat.genre).swing;
+    if (swing <= 0) return tick;
+    const int step = beat::kTicksPerBeat / 4, st = tick / step, inside = tick % step;
+    const float late = swing * float(step) / 3.0f;
+    return tick + (st % 2 == 1 ? int(late * float(step - inside) / float(step)) : int(late * float(inside) / float(step)));
+}
+
+float Stage::strongAt(int section, int tick, bool triplet) const {
+    int t = tick - sectionStart(section);
+    t = ((t % bar) + bar) % bar;
+    if (triplet) {
+        static const float k[12] = {1.0f, 0.10f, 0.34f, 0.80f, 0.10f, 0.34f, 0.95f, 0.10f, 0.34f, 0.80f, 0.10f, 0.38f};
+        return k[(t + 160) / 320 % 12];
+    }
+    const int steps = bar / 240;
+    return f.strong[size_t((t + 120) / 240 % steps)];
+}
+
+namespace {
+
+// ---- La voz ----
+struct Register {
+    int lo = 48, hi = 62;            // lo que se usa
+    float verse = 53, chorus = 57, spoken = 52;
+};
+
+Register registerFor(const SongRequest& r, const FlowDef& f) {
+    voice::VoiceRange v = r.voice;
+    if (!v.known()) v = {131, 185, 294};   // ni grave ni aguda
+    int lo = midiOf(v.low) + 1, hi = midiOf(v.high) + 2;
+    const int mid = midiOf(v.mid);
+    // Una voz entrenada hablando se queda corta para cantar: se estira un poco hacia arriba, que es donde da de sí.
+    if (hi - lo < 13) hi = lo + 13;
+    lo = std::max(lo, mid - 9);
+    hi = std::min(hi, std::max(mid + 12, lo + 13));
+    const int t = std::clamp(r.transpose, -7, 7);
+    Register g;
+    g.lo = lo + t;
+    g.hi = hi + t;
+    const float w = float(g.hi - g.lo);
+    const bool gentle = f.genre == Genre::LoFi || f.genre == Genre::RnB || f.genre == Genre::House;
+    g.verse = float(g.lo) + w * 0.40f;
+    g.chorus = float(g.lo) + w * (gentle ? 0.60f : 0.66f);
+    g.spoken = float(g.lo) + w * 0.34f;
+    return g;
+}
+
+// La tonalidad en la que esa voz canta cómoda, entre las que le van a los instrumentos del género.
+int keyForVoice(const SongRequest& r, const Register& g, const beat::BeatPlan& plan) {
+    const beat::GenreDef& d = beat::genreDef(r.beat.genre);
+    bool strings = r.beat.genre == Genre::Corrido;
+    if (plan.request.palette >= 0 && size_t(plan.request.palette) < d.palettes.size()) {
+        const beat::Palette& p = d.palettes[size_t(plan.request.palette)];
+        for (const char* x : {p.chords, p.arp})
+            strings = strings || (x && (std::strstr(x, "guitarra") || std::strstr(x, "requinto") || std::strstr(x, "docerola")));
+    }
+    // Las mismas listas que usa la instrumental: con cuerdas al aire, o donde el 808 tiene cuerpo.
+    static const std::vector<int> open = {4, 9, 2, 11, 7, 0}, deep = {5, 6, 7, 3, 1, 8, 0, 2, 10};
+    // La tónica, algo por debajo del centro del verso: así el estribillo sube hasta la quinta y la octava.
+    const double want = double(g.lo) + 0.27 * double(g.hi - g.lo);
+    int best = plan.key;
+    double low = 1e9;
+    for (int k : strings ? open : deep) {
+        double off = std::fmod(double(k) - want + 120.0, 12.0);
+        off = std::min(off, 12.0 - off);
+        const double cost = off + 1.6 * double(mixSeed(r.seeds.melody, 0x4B00u + uint32_t(k)) % 1000u) / 1000.0;
+        if (cost < low) low = cost, best = k;
+    }
+    return best;
+}
+
+// ---- Qué línea canta qué melodía ----
+struct Role {
+    std::string tune;                // nombre de la melodía: "v0a", "c0b"
+    Cadence cadence = Cadence::Closed;
+};
+
+const char* familyOf(SectionKind k) {
+    switch (k) {
+        case SectionKind::Verse: return "v";
+        case SectionKind::PreChorus: return "p";
+        case SectionKind::Chorus: return "c";
+        case SectionKind::Bridge: return "u";
+        case SectionKind::Intro: return "i";
+        default: return "f";
+    }
+}
+
+std::vector<Role> assignTunes(const LyricSection& s, const FlowDef& f, SectionKind kind, Delivery d, uint32_t seed) {
+    const size_t n = s.lines.size();
+    const bool chorus = kind == SectionKind::Chorus || kind == SectionKind::Outro;
+    const std::array<const char*, 4>& options = chorus ? f.chorusTunes : f.verseTunes;
+    std::vector<std::string> plain;
+    for (const Line& l : s.lines) plain.push_back(plainText(l.text));
+    const auto letterAt = [](const char* p, size_t i) { return p[(i % 4) * 2]; };
+    const char* pick = options[0];
+    double best = -1e9;
+    for (size_t o = 0; o < options.size(); ++o) {
+        double v = 1.4 * double(mixSeed(seed, 0x7000u + uint32_t(o)) % 1000u) / 1000.0;
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = i + 1; j < n && j / 4 == i / 4; ++j) {
+                const bool same = letterAt(options[o], i) == letterAt(options[o], j), text = plain[i] == plain[j];
+                const int diff = std::abs(int(s.lines[i].syllables.size()) - int(s.lines[j].syllables.size()));
+                if (text) v += same ? 3.0 : -3.0;
+                else if (same) v += (diff <= 1 ? 0.6 : diff >= 3 ? -0.4 * (diff - 2) : 0.0) + (s.lines[i].scheme != '-' && s.lines[i].scheme == s.lines[j].scheme ? 0.4 : 0.0);
+            }
+        if (v > best) best = v, pick = options[o];
+    }
+    const bool rap = d != Delivery::Sung;
+    std::vector<Role> out(n);
+    for (size_t i = 0; i < n; ++i) {
+        // Los versos rapeados cambian de flow cada cuatro líneas y vuelven al primero; los cantados mantienen el suyo.
+        const size_t block = i / 4;
+        const int set = chorus || !rap ? 0 : (block % 2 == 0 ? 0 : int(block / 2) % 2 + 1);
+        Role& r = out[i];
+        r.tune = std::string(familyOf(kind)) + std::to_string(set) + letterAt(pick, i);
+        r.cadence = pick[(i % 4) * 2 + 1] == '?' ? Cadence::Open : Cadence::Closed;
+        if (kind == SectionKind::PreChorus && i + 1 == n) r.cadence = Cadence::Open;   // deja con ganas del estribillo
+        else if (kind == SectionKind::Bridge && i + 1 == n) r.cadence = Cadence::Open;
+        else if (i + 1 == n) r.cadence = Cadence::Closed;
+        for (size_t j = 0; j < i; ++j)
+            if (plain[j] == plain[i]) {
+                r.tune = out[j].tune;   // la misma frase, la misma melodía
+                break;
+            }
+    }
+    return out;
+}
+
+// ---- Una línea ----
+struct Tune {
+    int id = -1;
+    Groove groove;
+    Shape shape;
+    std::vector<int> at, pitch;      // de cada sílaba: pulsos desde el principio del hueco, y nota
+    int stressAt = -1000000;
+    int width = 0;                   // pulsos del hueco
+    bool empty() const { return at.empty(); }
+};
+
+struct LineJob {
+    SungLine* line = nullptr;
+    SectionKind kind = SectionKind::Verse;
+    int free = 0;                    // desde qué pulso puede sonar (lo anterior ya ha acabado y se ha respirado)
+    int reserve = 0;                 // pulsos del final que ocupa la anacrusa de la siguiente
+    int lead = 1 << 30;              // cuánto puede adelantarse a su hueco (su propia anacrusa)
+    Cadence cadence = Cadence::Closed;
+    const Tune* model = nullptr;
+    uint32_t seed = 1;
+    int tries = 24;
+};
+
+const std::vector<std::array<float, 5>>& contoursFor(SectionKind k, bool spoken) {
+    static const std::vector<std::array<float, 5>> verse = {{-0.3f, 0.4f, 0.7f, 0.2f, -0.6f}, {0.5f, 0.6f, 0.1f, -0.2f, -0.7f}, {-0.6f, 0.1f, 0.3f, 0.5f, 0.0f}, {0.1f, 0.7f, 0.0f, 0.4f, -0.5f},
+                                                            {-0.2f, 0.2f, -0.4f, 0.5f, -0.3f}};
+    static const std::vector<std::array<float, 5>> chorus = {{-0.2f, 0.8f, 0.9f, 0.3f, -0.4f}, {0.9f, 0.7f, 0.2f, 0.4f, -0.5f}, {-0.6f, 0.2f, 0.9f, 0.7f, 0.0f}, {0.3f, 0.9f, 0.0f, 0.7f, -0.3f},
+                                                             {0.0f, 1.0f, 0.3f, -0.2f, -0.6f}};
+    static const std::vector<std::array<float, 5>> climb = {{-0.7f, -0.3f, 0.1f, 0.5f, 0.8f}, {-0.5f, 0.1f, -0.2f, 0.5f, 0.6f}, {-0.8f, -0.4f, 0.2f, 0.4f, 0.4f}};
+    static const std::vector<std::array<float, 5>> bridge = {{0.6f, 0.2f, -0.2f, 0.2f, 0.5f}, {0.8f, 0.8f, 0.4f, 0.0f, 0.3f}, {-0.4f, 0.4f, 0.8f, 0.6f, 0.5f}};
+    static const std::vector<std::array<float, 5>> talk = {{0.3f, 0.5f, 0.3f, 0.2f, -0.6f}, {0.0f, 0.5f, 0.2f, 0.5f, -0.4f}, {0.5f, 0.3f, 0.0f, 0.3f, -0.7f}};
+    if (spoken) return talk;
+    if (k == SectionKind::PreChorus) return climb;
+    if (k == SectionKind::Bridge) return bridge;
+    return k == SectionKind::Chorus || k == SectionKind::Outro ? chorus : verse;
+}
+
+// Segundos que se queda la última sílaba.
+double tailSeconds(Delivery d, SectionKind k, double beat) {
+    const bool chorus = k == SectionKind::Chorus || k == SectionKind::Bridge || k == SectionKind::Outro;
+    if (d == Delivery::Spoken) return 0.26;
+    if (d == Delivery::Melodic) return chorus ? 0.75 : 0.45;
+    return chorus ? std::max(1.35, 1.8 * beat) : std::max(0.85, 1.3 * beat);   // en lo lento se sostiene más
+}
+double breathSeconds(Delivery d) { return d == Delivery::Spoken ? 0.24 : d == Delivery::Melodic ? 0.30 : 0.40; }
+
+// Lo que hay que dejar entre la última sílaba de una línea y la primera de la siguiente: su cola y el aire. Apurando, menos.
+double closing(Delivery d, bool tight) { return (breathSeconds(d) + (d == Delivery::Spoken ? 0.22 : 0.34)) * (tight ? 0.6 : 1.0); }
+
+class Writer {
+  public:
+    Writer(const Stage& st, const Register& g) : st_(st), g_(g) {}
+
+    // Escribe la línea. Si no imita a nadie, prueba 't.tries' versiones y se queda con la mejor. Devuelve lo que hace
+    // falta para que otra la imite.
+    Tune write(const LineJob& t) const {
+        SungLine& l = *t.line;
+        Tune best;
+        double top = -1e18;
+        const int tries = t.model ? 1 : std::max(1, t.tries);
+        for (int k = 0; k < tries; ++k) {
+            double score = -1e18;
+            Tune x = attempt(t, mixSeed(t.seed, 0x900u + uint32_t(k)), score);
+            if (!x.empty() && score > top) top = score, best = std::move(x);
+        }
+        l.notes.assign(l.line.syllables.size(), {});
+        if (best.empty()) return best;
+        l.triplet = best.groove.triplet;
+        for (size_t i = 0; i < best.at.size(); ++i) {
+            SungNote n;
+            n.start = l.from + best.at[i];
+            n.length = i + 1 < best.at.size() ? best.at[i + 1] - best.at[i] : st_.ticksOf(0.2);
+            n.pitch = best.pitch[i];
+            n.velocity = 96;
+            l.notes[i].push_back(n);
+        }
+        return best;
+    }
+
+  private:
+    const Stage& st_;
+    const Register& g_;
+
+    Groove grooveFor(const LineJob& t, uint32_t seed, int step) const {
+        const SungLine& l = *t.line;
+        Rng rng(mixSeed(seed, 0x11));
+        Groove g;
+        g.seed = mixSeed(seed, 0x12);
+        const int beat = beat::kTicksPerBeat;
+        const bool sung = l.delivery == Delivery::Sung;
+        // Dónde entra: en el uno, justo después, o antes con una anacrusa.
+        static const int whereSung[] = {0, 0, 0, 2, -2, 4, 2, -4}, whereRap[] = {0, 0, 2, 0, -2, 4, 1, 2};
+        g.start = (sung ? whereSung : whereRap)[rng.below(8)] * (beat / 4) / step;
+        // Una primera sílaba átona va antes del pulso.
+        if (!l.line.syllables.empty() && !l.line.syllables[0].stress && g.start == 0 && rng.below(2)) g.start = -(beat / 2) / step;
+        g.pace = 0.86f + 0.06f * float(rng.below(6));
+        g.echo = rng.below(3) == 0;
+        g.drag = 0.6f + 0.25f * float(rng.below(5));
+        return g;
+    }
+
+    Tune attempt(const LineJob& t, uint32_t seed, double& score) const {
+        const SungLine& l = *t.line;
+        const Line& text = l.line;
+        const int n = int(text.syllables.size());
+        const bool spoken = l.delivery == Delivery::Spoken;
+        const int width = l.to - l.from;
+        Tune x;
+        x.width = width;
+        // Tresillos: lo decide la melodía, no la línea.
+        bool triplet = t.model ? t.model->groove.triplet : l.triplet;
+        std::vector<int> at;
+        double flow = 0;
+        int step = 0, perBeat = 4;
+        // Primero en la rejilla que toca; si no cabe, en una más fina.
+        for (int pass = 0; pass < 3 && at.empty(); ++pass) {
+            if (pass > 0) triplet = false;
+            step = triplet ? 320 : pass == 2 ? 120 : 240;
+            perBeat = beat::kTicksPerBeat / step;
+            RhythmIn in;
+            in.line = &text;
+            in.perBeat = perBeat;
+            in.perBar = st_.bar / step;
+            const int closest = int(std::ceil(double(t.free - l.from) / step - 1e-9));
+            in.earliest = std::max({closest, -4 * 240 / step, -(l.from / step), -(std::min(t.lead, 1 << 20) / step)});
+            in.latest = int(std::floor(double(width - t.reserve - st_.ticksOf(closing(l.delivery, pass > 0))) / step));
+            std::vector<float> strong(size_t(in.perBar));
+            for (int i = 0; i < in.perBar; ++i) strong[size_t(i)] = step == 120 ? (i % 2 ? 0.0f : st_.f.strong[size_t(i / 2)]) : st_.strongAt(l.section, st_.sectionStart(l.section) + i * step, triplet);
+            in.strong = strong.data();
+            in.groove = t.model ? t.model->groove : grooveFor(t, seed, step);
+            in.groove.triplet = triplet;
+            // Velocidad: la del género, sin dejar el hueco medio vacío ni apretarlo.
+            const double stepSec = st_.secondsOf(step), room = double(in.latest - std::max(0, in.groove.start));
+            double pace = 1.0 / (rateOf(st_.s.request, st_.f, t.kind, l.delivery) * stepSec);
+            if (triplet) pace = std::min(pace, 1.25);
+            const double weight = std::max(1.0, lineWeight(text) - 1.0);
+            pace = std::min(pace * (spoken ? 1.1 : 1.3), std::max(pace, 0.80 * room / weight));
+            pace = std::clamp(pace, 1.0, std::max(1.0, 0.97 * room / weight));
+            in.pace = pace;
+            in.steady = l.delivery == Delivery::Sung ? 2.6 : l.delivery == Delivery::Melodic ? 1.7 : 1.25;
+            in.hold = !spoken && (t.kind == SectionKind::Chorus || t.kind == SectionKind::Bridge) ? 0.45 : 0.0;
+            std::vector<int> model;
+            if (t.model && t.model->width == width) {
+                for (int m : t.model->at) model.push_back(int(std::lround(double(m) / step)));
+                in.model = &model;
+                in.modelStress = int(std::lround(double(t.model->stressAt) / step));
+            }
+            at = placeSyllables(in, &flow);
+            x.groove = in.groove;
+        }
+        if (at.empty()) {
+            // Imposible con pausas: repartidas por igual, que al menos se entienda.
+            const int from = std::max(0, t.free - l.from), to = std::max(from + n * 60, width - t.reserve - st_.ticksOf(0.15));
+            step = 1;
+            for (int i = 0; i < n; ++i) at.push_back(from + (to - from) * i / std::max(1, n));
+            x.groove = t.model ? t.model->groove : grooveFor(t, seed, 240);
+            x.groove.triplet = false;
+        }
+        const int base = l.from - st_.sectionStart(l.section);
+        std::vector<Slot> slots(size_t(n), Slot{});
+        const int stressed = lastStress(text);
+        for (int i = 0; i < n; ++i) {
+            const Syllable& s = text.syllables[size_t(i)];
+            Slot& q = slots[size_t(i)];
+            q.start = base + at[size_t(i)] * step;
+            q.length = i + 1 < n ? (at[size_t(i + 1)] - at[size_t(i)]) * step : st_.ticksOf(tailSeconds(l.delivery, t.kind, st_.secondsOf(beat::kTicksPerBeat)));
+            q.weight = s.weight;
+            q.stress = s.stress;
+            q.wordEnd = s.wordEnd;
+            q.breath = i > 0 && (text.syllables[size_t(i - 1)].pause || at[size_t(i)] - at[size_t(i - 1)] >= perBeat * 3 / 2);
+            q.lastStress = i == stressed;
+            q.strong = st_.strongAt(l.section, st_.sectionStart(l.section) + q.start, x.groove.triplet);
+            x.at.push_back(at[size_t(i)] * step);
+            if (i == stressed) x.stressAt = x.at.back();
+        }
+        x.shape = shapeFor(t, seed);
+        std::vector<int> model;
+        if (t.model && !t.model->empty()) {
+            // Lo que canta la otra en ese momento.
+            for (int i = 0; i < n; ++i) {
+                size_t k = 0;
+                while (k + 1 < t.model->at.size() && t.model->at[k + 1] <= x.at[size_t(i)] + step / 2) ++k;
+                model.push_back(t.model->pitch[k]);
+            }
+            // El final es libre cuando una pregunta y la otra responde.
+            if (t.model->shape.cadence != t.cadence)
+                for (int i = std::max(0, stressed); i < n; ++i) model[size_t(i)] = -1;
+        }
+        double tune = 0;
+        x.pitch = drawMelody(slots, st_.h, x.shape, model, &tune);
+        if (x.pitch.size() != size_t(n)) return {};
+        const bool chorus = t.kind == SectionKind::Chorus || t.kind == SectionKind::Outro;
+        score = tune + 0.55 * flow + 1.1 * hookScore(slots, x.pitch, chorus, spoken);
+        return x;
+    }
+
+    Shape shapeFor(const LineJob& t, uint32_t seed) const {
+        Shape s;
+        if (t.model) {
+            s = t.model->shape;
+            s.cadence = t.cadence;
+            return s;
+        }
+        const SungLine& l = *t.line;
+        const bool spoken = l.delivery == Delivery::Spoken;
+        Rng rng(mixSeed(seed, 0x21));
+        const auto& c = contoursFor(t.kind, spoken);
+        s.seed = mixSeed(seed, 0x22);
+        s.contour = c[size_t(rng.below(int(c.size())))];
+        for (float& v : s.contour) v += 0.15f * float(rng.below(5) - 2) / 2.0f;
+        if (l.line.question) s.contour[4] = 0.7f;   // las preguntas suben
+        const bool chorus = t.kind == SectionKind::Chorus || t.kind == SectionKind::Outro;
+        s.center = spoken ? g_.spoken : chorus ? g_.chorus : t.kind == SectionKind::PreChorus ? 0.5f * (g_.verse + g_.chorus) : t.kind == SectionKind::Bridge ? g_.chorus - 1.0f : g_.verse;
+        const beat::BeatRequest& b = st_.s.beat;
+        if (beat::moodIs(b, beat::Mood::Sad) || beat::moodIs(b, beat::Mood::Dark)) s.center -= 0.7f;
+        if (beat::moodIs(b, beat::Mood::Party) || beat::moodIs(b, beat::Mood::Happy) || beat::moodIs(b, beat::Mood::Epic)) s.center += 0.7f;
+        s.span = spoken ? 1.8f : l.delivery == Delivery::Melodic ? (chorus ? 3.6f : 2.9f) : (chorus ? 4.4f : 3.6f);
+        s.lo = g_.lo;
+        s.hi = chorus || t.kind == SectionKind::Bridge ? g_.hi : g_.hi - 2;   // lo más agudo se guarda para el estribillo
+        if (spoken) {
+            s.lo = std::max(g_.lo, int(s.center) - 4);
+            s.hi = std::min(g_.hi, int(s.center) + 5);
+        }
+        s.cadence = t.cadence;
+        const bool sung = l.delivery == Delivery::Sung;
+        // Un estribillo de una sola nota no se queda en la cabeza.
+        s.repeat = std::clamp((st_.f.repeat + (spoken ? 0.2f : 0.0f)) * (chorus && !spoken ? (sung ? 0.5f : 0.7f) : sung ? 0.85f : 1.0f), 0.0f, 1.0f);
+        s.leap = st_.f.leap + (chorus ? 0.12f : 0.0f);
+        s.penta = st_.f.penta;
+        s.tick = float(st_.secondsOf(1));
+        s.spoken = spoken;
+        return s;
+    }
+};
+
+// ---- Lo que dura cada nota ----
+// Con todas las líneas puestas: finales, respiraciones, comas, cambios de acorde y fuerza.
+void finishLine(const Stage& st, SungLine& l, SectionKind kind, int nextStart) {
+    const int n = int(l.notes.size());
+    if (n == 0) return;
+    const int breath = st.ticksOf(breathSeconds(l.delivery)), tiny = st.ticksOf(kShortest);
+    for (int i = 0; i < n; ++i) {
+        std::vector<SungNote>& v = l.notes[size_t(i)];
+        if (v.empty()) continue;
+        const Syllable& s = l.line.syllables[size_t(i)];
+        v.resize(1);
+        SungNote& q = v[0];
+        int end;
+        if (i + 1 < n && !l.notes[size_t(i + 1)].empty()) {
+            const int next = l.notes[size_t(i + 1)][0].start, gap = next - q.start;
+            end = next;
+            // La coma se oye: la nota se corta y queda aire.
+            if (s.pause) end = next - std::clamp(gap * 2 / 5, 0, std::max(0, std::min(st.ticksOf(0.35), gap - tiny)));
+            // Un hueco largo entre palabras no se rellena con la vocal.
+            const int longest = st.ticksOf(l.delivery == Delivery::Sung ? 1.4 : 0.8);
+            if (s.wordEnd && end - q.start > longest) end = q.start + longest;
+        } else {
+            double tail = tailSeconds(l.delivery, kind, st.secondsOf(beat::kTicksPerBeat)) * (s.stretch ? 1.8 : 1.0);
+            // Rap: la última sílaba átona es corta; cantando, se queda.
+            if (l.delivery == Delivery::Spoken && !s.stress) tail = 0.18;
+            end = std::min(q.start + st.ticksOf(tail), std::max(q.start + tiny, nextStart - breath));
+        }
+        // Si el acorde cambia debajo y la nota ya no casa, se suelta en el cambio.
+        const int sec = l.section, from = st.sectionStart(sec);
+        for (int t = q.start; t < end;) {
+            const int index = st.h.indexAt(t - from);
+            int stop = t + 1;
+            {
+                int inside = (t - from) % st.h.loop();
+                if (inside < 0) inside += st.h.loop();
+                int acc = 0;
+                for (int k = 0; k <= index; ++k) acc += st.h.ticks[size_t(k)];
+                stop = t + (acc - inside);
+            }
+            if (stop >= end) break;
+            const Chord& next = st.h.chords[size_t(st.h.indexAt(stop - from))];
+            if (fitOf(next, q.pitch, st.h.major) < 0.1f && stop - q.start >= std::max(tiny * 2, beat::kTicksPerBeat / 2)) {
+                end = stop;
+                break;
+            }
+            t = stop;
+        }
+        q.length = std::max(std::min(tiny, i + 1 < n ? std::max(30, end - q.start) : tiny), end - q.start);
+        const float strong = st.strongAt(sec, q.start, l.triplet);
+        q.velocity = std::clamp(int(70.0f + 26.0f * s.weight + 10.0f * strong + (kind == SectionKind::Chorus ? 6.0f : 0.0f)), 40, 124);
+    }
+}
+
+// Adornos: solo en notas con sitio, sobre todo al acabar las frases. Los de cada melodía salen de su semilla, para que el
+// estribillo los repita igual.
+void ornament(const Stage& st, SungLine& l, SectionKind kind, uint32_t seed) {
+    if (l.delivery == Delivery::Spoken) return;
+    const int n = int(l.notes.size()), stressed = lastStress(l.line);
+    const bool chorus = kind == SectionKind::Chorus || kind == SectionKind::Bridge || kind == SectionKind::Outro;
+    const int unit = st.ticksOf(0.13);
+    for (int i = 0; i < n; ++i) {
+        std::vector<SungNote>& v = l.notes[size_t(i)];
+        if (v.size() != 1) continue;
+        const Syllable& s = l.line.syllables[size_t(i)];
+        const SungNote q = v[0];
+        const double sec = st.secondsOf(q.length);
+        const bool closing = i == n - 1 || i == stressed;
+        float chance = closing ? st.f.melisma * (chorus ? 1.3f : 0.9f) : st.f.melisma * 0.22f;
+        if (s.stretch) chance = 1.0f;
+        if (sec < (closing ? 0.52 : 0.46) || (!s.stress && !closing)) continue;
+        Rng rng(mixSeed(seed, 0x3000u + uint32_t(i)));
+        if (float(rng.below(1000)) >= chance * 1000.0f) continue;
+        const int from = st.sectionStart(l.section);
+        const uint32_t mask = st.h.maskOver(st.h.indexAt(q.start - from));
+        const auto step = [&](int pitch, int steps) { return beat::maskStep(mask, pitch, steps); };
+        const Chord& c = st.chordAt(l.section, q.end() - 1);
+        std::vector<SungNote> out;
+        const auto put = [&](int length, int pitch, int soft) {
+            SungNote x = q;
+            x.start = out.empty() ? q.start : out.back().end();
+            x.length = length;
+            x.pitch = pitch;
+            x.velocity = std::max(40, q.velocity - soft);
+            out.push_back(x);
+        };
+        const int kinds = sec > 0.95 && st.f.melisma >= 0.3f ? 4 : 3;
+        switch (rng.below(kinds)) {
+            case 0: {   // cae por grados hasta otra nota del acorde
+                int to = step(q.pitch, -1), other = step(to, -1);
+                if (!beat::chordHas(c, to) && beat::chordHas(c, other) && sec > 0.6) {
+                    put(q.length - 2 * unit, q.pitch, 0);
+                    put(unit, to, 8);
+                    put(unit, other, 6);
+                } else if (beat::chordHas(c, to)) {
+                    put(q.length * 55 / 100, q.pitch, 0);
+                    put(q.length - q.length * 55 / 100, to, 6);
+                }
+                break;
+            }
+            case 1: {   // sube desde la vecina de abajo
+                put(unit, step(q.pitch, -1), 10);
+                put(q.length - unit, q.pitch, 0);
+                break;
+            }
+            case 2: {   // vuelta: nota, vecina de arriba, nota
+                if (sec < 0.6) break;
+                const int hold = q.length - 2 * unit;
+                put(hold * 45 / 100, q.pitch, 0);
+                put(unit, step(q.pitch, 1), 6);
+                put(q.length - hold * 45 / 100 - unit, q.pitch, 3);
+                break;
+            }
+            default: {  // bajada larga del R&B: cuatro notas y se queda
+                int p = q.pitch;
+                const int hold = q.length * 45 / 100;
+                put(hold, p, 0);
+                for (int k = 0; k < 2; ++k) put(unit, p = step(p, -1), 8);
+                p = step(p, -1);
+                if (!beat::chordHas(c, p)) p = step(p, 1);
+                put(q.length - hold - 2 * unit, p, 4);
+                break;
+            }
+        }
+        const bool fine = !out.empty() && std::all_of(out.begin(), out.end(), [&](const SungNote& x) { return x.length >= st.ticksOf(0.09) && x.pitch >= st.s.low && x.pitch <= st.s.high; });
+        if (fine) v = std::move(out);
+    }
+}
+
+void swingLine(const Stage& st, SungLine& l) {
+    if (l.triplet) return;
+    for (auto& v : l.notes)
+        for (SungNote& q : v) {
+            const int a = st.swung(q.start), b = st.swung(q.end());
+            q.start = a;
+            q.length = std::max(30, b - a);
+        }
+}
+
+std::string titleOf(const Lyrics& l, const Song& s) {
+    if (!l.title.empty()) return l.title;
+    const Line* pick = nullptr;
+    for (const SongSection& x : s.sections)
+        if (x.kind == SectionKind::Chorus && x.lyric >= 0 && !l.sections[size_t(x.lyric)].lines.empty() && !pick) pick = &l.sections[size_t(x.lyric)].lines[0];
+    if (!pick)
+        for (const LyricSection& x : l.sections)
+            if (!x.lines.empty() && !pick) pick = &x.lines[0];
+    if (!pick) return "Canción";
+    // La frase entera si es corta; si no, hasta la última coma o hasta donde no se quede colgando («Vuelve, que la casa no me»).
+    static const std::set<Text> hanging = {U"a",  U"al", U"con", U"de", U"del", U"e",  U"el", U"en", U"es",   U"la",   U"las", U"le", U"lo", U"los", U"me", U"mi", U"mis", U"ni", U"no",
+                                           U"o",  U"para", U"pero", U"por", U"que", U"qué", U"se", U"si", U"sin", U"su", U"sus", U"te", U"tu", U"tus", U"un", U"una", U"y", U"ya", U"como", U"cuando"};
+    std::vector<Text> words(1);
+    for (char32_t c : toText32(pick->text))
+        if (c == U' ') words.emplace_back();
+        else words.back() += c;
+    std::erase_if(words, [](const Text& w) { return w.empty(); });
+    if (words.size() > 6) {
+        words.resize(6);
+        size_t comma = 0;
+        for (size_t i = 0; i < words.size(); ++i)
+            if (!isLetter(words[i].back()) && !isDigit(words[i].back())) comma = i + 1;
+        if (comma) words.resize(comma);
+        while (words.size() > 1 && hanging.count(lowered(words.back()))) words.pop_back();
+    }
+    Text o;
+    for (const Text& w : words) o += (o.empty() ? U"" : U" ") + w;
+    while (!o.empty() && !isLetter(o.back()) && !isDigit(o.back())) o.pop_back();
+    while (!o.empty() && !isLetter(o[0]) && !isDigit(o[0])) o.erase(0, 1);   // sin «¿» suelto
+    if (!o.empty()) o[0] = upperOf(o[0]);
+    return toUtf8(o);
+}
+
+const char* idPrefix(SectionKind k) {
+    switch (k) {
+        case SectionKind::Intro: return "i";
+        case SectionKind::Verse: return "v";
+        case SectionKind::PreChorus: return "p";
+        case SectionKind::Chorus: return "c";
+        case SectionKind::Bridge: return "u";
+        default: return "f";
+    }
+}
+
+SingStyle styleFor(const SongRequest& r, const FlowDef& f) {
+    SingStyle s = f.style;
+    if (r.tune >= 0) s.tune = std::clamp(r.tune, 0.0f, 1.0f);
+    const auto is = [&](beat::Mood m) { return beat::moodIs(r.beat, m); };
+    const auto add = [](float& v, float d) { v = std::clamp(v + d, 0.0f, 1.0f); };
+    add(s.energy, 0.08f * float(r.beat.energy));
+    if (is(beat::Mood::Sad) || is(beat::Mood::Chill) || is(beat::Mood::Dreamy)) add(s.energy, -0.12f), add(s.breath, 0.12f);
+    if (is(beat::Mood::Romantic)) add(s.vibrato, 0.08f), add(s.breath, 0.08f);
+    if (is(beat::Mood::Aggressive) || is(beat::Mood::Epic) || is(beat::Mood::Party)) add(s.energy, 0.12f), add(s.breath, -0.08f);
+    return s;
+}
+
+Register registerOf(const Song& s) { return registerFor(s.request, flowDef(s.beat.genre)); }
+
+// "v1-3" -> 2.
+size_t lineNumber(const std::string& id) { return size_t(std::max(1, std::atoi(id.c_str() + id.find('-') + 1))) - 1; }
+
+// Antes de la primera sílaba tiene que caber su consonante y la voz guía necesita un poco de silencio delante, también si la
+// canción empieza cantando.
+constexpr double kLeadIn = 0.30;
+
+}  // namespace
+
+std::string Song::describe() const {
+    char tail[96];
+    const int sec = int(seconds() + 0.5);
+    int lines = 0;
+    if (const VoicePart* p = lead()) lines = int(p->lines.size());
+    std::snprintf(tail, sizeof tail, " · %d BPM · ", int(bpm + 0.5));
+    std::string out = beat::genreName(beat.genre);
+    if (beat.mood != beat::Mood::None) {
+        // En minúscula y con sus tildes: «romántico».
+        std::string m = beat::moodName(beat.mood);
+        if (!m.empty() && m[0] >= 'A' && m[0] <= 'Z') m[0] = char(m[0] - 'A' + 'a');
+        out += " " + m;
+    }
+    out += tail + beat::keyText(key, scale);
+    std::snprintf(tail, sizeof tail, " · %d:%02d · %d %s", sec / 60, sec % 60, lines, lines == 1 ? "línea" : "líneas");
+    return out + tail;
+}
+
+Song compose(const SongRequest& r) {
+    Song s;
+    s.request = r;
+    const auto fail = [&](const std::string& why) {
+        s.ok = false;
+        s.error = why;
+        return s;
+    };
+    const Lyrics lyr = readLyrics(r.lyrics, r.accent);
+    s.notices = lyr.notices;
+    if (!lyr.ok()) return fail(lyr.error);
+    const FlowDef& f = flowDef(r.beat.genre);
+    const Register g = registerFor(r, f);
+    s.low = g.lo;
+    s.high = g.hi;
+    s.style = styleFor(r, f);
+
+    // ---- La instrumental que pide esta letra ----
+    beat::BeatRequest b = r.beat;
+    b.loop = false;   // una canción con letra nunca es un bucle, aunque la frase lo diga
+    b.sung.clear();
+    {
+        const beat::BeatPlan first = beat::compose(b);
+        const std::vector<FormPart> form = planSong(r, lyr, f, first.bpm, first.num, first.den, s.notices);
+        if (form.size() > 60) return fail("La canción tiene demasiadas partes (más de 60). Quita alguna.");
+        b.sections.clear();
+        b.sectionBars.clear();
+        for (const FormPart& p : form) {
+            b.sections.push_back(p.kind);
+            b.sectionBars.push_back(p.bars);
+        }
+        // La forma ya está decidida: lo que pedía sobre las partes se ha tenido en cuenta al hacerla.
+        b.addSections.clear();
+        b.dropSections.clear();
+        b.startWithChorus = false;
+        b.seconds = 0;
+        b.bars = 0;
+        if (b.key < 0) b.key = keyForVoice(r, g, first);
+        s.sections.clear();
+        int bar = 0;
+        std::array<int, size_t(SectionKind::Count)> seen{};
+        const beat::BeatPlan plan = beat::compose(b);
+        s.beat = b;
+        s.bpm = plan.bpm;
+        s.num = plan.num;
+        s.den = plan.den;
+        s.key = plan.key;
+        s.scale = plan.scale;
+        s.chords = plan.chords;
+        s.chordTicks = plan.chordTicks;
+        VoicePart lead;
+        lead.id = "principal";
+        lead.name = "Voz principal";
+        lead.role = VoiceRole::Lead;
+        VoicePart crowd;   // líneas entre paréntesis: las cantan los coros
+        crowd.id = "coros";
+        crowd.name = "Coros";
+        crowd.role = VoiceRole::Harmony;
+        const int barTicks = s.barTicks();
+        for (const FormPart& p : form) {
+            SongSection x;
+            x.kind = p.kind;
+            x.name = p.name;
+            x.firstBar = bar;
+            x.bars = p.bars;
+            x.lyric = p.lyric;
+            const int nth = ++seen[size_t(p.kind)];
+            const int index = int(s.sections.size());
+            s.sections.push_back(x);
+            if (p.lyric >= 0) {
+                const LyricSection& ls = lyr.sections[size_t(p.lyric)];
+                for (const LineSlot& q : p.lines) {
+                    SungLine l;
+                    l.id = std::string(idPrefix(p.kind)) + std::to_string(nth) + "-" + std::to_string(q.line + 1);
+                    l.section = index;
+                    l.line = ls.lines[size_t(q.line)];
+                    l.delivery = deliveryOf(r, f, p.kind, ls.delivery);
+                    l.from = (bar + q.bar) * barTicks + (q.half ? barTicks / 2 : 0);
+                    l.to = l.from + (q.bars > 0 ? q.bars * barTicks : barTicks / 2);
+                    (l.line.background ? crowd : lead).lines.push_back(std::move(l));
+                }
+            }
+            bar += p.bars;
+        }
+        s.parts.push_back(std::move(lead));
+        if (!crowd.lines.empty()) s.parts.push_back(std::move(crowd));
+    }
+    s.title = titleOf(lyr, s);
+
+    // ---- Las melodías ----
+    const Stage st(s);
+    const Writer w(st, g);
+    std::map<std::string, Tune> tunes;                    // por nombre, tamaño del hueco y manera de decir
+    std::map<std::string, std::string> byText;            // la misma frase en otra parte canta lo mismo
+    for (VoicePart& part : s.parts) {
+        // Partes ya escritas con esa misma letra: se copian.
+        std::map<std::pair<int, int>, size_t> written;    // (letra, línea) -> índice
+        std::vector<size_t> origin(part.lines.size());    // de qué línea es copia (ella misma si no lo es)
+        const auto keyOf = [&](const SungLine& x) {
+            const int lyric = s.sections[size_t(x.section)].lyric, same = lyr.sections[size_t(lyric)].sameAs;
+            return std::pair{same >= 0 ? same : lyric, int(lineNumber(x.id))};
+        };
+        int freeFrom = st.ticksOf(kLeadIn), hardFrom = freeFrom;   // desde dónde se puede cantar con calma, y apurando
+        for (size_t i = 0; i < part.lines.size(); ++i) {
+            SungLine& l = part.lines[i];
+            const SongSection& sec = s.sections[size_t(l.section)];
+            const LyricSection& ls = lyr.sections[size_t(sec.lyric)];
+            const size_t lineNo = lineNumber(l.id);
+            origin[i] = i;
+            const auto it = written.find(keyOf(l));
+            if (it != written.end()) {
+                const SungLine& o = part.lines[it->second];
+                const bool same = o.to - o.from == l.to - l.from && o.from - st.sectionStart(o.section) == l.from - st.sectionStart(l.section) && o.delivery == l.delivery;
+                const int shift = l.from - o.from;
+                if (same && !o.notes.empty() && o.start() + shift >= hardFrom) {
+                    l.notes = o.notes;
+                    for (auto& v : l.notes)
+                        for (SungNote& q : v) q.start += shift;
+                    l.tune = o.tune;
+                    l.triplet = o.triplet;
+                    origin[i] = origin[it->second];
+                    freeFrom = l.end() + st.ticksOf(breathSeconds(l.delivery));
+                    hardFrom = l.notes.back()[0].start + st.ticksOf(closing(l.delivery, true));
+                    continue;
+                }
+            }
+            const std::vector<Role> roles = assignTunes(ls, f, sec.kind, l.delivery, mixSeed(r.seeds.melody, 0x600u + uint32_t(sec.kind)));
+            Role role = roles[lineNo];
+            const std::string text = plainText(l.line.text) + "/" + std::to_string(l.to - l.from);
+            if (const auto t = byText.find(text); t != byText.end()) role.tune = t->second;
+            const std::string key = role.tune + "/" + std::to_string(l.to - l.from) + "/" + deliveryKey(l.delivery);
+            Tune* model = nullptr;
+            if (const auto t = tunes.find(key); t != tunes.end()) model = &t->second;
+            const uint32_t name = [&] {
+                uint32_t v = 17;
+                for (char c : role.tune) v = mixSeed(v, uint32_t((unsigned char)c));
+                return v;
+            }();
+            LineJob job;
+            job.line = &l;
+            job.kind = sec.kind;
+            job.free = freeFrom;
+            job.cadence = role.cadence;
+            job.model = model;
+            job.seed = mixSeed(mixSeed(r.seeds.melody, name), mixSeed(r.seeds.rhythm, name ^ 0x55u));
+            job.tries = sec.kind == SectionKind::Chorus ? 40 : 24;
+            if (!model) l.triplet = f.triplet > 0 && l.delivery != Delivery::Sung && float(mixSeed(r.seeds.rhythm, name ^ 0x7171u) % 1000u) < f.triplet * 1000.0f;
+            // La anacrusa de la línea siguiente, si se va a copiar de otra ya escrita.
+            if (i + 1 < part.lines.size()) {
+                const SungLine& nx = part.lines[i + 1];
+                const auto o = written.find(keyOf(nx));
+                if (o != written.end() && nx.from == l.to) job.reserve = std::max(0, part.lines[o->second].from - part.lines[o->second].start());
+            }
+            // Y la suya: si esta frase va a volver, no puede quitarle el sitio a la que tenga delante cada vez.
+            for (size_t j = i + 1; j < part.lines.size(); ++j) {
+                const SungLine& before = part.lines[j - 1];
+                if (before.to != part.lines[j].from || keyOf(part.lines[j]) != keyOf(l)) continue;
+                const double rate = 1.1 * rateOf(r, f, s.sections[size_t(before.section)].kind, before.delivery);
+                const double need = double(before.line.syllables.size()) / rate + closing(before.delivery, false);
+                job.lead = std::min(job.lead, std::max(0, before.to - before.from - st.ticksOf(need)));
+            }
+            Tune made = w.write(job);
+            if (!made.empty()) {
+                if (model) l.tune = model->id;
+                else {
+                    made.id = l.tune = int(tunes.size());
+                    tunes.emplace(key, std::move(made));
+                }
+                byText.emplace(text, role.tune);
+            }
+            written.emplace(keyOf(l), i);
+            if (l.empty() || l.notes.back().empty()) continue;
+            freeFrom = l.notes.back()[0].start + st.ticksOf((l.delivery == Delivery::Spoken ? 0.2 : 0.3) + breathSeconds(l.delivery));
+            hardFrom = l.notes.back()[0].start + st.ticksOf(closing(l.delivery, true));
+        }
+        for (size_t i = 0; i < part.lines.size(); ++i)
+            finishLine(st, part.lines[i], s.sections[size_t(part.lines[i].section)].kind, i + 1 < part.lines.size() ? part.lines[i + 1].start() : s.ticks());
+        // El estribillo que vuelve acaba igual aunque lo que venga detrás le deje más sitio.
+        std::map<size_t, int> tail;
+        for (size_t i = 0; i < part.lines.size(); ++i)
+            if (!part.lines[i].empty() && !part.lines[i].notes.back().empty()) {
+                const int have = part.lines[i].notes.back()[0].length;
+                const auto [it, fresh] = tail.emplace(origin[i], have);
+                if (!fresh) it->second = std::min(it->second, have);
+            }
+        for (size_t i = 0; i < part.lines.size(); ++i) {
+            SungLine& l = part.lines[i];
+            const SectionKind kind = s.sections[size_t(l.section)].kind;
+            if (const auto it = tail.find(origin[i]); it != tail.end() && !l.empty() && !l.notes.back().empty()) l.notes.back()[0].length = it->second;
+            ornament(st, l, kind, mixSeed(r.seeds.melody, 0x8000u + uint32_t(std::max(0, l.tune))));
+            swingLine(st, l);
+        }
+    }
+    s.ok = true;
+    writeBackings(s);
+    return s;
+}
+
+bool rewriteLine(Song& s, const std::string& lineId, uint32_t seed, bool repeats) {
+    SungLine* l = s.find(lineId);
+    if (!l) return false;
+    VoicePart& lead = s.parts[0];
+    const Stage st(s);
+    const Register g = registerOf(s);
+    const Writer w(st, g);
+    const size_t at = size_t(l - lead.lines.data());
+    const SectionKind kind = s.sections[size_t(l->section)].kind;
+    LineJob job;
+    job.line = l;
+    job.kind = kind;
+    job.free = at > 0 ? lead.lines[at - 1].end() + st.ticksOf(breathSeconds(l->delivery)) : st.ticksOf(kLeadIn);
+    const int next = at + 1 < lead.lines.size() ? lead.lines[at + 1].start() : s.ticks();
+    job.reserve = std::max(0, l->to - next);
+    job.cadence = kind == SectionKind::PreChorus ? Cadence::Open : Cadence::Closed;
+    // Si la siguiente línea es de la misma parte y esta no cierra estrofa, puede quedarse en el aire.
+    if (at + 1 < lead.lines.size() && lead.lines[at + 1].section == l->section && !l->line.stanzaEnd && mixSeed(seed, 5) % 2) job.cadence = Cadence::Open;
+    job.seed = mixSeed(seed ? seed : 1, 0xA1);
+    job.tries = 40;
+    const std::vector<std::vector<SungNote>> before = l->notes;
+    l->triplet = st.f.triplet > 0 && l->delivery != Delivery::Sung && float(mixSeed(seed, 0x7171u) % 1000u) < st.f.triplet * 1000.0f;
+    if (w.write(job).empty()) {
+        l->notes = before;
+        return false;
+    }
+    int tune = 0;
+    for (const SungLine& x : lead.lines) tune = std::max(tune, x.tune + 1);
+    l->tune = tune;
+    l->seed = seed ? seed : 1;
+    l->edited = false;
+    finishLine(st, *l, kind, next);
+    ornament(st, *l, kind, mixSeed(l->seed, 0x8000u));
+    swingLine(st, *l);
+    if (!repeats || copyToRepeats(s, lineId) == 0) writeBackings(s);
+    return true;
+}
+
+bool anotherTake(Song& s, const std::string& lineId) {
+    int next = 0;
+    for (const VoicePart& p : s.parts)
+        for (const SungLine& l : p.lines)
+            if (l.id == lineId && !l.empty()) next = std::max(next, l.take + 1);
+    for (VoicePart& p : s.parts)
+        for (SungLine& l : p.lines)
+            if (l.id == lineId) l.take = next;
+    return next > 0;
+}
+
+bool setLineNotes(Song& s, const std::string& lineId, const std::vector<std::vector<SungNote>>& notes) {
+    SungLine* l = s.find(lineId);
+    if (!l || notes.size() != l->line.syllables.size()) return false;
+    int last = -1;
+    for (const auto& v : notes)
+        for (const SungNote& q : v) {
+            if (q.length <= 0 || q.start < last || q.pitch < 0 || q.pitch > 127) return false;
+            last = q.start;
+        }
+    if (last < 0) return false;
+    l->notes = notes;
+    l->edited = true;
+    l->tune = -1;
+    writeBackings(s);
+    return true;
+}
+
+int copyToRepeats(Song& s, const std::string& lineId) {
+    const SungLine* l = s.find(lineId);
+    if (!l || l->empty()) return 0;
+    const std::string text = plainText(l->line.text);
+    int n = 0;
+    for (SungLine& x : s.parts[0].lines) {
+        if (&x == l || plainText(x.line.text) != text || x.to - x.from != l->to - l->from || x.notes.size() != l->notes.size()) continue;
+        x.notes = l->notes;
+        for (auto& v : x.notes)
+            for (SungNote& q : v) q.start += x.from - l->from;
+        x.tune = l->tune, x.seed = l->seed, x.triplet = l->triplet, x.edited = l->edited;
+        ++n;
+    }
+    if (n > 0) writeBackings(s);
+    return n;
+}
+
+void rebuildParts(Song& s) { writeBackings(s); }
+
+Song recompose(const SongRequest& r, const Song& before) {
+    Song s = compose(r);
+    if (!s.ok || !before.ok || before.parts.empty()) return s;
+    bool changed = false;
+    // Semitonos que ha cambiado la tonalidad, por el camino corto.
+    int shift = s.key - before.key;
+    if (shift > 6) shift -= 12;
+    if (shift < -6) shift += 12;
+    const bool grid = s.num == before.num && s.den == before.den;
+    for (const SungLine& o : before.parts[0].lines) {
+        if (!o.edited && o.seed == 0) continue;
+        SungLine* l = s.find(o.id);
+        if (!l || plainText(l->line.text) != plainText(o.line.text)) continue;
+        if (o.edited && grid && l->to - l->from == o.to - o.from && o.notes.size() == l->line.syllables.size()) {
+            l->notes = o.notes;
+            for (auto& v : l->notes)
+                for (SungNote& q : v) {
+                    q.start = std::max(0, q.start + l->from - o.from);
+                    q.pitch = std::clamp(q.pitch + shift, 0, 127);
+                }
+            l->edited = true;
+            l->tune = -1;
+            l->triplet = o.triplet;
+            changed = true;
+        } else if (o.seed != 0) {
+            rewriteLine(s, o.id, o.seed);
+        }
+        if (s.find(o.id)) s.find(o.id)->sung = o.sung;
+    }
+    // Lo que ya estaba cantado y no ha cambiado no hay que volver a cantarlo.
+    for (const VoicePart& p : before.parts)
+        for (const SungLine& o : p.lines)
+            if (SungLine* l = o.sung.empty() ? nullptr : s.find(o.id, p.id)) l->sung = o.sung, l->take = o.take;
+    if (changed) writeBackings(s);
+    return s;
+}
+
+}  // namespace surge::song

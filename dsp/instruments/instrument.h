@@ -3,6 +3,9 @@
 // 1.7: SURGE Drums, kit de bateria sintetizado con el mapa General MIDI (36 bombo, 38 caja,
 // 39 palmas, 42/44/46 charles, 41-50 toms, 49/51/57 platos, 56 cencerro...). Cada golpe suena
 // entero (ignora la nota-off) y el charles cerrado ahoga al abierto.
+// 2.0: la familia SURGE para las instrumentales: 808 con glide, kits por genero, teclas (campanas, pianos electricos,
+// kalimba), piano, cuerda pulsada, conjuntos (cuerdas, pads, coro), viento, lead y transiciones. Cada uno tiene su
+// motor (inst_engine.h) detras de este mismo InstrumentProcessor y preajustes con nombre (instrumentPresets).
 //
 // Parametros: informacion pura (se guarda en el proyecto) con la misma descripcion que
 // los efectos (FxParamInfo), asi la interfaz reutiliza sus controles.
@@ -17,15 +20,22 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "dsp/effects/fx_params.h"
 
 namespace surge {
 
-enum class InstrumentType : int { Synth, Sampler, Drums, Count };
+// El proyecto guarda la clave (key), no el numero: se pueden anadir tipos delante de Count sin romper nada.
+enum class InstrumentType : int {
+    Synth, Sampler, Drums,                                                 // 0.9 y 1.7
+    Bass808, Kit, Keys, Piano, Plucked, Ensemble, Wind, Lead, Fx,          // 2.0
+    Count
+};
 
-constexpr int kInstMaxParams = 16;
+constexpr int kInstMaxParams = 20;
 constexpr int kInstVoices = 16;
 using InstParams = std::array<float, kInstMaxParams>;
 
@@ -47,6 +57,20 @@ float instrumentClampParam(InstrumentType t, int index, float v);
 std::string instrumentFormatParam(InstrumentType t, int index, float v);
 // Duracion maxima de la cola tras soltar una nota (segundos).
 double instrumentTailSeconds(InstrumentType t, const InstParams& p);
+
+// Sonidos con nombre de los instrumentos 2.0 ("Campana de cristal", "Requinto"...).
+struct InstrumentPreset {
+    InstrumentType type;
+    const char* key;   // estable, unico entre todos los tipos: "campana_cristal"
+    const char* name;  // lo que ve la persona usuaria
+    InstParams params;
+};
+const std::vector<InstrumentPreset>& instrumentPresets(InstrumentType t);  // vacio en los tipos antiguos
+const InstrumentPreset* findInstrumentPreset(const std::string& key);      // nullptr si no existe
+// Nombre de lo que suena en esa nota si el instrumento es un mapa de piezas (bateria, kits, transiciones); "" si no.
+const char* instrumentNoteName(InstrumentType t, int pitch);
+// El instrumento es un mapa de piezas de percusion (canal 10 en MIDI, piano roll con nombres).
+inline bool isDrumMap(InstrumentType t) { return t == InstrumentType::Drums || t == InstrumentType::Kit; }
 
 namespace instp {
 enum Synth { SyWave, SyDetune, SyMix2, SyCutoff, SyReso, SyEnvAmt, SyFDecay, SyAtk, SyDec, SySus, SyRel, SyGain, SyVel };
@@ -84,9 +108,14 @@ enum : int { Kick2 = 35, Kick = 36, Rim = 37, Snare = 38, Clap = 39, Snare2 = 40
 // Nota a frecuencia (La4 = 69 = 440 Hz).
 inline double midiToHz(double pitch) { return 440.0 * std::exp2((pitch - 69.0) / 12.0); }
 
+namespace inst {
+class InstEngine;
+}
+
 class InstrumentProcessor {
 public:
     InstrumentProcessor(InstrumentType type, int sampleRate);
+    ~InstrumentProcessor();
     InstrumentType type() const { return type_; }
     int sampleRate() const { return sr_; }
 
@@ -136,6 +165,9 @@ private:
     };
     void startVoice(int pitch, float vel, bool live, int64_t end, int64_t elapsed, const InstParams& p);
     void releaseLive(int pitch);
+    void renderEngine(const InstNote* notes, size_t count, int64_t pos, int n, bool timeline, const InstParams& p,
+                      float* L, float* R);
+    void jumpEngine(const InstNote* notes, size_t count, int64_t pos, const InstParams& p);
     void renderVoices(int64_t pos, int from, int to, bool timeline, const InstParams& p, const SampleRef& s, float* L,
                       float* R);
     float synthSample(Voice& v, const InstParams& p);
@@ -145,9 +177,11 @@ private:
 
     InstrumentType type_;
     int sr_;
+    std::unique_ptr<inst::InstEngine> engine_;  // tipos 2.0; nulo en los antiguos, que usan voices_
     Voice voices_[kInstVoices];
     uint32_t ageCounter_ = 0;
     int64_t expectPos_ = INT64_MIN;
+    int64_t freePos_ = 0;  // con el transporte parado los osciladores lentos siguen desde aqui
     // Cola de eventos en vivo: bit 31 = on, bits 8..14 = nota, bits 0..7 = velocidad (0..127).
     static constexpr uint32_t kLiveCap = 256;
     std::atomic<uint32_t> liveBuf_[kLiveCap];

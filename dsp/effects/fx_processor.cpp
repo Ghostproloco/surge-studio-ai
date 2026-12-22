@@ -123,6 +123,46 @@ double EqDesign::magnitudeDb(double f, double sr) const {
 
 namespace {
 
+// Corte de agudos que se puede mover deprisa. Responde igual que el biquad de EqDesign (los dos salen de la
+// transformacion bilineal), pero guarda variables de estado: en forma directa, un filtro automatizado deja un chasquido
+// en lo mas agudo con cada cambio brusco de los coeficientes.
+struct MovingLowPass {
+    double a1 = 0, a2 = 0, a3 = 0;
+    double s1[2] = {0, 0}, s2[2] = {0, 0};
+    float wet = -1.0f;  // 0 apagado .. 1 encendido: al cruzar los 20 kHz se funde en 5 ms. -1: sin decidir (tras reset)
+
+    void reset() { wet = -1.0f; }
+    void design(double freq, double q, double sr) {
+        const double g = std::tan(3.14159265358979323846 * std::clamp(freq, 1.0, 0.49 * sr) / sr);
+        a1 = 1.0 / (1.0 + g * (g + 1.0 / q));
+        a2 = g * a1;
+        a3 = g * a2;
+    }
+    float tick(float x, int ch) {
+        const double v3 = x - s2[ch], v1 = a1 * s1[ch] + a2 * v3, v2 = s2[ch] + a2 * s1[ch] + a3 * v3;
+        s1[ch] = 2.0 * v1 - s1[ch];
+        s2[ch] = 2.0 * v2 - s2[ch];
+        return float(v2);
+    }
+    void run(float* L, float* R, int n, bool on, double sr) {
+        const float goal = on ? 1.0f : 0.0f, step = float(1.0 / (0.005 * sr));
+        const bool cold = wet <= 0.0f;
+        if (wet < 0.0f) wet = goal;
+        if (n <= 0 || (!on && wet == 0.0f)) return;
+        if (cold) {
+            // Arranca quieto en la muestra que entra, sin salto.
+            s1[0] = s1[1] = 0.0;
+            s2[0] = L[0];
+            s2[1] = R[0];
+        }
+        for (int i = 0; i < n; ++i) {
+            if (wet != goal) wet = std::clamp(wet + (on ? step : -step), 0.0f, 1.0f);
+            L[i] += (tick(L[i], 0) - L[i]) * wet;
+            R[i] += (tick(R[i], 1) - R[i]) * wet;
+        }
+    }
+};
+
 class EqFx final : public FxProcessor {
 public:
     explicit EqFx(int sr) : FxProcessor(FxType::Eq, sr) {}
@@ -130,6 +170,7 @@ public:
 protected:
     void onReset() override {
         for (auto& b : d_.band) b.clear();
+        lp_.reset();
     }
     void onParams(const float* v, const FxContext&) override {
         bool was[EqDesign::NumBands];
@@ -143,10 +184,15 @@ protected:
         nd.design(v, fs_);
         for (int b = 0; b < EqDesign::NumBands; ++b)
             if (nd.on[b] && !was[b]) nd.band[b].clear();  // banda que se activa: sin estado viejo
+        if (nd.on[EqDesign::Lp]) lp_.design(v[EqLpf], 0.70710678, fs_);
         d_ = nd;
     }
     void run(float* L, float* R, int n) override {
         for (int b = 0; b < EqDesign::NumBands; ++b) {
+            if (b == EqDesign::Lp) {
+                lp_.run(L, R, n, d_.on[b], fs_);
+                continue;
+            }
             if (!d_.on[b]) continue;
             Biquad& q = d_.band[b];
             for (int i = 0; i < n; ++i) {
@@ -163,6 +209,7 @@ protected:
 
 private:
     EqDesign d_;
+    MovingLowPass lp_;
 };
 
 // ---------------------------------------------------------------------------

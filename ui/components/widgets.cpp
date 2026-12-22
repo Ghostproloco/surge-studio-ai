@@ -533,13 +533,58 @@ bool inputText(const char* id, std::string* text, const char* hint) {
     return ImGui::InputTextWithHint(id, hint ? hint : "", text->data(), text->capacity() + 1, ImGuiInputTextFlags_CallbackResize, growText, text);
 }
 
+static constexpr ImGuiInputTextFlags kLines = ImGuiInputTextFlags_Multiline;  // aqui la pista gris se ve tambien en las de varias lineas
+
 bool inputMultiline(const char* id, std::string* text, ImVec2 size, const char* hint) {
-    const ImVec2 a = ImGui::GetCursorScreenPos(), pad = ImGui::GetStyle().FramePadding;
-    const bool changed = ImGui::InputTextMultiline(
-        id, text->data(), text->capacity() + 1, size, ImGuiInputTextFlags_CallbackResize, growText, text);
-    if (hint && text->empty())
-        ImGui::GetWindowDrawList()->AddText(ImVec2(a.x + pad.x + 3, a.y + pad.y), col(kTextOff), hint);
-    return changed;
+    return ImGui::InputTextEx(id, hint, text->data(), int(text->capacity()) + 1, size, kLines | ImGuiInputTextFlags_CallbackResize, growText, text);
+}
+
+// Dear ImGui (esta version) no parte lineas en las cajas de texto. Se hace cambiando espacios por saltos: son los mismos
+// bytes, asi que ni el cursor ni la seleccion se mueven, y al leer el texto se deshace.
+static void wrapPhrase(char* s, int n, float width, float height, float bar) {
+    const float lh = ImGui::GetTextLineHeight();
+    for (int pass = 0; pass < 2; ++pass) {
+        std::replace(s, s + n, '\n', ' ');
+        int line = 0, space = -1, lines = 1;
+        for (int i = 0; i <= n; ++i) {
+            if (i < n && s[i] != ' ') continue;
+            if (space >= line && i > space + 1 && ImGui::CalcTextSize(s + line, s + i).x > width) {
+                s[space] = '\n';
+                line = space + 1;
+                ++lines;
+            }
+            space = i;
+        }
+        if (float(lines) * lh <= height) return;
+        width -= bar;  // no cabe: sale la barra de desplazamiento y quita sitio
+    }
+}
+
+bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImVec2 pad = st.FramePadding, box = ImGui::CalcItemSize(size, ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 3);
+    struct Data {
+        std::string text;
+        float w, h, bar;
+    } d{*text, box.x - pad.x * 2 - 2, box.y - pad.y * 2, st.ScrollbarSize};
+    wrapPhrase(d.text.data(), int(d.text.size()), d.w, d.h, d.bar);
+    const auto keep = [](ImGuiInputTextCallbackData* e) {
+        auto* x = static_cast<Data*>(e->UserData);
+        if (e->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+            x->text.resize(size_t(e->BufTextLen));
+            e->Buf = x->text.data();
+        } else {
+            wrapPhrase(e->Buf, e->BufTextLen, x->w, x->h, x->bar);
+        }
+        return 0;
+    };
+    const bool enter = ImGui::InputTextEx(id, hint, d.text.data(), int(d.text.capacity()) + 1, box,
+                                          kLines | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_CallbackAlways |
+                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_NoHorizontalScroll,
+                                          keep, &d);
+    std::replace(d.text.begin(), d.text.end(), '\n', ' ');
+    *text = d.text;
+    return enter;
 }
 
 void progressRing(ImDrawList* dl, ImVec2 c, float r, float w, double value) {

@@ -1,0 +1,603 @@
+// La canción en el proyecto: la pista de la melodía con su letra, los cambios hechos a mano en el piano roll y las pistas
+// de las voces cuando ya están cantadas.
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <set>
+
+#include "engine/rendering/render_graph.h"
+#include "engine/timeline/midi_edit.h"
+#include "services/export/exporter.h"
+#include "services/jobs/job_manager.h"
+#include "services/song/song_internal.h"
+#include "services/util/paths.h"
+
+namespace surge::song {
+
+namespace {
+
+constexpr const char* kGuideSound = "lead_flauta";   // se distingue bien encima de cualquier instrumental y no suena a voz
+
+// Lo que se lee en la nota: "bai-" si la palabra sigue.
+std::string labelOf(const Syllable& s) { return s.wordEnd || s.joined ? s.text : s.text + "-"; }
+
+double ticksToSamples(const Project& p) { return p.samplesPerBeat() / beat::kTicksPerBeat; }
+double ticksToSamples(const Project& p, double bpm) { return double(p.sampleRate) * 60.0 / bpm / beat::kTicksPerBeat; }
+
+// Un clip por parte de la canción. Si la primera frase empieza antes del compás (anacrusa), el clip la incluye.
+std::vector<Clip> melodyClips(const Project& p, const Song& s, int64_t start) {
+    const double k = ticksToSamples(p);
+    const auto at = [&](int tick) { return start + int64_t(std::llround(double(tick) * k)); };
+    std::vector<int> cut;
+    for (const SongSection& x : s.sections) cut.push_back(x.firstBar * s.barTicks());
+    cut.push_back(s.ticks());
+    const std::vector<SungLine>& lines = s.parts[0].lines;
+    const int grid = beat::kTicksPerBeat / 4;
+    for (const SungLine& l : lines)
+        if (!l.empty()) cut[size_t(l.section)] = std::min(cut[size_t(l.section)], std::max(0, l.start() / grid * grid));
+    std::vector<Clip> out;
+    for (size_t i = 0; i < s.sections.size(); ++i) {
+        if (std::none_of(lines.begin(), lines.end(), [&](const SungLine& l) { return l.section == int(i) && !l.empty(); })) continue;
+        Clip c;
+        c.midi = true;
+        c.name = s.sections[i].name;
+        c.start = at(cut[i]);
+        c.length = std::max<int64_t>(1, at(cut[i + 1]) - c.start);
+        for (const SungLine& l : lines) {
+            if (l.section != int(i)) continue;
+            for (size_t n = 0; n < l.notes.size(); ++n)
+                for (size_t j = 0; j < l.notes[n].size(); ++j) {
+                    const SungNote& q = l.notes[n][j];
+                    MidiNote m;
+                    m.start = at(q.start) - c.start;
+                    m.length = std::max<int64_t>(midi::kMinNoteLength, at(q.end()) - at(q.start));
+                    m.pitch = q.pitch;
+                    m.velocity = std::clamp(q.velocity, 1, 127);
+                    m.text = j ? "-" : labelOf(l.line.syllables[n]);
+                    c.notes.push_back(std::move(m));
+                }
+        }
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+// ---- Leer lo que ha tocado la persona ----
+struct Found {
+    SungNote note;
+    std::string text;
+};
+
+// Notas de la pista de la melodía, en muestras de la línea temporal.
+std::vector<midi::AbsNote> trackNotes(const Project& p) {
+    std::vector<midi::AbsNote> all;
+    if (const Track* t = p.findTrack(p.song.melodyId))
+        for (const Clip& c : t->clips)
+            if (c.midi && !c.muted) {
+                const std::vector<midi::AbsNote> v = midi::audibleNotes(c);
+                all.insert(all.end(), v.begin(), v.end());
+            }
+    std::stable_sort(all.begin(), all.end(), [](const midi::AbsNote& a, const midi::AbsNote& b) { return a.start < b.start; });
+    return all;
+}
+
+// Dónde empieza la canción y a qué tempo va ahora su melodía. La persona puede haber movido la pista entera, o haber
+// cambiado el tempo del proyecto: según sus ajustes, la canción se mueve con él o solo cambia la rejilla. Mandan las notas.
+struct Place {
+    int64_t start = 0;
+    double bpm = 120;
+    size_t votes = 0;   // cuántas notas están donde dice la canción
+};
+
+Place placeAt(const Project& p, const Song& s, const std::vector<midi::AbsNote>& have, double bpm) {
+    std::vector<int64_t> want;
+    const double k = ticksToSamples(p, bpm);
+    for (const SungLine& l : s.parts[0].lines)
+        for (const auto& v : l.notes)
+            for (const SungNote& n : v) want.push_back(p.song.start + int64_t(std::llround(double(n.start) * k)));
+    std::sort(want.begin(), want.end());
+    if (have.empty() || want.empty()) return {p.song.start, bpm, 0};
+    // El desplazamiento que más se repite, emparejando desde el principio y desde el final (puede haber notas de más).
+    std::vector<int64_t> off;
+    const size_t n = std::min(have.size(), want.size());
+    for (size_t i = 0; i < n; ++i) off.push_back(have[i].start - want[i]), off.push_back(have[have.size() - 1 - i].start - want[want.size() - 1 - i]);
+    std::sort(off.begin(), off.end());
+    size_t from = 0, most = 0, at = 0;
+    for (size_t i = 0; i < off.size(); ++i) {
+        while (off[i] - off[from] > 8) ++from;
+        if (i - from + 1 > most) most = i - from + 1, at = (i + from) / 2;
+    }
+    const bool moved = std::llabs(off[at]) > p.sampleRate / 50 && most > n;
+    return {moved ? std::max<int64_t>(0, p.song.start + off[at]) : p.song.start, bpm, most};
+}
+
+Place placeOf(const Project& p, const Song& s) {
+    const std::vector<midi::AbsNote> have = trackNotes(p);
+    const Place own = placeAt(p, s, have, s.bpm);
+    if (std::fabs(p.bpm - s.bpm) < 1e-6) return own;
+    const Place moved = placeAt(p, s, have, p.bpm);
+    return moved.votes >= own.votes ? moved : own;
+}
+
+// Qué nota es de qué sílaba: las que llevan su texto mandan; una nota nueva sin texto alarga la sílaba anterior o tapa el
+// hueco de una que se ha quedado sin nota. Programación dinámica: es una línea, son pocas.
+std::vector<int> matchNotes(const std::vector<Found>& notes, const std::vector<std::string>& labels) {
+    const size_t n = notes.size(), m = labels.size();
+    const double kMissing = 2.0, big = 1e9;
+    // cost[i][j]: las primeras i notas colocadas y la última sílaba empezada es la j (1..m; 0: ninguna).
+    std::vector<std::vector<double>> cost(n + 1, std::vector<double>(m + 1, big));
+    std::vector<std::vector<int>> from(n + 1, std::vector<int>(m + 1, -1));   // sílaba anterior; m + 1: sigue en la misma
+    cost[0][0] = 0;
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = 0; j <= m; ++j) {
+            if (cost[i][j] >= big) continue;
+            const std::string& t = notes[i].text;
+            if (j > 0) {
+                const double c = cost[i][j] + (t == "-" ? 0.0 : t.empty() ? 0.5 : 1.5);
+                if (c < cost[i + 1][j]) cost[i + 1][j] = c, from[i + 1][j] = int(m) + 1;
+            }
+            for (size_t k = j + 1; k <= m; ++k) {
+                const double c = cost[i][j] + kMissing * double(k - j - 1) + (t == labels[k - 1] ? 0.0 : t.empty() ? 0.6 : t == "-" ? 1.0 : 1.2);
+                if (c < cost[i + 1][k]) cost[i + 1][k] = c, from[i + 1][k] = int(j);
+            }
+        }
+    size_t last = 0;
+    double best = big;
+    for (size_t j = 1; j <= m; ++j)
+        if (const double c = cost[n][j] + kMissing * double(m - j); c < best) best = c, last = j;
+    std::vector<int> of(n, -1);
+    for (size_t i = n, j = last; i > 0 && j > 0; --i) {
+        of[i - 1] = int(j) - 1;
+        if (from[i][j] <= int(m)) j = size_t(from[i][j]);
+    }
+    return of;
+}
+
+std::string shortText(const Line& l) {
+    Text t = toText32(l.text);
+    if (t.size() > 28) t = t.substr(0, 27) + U"…";
+    return toUtf8(t);
+}
+
+// ---- Las voces ----
+TrackRole roleOf(VoiceRole r) {
+    switch (r) {
+        case VoiceRole::Lead: return TrackRole::LeadVocal;
+        case VoiceRole::Double: return TrackRole::Doubles;
+        case VoiceRole::Harmony: return TrackRole::Harmonies;
+        default: return TrackRole::Adlibs;
+    }
+}
+
+Effect effect(FxType t, std::initializer_list<std::pair<int, float>> values) {
+    Effect e;
+    e.id = newId();
+    e.type = t;
+    e.params = fxDefaults(t);
+    for (const auto& [i, v] : values) e.params[size_t(i)] = fxClampParam(t, i, v);
+    return e;
+}
+
+// Tramo de una línea dentro de su voz: desde que ha acabado la anterior hasta que empieza la siguiente, sin pisar las
+// consonantes, que van antes de la nota.
+std::pair<int, int> windowOf(const Song& s, const std::vector<SungLine>& lines, size_t i) {
+    const int bar = s.barTicks();
+    int a = std::max(0, lines[i].start() - bar), b = std::min(s.ticks(), lines[i].end() + bar);
+    for (size_t j = 0; j < lines.size(); ++j) {
+        if (j == i || lines[j].empty()) continue;
+        if (lines[j].start() < lines[i].start()) a = std::max(a, lines[j].end() + (lines[i].start() - lines[j].end()) * 35 / 100);
+        else b = std::min(b, lines[i].end() + (lines[j].start() - lines[i].end()) * 35 / 100);
+    }
+    return {std::min(a, lines[i].start()), std::max(b, lines[i].end())};
+}
+
+int trackIndexOf(const Project& p, const std::string& id) {
+    for (size_t i = 0; i < p.tracks.size(); ++i)
+        if (p.tracks[i].id == id) return int(i);
+    return 0;
+}
+
+// Calla lo que suene de esa pista entre dos posiciones, sin borrarlo.
+void silence(Project& p, const std::string& trackId, int64_t a, int64_t b) {
+    if (b <= a) return;
+    for (int64_t cut : {a, b}) {
+        std::vector<std::string> cross;
+        for (const Clip& c : p.findTrack(trackId)->clips)
+            if (!c.midi && c.start < cut && c.end() > cut) cross.push_back(c.id);
+        for (const std::string& id : cross) edit::splitClip(p, id, cut);
+    }
+    for (Clip& c : p.findTrack(trackId)->clips)
+        if (c.start >= a && c.end() <= b) c.muted = true;
+}
+
+}  // namespace
+
+bool apply(Project& p, const Song& s, const ApplyOptions& o, ApplyResult& out, std::string& error) {
+    out = ApplyResult{};
+    if (!s.ok || s.parts.empty()) {
+        error = s.error.empty() ? "La canción no está terminada. Vuelve a crearla." : s.error;
+        return false;
+    }
+    if (std::all_of(s.parts[0].lines.begin(), s.parts[0].lines.end(), [](const SungLine& l) { return l.empty(); })) {
+        error = "Esta letra no tiene ninguna línea que se pueda cantar.";
+        return false;
+    }
+    Track* old = p.song.melodyId.empty() ? nullptr : p.findTrack(p.song.melodyId);
+    if (old && !old->isInstrument()) old = nullptr;
+    if (!old && p.tracks.size() >= size_t(kMaxTracks)) {
+        error = "No caben más pistas en el proyecto. Quita alguna que no uses y vuelve a intentarlo.";
+        return false;
+    }
+    int64_t start = o.at;
+    if (start < 0) {
+        Song was;
+        start = old && songFromText(p.song.recipe, was) ? placeOf(p, was).start : !p.beat.empty() ? p.beat.start : 0;
+    }
+    if (std::fabs(p.bpm - s.bpm) > 0.01 || p.timeSigNum * s.den != s.num * p.timeSigDen) {
+        const bool other = std::any_of(p.tracks.begin(), p.tracks.end(), [](const Track& t) { return !t.clips.empty(); });
+        if (other) out.notes.push_back("El tempo del proyecto pasa a " + std::to_string(int(std::lround(s.bpm))) + " BPM, el de la canción.");
+        p.bpm = s.bpm;
+        p.timeSigNum = s.num;
+        p.timeSigDen = s.den;
+    }
+    std::string id;
+    if (old) id = old->id;
+    else {
+        Track& t = edit::addInstrumentTrack(p, "Melodía de la voz", InstrumentType::Lead);
+        if (const InstrumentPreset* sound = findInstrumentPreset(kGuideSound)) t.instrument.params = sound->params, t.instrument.type = sound->type;
+        t.role = TrackRole::LeadVocal;
+        t.color = trackRoleColor(TrackRole::LeadVocal);
+        t.volumeDb = -9.0f;
+        id = t.id;
+        edit::moveTrack(p, id, 0);
+    }
+    Track& t = *p.findTrack(id);
+    std::vector<Clip> clips = melodyClips(p, s, start);
+    // Si hay los mismos clips, conservan su identidad: el piano roll abierto sigue enseñando el suyo.
+    const bool same = t.clips.size() == clips.size();
+    for (size_t i = 0; i < clips.size(); ++i) clips[i].id = same ? t.clips[i].id : newId();
+    t.clips = std::move(clips);
+    if (o.setLyrics) {
+        p.lyrics.clear();
+        const double k = ticksToSamples(p);
+        for (const SungLine& l : s.parts[0].lines)
+            if (!l.empty()) p.lyrics.push_back({start + int64_t(std::llround(double(l.start()) * k)), l.line.text});
+    }
+    p.song.recipe = songToText(s);
+    p.song.start = start;
+    p.song.melodyId = id;
+    std::erase_if(p.song.tracks, [&](const auto& x) { return !p.findTrack(x.second); });
+    out.trackId = id;
+    return true;
+}
+
+void store(Project& p, const Song& s) {
+    if (!p.song.empty()) p.song.recipe = songToText(s);
+}
+
+bool currentSong(const Project& p, Song& out) {
+    if (p.song.empty() || !songFromText(p.song.recipe, out)) return false;
+    readEdits(p, out);
+    return true;
+}
+
+std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings) {
+    std::vector<std::string> changed;
+    if (!p.findTrack(p.song.melodyId) || s.parts.empty()) return changed;
+    const Place place = placeOf(p, s);
+    if (place.bpm != s.bpm) s.bpm = s.beat.bpm = s.request.beat.bpm = place.bpm;
+    const double k = ticksToSamples(p, s.bpm);
+    const int64_t start = place.start;
+    std::vector<Found> all;
+    for (const midi::AbsNote& n : trackNotes(p)) {
+        const int a = int(std::llround(double(n.start - start) / k)), b = int(std::llround(double(n.end - start) / k));
+        if (b > 0) all.push_back({{std::max(0, a), std::max(1, b - std::max(0, a)), n.pitch, n.velocity}, n.text});
+    }
+    std::vector<SungLine>& lines = s.parts[0].lines;
+    std::vector<size_t> order;
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (!lines[i].empty()) order.push_back(i);
+    // Fronteras entre líneas: en mitad del silencio que las separa.
+    size_t next = 0;
+    std::vector<std::pair<size_t, std::vector<std::vector<SungNote>>>> edits;
+    for (size_t o = 0; o < order.size(); ++o) {
+        SungLine& l = lines[order[o]];
+        const int limit = o + 1 < order.size() ? (l.end() + lines[order[o + 1]].start()) / 2 : 1 << 30;
+        std::vector<Found> mine;
+        while (next < all.size() && all[next].note.start < limit) mine.push_back(all[next++]);
+        std::vector<SungNote> was;
+        for (const auto& v : l.notes) was.insert(was.end(), v.begin(), v.end());
+        const auto near = [](int a, int b) { return std::abs(a - b) <= 2; };   // redondeo de pulsos a muestras
+        const bool same = was.size() == mine.size() && std::equal(was.begin(), was.end(), mine.begin(), [&](const SungNote& a, const Found& b) {
+                              return near(a.start, b.note.start) && near(a.length, b.note.length) && a.pitch == b.note.pitch && a.velocity == b.note.velocity;
+                          });
+        if (same) continue;
+        const std::string name = shortText(l.line);
+        if (mine.empty()) {
+            // Sin notas no se puede cantar; se respeta: la línea se queda como estaba y se avisa.
+            if (warnings) warnings->push_back("«" + name + "» se ha quedado sin notas en la pista de la melodía. Deshaz el borrado o quita la línea de la letra.");
+            continue;
+        }
+        // Una voz solo canta una nota a la vez.
+        for (size_t i = 0; i + 1 < mine.size(); ++i)
+            mine[i].note.length = std::min(mine[i].note.length, std::max(30, mine[i + 1].note.start - mine[i].note.start));
+        std::vector<std::string> labels;
+        for (const Syllable& y : l.line.syllables) labels.push_back(labelOf(y));
+        const std::vector<int> of = matchNotes(mine, labels);
+        // Si casi todas llevan la letra de otra frase, nadie ha retocado esta: se han movido partes enteras de la canción.
+        size_t hers = 0, others = 0;
+        for (size_t i = 0; i < mine.size(); ++i)
+            if (const std::string& w = mine[i].text; !w.empty() && w != "-") ++(of[i] >= 0 && labels[size_t(of[i])] == w ? hers : others);
+        if (others > hers) {
+            if (warnings) warnings->push_back("Donde iba «" + name + "» hay ahora notas de otra frase, así que esa línea se queda como estaba. Si has movido partes "
+                                              "de la canción, deshazlo antes de volver a cantarla.");
+            continue;
+        }
+        std::vector<std::vector<SungNote>> notes(labels.size());
+        for (size_t i = 0; i < mine.size(); ++i) notes[size_t(std::max(0, of[i]))].push_back(mine[i].note);
+        // Una sílaba sin nota se canta con la de al lado: se reparten su última nota.
+        for (size_t i = 0; i < notes.size(); ++i) {
+            if (!notes[i].empty()) continue;
+            const bool before = i > 0 && !notes[i - 1].empty();
+            size_t after = i + 1;
+            while (after < notes.size() && notes[after].empty()) ++after;
+            if (before) {
+                SungNote& q = notes[i - 1].back();
+                SungNote half = q;
+                half.start = q.start + q.length / 2;
+                half.length = q.end() - half.start;
+                q.length /= 2;
+                notes[i].push_back(half);
+            } else if (after < notes.size()) {
+                SungNote& q = notes[after].front();
+                SungNote half = q;
+                half.length = q.length / 2;
+                q.start += half.length;
+                q.length -= half.length;
+                notes[i].push_back(half);
+            }
+            if (warnings) warnings->push_back("La sílaba «" + l.line.syllables[i].text + "» de «" + name + "» no tiene nota: se canta junto a la de al lado.");
+        }
+        edits.emplace_back(order[o], std::move(notes));
+    }
+    for (auto& [i, notes] : edits) {
+        lines[i].notes = std::move(notes);
+        lines[i].edited = true;
+        lines[i].tune = -1;
+        changed.push_back(lines[i].id);
+    }
+    if (!changed.empty()) rebuildParts(s);
+    return changed;
+}
+
+namespace {
+
+// La música baja un par de dB mientras se canta y vuelve en cuanto calla: la letra se entiende sin tener que subir la voz.
+// 'peakDb' es el pico habitual de la voz donde escucha el compresor (tras sus efectos, antes del fader).
+void duckMusic(Project& p, const std::string& voiceTrack, double peakDb) {
+    std::string id;
+    for (const auto& [part, track] : p.beat.tracks)
+        for (beat::Part x : {beat::Part::Chords, beat::Part::Pad, beat::Part::Arp, beat::Part::Lead})
+            if (const Track* t = p.findTrack(track); id.empty() && t && part == beat::partKey(x)) id = t->outputBus;
+    Bus* b = p.findBus(id);
+    if (!b || peakDb < -70) return;
+    using namespace fxp;
+    // 6 dB por encima del umbral a 1,5:1 son 2 dB menos de música.
+    Effect e = effect(FxType::Compressor, {{CompThr, float(peakDb) - 6.0f}, {CompRatio, 1.5f}, {CompAtk, 12.0f}, {CompRel, 180.0f}, {CompKnee, 6.0f}});
+    e.sidechain = voiceTrack;
+    // Si la persona borró la pista de voz, el compresor se quedó sin nadie a quien escuchar: se aprovecha el mismo.
+    for (Effect& old : b->inserts)
+        if (old.type == e.type && old.sidechain.empty() && old.params[CompRatio] == e.params[CompRatio] && old.params[CompRel] == e.params[CompRel]) {
+            old.params = e.params;
+            old.sidechain = voiceTrack;
+            return;
+        }
+    if (int(b->inserts.size()) < kMaxInserts) b->inserts.push_back(std::move(e));
+}
+
+}  // namespace
+
+bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<SungFile>& files, const std::vector<VoiceMix>& mix, PlaceResult& out, std::string& error) {
+    out = PlaceResult{};
+    if (dst.song.empty() || !s.ok) {
+        error = "Esta canción ya no está en el proyecto. Vuelve a crearla desde la letra.";
+        return false;
+    }
+    std::vector<const SungFile*> good;
+    for (const SungFile& f : files)
+        if (f.media && f.media->buffer && f.media->buffer->frames > 0) good.push_back(&f);
+    if (good.empty()) {
+        error = "El cantante no ha devuelto ningún audio. Vuelve a intentarlo.";
+        return false;
+    }
+    Project p = dst;   // se trabaja en una copia: si algo no cabe, el proyecto se queda como estaba
+    p.song.start = placeOf(p, s).start;
+    std::map<std::string, std::string> have;
+    for (const auto& [part, id] : p.song.tracks)
+        if (const Track* t = p.findTrack(id); t && !t->isInstrument()) have[part] = id;
+    std::set<std::string> asked(job.lines.begin(), job.lines.end());
+    const bool whole = job.origin <= 0 && std::all_of(s.parts[0].lines.begin(), s.parts[0].lines.end(), [&](const SungLine& l) { return l.empty() || asked.count(l.id); });
+    size_t fresh = 0;
+    for (const SungFile* f : good) fresh += have.count(f->part) ? 0 : 1;
+    if (p.tracks.size() + fresh > size_t(kMaxTracks)) {
+        error = "No caben más pistas en el proyecto. Quita alguna que no uses y vuelve a intentarlo.";
+        return false;
+    }
+    // ---- Buses de las voces ----
+    const auto busWith = [&](FxType t) -> std::string {
+        for (const std::string& id : p.song.busIds)
+            if (const Bus* b = p.findBus(id))
+                for (const Effect& e : b->inserts)
+                    if (e.type == t) return id;
+        return {};
+    };
+    std::string reverb = busWith(FxType::Reverb), echo = busWith(FxType::Delay), group;
+    for (const std::string& id : p.song.busIds)
+        if (const Bus* b = p.findBus(id); b && id != reverb && id != echo) group = id;
+    if (fresh > 0) {
+        using namespace fxp;
+        const auto make = [&](const char* name, uint32_t color, std::vector<Effect> chain) -> std::string {
+            if (p.buses.size() >= size_t(kMaxBuses)) return {};
+            const std::string id = edit::addBus(p, name);
+            if (Bus* b = p.findBus(id)) b->color = color, b->inserts = std::move(chain);
+            if (!id.empty()) p.song.busIds.push_back(id);
+            return id;
+        };
+        const bool slow = s.bpm < 85;
+        if (group.empty()) group = make("Voces", 0xF472B6, {});
+        if (reverb.empty())
+            reverb = make("Reverb de voz", 0x3FB8FF, {effect(FxType::Reverb, {{RevSize, slow ? 68.0f : 48.0f}, {RevDamp, 45.0f}, {RevPre, 38.0f}, {RevWidth, 100.0f}, {RevLowCut, 280.0f}, {RevHighCut, 8500.0f}, {RevMix, 100.0f}})});
+        if (echo.empty()) {
+            // Una corchea con puntillo a los tempos lentos y una negra a los rápidos: rellena sin embarullar.
+            int sync = 0;
+            for (int i = 1; i < 32; ++i)
+                if (std::fabs(delaySyncBeats(i) - (slow ? 0.75 : 1.0)) < 1e-6) sync = i;
+            echo = make("Eco de voz", 0x8965FF, {effect(FxType::Delay, {{DlySync, float(sync)}, {DlyFb, 26.0f}, {DlyPing, 1.0f}, {DlyLowCut, 380.0f}, {DlyHighCut, 3800.0f}, {DlyMix, 100.0f}})});
+        }
+        if (reverb.empty() || echo.empty() || group.empty()) out.notes.push_back("No quedan buses libres: las voces van sin parte de su reverb y su eco. Quita algún bus que no uses.");
+    }
+    // ---- Pistas ----
+    const double k = ticksToSamples(p, s.bpm);
+    const auto at = [&](int tick) { return p.song.start + int64_t(std::llround(double(tick) * k)); };
+    const int64_t base = p.song.start + int64_t(std::llround(job.origin * p.sampleRate));
+    const int64_t fade = p.sampleRate / 100;   // 10 ms en cada unión
+    int place = 0;
+    for (const VoicePart& part : s.parts) {
+        const auto f = std::find_if(good.begin(), good.end(), [&](const SungFile* x) { return x->part == part.id; });
+        const auto known = have.find(part.id);
+        if (f == good.end()) {
+            if (known != have.end()) place = trackIndexOf(p, known->second) + 1;
+            continue;
+        }
+        const MediaItem& media = *(*f)->media;
+        const bool isNew = known == have.end();
+        std::string id;
+        if (isNew) {
+            Track& t = edit::addTrack(p, part.name, roleOf(part.role));
+            id = t.id;
+            t.color = trackRoleColor(t.role);
+            t.outputBus = group;
+            t.volumeDb = std::clamp(part.volumeDb, -60.0f, 6.0f);
+            t.pan = part.pan;
+            float toReverb = -16, toEcho = -60;
+            for (const VoiceMix& m : mix)
+                if (m.part == part.id) {
+                    t.inserts = edit::cloneChain(m.chain);
+                    t.volumeDb = m.volumeDb;
+                    t.pan = m.pan;
+                    toReverb = m.reverbDb;
+                    toEcho = m.delayDb;
+                    for (const std::string& n : m.notes) out.notes.push_back(part.name + ": " + n);
+                }
+            if (!reverb.empty() && toReverb > -60) edit::setSend(p, id, reverb, toReverb, false);
+            if (!echo.empty() && toEcho > -60) edit::setSend(p, id, echo, toEcho, false);
+            edit::moveTrack(p, id, place);
+            p.song.tracks.emplace_back(part.id, id);
+            for (const VoiceMix& m : mix)
+                if (m.part == part.id && part.role == VoiceRole::Lead) duckMusic(p, id, m.peakDb);
+        } else {
+            id = known->second;
+        }
+        place = trackIndexOf(p, id) + 1;
+        Track& t = *p.findTrack(id);
+        if (isNew || whole || t.clips.empty()) {
+            // Entera: un solo clip que ocupa la canción.
+            t.clips.clear();
+            const std::string cid = edit::addClip(p, id, media, base);
+            if (Clip* c = p.findClip(cid)) c->name = part.name;
+        } else {
+            for (size_t i = 0; i < part.lines.size(); ++i) {
+                const SungLine& l = part.lines[i];
+                if (l.empty() || !asked.count(l.id)) continue;
+                const auto [a, b] = windowOf(s, part.lines, i);
+                const edit::TakeSegment seg{base, 0, media.buffer->frames};
+                const auto segs = edit::punchSegments({seg}, at(a), at(b), fade, p.sampleRate / 20);
+                edit::addPunchTakes(p, id, media, segs, shortText(l.line), at(a), at(b));
+            }
+        }
+        out.trackIds.push_back(id);
+    }
+    // Voces que ya no acompañan a una línea cantada de nuevo (un eco que ha desaparecido): su trozo viejo calla.
+    for (const auto& [partId, id] : have) {
+        const auto part = std::find_if(s.parts.begin(), s.parts.end(), [&](const VoicePart& x) { return x.id == partId; });
+        for (const SungLine& l : s.parts[0].lines) {
+            if (l.empty() || !asked.count(l.id) || l.sung.find("," + partId + ",") == std::string::npos) continue;
+            if (part != s.parts.end() && std::any_of(part->lines.begin(), part->lines.end(), [&](const SungLine& x) { return x.id == l.id && !x.empty(); })) continue;
+            const auto next = std::find_if(s.parts[0].lines.begin(), s.parts[0].lines.end(), [&](const SungLine& x) { return !x.empty() && x.start() > l.start(); });
+            const int64_t a = at(std::max(0, l.start() - 200)), b = at(next == s.parts[0].lines.end() ? s.ticks() : next->start() - 200);
+            silence(p, id, a, b);
+        }
+    }
+    // Ya hay una voz de verdad: la melodía MIDI se queda para retocarla, callada.
+    if (Track* m = p.findTrack(p.song.melodyId)) m->mute = true;
+    markSung(s, job.lines, job.voice);
+    p.song.recipe = songToText(s);
+    dst = std::move(p);
+    return true;
+}
+
+namespace {
+
+// El máster es de la app si está vacío o si todo lo que tiene lo puso el mastering automático.
+bool masterIsOurs(const Project& p) {
+    const std::vector<std::string>& ids = p.mastering.fxIds;
+    return std::all_of(p.masterInserts.begin(), p.masterInserts.end(), [&](const Effect& e) { return p.mastering.active && std::find(ids.begin(), ids.end(), e.id) != ids.end(); });
+}
+
+}  // namespace
+
+MasterPlan planSongMaster(Project p, const MediaPool& pool, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    MasterPlan out;
+    if (!masterIsOurs(p)) {
+        out.error = "El máster tiene efectos puestos a mano y no se toca. Si la canción suena demasiado fuerte o floja, ajústalo tú o vuelve a masterizar.";
+        return out;
+    }
+    MasterSettings ms;
+    if (p.mastering.active) ms = {p.mastering.targetLufs, p.mastering.ceilingDb, p.mastering.tonal, p.mastering.glue};
+    else ms.tonal = false;   // el color de cada género ya está en su mezcla
+    p.masterInserts.clear();
+    p.masterVolumeDb = 0;
+    TrackSlots slots;
+    const auto graph = buildRenderGraph(p, pool, slots);
+    ExportProgress ep;
+    std::atomic<double> after{0};
+    const ProgressMirror mirror([&] {
+        if (cancel && cancel->load()) ep.cancel.store(true);
+        if (progress) progress->store(0.5 * std::min(1.0, ep.fraction.load() / 0.8) + 0.5 * after.load());
+    });
+    const auto mix = renderOffline(*graph, 0, p.contentEnd() + graph->tailFrames, &ep);
+    if (!mix || (cancel && cancel->load())) {
+        out.error = "Máster cancelado.";
+        return out;
+    }
+    return planMaster(*mix, ms, p.bpm, cancel, &after);
+}
+
+bool setSongMaster(Project& p, const MasterPlan& plan) {
+    if (!plan.ok || !masterIsOurs(p)) return false;
+    const double music = musicLoudness(p);
+    MasteringInfo info = p.mastering;
+    if (!info.active) info.preset = "streaming", info.tonal = false;
+    info.active = true;
+    info.fxIds.clear();
+    p.masterInserts.clear();
+    p.masterVolumeDb = 0;
+    for (Effect e : plan.chain) {
+        e.id = newId();
+        info.fxIds.push_back(e.id);
+        p.masterInserts.push_back(std::move(e));
+    }
+    info.lufsBefore = plan.before.lufs, info.tpBefore = plan.before.truePeakDb;
+    info.lufsAfter = plan.lufsAfter, info.tpAfter = plan.truePeakAfter;
+    info.maxGrDb = plan.maxGrDb;
+    info.notes = plan.notes;
+    p.mastering = std::move(info);
+    if (Song s; songFromText(p.song.recipe, s)) {
+        s.musicLufs = music, s.mixLufs = plan.before.lufs;
+        p.song.recipe = songToText(s);
+    }
+    return true;
+}
+
+}  // namespace surge::song

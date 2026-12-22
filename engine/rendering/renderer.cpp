@@ -45,6 +45,7 @@ Renderer::Renderer()
 void Renderer::reset() {
     for (auto& s : slots_) s.init = s.primed = false;
     masterInit_ = false;
+    cold_ = true;
     if (++epoch_ == 0) epoch_ = 1;
 }
 
@@ -57,6 +58,13 @@ void Renderer::setSampleRate(int sr) {
 
 void Renderer::render(const RenderGraph& g, int64_t pos, int frames, float* outL, float* outR, Meters* meters,
                       bool timeline) {
+    // Al arrancar, los buses y el master con latencia se llenan con lo que precede, como al exportar: si no, al
+    // dar al play se perderian los primeros milisegundos (el golpe del primer bombo).
+    if (timeline && cold_) {
+        cold_ = false;
+        const int pre = std::min(g.prerollFrames, kMaxBlock);
+        if (pre > 0) renderChunk(g, pos - pre, pre, skipL_, skipR_, nullptr, true);
+    }
     int done = 0;
     while (done < frames) {
         int n = std::min(kMaxBlock, frames - done);
@@ -90,16 +98,15 @@ static inline void panTargets(float pan, float v, float* target) {
     target[3] = sr * v;
 }
 
-// Un efecto; con automatizacion, en tramos de 32 muestras con el valor de cada tramo (el procesador
-// suaviza los cambios en 30 ms, asi que no hay escalones audibles).
+// Un efecto; con automatizacion, en los tramos de control del propio efecto con el valor de cada tramo (el
+// procesador suaviza los cambios en 30 ms, asi que no hay escalones audibles).
 void Renderer::processFx(const GFx& f, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos) {
     if (f.autos.empty() || autoPos < 0) {
         f.proc->process(L, R, n, f.params, ctx);
         return;
     }
-    constexpr int kAutoSub = 32;
-    for (int off = 0; off < n; off += kAutoSub) {
-        const int m = std::min(kAutoSub, n - off);
+    for (int off = 0; off < n;) {
+        const int m = std::min(f.proc->untilControl(), n - off);
         FxParams local = f.params;
         for (const GFx::Auto& a : f.autos) local[size_t(a.param)] = automationDbAt(a.pts, autoPos + off);
         FxContext c = ctx;
@@ -108,6 +115,7 @@ void Renderer::processFx(const GFx& f, float* L, float* R, int n, const FxContex
             c.scR += off;
         }
         f.proc->process(L + off, R + off, m, local, c);
+        off += m;
     }
 }
 

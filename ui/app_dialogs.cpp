@@ -516,6 +516,18 @@ void App::registerCommands() {
              r = "Pista Sampler creada";
              return true;
          }},
+        {"track.create_instrument", "Crear pista de instrumento por su nombre", "piano, 808, flauta, campanas...", [this, needProject](const std::string& a, std::string& r) {
+             if (!needProject(r)) return false;
+             InstrumentType type = InstrumentType::Synth;
+             const InstrumentPreset* sound = nullptr;
+             if (!findInstrument(a, type, sound)) {
+                 r = a.empty() ? "Di qué instrumento: piano, 808, flauta, campanas, guitarra, cuerdas..." : "No hay un instrumento que se llame «" + a + "»";
+                 return false;
+             }
+             addInstrumentTrack(type, sound);
+             r = std::string("Pista creada: ") + (sound ? sound->name : instrumentInfo(type).name);
+             return true;
+         }},
         {"track.create_drums", "Crear pista de bateria SURGE Drums (mapa General MIDI)", "",
          [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
@@ -1266,6 +1278,17 @@ void App::registerCommands() {
              for (bool& b : compose_.part) b = true;
              if (!composeAll(r)) return false;
              r = "Acordes, bajo, bateria y melodia creados";
+             return true;
+         }},
+        {"beat.create", "Crear o cambiar una instrumental con una frase: trap oscuro a 140 con campanas, más triste, sin piano...", "petición",
+         [this](const std::string& a, std::string& r) {
+             if (a.empty()) {
+                 openBeat();
+                 r = "Crear una instrumental";
+                 return true;
+             }
+             createBeat(a);
+             r = "Instrumental en marcha";
              return true;
          }},
         {"project.template", "Empezar con una plantilla: voz | beat | stems | podcast (en un proyecto vacio)", "plantilla",

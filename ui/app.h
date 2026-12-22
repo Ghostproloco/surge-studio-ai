@@ -69,6 +69,7 @@ struct MeterState {
 namespace smf {
 struct File;
 }
+struct BeatUi;  // ventana «Crear una instrumental» (ui/beat/beat_ui.h)
 
 struct Toast {
     std::string text;
@@ -317,8 +318,9 @@ public:
     bool toastsVisible() const { return !toasts_.empty(); }
     bool needsContinuousFrames() const {
         return rec_.active || lat_.running || (showAudioSettings_ && engine_.inputActive()) ||
-               engine_.inCountIn();
+               engine_.inCountIn() || animating_;
     }
+    bool animating_ = false;  // algo se ha movido en este fotograma y pide otro enseguida
 
     // Comandos internos (paleta Ctrl+K y futura API del asistente).
     std::vector<Command> commands_;
@@ -344,6 +346,8 @@ public:
     // Preescucha del navegador.
     void previewFile(const std::string& path);
     void stopPreview();
+    // La de un audio que ya esta en memoria. 'tag' es lo que queda en previewPath_; 'from' (0..1), por donde empieza.
+    void previewBuffer(AudioBufferPtr buffer, const std::string& tag, bool loop, double from = 0);
     std::string previewPath_;
 
     // Destino de soltado (lo actualiza la Playlist mientras el raton esta encima).
@@ -718,7 +722,8 @@ public:
     void pianoOpen(const std::string& clipId);
     // Toca o suelta una nota en vivo en el instrumento de la pista.
     void liveNote(const std::string& trackId, bool on, int pitch, float velocity);
-    std::string addInstrumentTrack(InstrumentType type);
+    std::string addInstrumentTrack(InstrumentType type, const InstrumentPreset* sound = nullptr);
+    void instrumentMenu();  // las entradas del menu: cada instrumento con sus sonidos
     // Pantalla de inicio (1.4): proyecto nuevo sin titulo con una plantilla (services/projects/templates.h).
     // 'k' es templates::Kind. En un proyecto que ya tiene pistas no hace nada y devuelve false.
     bool startFromTemplate(int k, std::string& error);
@@ -806,6 +811,7 @@ public:
         std::vector<ProducerStep> queue; // pasos en ejecucion (esperan a los trabajos en segundo plano)
         bool grouped = false;           // un solo paso de deshacer para todo el plan
         bool autoRunning = false;       // mezcla automatica en marcha
+        bool stepping = false;          // ahora mismo se esta ejecutando un paso del plan
         std::shared_ptr<std::atomic<double>> progress;
         std::shared_ptr<std::atomic<bool>> cancel;
         bool focusInput = false;
@@ -837,6 +843,13 @@ public:
         std::string error;
     } compose_;
     bool showCompose_ = false;
+    // ---- Instrumentales a peticion (ui/beat/beat_panel.cpp) ----
+    std::shared_ptr<BeatUi> bt_;
+    bool showBeat_ = false;
+    void openBeat();  // abre la ventana, con un proyecto nuevo si no hay ninguno
+    void createBeat(const std::string& text);  // crea una, o cambia la que hay, con una frase
+    bool producerAskBeat(const std::string& request);  // true si la peticion era para la instrumental
+    bool fitPending_ = false;  // la Playlist debe ajustarse para que se vea la cancion entera
     void composeSync();  // tonalidad del proyecto -> ventana (si ha cambiado)
     // Una parte en la posicion del cursor (al principio de su compas), un paso de deshacer.
     bool composePart(compose::PartKind kind, std::string& error);

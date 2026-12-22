@@ -84,6 +84,17 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   Instalador: `tools/installer/surge.nsi` (64 bits; al actualizar quita solo archivos del programa) +
   `tools/build_installer.sh`; `tools/test_installer.sh` lo prueba con Wine si Wine funciona. `surge_bench.exe`
   va en el zip de Medidas, nunca en el instalador.
+  Instrumentales a petición: `services/beat/` (`beat.h` es lo único que usa la interfaz). Orden: `beat_parse`
+  (frase → `BeatRequest`; lo que no entiende lo devuelve, nunca lo calla; `isForBeat` dice si una frase del asistente es
+  para ella), `beat_form` (partes), `beat_harmony`, `beat_drums`, `beat_bass`, `beat_melody`, `beat_arrange` (qué suena
+  en cada parte), `beat_mix` (efectos, envíos y automatización) y `beat_project` (al `Project`, niveles medidos y
+  master; sale lo mismo con cualquier número de hilos). Todo lo de un género está en la tabla de
+  `beat_styles.cpp`: añadir uno = entrada en `Genre` antes de `Count`, su fila y sus patrones (`patternProblem()` los
+  comprueba). Es determinista: usa `compose::Rng`, nunca `<random>`. La receta se guarda en `Project::beat` con
+  claves de texto: no cambies `partKey`, `genreKey`, `moodKey` ni los nombres de `soundName`. Sin muestras, bucles ni
+  modelos de terceros, y nunca la melodía de una canción que exista. Consola para oír y medir: `surge_beat`
+  (`tools/beat/`). Pruebas: `test_instruments2`, `test_beat` y `test_beat_audio` (con `SURGE_PRUEBAS_LARGAS=1`
+  mide el audio de los trece géneros).
 - Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),
   `services/voice/voice_compute.*` (dispositivo, precisión, VRAM, sabor CPU/CUDA del motor),

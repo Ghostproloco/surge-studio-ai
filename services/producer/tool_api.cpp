@@ -247,6 +247,12 @@ std::vector<Entry> buildCatalog() {
             step(o, "compose.melody", d, "Crear una melodia" + (d.empty() ? std::string() : " (" + d + ")"));
             return true;
         });
+    add("beat_create", "Crea una instrumental entera, o cambia la que hay, a partir de una frase en espanol",
+        {P("request", T::Text, "Como la quiere la persona, con sus palabras y sin resumir")},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            step(o, "beat.create", a.s.at("request"), "Instrumental: " + a.s.at("request"));
+            return true;
+        });
 
     // ---- Edicion inteligente (1.8) ----
     add("edit_strip_silence", "Quita los silencios de los clips de audio de una pista", {trackP()},

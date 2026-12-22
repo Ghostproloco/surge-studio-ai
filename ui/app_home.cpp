@@ -63,6 +63,33 @@ static bool actionCard(const char* id, Icon icon, const char* title, const char*
     return pressed && !pending;
 }
 
+// Lo que hace una cancion desde cero: mas grande, con luz de colores y su dibujo a la derecha.
+static bool heroCard(const char* id, Icon icon, const char* title, const char* text, ImVec2 size, unsigned from, unsigned to,
+                     const std::function<void(ImDrawList*, ImVec2, ImVec2, float)>& art) {
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y);
+    const bool pressed = ImGui::InvisibleButton(id, size);
+    fx::tintItem(from);
+    const float u = ImGui::GetFontSize() / 15.0f, hv = fx::hoverOf(ImGui::GetItemID()), r = 13 * u, ic = size.y - 32 * u;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    fx::gradientV(dl, a, b, mix(kPanelHi, from, 0.24f + 0.10f * hv), mix(kPanel, to, 0.12f + 0.08f * hv), r);
+    fx::rgbBorder(dl, a, b, r, 1.4f * u, 5 * u, (6 + 8 * hv) * u, 0.45f + 0.55f * hv);
+    const ImVec2 i0(a.x + 16 * u, a.y + 16 * u), i1(i0.x + ic, i0.y + ic);
+    fx::gradientV(dl, i0, i1, mix(from, 0xFFFFFF, 0.18f), mix(to, 0x000000, 0.10f), 11 * u);
+    dl->AddRect(i0, i1, col(0xFFFFFF, 0.22f), 11 * u);
+    drawIcon(dl, icon, ImVec2((i0.x + i1.x) * 0.5f, (i0.y + i1.y) * 0.5f), ic * (0.54f + 0.04f * hv), col(0xFFFFFF));
+    const float x = i1.x + 15 * u, ty = a.y + (size.y - fonts().title->FontSize - ImGui::GetTextLineHeight() - 5 * u) * 0.5f;
+    dl->PushClipRect(a, ImVec2(b.x - 10 * u, b.y), true);
+    dl->AddText(fonts().title, fonts().title->FontSize, ImVec2(x, ty), col(kText), title);
+    dl->AddText(ImVec2(x, ty + fonts().title->FontSize + 5 * u), col(kText2), text);
+    dl->PopClipRect();
+    ImGui::PushFont(fonts().title);
+    const float used = x + std::max(ImGui::CalcTextSize(title).x, 0.0f);
+    ImGui::PopFont();
+    const ImVec2 p(std::max(used, x + ImGui::CalcTextSize(text).x) + 26 * u, a.y + 18 * u), q(b.x - 20 * u, b.y - 18 * u);
+    if (q.x - p.x > 90 * u) art(dl, p, q, hv);
+    return pressed;
+}
+
 // Arreglo real del ultimo proyecto (pistas y clips del archivo .surge, sin cargar el audio).
 struct ProjectGlimpse {
     std::string path;
@@ -239,6 +266,31 @@ void App::drawHome() {
             ImGui::Dummy(ImVec2(0, 2 * s));
         }
     }
+    // Crear una cancion desde cero.
+    ImGui::SetCursorPosX(x0);
+    if (heroCard("##beat", Icon::Keys, "Crear una instrumental", "Di cómo la quieres, óyela y métela por pistas", ImVec2(contentW, 92 * s), kViolet, kPink,
+                 [&](ImDrawList* d, ImVec2 a, ImVec2 b, float hv) {
+                     // Un compás de trap: charles, caja y bombo, con una luz que lo recorre.
+                     constexpr const char* rows[] = {"x.x.x.xxx.x.xxxx", "........X.......", "X.....x...X..x.."};
+                     constexpr unsigned colors[] = {0x3FD2F2, 0xFF78C0, 0x8965FF};
+                     const float w = std::min(b.x - a.x, 420 * s), x = b.x - w, cw = w / 16, rh = (b.y - a.y) / 3;
+                     const double at = reducedMotion() ? -9.0 : std::fmod(ImGui::GetTime() * 7.0, 16.0);
+                     for (int k = 0; k < 3; ++k)
+                         for (int i = 0; i < 16; ++i) {
+                             const float v = rows[k][i] == 'X' ? 1.0f : rows[k][i] == 'x' ? 0.62f : 0.0f;
+                             const double since = at - i;
+                             const float lit = v > 0 && since >= 0 && since < 3 ? float(1.0 - since / 3) : 0.0f;
+                             const ImVec2 p(x + cw * float(i), a.y + rh * float(k)), q(p.x + cw - 3 * s, p.y + rh - 3 * s);
+                             d->AddRectFilled(p, q, v > 0 ? col(mix(colors[k], 0xFFFFFF, 0.5f * lit), 0.30f + 0.35f * v + 0.15f * hv + 0.2f * lit) : col(kText, 0.045f), 3 * s);
+                             if (lit > 0.05f) {
+                                 fx::additive(d);
+                                 fx::glowDot(d, ImVec2((p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f), 20 * s, col(colors[k], 0.4f * lit));
+                                 fx::normal(d);
+                             }
+                         }
+                 }))
+        openBeat();
+    ImGui::Dummy(ImVec2(0, 4 * s));
     const float y0 = ImGui::GetCursorPosY();
 
     // Voice Lab al frente y la Playlist debajo, en la pestaña que toca.

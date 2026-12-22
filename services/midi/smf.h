@@ -2,7 +2,7 @@
 // Archivos MIDI estandar (SMF, .mid): lectura de formatos 0 y 1 y escritura en formato 1.
 // Implementacion propia segun la especificacion publica "Standard MIDI Files 1.0".
 //
-// Solo se conservan las notas (con canal y velocidad), los nombres de pista, el tempo y
+// Solo se conservan las notas (con canal, velocidad y letra), los nombres de pista, el tempo y
 // el compas. Controladores, inflexion de tono y sysex se leen y se descartan.
 
 #include <cstdint>
@@ -19,6 +19,7 @@ struct Note {
     int pitch = 60;
     int velocity = 100;
     int channel = 0;  // 0..15 (9 = percusion General MIDI)
+    std::string text{};  // silaba que se canta (evento de letra FF 05, en UTF-8)
 };
 
 struct Track {

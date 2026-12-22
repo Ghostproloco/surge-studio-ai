@@ -49,6 +49,10 @@ public:
     // Mayor reduccion de ganancia (dB, <= 0) desde la ultima lectura. Hilo de interfaz.
     float takeGainReductionDb() { return grPeak_.exchange(0.0f, std::memory_order_relaxed); }
 
+    // Muestras hasta el siguiente tramo de control. Con automatizacion el valor se lee justo al empezar cada tramo, y
+    // asi el resultado no depende de como parta el bloque la tarjeta de sonido.
+    int untilControl() const { return kSub - phase_; }
+
     // Estado que gestiona el Renderer (solo el hilo que renderiza).
     uint32_t epoch = 0;      // reset pendiente si no coincide con el del Renderer
     float bypassMix = 0.0f;  // 0 = puenteado, 1 = activo (fundido al activar o desactivar)

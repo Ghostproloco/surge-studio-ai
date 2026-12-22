@@ -1,0 +1,928 @@
+// Pruebas de las instrumentales a peticion: entender la frase, componer, y meterlas en el proyecto.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "engine/timeline/history.h"
+#include "services/beat/beat.h"
+#include "services/beat/beat_internal.h"
+#include "services/midi/smf.h"
+#include "services/projects/project_io.h"
+#include "test_framework.h"
+#include "test_helpers.h"
+
+using namespace surge;
+using namespace surge::beat;
+using namespace surgetest;
+
+namespace {
+
+bool has(const std::vector<Sound>& v, Sound s) { return std::find(v.begin(), v.end(), s) != v.end(); }
+bool mentions(const std::vector<std::string>& v, const std::string& x) {
+    return std::any_of(v.begin(), v.end(), [&](const std::string& s) { return s.find(x) != std::string::npos; });
+}
+const std::vector<Genre>& allGenres() {
+    static const std::vector<Genre> g = [] {
+        std::vector<Genre> v;
+        for (int k = 0; k < int(Genre::Count); ++k) v.push_back(Genre(k));
+        return v;
+    }();
+    return g;
+}
+BeatRequest ask(Genre g, uint32_t seed, Mood m = Mood::None) {
+    BeatRequest r;
+    r.genre = g;
+    r.mood = m;
+    r.seeds = BeatSeeds::from(seed);
+    return r;
+}
+bool samePart(const BeatPlan& a, const BeatPlan& b, Part p) {
+    const PartPlan *x = a.find(p), *y = b.find(p);
+    if (!x || !y) return x == y;
+    return x->notes == y->notes && x->preset == y->preset && x->params == y->params;
+}
+size_t noteCount(const PartPlan* p) {
+    size_t n = 0;
+    if (p)
+        for (const auto& v : p->notes) n += v.size();
+    return n;
+}
+// Lo que no es un instrumento con nota: con que piezas del kit (o de las transiciones) se oye.
+std::vector<int> piecesOf(Sound s) {
+    switch (s) {
+        case Sound::Congas: return {62, 63, 64};
+        case Sound::Bongos: return {60, 61};
+        case Sound::Timbales: return {65, 66};
+        case Sound::Guira: return {73, 74};
+        case Sound::Shaker: return {82, 70, 69};
+        case Sound::Tambourine: return {54};
+        case Sound::Cowbell: return {56};
+        case Sound::Toms: return {41, 45, 47, 50};
+        case Sound::Claps: return {39};
+        case Sound::Snaps: return {26};
+        case Sound::Rim: return {37};
+        case Sound::OpenHats: return {46};
+        case Sound::Vinyl: return {48};
+        case Sound::Rain: return {50};
+        case Sound::AirHorn: return {52};
+        case Sound::Siren: return {53};
+        case Sound::Risers: return {36, 38, 40, 41, 43, 45, 47};
+        default: return {};
+    }
+}
+bool isDrum(Part p) { return p == Part::Kick || p == Part::Snare || p == Part::Hats || p == Part::Perc; }
+bool isTuned(Part p) { return p == Part::Bass || p == Part::Chords || p == Part::Pad || p == Part::Arp || p == Part::Lead || p == Part::Counter; }
+
+}  // namespace
+
+// ---- Entender lo que se pide ----
+TEST(beat_pide_trap_completo) {
+    const ParsedRequest q = parseRequest("trap oscuro a 140 en fa menor con campanas y 808 que haga glide, dos minutos y medio");
+    CHECK(q.kind == RequestKind::New);
+    CHECK(q.request.genre == Genre::Trap);
+    CHECK(q.request.mood == Mood::Dark);
+    CHECK_NEAR(q.request.bpm, 140, 1e-9);
+    CHECK(q.request.key == 5 && q.request.mode == 2 && q.request.fixedKey && q.request.fixedBpm);
+    CHECK_NEAR(q.request.seconds, 150, 1e-9);
+    CHECK(has(q.request.want, Sound::Bell) && has(q.request.want, Sound::Bass808));
+    CHECK(q.request.glide);
+    CHECK(q.notUnderstood.empty());
+    const BeatPlan p = beat::compose(q.request);
+    CHECK_NEAR(p.bpm, 140, 1e-9);
+    CHECK(p.key == 5 && p.scale == pitch::Scale::Minor);
+    CHECK(std::fabs(p.seconds() - 150) < 8);
+    // Las campanas se oyen: llevan la melodia. Y el 808 resbala de verdad (notas montadas).
+    CHECK(p.find(Part::Lead) && p.find(Part::Lead)->preset.rfind("campana", 0) == 0);
+    int slides = 0;
+    for (const auto& v : p.find(Part::Bass)->notes)
+        for (size_t i = 1; i < v.size(); ++i) slides += v[i].start < v[i - 1].start + v[i - 1].length;
+    CHECK(slides >= 8);
+}
+
+TEST(beat_frases_corrientes) {
+    ParsedRequest q = parseRequest("un reggaetón romántico de los 2000 con guitarra");
+    CHECK(q.request.genre == Genre::Reggaeton && q.request.mood == Mood::Romantic && q.request.year == 2000);
+    CHECK(has(q.request.want, Sound::NylonGuitar) && q.notUnderstood.empty());
+    q = parseRequest("drill agresivo sin melodía");
+    CHECK(q.request.genre == Genre::Drill && q.request.mood == Mood::Aggressive && q.request.noMelody);
+    q = parseRequest("hazme un perreo sucio para la disco, un minuto y medio, sin intro");
+    CHECK(q.request.genre == Genre::Perreo && std::fabs(q.request.seconds - 90) < 1e-9);
+    CHECK(q.request.dropSections.size() == 1 && q.request.dropSections[0] == SectionKind::Intro);
+    q = parseRequest("quiero una balada de piano en re mayor a 70 bpm con puente");
+    CHECK(q.request.genre == Genre::Ballad && q.request.key == 2 && q.request.mode == 1 && q.request.bpm == 70);
+    CHECK(q.request.addSections.size() == 1 && q.request.addSections[0] == SectionKind::Bridge);
+    q = parseRequest("corrido tumbado con requinto y tololoche");
+    CHECK(q.request.genre == Genre::Corrido && has(q.request.want, Sound::Requinto) && has(q.request.want, Sound::Tololoche));
+    q = parseRequest("boom bap de los noventa a 90 bpm en la menor sin bajo");
+    CHECK(q.request.genre == Genre::BoomBap && q.request.year == 1990 && q.request.key == 9 && q.request.noBass);
+    q = parseRequest("un lofi tranquilo para estudiar de 3 minutos");
+    CHECK(q.request.genre == Genre::LoFi && q.request.mood == Mood::Chill && std::fabs(q.request.seconds - 180) < 1e-9);
+    q = parseRequest("house en Sib menor 126 con órgano");
+    CHECK(q.request.genre == Genre::House && q.request.key == 10 && q.request.mode == 2 && q.request.bpm == 126 && has(q.request.want, Sound::Organ));
+    for (const char* t : {"afrobeat alegre con marimba", "R&B sensual con piano eléctrico", "dembow dominicano a 120", "pop épico en do mayor", "TRAP TRISTE CON GUITARRA"}) {
+        q = parseRequest(t);
+        if (!q.notUnderstood.empty()) std::printf("  %s -> no entendido: %s\n", t, q.notUnderstood[0].c_str());
+        CHECK(q.kind == RequestKind::New && q.notUnderstood.empty());
+    }
+    // "La disco" es la discoteca y "mi disco" un album: ninguno de los dos es el genero.
+    q = parseRequest("quiero un reggaeton para bailar en la disco");
+    CHECK(q.request.genre == Genre::Reggaeton && q.request.mood == Mood::Party && q.warnings.empty() && q.notUnderstood.empty());
+    q = parseRequest("un trap triste para mi disco");
+    CHECK(q.request.genre == Genre::Trap && q.request.mood == Mood::Sad && q.warnings.empty() && q.notUnderstood.empty());
+    q = parseRequest("música disco");
+    CHECK(q.request.genre == Genre::House && mentions(q.warnings, "disco"));
+    // Melodico, callejero, de donde viene y para que es.
+    q = parseRequest("un trap melódico callejero");
+    CHECK(q.request.density == 1 && q.request.mood == Mood::Dark && q.notUnderstood.empty());
+    for (const char* text : {"rap español de los 2000", "drill de UK con violines", "una instrumental épica para un anuncio", "un reggaetón para mi vídeo de YouTube"})
+        CHECK(parseRequest(text).notUnderstood.empty());
+    CHECK(parseRequest("una instrumental épica").request.genre == Genre::Pop);
+    // Cuantas propuestas.
+    CHECK(parseRequest("hazme tres opciones de trap oscuro").count == 3 && parseRequest("varias ideas de drill").count == 3);
+    CHECK(parseRequest("dame 20 beats de trap").count == 6 && parseRequest("un trap a 140").count == 1);
+    q = parseRequest("trap 140 beats por minuto");
+    CHECK(q.count == 1 && q.request.bpm == 140 && q.notUnderstood.empty());
+}
+
+// Lo que no se entiende se dice; no se da por entendido.
+TEST(beat_no_inventa) {
+    ParsedRequest q = parseRequest("trap con zanfona y un toque de cuarzo");
+    CHECK(q.kind == RequestKind::New);
+    CHECK(mentions(q.notUnderstood, "zanfona") && mentions(q.notUnderstood, "cuarzo"));
+    CHECK(q.summary().find("zanfona") != std::string::npos);
+    q = parseRequest("¿qué hora es en Tokio?");
+    CHECK(q.kind == RequestKind::Nothing && !q.summary().empty());
+    q = parseRequest("");
+    CHECK(q.kind == RequestKind::Nothing);
+    q = parseRequest("asdf qwerty");
+    CHECK(q.kind == RequestKind::Nothing);
+    // Un genero que no se hace: se dice y se ofrece el mas parecido, sin callarselo.
+    q = parseRequest("una salsa con piano");
+    CHECK(q.kind != RequestKind::Nothing ? mentions(q.warnings, "alsa") : mentions(q.notUnderstood, "alsa"));
+    // Un pedido de cambio sin nada que cambiar.
+    q = parseRequest("más rápida");
+    CHECK(q.kind != RequestKind::Change);
+    // Un cambio que no se entiende no toca nada, y lo que se contesta va de cambios, no de generos.
+    const BeatRequest now = parseRequest("trap a 140").request;
+    q = parseRequest("ponle un solo de zanfona", &now);
+    CHECK(q.kind == RequestKind::Nothing && q.request == now);
+    CHECK(q.summary().find("zanfona") != std::string::npos && q.summary().find("sigue como estaba") != std::string::npos);
+    CHECK(q.summary().find("género") == std::string::npos);
+}
+
+// Un nombre de artista solo da genero y ambiente, y se avisa.
+TEST(beat_artistas_solo_estilo) {
+    const ParsedRequest q = parseRequest("algo tipo Bad Bunny para perrear");
+    CHECK(q.kind == RequestKind::New && q.request.genre == Genre::Perreo);
+    CHECK(!q.warnings.empty());
+    CHECK(mentions(q.warnings, "género") || mentions(q.warnings, "estilo"));
+}
+
+TEST(beat_cambios_sobre_la_anterior) {
+    const ParsedRequest first = parseRequest("trap oscuro a 140 en fa menor");
+    const BeatPlan a = beat::compose(first.request);
+
+    ParsedRequest q = parseRequest("más rápida y con más bajo", &a.request, 5);
+    CHECK(q.kind == RequestKind::Change);
+    CHECK(q.request.bpm > 140 && q.request.bass > a.request.bass);
+    CHECK(q.request.genre == Genre::Trap && q.request.key == 5);
+
+    q = parseRequest("hazme otra más triste", &a.request, 5);
+    CHECK(q.kind == RequestKind::Another && q.request.mood == Mood::Sad && q.request.genre == Genre::Trap);
+
+    q = parseRequest("cambia solo la melodía", &a.request, 5);
+    CHECK(q.kind == RequestKind::Change);
+    BeatPlan b = beat::compose(q.request);
+    CHECK(!samePart(a, b, Part::Lead));
+    for (Part p : {Part::Kick, Part::Bass, Part::Snare, Part::Hats, Part::Perc, Part::Pad, Part::Chords, Part::Arp}) CHECK(samePart(a, b, p));
+    CHECK(a.sections == b.sections && a.bpm == b.bpm);
+    std::vector<Part> ch = changedParts(a.request, q.request);
+    CHECK(!ch.empty() && std::all_of(ch.begin(), ch.end(), [](Part p) { return p == Part::Lead || p == Part::Counter; }));
+
+    q = parseRequest("cámbiame solo la batería", &a.request, 6);
+    b = beat::compose(q.request);
+    CHECK(!samePart(a, b, Part::Hats));
+    for (Part p : {Part::Bass, Part::Pad, Part::Chords, Part::Arp, Part::Lead, Part::Counter}) CHECK(samePart(a, b, p));
+    ch = changedParts(a.request, q.request);
+    CHECK(!ch.empty() && std::all_of(ch.begin(), ch.end(), isDrum));
+
+    q = parseRequest("otra parecida", &a.request, 7);
+    b = beat::compose(q.request);
+    CHECK(q.kind == RequestKind::Another && b.idea == a.idea && b.bpm == a.bpm && b.key == a.key);
+    CHECK(!samePart(a, b, Part::Lead));
+
+    q = parseRequest("quita el piano", &a.request, 8);
+    CHECK(q.kind == RequestKind::Change && has(q.request.avoid, Sound::Piano));
+
+    q = parseRequest("ahora en sol menor", &a.request, 8);
+    CHECK(q.kind == RequestKind::Change && q.request.key == 7 && q.request.mode == 2 && q.request.bpm == 140);
+
+    // "La misma en..." cambia el ritmo y los sonidos, no la cancion: mismos acordes, tono y ambiente.
+    for (const char* g : {"drill", "reggaetón", "lo-fi", "house"}) {
+        q = parseRequest(std::string("la misma pero en ") + g, &a.request, 9);
+        b = beat::compose(q.request);
+        CHECK(q.kind == RequestKind::Change && q.request.genre != Genre::Trap);
+        CHECK(b.key == a.key && b.scale == a.scale && b.chords == a.chords && q.request.mood == a.request.mood);
+    }
+    q = parseRequest("la misma en house en la menor", &a.request, 9);
+    b = beat::compose(q.request);
+    CHECK(b.key == 9 && b.chords.size() == a.chords.size() && b.chords[0].root == (a.chords[0].root + 4) % 12);
+    // Se puede decir de mas maneras, y sin que nada quede por no entendido.
+    for (const char* text : {"cámbiala a house", "pásala a house", "hazla en house", "ponla en house"}) {
+        q = parseRequest(text, &a.request, 9);
+        CHECK(q.kind == RequestKind::Change && q.notUnderstood.empty() && q.request.genre == Genre::House && beat::compose(q.request).chords == a.chords);
+    }
+    q = parseRequest("ponla más rápida", &a.request, 9);
+    CHECK(q.kind == RequestKind::Change && q.notUnderstood.empty() && q.request.genre == Genre::Trap && q.request.bpm > a.bpm);
+    q = parseRequest("no me gusta, hazme otra", &a.request, 9);
+    CHECK(q.kind == RequestKind::Another && q.notUnderstood.empty());
+    CHECK(parseRequest("hazme un trap y ponlo triste", &a.request, 9).kind == RequestKind::New);
+    for (const char* text : {"la misma", "no me convence"}) CHECK(parseRequest(text, &a.request, 9).kind == RequestKind::Nothing);
+}
+
+// Los acordes escritos por su nombre siguen a la cancion cuando sube o baja de tono; los grados tambien.
+TEST(beat_acordes_escritos_siguen_al_tono) {
+    for (const char* text : {"trap en la menor con los acordes Am F C G", "trap en la menor con los acordes i VI III VII"}) {
+        const BeatPlan a = beat::compose(parseRequest(text).request);
+        CHECK(a.chordsText() == "Lam Fa Do Sol");
+        const BeatPlan b = beat::compose(parseRequest("sube un tono", &a.request).request);
+        CHECK(b.key == 11 && b.chordsText() == "Sim Sol Re La");
+        const BeatPlan c = beat::compose(parseRequest("ahora en re menor", &b.request).request);
+        CHECK(c.key == 2 && c.chordsText() == "Rem Sib Fa Do");
+    }
+}
+
+TEST(beat_receta_ida_y_vuelta) {
+    BeatRequest r = parseRequest("trap triste a 150 con piano y coro sin flauta, con puente, dos minutos").request;
+    r.progression = "i VI iv v";
+    r = beat::compose(r).request;
+    BeatRequest back;
+    CHECK(requestFromText(requestToText(r), back));
+    CHECK(back == r);
+    CHECK(!requestFromText("", back) && !requestFromText("{}", back) && !requestFromText("[1,2]", back));
+    CHECK(!requestFromText("{\"version\":1,\"genero\":\"polka\"}", back));
+    CHECK(back == r);  // si no se puede leer, no se toca
+}
+
+// ---- Componer ----
+TEST(beat_tablas_bien_escritas) {
+    const std::string bad = patternProblem();
+    if (!bad.empty()) std::printf("  patron mal escrito en %s\n", bad.c_str());
+    CHECK(bad.empty());
+    for (Genre g : allGenres()) {
+        const GenreDef& d = genreDef(g);
+        CHECK(d.genre == g && d.bpmLo < d.bpmMid && d.bpmMid < d.bpmHi && !d.palettes.empty());
+        CHECK(findInstrumentPreset(d.kit) != nullptr);
+        for (const Palette& p : d.palettes)
+            for (const char* x : {p.lead, p.counter, p.chords, p.pad, p.arp, p.bass}) CHECK(!x || (findInstrumentPreset(x) && rangeOf(x).lo < rangeOf(x).hi));
+        // Las progresiones escritas a mano se leen todas, en su modo.
+        for (bool major : {false, true})
+            for (const char* t : major ? d.majorProgs : d.minorProgs) {
+                std::vector<compose::Chord> out;
+                std::string err;
+                CHECK(compose::parseProgression(t, 5, major ? pitch::Scale::Major : pitch::Scale::Minor, out, err) && !out.empty());
+            }
+    }
+    for (int s = 0; s < int(Sound::Count); ++s) {
+        const SoundDef& d = soundDef(Sound(s));
+        CHECK(d.sound == Sound(s) && d.name && d.name[0]);
+        for (const char* x : d.presets) CHECK(!x || soundOfPreset(x) == Sound(s));
+    }
+}
+
+TEST(beat_misma_semilla_mismo_resultado) {
+    for (Genre g : allGenres()) {
+        const BeatRequest r = ask(g, 77);
+        const BeatPlan a = beat::compose(r), b = beat::compose(r), again = beat::compose(a.request);
+        CHECK(a.parts.size() == b.parts.size() && a.sections == b.sections && a.chords == b.chords);
+        bool same = true, idem = a.sections == again.sections && a.chords == again.chords && a.parts.size() == again.parts.size();
+        for (size_t k = 0; k < a.parts.size() && idem; ++k) {
+            same = same && a.parts[k].notes == b.parts[k].notes && a.parts[k].params == b.parts[k].params;
+            idem = a.parts[k].notes == again.parts[k].notes && a.parts[k].params == again.parts[k].params && a.parts[k].preset == again.parts[k].preset;
+        }
+        CHECK(same);
+        // Con lo decidido ya escrito en la peticion sale la misma: de ahi parten los cambios.
+        if (!idem) std::printf("  %s no se repite desde su propia receta\n", genreKey(g));
+        CHECK(idem);
+    }
+}
+
+// Notas validas y dentro de su seccion, en la tonalidad (o marcadas como cromaticas a proposito) y sin montarse encima.
+TEST(beat_notas_bien_puestas) {
+    for (Genre g : allGenres())
+        for (uint32_t seed = 1; seed <= 12; ++seed) {
+            const Mood moods[] = {Mood::None, Mood::Dark, Mood::Romantic, Mood::Happy, Mood::Aggressive, Mood::Sad};
+            const BeatPlan p = beat::compose(ask(g, seed, moods[seed % 6]));
+            const uint32_t scale = pitch::scaleMask(p.scale, p.key);
+            uint32_t chords = 0;
+            for (const compose::Chord& c : p.chords)
+                for (int pc : compose::chordPitchClasses(c)) chords |= 1u << pc;
+            int outside = 0, tuned = 0, chromatic = 0, bad = 0, clash = 0;
+            for (const PartPlan& x : p.parts) {
+                CHECK(x.notes.size() == p.sections.size());
+                CHECK(!x.name.empty() && findInstrumentPreset(x.preset) != nullptr);
+                const SoundRange& rg = rangeOf(x.preset);
+                for (size_t i = 0; i < x.notes.size(); ++i) {
+                    const int end = p.sections[i].bars * p.barTicks();
+                    std::map<int, int> until;
+                    for (const Note& n : x.notes[i]) {
+                        if (n.start < 0 || n.length < 1 || n.start + n.length > end || n.velocity < 1 || n.velocity > 127) ++bad;
+                        if (isTuned(x.part)) {
+                            if (n.pitch < rg.lo || n.pitch > rg.hi) ++bad;
+                            ++tuned;
+                            const uint32_t bit = 1u << (n.pitch % 12);
+                            if (n.chromatic) ++chromatic;
+                            else if (!((scale | chords) & bit)) ++outside;
+                        }
+                        // La misma nota no puede empezar mientras ya suena en la misma pista (salvo el glide del 808).
+                        if (x.part != Part::Bass && until.count(n.pitch) && until[n.pitch] > n.start) ++clash;
+                        until[n.pitch] = std::max(until[n.pitch], n.start + n.length);
+                    }
+                }
+            }
+            if (outside || bad || clash) std::printf("  %s semilla %u: %d fuera de tono, %d mal puestas, %d montadas\n", genreKey(g), seed, outside, bad, clash);
+            CHECK(outside == 0 && bad == 0 && clash == 0);
+            CHECK(chromatic <= tuned / 6);
+        }
+}
+
+// El bajo y el bombo van juntos. Donde el bajo sigue al bombo, mas de la mitad de sus ataques largos caen con el (o en
+// el uno), muy por encima de lo que saldria al azar; y en todos, casi ningun bombo suena sin bajo debajo.
+TEST(beat_bajo_con_bombo) {
+    for (Genre g : {Genre::Trap, Genre::Drill, Genre::BoomBap, Genre::Pop, Genre::RnB, Genre::LoFi, Genre::Ballad, Genre::Afrobeat}) {
+        int together = 0, all = 0, kicks = 0, kicksWithBass = 0, slots = 0, taken = 0;
+        for (uint32_t seed = 1; seed <= 10; ++seed) {
+            const BeatPlan p = beat::compose(ask(g, seed));
+            const PartPlan *k = p.find(Part::Kick), *b = p.find(Part::Bass);
+            CHECK(k && b);
+            if (!k || !b) continue;
+            const int near = 60;  // un dieciseisavo de negra
+            for (size_t i = 0; i < p.sections.size(); ++i) {
+                if (p.sections[i].kind != SectionKind::Chorus) continue;
+                auto kickAt = [&](int t) {
+                    return t % p.barTicks() < near || std::any_of(k->notes[i].begin(), k->notes[i].end(), [&](const Note& x) { return std::abs(x.start - t) <= near; });
+                };
+                for (int t = 0; t < p.sections[i].bars * p.barTicks(); t += 240) ++slots, taken += kickAt(t);
+                for (const Note& n : b->notes[i])
+                    if (n.length >= 400) ++all, together += kickAt(n.start);
+                for (const Note& x : k->notes[i]) {
+                    if (x.velocity < 90) continue;
+                    ++kicks;
+                    kicksWithBass += std::any_of(b->notes[i].begin(), b->notes[i].end(), [&](const Note& n) { return n.start <= x.start + near && n.start + n.length > x.start; });
+                }
+            }
+        }
+        const double a = double(together) / std::max(1, all), chance = double(taken) / std::max(1, slots), c = double(kicksWithBass) / std::max(1, kicks);
+        std::printf("  %-9s %3.0f %% del bajo con bombo (al azar, %2.0f %%), %3.0f %% de los bombos con bajo\n", genreKey(g), a * 100, chance * 100, c * 100);
+        // En el afrobeat el bajo de tronco contesta entre los bombos: ahi solo se pide que no los deje solos.
+        CHECK(c >= 0.7 && (g == Genre::Afrobeat || (a >= 0.5 && a >= 1.6 * chance)));
+    }
+}
+
+// Lo que distingue cada genero, comprobado en las notas.
+TEST(beat_cada_genero_su_ritmo) {
+    auto stepsOf = [](const BeatPlan& p, Part part, int pitch) {
+        std::vector<int> hist(size_t(p.barTicks() / 240), 0);
+        const PartPlan* x = p.find(part);
+        for (size_t i = 0; x && i < p.sections.size(); ++i)
+            if (p.sections[i].kind == SectionKind::Chorus)
+                for (const Note& n : x->notes[i])
+                    if ((pitch < 0 || n.pitch == pitch) && n.velocity > 70) ++hist[size_t(((n.start + 60) % p.barTicks()) / 240)];
+        return hist;
+    };
+    for (uint32_t seed = 1; seed <= 5; ++seed) {
+        // Trap: la caja en el tres (medio tiempo). Drill: en el tres y, el segundo compas, en el cuatro.
+        std::vector<int> h = stepsOf(beat::compose(ask(Genre::Trap, seed)), Part::Snare, 38);
+        CHECK(h[8] > 0 && h[4] == 0 && h[12] == 0);
+        h = stepsOf(beat::compose(ask(Genre::Drill, seed)), Part::Snare, 38);
+        CHECK(h[8] > 0 && h[12] > 0 && h[4] == 0);
+        // Reggaeton, perreo y dembow: bombo a negras y caja en 3-6-11-14.
+        for (Genre g : {Genre::Reggaeton, Genre::Perreo, Genre::Dembow}) {
+            const BeatPlan p = beat::compose(ask(g, seed));
+            h = stepsOf(p, Part::Snare, 38);
+            CHECK(h[3] > 0 && h[6] > 0 && h[11] > 0 && h[14] > 0 && h[0] == 0 && h[8] == 0);
+            h = stepsOf(p, Part::Kick, 36);
+            CHECK(h[0] > 0 && h[8] > 0);
+        }
+        // House: bombo a negras, palmas en el dos y el cuatro, charles abierto a contratiempo.
+        const BeatPlan house = beat::compose(ask(Genre::House, seed));
+        h = stepsOf(house, Part::Kick, 36);
+        CHECK(h[0] > 0 && h[4] == h[8] && h[4] > 0 && h[12] > 0 && h[2] == 0);
+        h = stepsOf(house, Part::Hats, 46);
+        CHECK(h[2] > 0 && h[6] > 0 && h[0] == 0);
+        // Boom bap, pop y lo-fi: caja en el dos y el cuatro.
+        for (Genre g : {Genre::BoomBap, Genre::Pop, Genre::LoFi}) {
+            h = stepsOf(beat::compose(ask(g, seed)), Part::Snare, 38);
+            CHECK(h[4] > 0 && h[12] > 0 && h[0] == 0 && h[8] == 0);
+        }
+        // Corrido: tres por cuatro, sin bateria, con bajo en el uno.
+        const BeatPlan co = beat::compose(ask(Genre::Corrido, seed));
+        CHECK(co.num == 3 && !co.find(Part::Kick) && !co.find(Part::Snare) && !co.find(Part::Hats));
+        h = stepsOf(co, Part::Bass, -1);
+        CHECK(h[0] > 0);
+    }
+}
+
+// Sin bateria, la forma del corrido la hacen quien entra y quien calla.
+TEST(beat_corrido_quien_entra_y_quien_calla) {
+    int stops = 0, choruses = 0;
+    for (uint32_t seed = 1; seed <= 12; ++seed) {
+        BeatRequest r = ask(Genre::Corrido, seed);
+        r.want = {Sound::Requinto, Sound::Charcheta};
+        const BeatPlan p = beat::compose(r);
+        const PartPlan *brass = p.find(Part::Chords), *guitar = p.find(Part::Arp), *lead = p.find(Part::Lead);
+        CHECK(brass && guitar && lead);
+        if (!brass || !guitar || !lead) continue;
+        const int bar = p.barTicks();
+        auto count = [&](const PartPlan& x, size_t i, int from, int to) {
+            return std::count_if(x.notes[i].begin(), x.notes[i].end(), [&](const auto& n) { return n.start >= from && n.start < to; });
+        };
+        for (size_t i = 0; i < p.sections.size(); ++i) {
+            const SectionPlan& s = p.sections[i];
+            const int half = s.bars / 2 * bar, end = s.bars * bar;
+            // El primer verso (y el puente, que es el solo) empieza sin la charcheta y ella entra a la mitad.
+            if ((s.kind == SectionKind::Verse && s.nth == 0) || s.kind == SectionKind::Bridge)
+                CHECK(count(*brass, i, 0, half - 60) == 0 && count(*brass, i, half - 60, end) > 0 && count(*guitar, i, 0, half) > 0);
+            if (i + 1 >= p.sections.size() || p.sections[i + 1].kind != SectionKind::Chorus) continue;
+            ++choruses;
+            if (s.cut == 0) continue;
+            ++stops;
+            // Calla el grupo, pero no hay silencio: el requinto se mueve hasta el estribillo, con notas en cada pulso.
+            for (int q = end - s.cut; q < end; q += kTicksPerBeat) CHECK(count(*lead, i, q - 60, q + kTicksPerBeat - 60) > 0);
+            for (const PartPlan& x : p.parts) {
+                if (x.part == Part::Lead || x.part == Part::Fx) continue;
+                for (const auto& n : x.notes[i]) CHECK(n.start + n.length <= end - s.cut + 60);
+            }
+        }
+    }
+    std::printf("  remates antes del estribillo: %d de %d\n", stops, choruses);
+    CHECK(stops * 2 > choruses && stops < choruses);
+}
+
+// La cancion se mueve: las secciones no son la misma copiada, el estribillo lleva mas y el verso deja sitio a la voz.
+TEST(beat_forma_con_contraste) {
+    for (Genre g : allGenres())
+        for (uint32_t seed = 1; seed <= 6; ++seed) {
+            const BeatPlan p = beat::compose(ask(g, seed));
+            CHECK(p.sections.size() >= 4);
+            int bar = 0;
+            for (const SectionPlan& s : p.sections) {
+                CHECK(s.firstBar == bar && s.bars >= 2);
+                bar += s.bars;
+            }
+            auto density = [&](size_t i, bool melody) {
+                double n = 0;
+                for (const PartPlan& x : p.parts)
+                    if (!melody || x.part == Part::Lead || x.part == Part::Counter) n += double(x.notes[i].size());
+                return n / p.sections[i].bars;
+            };
+            double verse = -1, chorus = 0, verseMel = -1, chorusMel = 0;
+            for (size_t i = 0; i < p.sections.size(); ++i) {
+                if (p.sections[i].kind == SectionKind::Verse && verse < 0) verse = density(i, false), verseMel = density(i, true);
+                if (p.sections[i].kind == SectionKind::Chorus) chorus = std::max(chorus, density(i, false)), chorusMel = std::max(chorusMel, density(i, true));
+            }
+            if (verse >= 0 && !(chorus > verse && chorusMel > verseMel)) std::printf("  %s %u: verso %.1f/%.1f, estribillo %.1f/%.1f notas por compas\n", genreKey(g), seed, verse, verseMel, chorus, chorusMel);
+            CHECK(verse < 0 || (chorus > verse && chorusMel > verseMel));
+        }
+}
+
+TEST(beat_duracion_y_partes_pedidas) {
+    for (Genre g : allGenres())
+        for (double sec : {45.0, 90.0, 150.0, 210.0}) {
+            BeatRequest r = ask(g, 3);
+            r.seconds = sec;
+            const BeatPlan p = beat::compose(r);
+            const double bar = p.seconds() / p.bars();
+            if (std::fabs(p.seconds() - sec) > std::max(8.0, 3 * bar)) std::printf("  %s pide %.0f s y salen %.0f\n", genreKey(g), sec, p.seconds());
+            CHECK(std::fabs(p.seconds() - sec) <= std::max(8.0, 3 * bar));
+        }
+    BeatRequest r = parseRequest("reggaeton con intro, verso, estribillo, puente, estribillo y final").request;
+    const BeatPlan p = beat::compose(r);
+    CHECK(p.sections.size() == 6);
+    if (p.sections.size() == 6) CHECK(p.sections[3].kind == SectionKind::Bridge && p.sections[5].kind == SectionKind::Outro);
+    r = parseRequest("trap de 16 compases").request;
+    CHECK(beat::compose(r).bars() == 16);
+    // Lo corto sale tal cual: ocho compases son ocho, no doce con intro y final.
+    for (const char* text : {"trap de 8 compases", "house de 4 compases", "corrido de 6 compases", "balada de 8 compases"}) {
+        r = parseRequest(text).request;
+        CHECK(beat::compose(r).bars() == r.bars);
+    }
+    CHECK(beat::compose(parseRequest("trap de 8 compases con intro").request).sections.front().kind == SectionKind::Intro);
+    // "Que empiece por el estribillo" es que lo primero que suena es el estribillo; con intro, solo si se pide.
+    auto first = [](const char* text, size_t n) { return beat::compose(parseRequest(text, nullptr, 2).request).sections[n].kind; };
+    for (const char* g : {"trap", "reggaetón", "balada", "corrido", "house"}) {
+        CHECK(first((std::string(g) + " que empiece por el estribillo").c_str(), 0) == SectionKind::Chorus);
+        CHECK(first((std::string(g) + " con intro, que empiece por el estribillo").c_str(), 0) == SectionKind::Intro);
+        CHECK(first((std::string(g) + " con intro, que empiece por el estribillo").c_str(), 1) == SectionKind::Chorus);
+    }
+}
+
+// El asistente atiende muchas cosas: a la instrumental solo le llega lo que es suyo.
+TEST(beat_frases_del_asistente) {
+    for (const char* text : {"trap oscuro a 140 en fa menor con campanas y 808 que haga glide, dos minutos y medio", "hazme un reggaetón romántico de los 2000 con guitarra",
+                             "quiero una base de drill agresivo sin melodía", "una instrumental triste para cantar encima", "trap con zanfona", "algo tipo Bad Bunny",
+                             "hazme tres opciones de trap", "un loop de house de 8 compases", "un trap con acordes tristes", "una bachata romántica", "crea un beat", "hazme una instrumental",
+                             "quiero un beat para rapear", "¿me haces un trap oscuro?"}) {
+        if (!isForBeat(text)) std::printf("  no la coge: %s\n", text);
+        CHECK(isForBeat(text));
+    }
+    const char* const others[] = {"hazme una batería de trap", "crea acordes de pop", "compón una melodía de reggaetón", "haz una línea de bajo de trap", "sube la voz 2 dB", "baja la voz",
+                                  "silencia la batería", "ponle reverb a la voz", "masteriza para Spotify", "exporta en mp3", "exporta el trap", "pon el tempo a 140", "pon la tonalidad en sol menor",
+                                  "empieza un proyecto de trap", "deshaz", "duplica la pista", "graba la voz", "sube la melodía 2 dB", "hola", "¿qué es un trap?", "exporta la instrumental", "borra la instrumental",
+                                  "hazme una canción", "me gusta, guárdala"};
+    const BeatRequest now = parseRequest("trap oscuro con piano").request;
+    for (const char* text : others) {
+        if (isForBeat(text) || isForBeat(text, &now)) std::printf("  la coge y no es suya: %s\n", text);
+        CHECK(!isForBeat(text) && !isForBeat(text, &now));
+    }
+    for (const char* text : {"más triste", "otra parecida", "sin piano", "cambia solo la melodía", "más rápida y con más bajo", "la misma en drill", "ahora en sol menor", "hazme un house", "más larga", "cámbiala a house", "ponla en la menor", "no me gusta, hazme otra",
+                             "hazla en drill"}) {
+        if (!isForBeat(text, &now)) std::printf("  no la coge: %s\n", text);
+        CHECK(isForBeat(text, &now));
+    }
+    CHECK(!isForBeat("más triste") && !isForBeat("sin piano"));  // sin ninguna que cambiar, no es para ella
+}
+
+// Un bucle: una vuelta sola, del largo pedido, que se puede repetir sin que se note la costura.
+TEST(beat_bucles) {
+    const ParsedRequest q = parseRequest("un loop de drill de 8 compases en do menor");
+    CHECK(q.request.loop && q.request.genre == Genre::Drill && q.request.bars == 8 && q.notUnderstood.empty());
+    CHECK(parseRequest("hazme un bucle de reggaetón").request.loop);
+    CHECK(!parseRequest("trap con un loop de guitarra").request.loop && has(parseRequest("trap con un loop de guitarra").request.want, Sound::NylonGuitar));
+    for (Genre g : allGenres())
+        for (int bars : {0, 4, 8, 16}) {
+            BeatRequest r = ask(g, 5);
+            r.loop = true;
+            r.bars = bars;
+            const BeatPlan p = beat::compose(r);
+            CHECK(p.sections.size() == 1 && p.bars() == (bars ? bars : 8) && !p.find(Part::Fx));
+            // La vuelta de acordes cabe entera y ninguna nota se sale del bucle.
+            int round = 0;
+            for (int t : p.chordTicks) round += t;
+            CHECK(round <= p.bars() * p.barTicks());
+            for (const PartPlan& x : p.parts)
+                for (const auto& n : x.notes[0]) CHECK(n.start >= 0 && n.start + n.length <= p.bars() * p.barTicks());
+        }
+    // Se guarda en la receta, y "la cancion entera" la hace larga con la misma idea.
+    BeatRequest back;
+    CHECK(requestFromText(requestToText(q.request), back) && back == q.request);
+    const ParsedRequest whole = parseRequest("ahora hazla entera", &q.request);
+    CHECK(whole.kind == RequestKind::Change && !whole.request.loop && whole.request.bars == 0);
+    const BeatPlan a = beat::compose(q.request), b = beat::compose(whole.request);
+    CHECK(b.sections.size() >= 5 && b.idea == a.idea && b.chords == a.chords && b.bpm == a.bpm);
+}
+
+TEST(beat_lo_que_se_quita_no_suena) {
+    for (Genre g : allGenres()) {
+        BeatRequest r = ask(g, 4);
+        r.noMelody = true;
+        BeatPlan p = beat::compose(r);
+        for (Part x : {Part::Lead, Part::Counter, Part::Chords, Part::Pad, Part::Arp}) CHECK(!p.find(x));
+        r = ask(g, 4);
+        r.noDrums = true;
+        p = beat::compose(r);
+        for (Part x : {Part::Kick, Part::Snare, Part::Hats, Part::Perc}) CHECK(!p.find(x));
+        r = ask(g, 4);
+        r.noBass = true;
+        CHECK(!beat::compose(r).find(Part::Bass));
+        r = ask(g, 4);
+        r.avoid = {Sound::Piano, Sound::Flute, Sound::Bell};
+        for (const PartPlan& x : beat::compose(r).parts) CHECK(x.preset.rfind("piano_", 0) != 0 || x.preset.rfind("piano_electrico", 0) == 0);
+        for (const PartPlan& x : beat::compose(r).parts) CHECK(x.preset.rfind("flauta", 0) != 0 && x.preset.rfind("campana", 0) != 0);
+    }
+}
+
+// Todo instrumento que se puede pedir suena (o se dice que no cabe).
+TEST(beat_lo_que_se_pide_suena) {
+    for (Genre g : {Genre::Trap, Genre::Perreo, Genre::Corrido, Genre::House, Genre::Ballad})
+        for (int s = 0; s < int(Sound::Count); ++s) {
+            BeatRequest r = ask(g, 9);
+            r.want = {Sound(s)};
+            const BeatPlan p = beat::compose(r);
+            bool there = has(p.missing, Sound(s));
+            const std::vector<int> pieces = piecesOf(Sound(s));
+            for (const PartPlan& x : p.parts) {
+                if (pieces.empty()) there = there || (noteCount(&x) > 0 && soundOfPreset(x.preset.c_str()) == Sound(s));
+                else
+                    for (const auto& v : x.notes)
+                        there = there || std::any_of(v.begin(), v.end(), [&](const Note& n) { return std::find(pieces.begin(), pieces.end(), n.pitch) != pieces.end(); });
+            }
+            if (!there) std::printf("  %s con %s: no aparece\n", genreKey(g), soundName(Sound(s)));
+            CHECK(there);
+        }
+}
+
+// El nombre que se ensena no miente: si nombra un instrumento, ese instrumento suena.
+TEST(beat_el_nombre_dice_lo_que_suena) {
+    int own = 0, all = 0;
+    for (Genre g : allGenres())
+        for (int s = -1; s < int(Sound::Count); ++s)
+            for (uint32_t seed : {3u, 8u, 21u}) {
+                BeatRequest r = ask(g, seed);
+                if (s >= 0) r.want = {Sound(s)};
+                r.noMelody = seed == 21 && s % 3 == 0;
+                const BeatPlan p = beat::compose(r);
+                CHECK(!p.title.empty() && p.describe().find(p.title) != std::string::npos);
+                if (p.title == p.idea) {
+                    for (Sound w : parseRequest(p.title, nullptr, 1).request.want) {
+                        const bool heard = std::any_of(p.parts.begin(), p.parts.end(), [&](const PartPlan& x) { return sameFamily(w, soundOfPreset(x.preset.c_str())); });
+                        if (!heard) std::printf("  %s: «%s» sin %s\n", genreKey(g), p.title.c_str(), soundName(w));
+                        CHECK(heard);
+                    }
+                } else {  // "Acordeón y arpa": sonidos de la propia idea, y el primero es el de la melodia si la hay
+                    const PartPlan* lead = p.find(Part::Lead);
+                    const bool starts = std::any_of(p.parts.begin(), p.parts.end(), [&](const PartPlan& x) {
+                        const InstrumentPreset* q = findInstrumentPreset(x.preset);
+                        return q && p.title.rfind(q->name, 0) == 0 && (!lead || &x == lead);
+                    });
+                    if (!starts || s < 0) std::printf("  %s (%d, %u): «%s» en «%s»\n", genreKey(g), s, seed, p.title.c_str(), p.idea.c_str());
+                    CHECK(starts || p.title == "Solo batería");
+                    if (s < 0 && !r.noMelody) CHECK(false);  // sin pedir nada, la paleta va entera y su nombre vale
+                }
+                ++all, own += p.title == p.idea;
+            }
+    std::printf("  %d de %d ideas llevan el nombre de su paleta\n", own, all);
+}
+
+// Varias propuestas: cambian la idea (sonidos, acordes, ritmo y melodia), no dos notas.
+TEST(beat_propuestas_distintas) {
+    for (Genre g : allGenres()) {
+        const std::vector<BeatRequest> v = proposals(ask(g, 11), 3);
+        CHECK(v.size() == 3);
+        std::vector<BeatPlan> p;
+        for (const BeatRequest& r : v) p.push_back(beat::compose(r));
+        for (size_t a = 0; a < p.size(); ++a)
+            for (size_t b = a + 1; b < p.size(); ++b) {
+                CHECK(p[a].idea != p[b].idea || !(p[a].chords == p[b].chords));
+                CHECK(!samePart(p[a], p[b], Part::Lead));
+                // La melodia, en grados desde la tonica, tampoco es la misma transportada.
+                const PartPlan *x = p[a].find(Part::Lead), *y = p[b].find(Part::Lead);
+                if (!x || !y) continue;
+                std::vector<int> da, dbv;
+                for (const auto& s : x->notes) for (const Note& n : s) da.push_back(n.pitch - p[a].key);
+                for (const auto& s : y->notes) for (const Note& n : s) dbv.push_back(n.pitch - p[b].key);
+                CHECK(da != dbv);
+            }
+    }
+}
+
+TEST(beat_compone_rapido) {
+    double worst = 0;
+    for (Genre g : allGenres()) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const BeatPlan p = beat::compose(ask(g, 21));
+        worst = std::max(worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        CHECK(!p.parts.empty() && !p.describe().empty() && !p.chordsText().empty());
+    }
+    std::printf("  componer: %.1f ms el genero mas lento\n", worst * 1000);
+    CHECK(worst < 2.0);
+}
+
+// ---- En el proyecto ----
+namespace {
+BeatBuild quick(const BeatRequest& r) {
+    BuildOptions o;
+    o.balance = o.master = false;
+    return build(r, o);
+}
+// Contenido entero como texto: es lo que se guarda, asi que dos iguales son iguales de verdad.
+std::string dump(const Project& p) {
+    static const MediaPool none;
+    return serializeProject(p, none, fs::path("."));
+}
+std::string dump(const Track& t) {
+    Project p;
+    p.id = p.createdAt = "x";
+    p.tracks.push_back(t);
+    return dump(p);
+}
+size_t allNotes(const Project& p) {
+    size_t n = 0;
+    for (const Track& t : p.tracks)
+        for (const Clip& c : t.clips) n += c.notes.size();
+    return n;
+}
+}  // namespace
+
+TEST(beat_entra_como_pistas_normales) {
+    const BeatBuild b = quick(parseRequest("trap oscuro a 140 en fa menor").request);
+    CHECK(b.ok);
+    Project p;
+    p.bpm = 100;
+    Track& voz = edit::addInstrumentTrack(p, "Mi pista", InstrumentType::Synth);
+    edit::addMidiClip(p, voz.id, 0, 96000, "Mío");
+    const std::string mine = voz.id;
+    ApplyOptions o;
+    o.at = 150000;  // en medio de un compas
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, b, o, r, err));
+    CHECK(p.bpm == 140 && p.timeSigNum == 4 && p.key == "Fm");
+    CHECK(mentions(r.notes, "tempo"));  // habia otra pista con contenido: se avisa
+    CHECK(p.findTrack(mine) && p.tracks[0].id == mine);
+    CHECK(r.added == int(b.project.tracks.size()) && r.replaced == 0);
+    CHECK(p.tracks.size() == 1 + b.project.tracks.size());
+    // Empieza al principio de un compas.
+    const double bar = p.samplesPerBar();
+    int64_t first = INT64_MAX;
+    for (const Track& t : p.tracks)
+        if (t.id != mine)
+            for (const Clip& c : t.clips) first = std::min(first, c.start);
+    CHECK(std::fabs(std::fmod(double(first) + 0.5, bar) - 0.5) < 1.5);
+    // Pistas de instrumento con clips con nombre, efectos, envios, automatizacion y marcadores.
+    size_t sends = 0, autos = 0;
+    for (const Track& t : p.tracks) {
+        if (t.id == mine) continue;
+        CHECK(t.isInstrument() && !t.clips.empty() && !t.inserts.empty());
+        sends += t.sends.size();
+        autos += t.paramAuto.size() + (t.volumeAuto.empty() ? 0 : 1);
+        for (const Send& s : t.sends) CHECK(p.findBus(s.busId) != nullptr);
+        if (!t.outputBus.empty()) CHECK(p.findBus(t.outputBus) != nullptr);
+        for (const Effect& e : t.inserts)
+            if (!e.sidechain.empty()) CHECK(p.findTrack(e.sidechain) != nullptr);
+        for (const ParamLane& l : t.paramAuto)
+            if (l.target.rfind("fx/", 0) == 0) CHECK(std::any_of(t.inserts.begin(), t.inserts.end(), [&](const Effect& e) { return l.target.find(e.id) != std::string::npos; }));
+    }
+    CHECK(sends >= 4 && autos >= 1);
+    CHECK(p.markers.size() == b.plan.sections.size());
+    CHECK(!p.beat.empty() && p.beat.tracks.size() == b.project.tracks.size());
+    // Ningun identificador repetido.
+    std::set<std::string> ids;
+    for (const Track& t : p.tracks) {
+        CHECK(ids.insert(t.id).second);
+        for (const Clip& c : t.clips) CHECK(ids.insert(c.id).second);
+        for (const Effect& e : t.inserts) CHECK(ids.insert(e.id).second);
+    }
+    for (const Bus& x : p.buses) CHECK(ids.insert(x.id).second);
+    BeatRequest back;
+    CHECK(currentRequest(p, back) && back == b.plan.request);
+}
+
+TEST(beat_deshacer_de_un_paso) {
+    Project p;
+    edit::addMidiClip(p, edit::addInstrumentTrack(p, "Mía", InstrumentType::Synth).id, 0, 48000);
+    const Project before = p;
+    History h;
+    const BeatBuild b = quick(ask(Genre::Reggaeton, 5));
+    h.push(p, "Crear instrumental");
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, b, {}, r, err));
+    CHECK(p.tracks.size() > before.tracks.size());
+    const Project after = p;
+    CHECK(h.undoCount() == 1 && h.undo(p));
+    CHECK(dump(p) == dump(before) && p.beat.empty());
+    CHECK(h.redo(p));
+    CHECK(dump(p) == dump(after) && p.beat == after.beat);
+}
+
+// Pedir otra la cambia en su sitio: no se acumulan pistas, buses ni marcadores, y lo de la persona no se toca.
+TEST(beat_otra_sustituye) {
+    Project p;
+    const std::string mine = edit::addInstrumentTrack(p, "Mía", InstrumentType::Synth).id;
+    edit::addMidiClip(p, mine, 0, 48000);
+    const Track saved = *p.findTrack(mine);
+    ApplyResult r;
+    std::string err;
+    const BeatBuild a = quick(ask(Genre::Trap, 5));
+    CHECK(apply(p, a, {}, r, err));
+    p.markers.push_back({newId(), "Mi marca", 1234});
+    const BeatBuild b = quick(ask(Genre::House, 6));
+    CHECK(apply(p, b, {}, r, err));
+    CHECK(p.tracks.size() == 1 + b.project.tracks.size());
+    CHECK(p.buses.size() <= b.project.buses.size() + 1);
+    CHECK(p.markers.size() == 1 + b.plan.sections.size());
+    CHECK(std::any_of(p.markers.begin(), p.markers.end(), [](const Marker& m) { return m.name == "Mi marca"; }));
+    CHECK(dump(*p.findTrack(mine)) == dump(saved));
+    CHECK(allNotes(p) == allNotes(b.project));
+    CHECK(p.bpm == b.plan.bpm);
+}
+
+// "Cambia solo la melodia": esa pista cambia de notas; las demas siguen como la persona las dejo.
+TEST(beat_cambio_parcial_respeta_retoques) {
+    const BeatBuild a = quick(parseRequest("trap oscuro a 140 en fa menor").request);
+    Project p;
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, a, {}, r, err));
+    auto id = [&](const Project& q, const char* part) {
+        for (const auto& [k, v] : q.beat.tracks)
+            if (k == part) return v;
+        return std::string();
+    };
+    // Retoques a mano: una nota del bajo, el fader de la caja y el de la melodia.
+    Track* bass = p.findTrack(id(p, "bajo"));
+    bass->clips[0].notes[0].pitch += 2;
+    p.findTrack(id(p, "caja"))->volumeDb = -11.5f;
+    p.findTrack(id(p, "melodia"))->volumeDb = -3.25f;
+    const Track bassBefore = *bass, snareBefore = *p.findTrack(id(p, "caja"));
+    const Track leadBefore = *p.findTrack(id(p, "melodia"));
+    BeatRequest now;
+    CHECK(currentRequest(p, now));
+    const ParsedRequest q = parseRequest("cambia solo la melodía", &now, 33);
+    ApplyOptions o;
+    o.only = changedParts(now, q.request);
+    const BeatBuild b = quick(q.request);
+    const size_t tracks = p.tracks.size();
+    CHECK(apply(p, b, o, r, err));
+    CHECK(p.tracks.size() == tracks);
+    CHECK(dump(*p.findTrack(id(p, "bajo"))) == dump(bassBefore));
+    CHECK(dump(*p.findTrack(id(p, "caja"))) == dump(snareBefore));
+    const Track& lead = *p.findTrack(id(p, "melodia"));
+    Track same = leadBefore;
+    same.clips = lead.clips;
+    CHECK(lead.volumeDb == -3.25f && dump(lead) == dump(same));  // solo han cambiado los clips
+    CHECK(dump(lead) != dump(leadBefore));
+    CHECK(currentRequest(p, now) && now == b.plan.request);
+}
+
+// Sin tocar el tempo del proyecto, la instrumental se adapta a el.
+TEST(beat_se_adapta_al_tempo_del_proyecto) {
+    const BeatBuild b = quick(parseRequest("trap a 140").request);
+    Project p;
+    p.bpm = 120;
+    p.sampleRate = 44100;
+    ApplyOptions o;
+    o.setTempoAndKey = false;
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, b, o, r, err));
+    CHECK(p.bpm == 120 && p.key.empty() && r.notes.empty());
+    const double beat = p.samplesPerBeat();
+    // El segundo clip del bombo empieza en un compas exacto del proyecto.
+    const Track* k = p.findTrack(p.beat.tracks[0].second);
+    for (const Clip& c : k->clips) CHECK(std::fabs(double(c.start) / (4 * beat) - std::floor(double(c.start) / (4 * beat) + 0.5)) < 1e-3);
+    // Lo que no se puede adaptar se avisa: un corrido a tres en un proyecto a cuatro y en otro tono.
+    Project w;
+    w.key = "Bb";
+    CHECK(apply(w, quick(parseRequest("corrido tumbado en la menor").request), o, r, err));
+    CHECK(r.notes.size() == 2 && mentions(r.notes, "3/4") && mentions(r.notes, "La menor") && w.key == "Bb" && w.timeSigNum == 4);
+}
+
+// La tonalidad se escribe como en la lista de la barra de arriba; si no, alli saldria vacia.
+TEST(beat_tonalidad_de_la_barra) {
+    static const char* bar[] = {"C", "C#", "D", "Eb", "E", "F", "G", "F#", "Ab", "A", "Bb", "B", "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"};
+    for (int k = 0; k < 12; ++k)
+        for (int mode : {1, 2}) {
+            BeatRequest r = ask(Genre::Pop, 1);
+            r.key = k;
+            r.mode = mode;
+            const BeatBuild b = quick(r);
+            CHECK(std::count(std::begin(bar), std::end(bar), b.project.key) == 1);
+            int key = -1;
+            pitch::Scale s = pitch::Scale::Chromatic;
+            CHECK(pitch::parseKey(b.project.key, key, s) && key == k && s == (mode == 1 ? pitch::Scale::Major : pitch::Scale::Minor));
+        }
+    CHECK(quick(parseRequest("trap en fa menor").request).project.key == "Fm");
+}
+
+TEST(beat_guardar_y_abrir) {
+    const BeatBuild b = quick(parseRequest("corrido tumbado con requinto y tuba").request);
+    Project p;
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, b, {}, r, err));
+    MediaPool pool;
+    const auto dir = tempDir("beat");
+    const std::string text = serializeProject(p, pool, dir);
+    CHECK(text.find("\"version\": 6") != std::string::npos);
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(deserializeProject(text, dir, q, media, err));
+    CHECK(dump(q) == dump(p) && q.beat == p.beat);
+    BeatRequest back;
+    CHECK(currentRequest(q, back) && back == b.plan.request);
+    // Un proyecto sin nada de esto sigue guardandose en un formato que abren las versiones anteriores.
+    Project plain;
+    edit::addInstrumentTrack(plain, "Sinte", InstrumentType::Synth);
+    CHECK(serializeProject(plain, pool, dir).find("\"version\": 6") == std::string::npos);
+}
+
+TEST(beat_errores_claros) {
+    BeatRequest r = ask(Genre::Trap, 1);
+    r.noMelody = r.noDrums = r.noBass = true;
+    r.avoid = {Sound::Risers};
+    BeatBuild b = quick(r);
+    CHECK(!b.ok && b.error.find("nada que suene") != std::string::npos);
+    Project p;
+    const Project before = p;
+    ApplyResult out;
+    std::string err;
+    CHECK(!apply(p, b, {}, out, err) && !err.empty() && dump(p) == dump(before));
+    BuildOptions o;
+    o.sampleRate = 100;
+    b = build(ask(Genre::Trap, 1), o);
+    CHECK(!b.ok && !b.error.empty());
+    std::atomic<bool> cancel{true};
+    b = build(ask(Genre::Trap, 1), {}, &cancel);
+    CHECK(!b.ok && b.error.find("cancelada") != std::string::npos);
+    // Sin sitio para los buses no cambia nada.
+    b = quick(ask(Genre::Trap, 1));
+    for (int k = 0; k < kMaxBuses - 1; ++k) edit::addBus(p, "Bus");
+    const Project full = p;
+    CHECK(!apply(p, b, {}, out, err) && err.find("buses") != std::string::npos && dump(p) == dump(full));
+}

@@ -150,7 +150,7 @@ std::vector<AbsNote> audibleNotes(const Clip& c) {
     for (const MidiNote& n : c.notes) {
         const int64_t s = org + n.start;
         if (s < c.start || s >= cEnd || n.length <= 0) continue;
-        out.push_back({s, std::min(cEnd, s + n.length), n.pitch, n.velocity});
+        out.push_back({s, std::min(cEnd, s + n.length), n.pitch, n.velocity, n.text});
     }
     std::sort(out.begin(), out.end(), [](const AbsNote& a, const AbsNote& b) {
         return a.start != b.start ? a.start < b.start : a.pitch < b.pitch;

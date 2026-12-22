@@ -127,16 +127,33 @@ void App::pianoOpen(const std::string& clipId) {
     }
 }
 
-std::string App::addInstrumentTrack(InstrumentType type) {
+std::string App::addInstrumentTrack(InstrumentType type, const InstrumentPreset* sound) {
     beginEdit("Crear pista de instrumento");
-    const std::string name = std::string(instrumentInfo(type).name) + " " + std::to_string(project_.tracks.size() + 1);
-    std::string id = edit::addInstrumentTrack(project_, name, type).id;
+    const std::string name = sound ? sound->name : std::string(instrumentInfo(type).name) + " " + std::to_string(project_.tracks.size() + 1);
+    Track& made = edit::addInstrumentTrack(project_, name, type);
+    if (sound) made.instrument.params = sound->params;
+    const std::string id = made.id;
     selectedTrack_ = id;
     selectedClip_.clear();
     endEdit();
     if (type == InstrumentType::Sampler)
         toast("Sampler creado: arrastra un audio sobre su pista o usa \"Cargar muestra\" en el Inspector", kCyan, 7);
     return id;
+}
+
+void App::instrumentMenu() {
+    for (int k = 0; k < int(InstrumentType::Count); ++k) {
+        const InstrumentInfo& in = instrumentInfo(InstrumentType(k));
+        const std::vector<InstrumentPreset>& sounds = instrumentPresets(in.type);
+        if (sounds.empty()) {
+            if (ImGui::MenuItem(in.name)) addInstrumentTrack(in.type);
+            ImGui::SetItemTooltip("%s", in.description);
+        } else if (beginSubmenu(in.name)) {
+            for (const InstrumentPreset& q : sounds)
+                if (ImGui::MenuItem(q.name)) addInstrumentTrack(in.type, &q);
+            endSubmenu();
+        }
+    }
 }
 
 std::string App::newMidiClip(const std::string& trackId, int64_t pos) {
@@ -318,17 +335,39 @@ void drawInstrumentEditor(App& app, Track& t) {
             }
         }
     }
+    const std::vector<InstrumentPreset>& presets = instrumentPresets(in.type);
+    if (!presets.empty()) {
+        // Marcado, el que coincide con los parametros; si se han retocado, ninguno.
+        const InstrumentPreset* now = nullptr;
+        for (const InstrumentPreset& q : presets)
+            if (q.params == in.params) now = &q;
+        ImGui::SetNextItemWidth(-1);
+        if (ui::beginCombo("##instpreset", now ? now->name : "Elegir un sonido...")) {
+            for (const InstrumentPreset& q : presets)
+                if (ImGui::Selectable(q.name, &q == now)) {
+                    app.beginEdit("Cambiar sonido");
+                    in.params = q.params;
+                    app.endEdit();
+                }
+            ImGui::EndCombo();
+        }
+    }
     if (ImGui::Button("Restablecer sonido")) {
         app.beginEdit("Restablecer instrumento");
         in.params = instrumentDefaults(in.type);
         app.endEdit();
     }
-    const float labelW = std::min(170 * s, ImGui::GetContentRegionAvail().x * 0.45f);
+    // Los nombres mandan en el ancho mientras quede sitio para el valor; el que aun asi no cabe se lee entero al pasar por encima.
+    float labelW = 0;
+    for (int k = 0; k < info.numParams; ++k) labelW = std::max(labelW, ImGui::CalcTextSize(info.params[k].name).x + 10 * s);
+    labelW = std::min(labelW, ImGui::GetContentRegionAvail().x * 0.58f);
     for (int k = 0; k < info.numParams; ++k) {
         const FxParamInfo& pi = info.params[k];
         ImGui::PushID(k);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(pi.name);
+        const std::string shown = fitText(pi.name, labelW - 6 * s);
+        ImGui::TextUnformatted(shown.c_str());
+        if (shown != pi.name) ImGui::SetItemTooltip("%s", pi.name);
         ImGui::SameLine(labelW);
         ImGui::SetNextItemWidth(-1);
         float v = in.params[size_t(k)];
@@ -438,11 +477,13 @@ void drawPianoRoll(App& app) {
             "crear un clip MIDI y doble clic en el clip para editarlo aqui. Tambien puedes importar un archivo .mid "
             "(Archivo > Importar MIDI).");
         if (app.hasProject_) {
-            if (ImGui::Button("Nueva pista SURGE Synth")) app.addInstrumentTrack(InstrumentType::Synth);
+            if (ImGui::Button("Nueva pista de instrumento...")) ImGui::OpenPopup("##instrumentos");
+            if (ImGui::BeginPopup("##instrumentos")) {
+                app.instrumentMenu();
+                ImGui::EndPopup();
+            }
             ImGui::SameLine();
-            if (ImGui::Button("Nueva pista Sampler")) app.addInstrumentTrack(InstrumentType::Sampler);
-            ImGui::SameLine();
-            if (ImGui::Button("Nueva pista SURGE Drums")) app.addInstrumentTrack(InstrumentType::Drums);
+            if (ImGui::Button("Crear una instrumental...")) app.openBeat();
             ImGui::SameLine();
             if (ImGui::Button("Importar MIDI...")) app.importMidiDialog();
         }
@@ -451,11 +492,12 @@ void drawPianoRoll(App& app) {
     }
     const std::string cid = clip->id, tid = owner->id;
     const unsigned color = owner->color;
-    // SURGE Drums: cada nota es una pieza del kit (36 bombo, 38 caja...).
-    const bool drumKit = owner->instrument.type == InstrumentType::Drums;
-    auto noteLabel = [drumKit](int pitch) {
-        if (drumKit && *drumNoteName(pitch)) return std::string(drumNoteName(pitch));
-        return midiNoteName(pitch);
+    // Baterias y transiciones: cada nota es una pieza (36 bombo, 38 caja...) y se ensena su nombre.
+    const InstrumentType kind = owner->instrument.type;
+    const bool drumKit = isDrumMap(kind) || kind == InstrumentType::Fx;
+    auto noteLabel = [drumKit, kind](int pitch) {
+        const char* piece = drumKit ? instrumentNoteName(kind, pitch) : "";
+        return *piece ? std::string(piece) : midiNoteName(pitch);
     };
     const int64_t origin = midi::clipOrigin(*clip);
     const int64_t grid = gridSamples(app);
@@ -617,9 +659,11 @@ void drawPianoRoll(App& app) {
         const unsigned cc = ring ? mix(c, 0xFFFFFF, 0.45f) : c;
         fx::gradientV(dl, na, nb, mix(cc, 0xFFFFFF, lt ? 0.18f : 0.14f), mix(cc, 0x000000, lt ? 0.02f : 0.12f), 3.0f * s, audible ? 1.0f : 0.35f);
         dl->AddRect(na, nb, col(sl ? kText : mix(c, lt ? 0x000000 : kBg, lt ? 0.30f : 0.5f), sl ? 1.0f : 0.9f), 3.0f * s, 0, sl ? 2.0f : 1.0f);
-        if (x1 - x0 > 34 * s && keyH >= 12 * s)
-            dl->AddText(ImVec2(x0 + 4 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(fx::relativeLuminance(cc) > 0.30f ? 0x0B0D12 : 0xFFFFFF, 0.92f),
-                        noteLabel(n.pitch).c_str());
+        // Con letra se lee la silaba (lo que canta la nota); la altura ya la dice el teclado y sale al pasar por encima.
+        const float textW = n.text.empty() ? 34 * s : ImGui::CalcTextSize(n.text.c_str()).x + 6 * s;
+        if (x1 - x0 > textW && keyH >= 12 * s)
+            dl->AddText(ImVec2(x0 + (n.text.empty() ? 4 : 3) * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(fx::relativeLuminance(cc) > 0.30f ? 0x0B0D12 : 0xFFFFFF, 0.92f),
+                        (n.text.empty() ? noteLabel(n.pitch) : n.text).c_str());
     }
     // Cursor de reproduccion.
     const float px = xOf(double(app.engine_.position()));
@@ -635,10 +679,10 @@ void drawPianoRoll(App& app) {
         const float right = isBlack(p) ? gx0 - kw * 0.35f : gx0;
         dl->AddRectFilled(ImVec2(origin0.x, y), ImVec2(right, y + keyH), col(kc));
         dl->AddLine(ImVec2(origin0.x, y + keyH), ImVec2(gx0, y + keyH), col(kBorder));
-        if (drumKit && *drumNoteName(p) && keyH >= 11 * s) {
+        if (drumKit && *instrumentNoteName(kind, p) && keyH >= 11 * s) {
             dl->PushClipRect(ImVec2(origin0.x, y), ImVec2(gx0, y + keyH), true);
             dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f),
-                        col(isBlack(p) ? kText : kBg), drumNoteName(p));
+                        col(isBlack(p) ? kText : kBg), instrumentNoteName(kind, p));
             dl->PopClipRect();
         } else if (p % 12 == 0 && keyH >= 9 * s && !drumKit) {
             dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(kBg),
@@ -700,7 +744,7 @@ void drawPianoRoll(App& app) {
     else if (g.kind == Drag::Move) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     if (hovered && hoverNote >= 0 && g.kind == Drag::None) {
         const MidiNote& n = clip->notes[size_t(hoverNote)];
-        ImGui::SetTooltip("%s  vel %d  %s", noteLabel(n.pitch).c_str(), n.velocity,
+        ImGui::SetTooltip("%s%s%s  vel %d  %s", n.text.c_str(), n.text.empty() ? "" : "  ", noteLabel(n.pitch).c_str(), n.velocity,
                           app.formatBarsBeats(origin + n.start).c_str());
     }
     auto sound = [&](int pitch) {

@@ -38,6 +38,9 @@ struct DecodeProgress {
 std::shared_ptr<AudioBuffer> decodeMedia(const fs::path& file, int targetRate, std::string& error,
                                          DecodeProgress* progress = nullptr, MediaInfo* infoOut = nullptr);
 
+// El mismo audio a otra frecuencia de muestreo. Si ya la tiene, devuelve el que se le da.
+AudioBufferPtr atRate(const AudioBufferPtr& audio, int rate);
+
 // Lee el archivo por trozos, sin cargarlo entero en memoria (una hora de audio ocuparia mas de 1 GB). 'sink' recibe las
 // muestras entrelazadas (1 o 2 canales, a la frecuencia original) y devuelve false para parar.
 using MediaSink = std::function<bool(const float* interleaved, size_t frames)>;

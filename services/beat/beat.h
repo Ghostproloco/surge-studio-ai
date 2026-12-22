@@ -1,0 +1,253 @@
+#pragma once
+// SURGE · Instrumentales a peticion.
+//
+// De una frase en espanol ("trap oscuro a 140 en fa menor con campanas") a una instrumental completa dentro del
+// proyecto: pistas de instrumento con sus clips MIDI por secciones, efectos, envios, automatizacion, marcadores y
+// master. Todo se puede tocar despues en el piano roll y el mezclador, y suena igual en directo que exportado porque
+// lo toca el mismo renderizador.
+//
+// Todo son reglas propias (armonia, ritmo, forma y mezcla de cada genero) y sonidos calculados: ni modelos entrenados
+// ni muestras ni bucles de nadie. Con la misma peticion y la misma semilla sale siempre lo mismo.
+//
+// Orden normal de uso (ver LEEME):
+//   ParsedRequest q = beat::parseRequest(texto, &anterior, semilla);     // rapido, hilo de interfaz
+//   BeatBuild b = beat::build(q.request, opciones, &cancelar, &progreso); // segundos, hilo de trabajo
+//   beat::apply(proyecto, b, error);                                       // rapido, dentro de un paso de deshacer
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "dsp/pitch/pitch.h"
+#include "engine/audio/audio_buffer.h"
+#include "engine/timeline/project.h"
+#include "services/compose/compose.h"
+
+namespace surge::beat {
+
+enum class Genre : int {
+    Trap, Reggaeton, Perreo, Dembow, Drill, BoomBap, RnB, Afrobeat, Corrido, House, Pop, LoFi, Ballad, Count
+};
+const char* genreKey(Genre g);   // "trap", "reggaeton", "perreo"... (estable)
+const char* genreName(Genre g);  // "Trap", "Reggaetón clásico", "Reggaetón actual (perreo)"...
+const char* genreAbout(Genre g); // una frase de lo que lo caracteriza, para la interfaz
+bool genreFromKey(const std::string& key, Genre& out);
+// Tempo habitual (minimo, normal, maximo).
+void genreTempo(Genre g, int& lo, int& mid, int& hi);
+
+enum class Mood : int { None, Dark, Sad, Romantic, Happy, Aggressive, Chill, Epic, Party, Dreamy, Count };
+const char* moodKey(Mood m);
+const char* moodName(Mood m);
+
+// Instrumentos que se pueden pedir ("con campanas") o quitar ("sin piano").
+enum class Sound : int {
+    Bell, MusicBox, Celesta, Piano, ElectricPiano, Organ, Marimba, Kalimba, Vibes, SteelDrum,
+    NylonGuitar, SteelGuitar, ElectricGuitar, Requinto, TwelveString, BajoSexto, Harp,
+    Strings, Pizzicato, Choir, Voices, Pad,
+    Flute, PanFlute, Whistle, Trumpet, Trombone, Charcheta, Tuba, Accordion,
+    SynthLead, Pluck, SuperSaw,
+    Bass808, SubBass, SynthBass, ElectricBass, DoubleBass, Tololoche, LogDrum, Reese,
+    Congas, Bongos, Timbales, Guira, Shaker, Tambourine, Cowbell, Claps, Snaps, Rim, Toms, OpenHats,
+    AirHorn, Siren, Vinyl, Rain, Risers,
+    Count
+};
+const char* soundName(Sound s);
+
+enum class SectionKind : int { Intro, Verse, PreChorus, Chorus, Bridge, Outro, Count };
+const char* sectionName(SectionKind k);  // "Intro", "Verso", "Preestribillo", "Estribillo", "Puente", "Final"
+
+// Una semilla por decision: cambiar solo una cambia solo esa parte y deja las demas nota por nota.
+struct BeatSeeds {
+    uint32_t idea = 1;     // paleta de sonidos y progresion de partida (que "cancion" es)
+    uint32_t harmony = 1, melody = 1, drums = 1, bass = 1, form = 1, sound = 1;
+    static BeatSeeds from(uint32_t seed);
+    bool operator==(const BeatSeeds&) const = default;
+};
+
+struct BeatRequest {
+    std::string text;                    // lo que se escribio (la ultima vez)
+    Genre genre = Genre::Trap;
+    Mood mood = Mood::None, mood2 = Mood::None;
+    double bpm = 0;                      // 0: el del genero
+    int key = -1;                        // -1: la que mejor vaya; 0 = Do
+    int mode = 0;                        // 0: segun genero y ambiente; 1 mayor; 2 menor
+    double seconds = 0;                  // 0: la duracion habitual
+    int bars = 0;                        // compases pedidos ("16 compases"); manda sobre los segundos
+    // Lo que pidio la persona y no se toca al pedir cambios ("mas triste" no cambia el tempo si dijo 140).
+    bool fixedBpm = false, fixedKey = false, fixedMode = false;
+    int palette = -1;                    // idea de sonidos ya elegida (-1: elegirla)
+    int energy = 0;                      // -2 muy tranquila .. +2 a tope
+    int density = 0;                     // -2 pocas notas .. +2 muchas
+    int bass = 0;                        // -2 .. +2: peso del grave
+    int bright = 0;                      // -2 oscuro .. +2 brillante
+    int year = 0;                        // decada pedida (1990, 2000...); 0 = actual
+    bool noMelody = false, noDrums = false, noBass = false;
+    bool glide = false;                  // pidio expresamente glides en el 808
+    std::vector<Sound> want, avoid;
+    std::vector<SectionKind> sections;   // forma pedida entera; vacia: la del genero
+    std::vector<int> sectionBars;        // compases de cada una de 'sections' (vacio: los de costumbre)
+    std::vector<int> sung;               // donde canta una voz, para dejarle sitio: pulsos desde el principio, de dos en dos (desde, hasta)
+    std::vector<SectionKind> addSections, dropSections;  // "con puente", "sin intro"
+    bool startWithChorus = false;
+    bool loop = false;                   // "un loop de 8 compases": una vuelta sola, sin intro ni final, para repetirla
+    std::string progression;             // acordes pedidos ("i VI III VII"); vacio: los elige
+    BeatSeeds seeds;
+    bool operator==(const BeatRequest&) const = default;
+};
+// Texto (JSON) para guardar la receta en el proyecto y poder pedir cambios otro dia.
+std::string requestToText(const BeatRequest& r);
+bool requestFromText(const std::string& text, BeatRequest& out);
+
+// ---- Entender la peticion ----
+enum class RequestKind : int {
+    Nothing,   // no hay nada que hacer (o no se ha entendido nada)
+    New,       // una instrumental nueva
+    Another,   // otra idea con lo mismo ("otra", "otra parecida")
+    Change     // la anterior con cambios ("mas triste", "cambia solo la melodia")
+};
+struct ParsedRequest {
+    RequestKind kind = RequestKind::Nothing;
+    BeatRequest request;
+    std::vector<std::string> understood;  // "Género: trap", "Tempo: 140 BPM"...
+    std::vector<std::string> notUnderstood;  // palabras que no se han entendido, tal cual
+    std::vector<std::string> warnings;    // avisos (artista nombrado, tempo raro...)
+    std::vector<Sound> missing;           // instrumentos pedidos que no van a sonar (lo llena compose/build)
+    bool hadPrevious = false;             // habia una instrumental a la que pedir cambios
+    int count = 1;                        // cuantas propuestas pide ("hazme tres opciones"): para proposals()
+    std::string summary() const;          // un parrafo listo para ensenar
+};
+// 'previous' es la peticion de la instrumental que hay ahora (nullptr si no hay). 'seed' decide la idea cuando es
+// nueva u otra; en un cambio se conservan las semillas salvo las de lo que se pide cambiar.
+// Si una frase dicha al asistente es para la instrumental, o es una orden de mezcla, de proyecto o de componer una pista
+// suelta («sube la voz 2 dB», «hazme una batería de trap») y la tiene que atender otro.
+bool isForBeat(const std::string& text, const BeatRequest* previous = nullptr);
+ParsedRequest parseRequest(const std::string& text, const BeatRequest* previous = nullptr, uint32_t seed = 1);
+
+// Semillas para ofrecer varias propuestas de la misma peticion: ideas distintas de verdad (paleta, progresion,
+// melodia y ritmo), no la misma con dos notas cambiadas.
+std::vector<BeatRequest> proposals(const BeatRequest& r, int count);
+
+// ---- Composicion ----
+constexpr int kTicksPerBeat = 960;
+
+enum class Part : int { Kick, Bass, Snare, Hats, Perc, Chords, Pad, Arp, Lead, Counter, Fx, Ambience, Count };
+const char* partKey(Part p);  // "bombo", "bajo", "caja"... (estable, se guarda en el proyecto)
+
+struct Note {
+    int start = 0, length = 0;  // pulsos de kTicksPerBeat desde el inicio de la seccion
+    int pitch = 60;
+    int velocity = 100;
+    bool chromatic = false;     // fuera de la tonalidad a proposito (paso, dominante, glide)
+    bool operator==(const Note&) const = default;
+};
+struct SectionPlan {
+    SectionKind kind = SectionKind::Verse;
+    std::string name;    // "Verso 2"
+    int firstBar = 0, bars = 8;
+    int level = 2;       // 0..3: intensidad
+    int nth = 0;         // cuantas de su clase van antes
+    int cut = 0;         // pulsos de silencio de bateria y bajo al final (el corte antes de lo que viene)
+    bool fill = false;   // relleno de bateria al final
+    bool operator==(const SectionPlan&) const = default;
+};
+// Automatizacion de una pista en pulsos desde el principio de la cancion.
+struct AutoLane {
+    std::string target;                     // "" volumen (dB), "pan", o "<n>/<clave>": efecto n de la cadena
+    std::vector<std::pair<int, float>> points;
+    bool operator==(const AutoLane&) const = default;
+};
+struct FxSpec {
+    FxType type = FxType::Eq;
+    FxParams params{};
+    Part key = Part::Count;                 // sidechain de esa parte; Count: ninguno
+    bool operator==(const FxSpec&) const = default;
+};
+struct PartPlan {
+    Part part = Part::Lead;
+    std::string name;                       // nombre de la pista: "Melodía · Campana de cristal"
+    InstrumentType type = InstrumentType::Keys;
+    InstParams params{};
+    std::string preset;
+    std::vector<std::vector<Note>> notes;   // una lista por seccion
+    std::vector<FxSpec> chain;
+    std::vector<AutoLane> automation;
+    float pan = 0, reverbDb = -60, delayDb = -60;
+    float targetLufs = -20;                 // a que nivel debe quedar sonando sola
+    bool inDrumBus = false;
+};
+struct BeatPlan {
+    BeatRequest request;                    // con lo que faltaba ya decidido (tempo, tono, duracion)
+    std::string idea;                       // la paleta de sonidos: "Campanas oscuras"
+    std::string title;                      // el nombre que se ensena: el de la paleta o, si lo que nombra no suena, lo que se oye
+    double bpm = 140;
+    int num = 4, den = 4;
+    int key = 0;
+    pitch::Scale scale = pitch::Scale::Minor;
+    std::vector<compose::Chord> chords;     // el ciclo de acordes
+    std::vector<int> chordTicks;            // lo que dura cada uno
+    std::vector<SectionPlan> sections;
+    std::vector<PartPlan> parts;
+    std::vector<Sound> missing;             // pedidos que no tienen sitio en este genero
+    int barTicks() const { return kTicksPerBeat * 4 * num / den; }
+    int bars() const { return sections.empty() ? 0 : sections.back().firstBar + sections.back().bars; }
+    double seconds() const { return double(bars()) * barTicks() / kTicksPerBeat * 60.0 / bpm; }
+    const PartPlan* find(Part p) const;
+    std::string describe() const;           // "Trap oscuro · 140 BPM · Fa menor · 2:30 · Campanas oscuras"
+    std::string keyText() const;            // "Sib menor" (con bemoles o sostenidos segun la armadura)
+    std::string chordsText() const;         // "Fam Reb Lab Mib"
+};
+// Compone (milisegundos). Funcion pura.
+BeatPlan compose(const BeatRequest& r);
+
+// ---- Al proyecto ----
+struct BuildOptions {
+    int sampleRate = 48000;
+    bool balance = true;       // mide cada pista sola y ajusta su fader al nivel del genero
+    bool master = true;        // pone el master con services/mastering
+    double targetLufs = -14.0, ceilingDb = -1.0;
+    int threads = 0;           // hilos para medir y mezclar (0: la mitad de los nucleos, como mucho 4)
+    std::vector<Part> only;    // en un cambio parcial, las partes que cambian (changedParts): solo se miden esas y el
+                               // master se queda como esta. Tarda una parte de lo que tarda crearla entera
+    bool listen = false;       // deja en BeatBuild::audio como suena, para oirla antes de meterla en el proyecto
+};
+struct BeatBuild {
+    bool ok = false;
+    std::string error;         // en espanol, para ensenar tal cual
+    BeatPlan plan;
+    Project project;           // un proyecto aparte con solo la instrumental (se puede renderizar o guardar)
+    double lufs = -200, truePeakDb = -200;  // del master (solo si master)
+    std::vector<std::string> notes;         // avisos
+    // Con 'listen': la instrumental entera, estereo y a la frecuencia pedida (unos 23 MB por minuto). Un bucle trae las
+    // colas del final puestas en el principio: repetido no se nota donde se une.
+    std::shared_ptr<AudioBuffer> audio;
+};
+// Los picos (0..1) de un audio repartido en 'columns' trozos iguales, para dibujar su onda.
+std::vector<float> wavePeaks(const AudioBuffer& a, int columns);
+// Compone, mezcla y masteriza en un proyecto aparte. Tarda unos segundos: en un hilo de trabajo. 'progress' va de 0 a 1.
+BeatBuild build(const BeatRequest& r, const BuildOptions& o = {}, const std::atomic<bool>* cancel = nullptr,
+                std::atomic<double>* progress = nullptr);
+// Segundos que tardara build() en este equipo (aproximado: usa lo que tardo la ultima vez).
+double estimateBuildSeconds(const BeatRequest& r, const BuildOptions& o = {});
+
+struct ApplyOptions {
+    int64_t at = 0;                 // donde empieza (muestras; se ajusta al compas)
+    std::vector<Part> only;         // vacio: todo. Si no, solo cambia esas partes y no toca las demas pistas
+    bool setTempoAndKey = true;     // pone tempo, compas y tonalidad en el proyecto
+    bool useMaster = true;          // si el master esta vacio (o lo puso la instrumental anterior), pone el suyo
+};
+struct ApplyResult {
+    std::vector<std::string> trackIds;
+    int added = 0, replaced = 0, removed = 0;
+    std::vector<std::string> notes;  // avisos: "El tempo del proyecto pasa de 120 a 140 BPM"
+};
+// Mete la instrumental en el proyecto; si ya habia una puesta por aqui, la sustituye. La llamada la envuelve la
+// interfaz en UN paso de deshacer (beginEdit/endEdit). Si devuelve false no ha cambiado nada.
+bool apply(Project& p, const BeatBuild& b, const ApplyOptions& o, ApplyResult& out, std::string& error);
+// Que partes cambian entre dos peticiones (para ApplyOptions::only). Vacio: hay que cambiarlo todo.
+std::vector<Part> changedParts(const BeatRequest& before, const BeatRequest& after);
+// La receta de la instrumental que hay en el proyecto, si la hay.
+bool currentRequest(const Project& p, BeatRequest& out);
+
+}  // namespace surge::beat

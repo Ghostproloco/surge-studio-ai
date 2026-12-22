@@ -247,8 +247,13 @@ void drawPlaylist(App& app) {
     ImGui::SameLine();
     if (iconButton("addvocal", Icon::Mic, tb, false, false, "Nueva pista vocal")) app.addTrack(TrackRole::LeadVocal, "Voz principal");
     ImGui::SameLine();
-    if (iconButton("addinst", Icon::Keys, tb, false, false, "Nueva pista de instrumento (SURGE Synth)"))
-        app.addInstrumentTrack(InstrumentType::Synth);
+    if (iconButton("addinst", Icon::Keys, tb, false, false, "Nueva pista de instrumento: elige cuál y con qué sonido")) ImGui::OpenPopup("##instrumentos");
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * s, 8 * s));
+    if (ImGui::BeginPopup("##instrumentos")) {
+        app.instrumentMenu();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
     ImGui::SameLine();
     if (iconButton("import", Icon::Folder, tb, false, false, "Importar audio (Ctrl+I)")) app.requestImportDialog();
     ImGui::SameLine();
@@ -276,7 +281,8 @@ void drawPlaylist(App& app) {
     if (ImGui::Button("+", ImVec2(tb, tb))) app.spp_ = std::max(app.spp_ / 1.5, 0.05);
     ImGui::SetItemTooltip("Acercar (Ctrl + rueda). Se puede llegar a ver muestras individuales.");
     ImGui::SameLine();
-    if (ImGui::Button("Ajustar", ImVec2(0, tb))) {
+    if (ImGui::Button("Ajustar", ImVec2(0, tb)) || app.fitPending_) {
+        app.fitPending_ = false;
         int64_t end = std::max<int64_t>(P.contentEnd(), int64_t(sr) * 10);
         app.spp_ = std::max(1.0, double(end) / std::max(200.0f, ImGui::GetWindowWidth() - 230 * s) * 1.05);
         app.viewStart_ = 0;

@@ -19,8 +19,9 @@ std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t sta
     auto renderer = std::make_unique<Renderer>();  // ~20 KB: mejor en el montón
     renderer->setSampleRate(graph.sampleRate);
     renderer->reset();
-    // Cebado de las cadenas con latencia de buses y master: se renderiza antes y se descarta.
-    {
+    // Las cadenas con latencia de buses y master las ceba el propio renderizador, igual que en directo. Solo si piden
+    // mas de un bloque (un complemento con mucha latencia en un bus) se renderiza antes lo que falta y se descarta.
+    if (graph.prerollFrames > Renderer::kMaxBlock) {
         std::vector<float> junkL(Renderer::kMaxBlock), junkR(Renderer::kMaxBlock);
         int64_t pre = graph.prerollFrames;
         int64_t pos = start - pre;

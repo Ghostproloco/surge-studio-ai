@@ -187,10 +187,18 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     for (auto& b : p.buses) usesV5 = usesV5 || !b.outputBus.empty() || hasSc(b.inserts);
     for (auto& t : p.tracks) usesV5 = usesV5 || hasSc(t.inserts) || !t.paramAuto.empty();
     usesV5 = usesV5 || hasSc(p.masterInserts);
-    // 6: clips estirados. Una version anterior los abriria, pero al guardar perderia el estirado.
-    bool usesV6 = false;
-    for (auto& t : p.tracks)
+    // El 6: clips estirados (una version anterior los abriria, pero al guardar perderia el estirado), instrumentos nuevos
+    // (abriria la pista sin instrumento y perderia sus clips MIDI), la receta de una instrumental a peticion, la cancion
+    // con letra y el corte de agudos por debajo de 2 kHz.
+    auto hasLowLpf = [](const std::vector<Effect>& c) {
+        return std::any_of(c.begin(), c.end(), [](const Effect& e) { return e.type == FxType::Eq && e.params[fxp::EqLpf] < 2000.0f; });
+    };
+    bool usesV6 = !p.beat.empty() || !p.song.empty() || hasLowLpf(p.masterInserts);
+    for (auto& b : p.buses) usesV6 = usesV6 || hasLowLpf(b.inserts);
+    for (auto& t : p.tracks) {
+        usesV6 = usesV6 || hasLowLpf(t.inserts) || (t.isInstrument() && int(t.instrument.type) > int(InstrumentType::Drums));
         for (auto& c : t.clips) usesV6 = usesV6 || !c.stretch.empty();
+    }
     j["version"] = usesV6 ? 6 : (usesV5 ? 5 : (usesV4 ? 4 : (usesV3 ? 3 : (usesV2 ? 2 : 1))));
     j["app"] = std::string("SURGE STUDIO AI ") + SURGE_VERSION_STRING;
     j["id"] = p.id;
@@ -278,6 +286,12 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                 json notes = json::array();
                 for (const MidiNote& n : c.notes) notes.push_back(json::array({n.start, n.length, n.pitch, n.velocity}));
                 clips.back()["notes"] = notes;
+                // La letra va aparte: quien no la conozca abre las notas igual.
+                if (std::any_of(c.notes.begin(), c.notes.end(), [](const MidiNote& n) { return !n.text.empty(); })) {
+                    json texts = json::array();
+                    for (const MidiNote& n : c.notes) texts.push_back(n.text);
+                    clips.back()["noteTexts"] = texts;
+                }
             }
             if (!c.takeGroup.empty()) {
                 clips.back()["takeGroup"] = c.takeGroup;
@@ -366,6 +380,16 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                           {"tonal", m.tonal},         {"glue", m.glue},             {"fxIds", m.fxIds},
                           {"lufsBefore", m.lufsBefore}, {"lufsAfter", m.lufsAfter}, {"tpBefore", m.tpBefore},
                           {"tpAfter", m.tpAfter},     {"maxGrDb", m.maxGrDb},       {"notes", m.notes}};
+    }
+    if (!p.beat.empty()) {
+        json jt = json::array();
+        for (const auto& [part, id] : p.beat.tracks) jt.push_back(json::array({part, id}));
+        j["beat"] = {{"recipe", p.beat.recipe}, {"start", p.beat.start}, {"tracks", jt}, {"buses", p.beat.busIds}, {"markers", p.beat.markerIds}};
+    }
+    if (!p.song.empty()) {
+        json jt = json::array();
+        for (const auto& [part, id] : p.song.tracks) jt.push_back(json::array({part, id}));
+        j["song"] = {{"recipe", p.song.recipe}, {"start", p.song.start}, {"melody", p.song.melodyId}, {"tracks", jt}, {"buses", p.song.busIds}};
     }
     return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
@@ -544,7 +568,10 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                     c.restore = ClipRestore{};
                     c.stretch = ClipStretch{};
                     c.fadeIn = c.fadeOut = 0;
+                    const json texts = jc.value("noteTexts", json::array());
+                    size_t at = 0;
                     for (auto& jn : jc.value("notes", json::array())) {
+                        const size_t index = at++;
                         if (!jn.is_array() || jn.size() != 4) continue;
                         bool ok = true;
                         for (auto& v : jn) ok = ok && v.is_number_integer();
@@ -556,7 +583,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                         n.velocity = jn[3].get<int>();
                         if (n.start < 0 || n.length <= 0 || n.pitch < 0 || n.pitch > 127) continue;
                         n.velocity = std::clamp(n.velocity, 1, 127);
-                        c.notes.push_back(n);
+                        if (texts.is_array() && index < texts.size() && texts[index].is_string()) n.text = texts[index].get<std::string>();
+                        c.notes.push_back(std::move(n));
                     }
                 }
                 if (c.length > 0) t.clips.push_back(c);
@@ -681,6 +709,31 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                                     [&](const Effect& e) { return e.id == id; });
             });
             if (!m.fxIds.empty()) p.mastering = std::move(m);
+        }
+        if (j.contains("beat") && j["beat"].is_object()) {
+            const json& jb = j["beat"];
+            BeatInfo b;
+            b.recipe = jb.value("recipe", "");
+            b.start = std::max<int64_t>(0, jb.value("start", int64_t(0)));
+            for (auto& x : jb.value("tracks", json::array()))
+                if (x.is_array() && x.size() == 2 && x[0].is_string() && x[1].is_string()) b.tracks.emplace_back(x[0].get<std::string>(), x[1].get<std::string>());
+            for (auto& x : jb.value("buses", json::array()))
+                if (x.is_string()) b.busIds.push_back(x.get<std::string>());
+            for (auto& x : jb.value("markers", json::array()))
+                if (x.is_string()) b.markerIds.push_back(x.get<std::string>());
+            if (!b.recipe.empty()) p.beat = std::move(b);
+        }
+        if (j.contains("song") && j["song"].is_object()) {
+            const json& js = j["song"];
+            SongInfo s;
+            s.recipe = js.value("recipe", "");
+            s.start = std::max<int64_t>(0, js.value("start", int64_t(0)));
+            s.melodyId = js.value("melody", "");
+            for (auto& x : js.value("tracks", json::array()))
+                if (x.is_array() && x.size() == 2 && x[0].is_string() && x[1].is_string()) s.tracks.emplace_back(x[0].get<std::string>(), x[1].get<std::string>());
+            for (auto& x : js.value("buses", json::array()))
+                if (x.is_string()) s.busIds.push_back(x.get<std::string>());
+            if (!s.recipe.empty()) p.song = std::move(s);
         }
         out = std::move(p);
         return true;

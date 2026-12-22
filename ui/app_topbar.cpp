@@ -491,10 +491,9 @@ void App::drawTopBar() {
             if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) showLinks_ = true;
             if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
             if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
+            if (ImGui::MenuItem("Crear una instrumental...")) openBeat();
             if (hp && beginSubmenu("Nueva pista de instrumento")) {
-                if (ImGui::MenuItem("SURGE Synth")) addInstrumentTrack(InstrumentType::Synth);
-                if (ImGui::MenuItem("Sampler")) addInstrumentTrack(InstrumentType::Sampler);
-                if (ImGui::MenuItem("SURGE Drums (bateria)")) addInstrumentTrack(InstrumentType::Drums);
+                instrumentMenu();
                 endSubmenu();
             }
             if (ImGui::MenuItem("Exportar...", "Ctrl+E", false, hp)) showExport_ = true;
@@ -516,6 +515,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
                 ImGui::MenuItem("Audio desde enlaces", nullptr, &showLinks_);
+                ImGui::MenuItem("Crear una instrumental", nullptr, &showBeat_);
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
                 ImGui::MenuItem("Separar pistas", nullptr, &showStems_);

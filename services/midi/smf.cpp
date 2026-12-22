@@ -5,6 +5,7 @@
 #include <deque>
 #include <fstream>
 #include <map>
+#include <utility>
 
 #include "engine/timeline/midi_edit.h"
 #include "services/util/paths.h"
@@ -104,6 +105,8 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
         int64_t tick = 0;
         uint8_t status = 0;
         bool ended = false;
+        std::string lyric;       // letra a la espera de su nota (la que empieza en ese mismo pulso)
+        int64_t lyricTick = -1;
         while (tr.ok && tr.i < tr.n && !ended) {
             tick += tr.vlq();
             uint8_t b = tr.u8();
@@ -128,6 +131,12 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
                     out.tsDen = std::clamp(1 << std::min<int>(d[1], 5), 1, 32);
                 }
                 if (type == 0x2F) ended = true;
+                if (type == 0x05 && ml > 0 && ml < 256) {
+                    lyric.assign(reinterpret_cast<const char*>(d), ml);
+                    // El estandar separa palabras con espacios y lineas con saltos: aqui sobran.
+                    while (!lyric.empty() && uint8_t(lyric.back()) <= ' ') lyric.pop_back();
+                    lyricTick = tick;
+                }
                 tr.skip(ml);
                 status = 0;  // los meta y sysex anulan el estado en curso
                 continue;
@@ -153,6 +162,7 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
                 nt.pitch = d1;
                 nt.velocity = d2;
                 nt.channel = ch;
+                if (lyricTick == tick) nt.text = std::exchange(lyric, {}), lyricTick = -1;
                 open[key].push_back(nt);
             } else if (kind == 0x80 || kind == 0x90) {
                 auto it = open.find(key);
@@ -234,12 +244,13 @@ std::vector<uint8_t> write(const File& f) {
             int64_t tick;
             int order;  // las notas-off antes que las notas-on en el mismo pulso
             uint8_t s, d1, d2;
+            const std::string* text = nullptr;  // letra: va justo antes de su nota
         };
         std::vector<Ev> ev;
         for (const Note& n : t.notes) {
             const uint8_t ch = uint8_t(std::clamp(n.channel, 0, 15));
             const uint8_t p = uint8_t(std::clamp(n.pitch, 0, 127));
-            ev.push_back({std::max<int64_t>(0, n.tick), 1, uint8_t(0x90 | ch), p, uint8_t(std::clamp(n.velocity, 1, 127))});
+            ev.push_back({std::max<int64_t>(0, n.tick), 1, uint8_t(0x90 | ch), p, uint8_t(std::clamp(n.velocity, 1, 127)), n.text.empty() ? nullptr : &n.text});
             ev.push_back({std::max<int64_t>(0, n.tick) + std::max<int64_t>(1, n.lenTicks), 0, uint8_t(0x80 | ch), p, 64});
         }
         std::stable_sort(ev.begin(), ev.end(), [](const Ev& a, const Ev& b) {
@@ -257,6 +268,12 @@ std::vector<uint8_t> write(const File& f) {
         for (const Ev& e : ev) {
             putVlq(b, uint32_t(std::min<int64_t>(0x0FFFFFFF, e.tick - last)));
             last = e.tick;
+            if (e.text) {
+                b.insert(b.end(), {0xFF, 0x05});
+                putVlq(b, uint32_t(std::min<size_t>(e.text->size(), 255)));
+                b.insert(b.end(), e.text->begin(), e.text->begin() + long(std::min<size_t>(e.text->size(), 255)));
+                putVlq(b, 0);
+            }
             b.insert(b.end(), {e.s, e.d1, e.d2});
         }
         putVlq(b, 0);
@@ -326,6 +343,7 @@ std::vector<std::string> importToProject(const File& f, Project& p, int64_t at, 
                 mn.length = std::max<int64_t>(midi::kMinNoteLength, int64_t(std::llround(double(n.lenTicks) * spt)));
                 mn.pitch = n.pitch;
                 mn.velocity = n.velocity;
+                mn.text = n.text;
                 midi::addNote(*c, mn);
             }
             midi::fitClipToNotes(*c, len);
@@ -346,7 +364,8 @@ static void addTrackNotes(File& f, const std::string& name, const std::vector<mi
         sn.pitch = n.pitch;
         sn.velocity = n.velocity;
         sn.channel = channel;
-        if (sn.tick >= 0) st.notes.push_back(sn);
+        sn.text = n.text;
+        if (sn.tick >= 0) st.notes.push_back(std::move(sn));
     }
     std::stable_sort(st.notes.begin(), st.notes.end(), [](const Note& a, const Note& b) { return a.tick < b.tick; });
     f.tracks.push_back(std::move(st));
@@ -368,8 +387,8 @@ File exportFromProject(const Project& p, const std::vector<std::string>& trackId
             const auto v = midi::audibleNotes(c);
             all.insert(all.end(), v.begin(), v.end());
         }
-        // SURGE Drums sale por el canal 10 (percusion General MIDI), como lo esperan otros programas.
-        addTrackNotes(f, t.name, all, 0, tps, t.instrument.type == InstrumentType::Drums ? 9 : 0);
+        // Las baterias salen por el canal 10 (percusion General MIDI), como lo esperan otros programas.
+        addTrackNotes(f, t.name, all, 0, tps, isDrumMap(t.instrument.type) ? 9 : 0);
     }
     return f;
 }
@@ -386,7 +405,7 @@ File exportClip(const Project& p, const std::string& clipId) {
             if (k.id == clipId) owner = &t;
     const Clip* c = p.findClip(clipId);
     if (!c || !c->midi) return f;
-    const int ch = owner && owner->instrument.type == InstrumentType::Drums ? 9 : 0;
+    const int ch = owner && isDrumMap(owner->instrument.type) ? 9 : 0;
     addTrackNotes(f, c->name, midi::audibleNotes(*c), c->start, double(f.ppq) / p.samplesPerBeat(), ch);
     return f;
 }

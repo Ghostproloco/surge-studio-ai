@@ -59,6 +59,10 @@ std::string producerNormalize(const std::string& text);
 
 ProducerPlan producerInterpret(const std::string& request, const ProducerContext& ctx);
 
+// El instrumento de SURGE, con su sonido, que responde a unas palabras: "piano de fieltro", "808", "flauta", "sampler".
+// 'sound' queda en nullptr si se nombra un instrumento sin sonidos propios. false si nada responde a todas las palabras.
+bool findInstrument(const std::string& words, InstrumentType& type, const InstrumentPreset*& sound);
+
 // Texto de ayuda (lo que entiende el interprete).
 std::string producerHelp();
 

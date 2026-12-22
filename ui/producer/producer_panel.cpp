@@ -20,6 +20,7 @@
 #include "services/mastering/mastering.h"
 #include "services/producer/local_llm.h"
 #include "services/producer/tool_api.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
@@ -83,6 +84,7 @@ void App::producerAsk(const std::string& request) {
         producerSay("Espera a que conteste el modelo (o cancelalo).", kYellow);
         return;
     }
+    if (producerAskBeat(request)) return;
     if (settings_.producerEngine == 1 && !platform::kIsWeb)
         producerAskModel(request);
     else
@@ -226,13 +228,15 @@ void App::producerExecute() {
 void App::producerTick() {
     if (producer_.queue.empty() && !producer_.grouped) return;
     // Los pasos que dependen de un trabajo en segundo plano esperan a que termine.
-    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || vocal_.running || vocal_.partsRunning; };
+    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || vocal_.running || vocal_.partsRunning || bt_->changing; };
     while (!producer_.queue.empty() && !busy()) {
         const ProducerStep st = producer_.queue.front();
         producer_.queue.erase(producer_.queue.begin());
         std::string result;
         const std::string line = st.arg.empty() ? st.command : st.command + " " + st.arg;
+        producer_.stepping = true;
         const bool ok = runCommand(line, result);
+        producer_.stepping = false;
         if (!ok) {
             producerSay("Paro en \"" + st.text + "\": " + result, kRed);
             if (!producer_.queue.empty())

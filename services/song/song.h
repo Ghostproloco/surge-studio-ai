@@ -1,0 +1,408 @@
+#pragma once
+// SURGE · Canciones cantadas: letra, forma y melodía.
+//
+// De una letra en español y un estilo («trap triste con guitarra») a una canción: la forma que pide ESA letra, una
+// melodía cantable con la letra puesta en cada nota, dobles, coros y adornos, y la petición para que la voz entrenada la
+// cante. La instrumental la hace services/beat; aquí se le dice qué partes y cuántos compases necesita la letra, se
+// escribe la voz sobre sus acordes y se le marca dónde se canta para que su melodía calle ahí.
+//
+// Todo son reglas propias (prosodia del español, ritmo y dibujo melódico de cada género): ni modelos entrenados ni
+// melodías de nadie. Con la misma letra, el mismo estilo y la misma semilla sale siempre lo mismo.
+//
+// Orden normal de uso (ver LEEME):
+//   SongRequest r = song::requestFrom(letra, estilo, semilla);    // instantáneo, hilo de interfaz
+//   Song s = song::compose(r);                                    // unas décimas de segundo
+//   beat::BeatBuild b = beat::build(s.beat, ...);                 // segundos, hilo de trabajo
+//   beat::apply(proyecto, b, ...); song::apply(proyecto, s, ...); // un solo paso de deshacer
+//   song::makeSingJob(s, voz, ...);                               // petición «sing» para el trabajador de Python
+//   song::placeVoices(proyecto, s, ...);                          // cuando ha terminado de cantar; otro paso de deshacer
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "json.hpp"
+#include "services/beat/beat.h"
+#include "services/mastering/mastering.h"
+#include "services/voice/voice_library.h"
+
+namespace surge::song {
+
+// ---------------------------------------------------------------------------------------------------------------------
+// La letra
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Acento con el que se canta: con seseo (América) o distinguiendo la zeta (España).
+enum class Accent : int { Latin, Spain, Count };
+const char* accentKey(Accent a);   // "latino", "espana" (contrato con el trabajador)
+const char* accentName(Accent a);  // "Latino", "De España"
+
+// Cómo se dice la letra.
+enum class Delivery : int { Auto, Sung, Melodic, Spoken, Count };
+const char* deliveryKey(Delivery d);   // "auto", "cantado", "melodico", "hablado"
+const char* deliveryName(Delivery d);  // "Según el género", "Cantado", "Rap melódico", "Rap hablado"
+bool deliveryFromKey(const std::string& key, Delivery& out);
+
+// Una sílaba tal y como se canta: si dos vocales de palabras seguidas se juntan (sinalefa), es una sola.
+struct Syllable {
+    std::string text;                 // como se escribe: "bai", "la en"
+    std::vector<std::string> phones;  // sonidos, en el alfabeto del contrato (ver LEEME)
+    int core = 0;                     // en 'phones': la vocal que se sostiene
+    int word = 0;                     // palabra a la que pertenece su principio
+    bool stress = false;              // acentuada
+    bool joined = false;              // sinalefa: acaba en la palabra siguiente
+    bool wordEnd = false;             // con ella acaba una palabra
+    bool pause = false;               // detrás hay coma, punto...
+    bool stretch = false;             // la persona la escribió alargada ("nooo")
+    float weight = 0;                 // 0 átona .. 1 acento de una palabra importante
+    bool operator==(const Syllable&) const = default;
+};
+
+// Lo que va entre paréntesis: "(ey)", "(no te vayas)". Lo cantan las voces de apoyo.
+struct Aside {
+    int after = -1;                   // sílaba de la línea tras la que va (-1: antes de empezar)
+    std::string text;
+    std::vector<Syllable> syllables;
+    bool operator==(const Aside&) const = default;
+};
+
+struct Line {
+    std::string text;                 // la línea sin marcas ni paréntesis
+    std::vector<std::string> words;   // tal como se cantan ("24" -> "veinticuatro")
+    std::vector<Syllable> syllables;
+    std::vector<Aside> asides;
+    int metric = 0;                   // sílabas métricas (aguda +1, esdrújula -1)
+    int ending = 1;                   // 0 aguda, 1 llana, 2 esdrújula
+    std::string rhyme;                // sonidos desde la última vocal acentuada
+    std::string assonance;            // solo las vocales
+    char scheme = '-';                // letra de la rima dentro de su parte ('-': suelta)
+    int source = 0;                   // línea del texto original (empieza en 1)
+    bool question = false;
+    bool background = false;          // línea entera entre paréntesis: la cantan los coros
+    bool stanzaEnd = false;           // detrás había una línea en blanco
+    bool operator==(const Line&) const = default;
+};
+
+struct LyricSection {
+    beat::SectionKind kind = beat::SectionKind::Verse;
+    std::string title;                // "Verso 1", "Estribillo"
+    Delivery delivery = Delivery::Auto;  // "[Verso 1 - rapeado]"
+    bool proposed = false;            // no venía marcada: la propone el programa
+    bool instrumental = false;        // parte pedida sin voz ("[Solo]")
+    int sameAs = -1;                  // repite la letra de esa otra parte
+    int times = 1;                    // "(x2)": las líneas ya vienen repetidas
+    std::vector<Line> lines;
+    bool operator==(const LyricSection&) const = default;
+};
+
+enum class NoticeKind : int {
+    Info,       // algo que se ha entendido de una manera que conviene saber
+    Guess,      // una palabra leída por aproximación
+    Unreadable, // algo que no se puede cantar y se ha saltado
+    TooLong,    // línea demasiado larga para el tempo
+    Form,       // sobre las partes de la canción
+    Accents     // faltaban tildes y se han puesto al cantar
+};
+struct Notice {
+    NoticeKind kind = NoticeKind::Info;
+    int source = 0;        // línea del texto original (0: ninguna en concreto)
+    std::string text;      // qué pasa y qué se puede hacer
+    std::string word;      // la palabra de la que habla, si es una
+    std::string fix;       // la línea cambiada, si hay una propuesta
+    bool operator==(const Notice&) const = default;
+};
+
+struct Lyrics {
+    std::string title;         // si la letra lo decía
+    std::vector<LyricSection> sections;
+    std::vector<Notice> notices;
+    bool marked = false;       // la letra traía sus partes marcadas
+    std::string error;         // "" si se puede usar
+    bool ok() const { return error.empty() && !sections.empty(); }
+    int lines() const;
+    int syllables() const;
+    // La letra con sus partes marcadas ("[Verso 1]"), para enseñar la propuesta y que se pueda retocar.
+    std::string toText() const;
+};
+// Bytes de un archivo de texto (UTF-8, UTF-16 o el ANSI de Windows) a UTF-8.
+std::string decodeLyricsFile(const std::string& bytes);
+Lyrics readLyrics(const std::string& text, Accent accent = Accent::Latin);
+// Una sola línea o palabra (para el piano roll: "¿cómo suena esto?").
+Line readLine(const std::string& text, Accent accent = Accent::Latin, std::vector<Notice>* notices = nullptr);
+// "te vi bai-LAN-do SO-la en_el": cómo se ha partido, para enseñarlo y para las pruebas.
+std::string spelled(const Line& l);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// La petición
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Una semilla por decisión, como en la instrumental: cambiar una no mueve las demás.
+struct SongSeeds {
+    uint32_t rhythm = 1, melody = 1, parts = 1;
+    static SongSeeds from(uint32_t seed);
+    bool operator==(const SongSeeds&) const = default;
+};
+
+struct SongRequest {
+    std::string lyrics;                       // la letra tal como la escribió la persona
+    beat::BeatRequest beat;                   // el estilo (de beat::parseRequest); la forma la pone la letra
+    Accent accent = Accent::Latin;
+    Delivery verse = Delivery::Auto, chorus = Delivery::Auto;
+    voice::VoiceRange voice;                  // registro de la voz entrenada (Hz); sin él, uno medio
+    SongSeeds seeds;
+    int transpose = 0;                        // la persona quiere la voz más arriba o más abajo (semitonos)
+    int pace = 0;                             // -1 más suelta y con más aire .. +1 más apretada
+    // Voces de apoyo: -1 según el género y la parte; 0 ninguna; 1 pocas; 2 muchas.
+    int doubles = -1, harmonies = -1, adlibs = -1;
+    float tune = -1;                          // afinación dura (autotune) 0..1; -1: la del género
+    int repeatChorus = -1;                    // repetir el estribillo al final si la letra es corta (-1 decide, 0 no, 1 sí)
+    bool operator==(const SongRequest& o) const;
+};
+// Lo que la frase del estilo dice de la voz ("rapeado", "con autotune", "sin coros", "con acento de España"). Añade lo
+// entendido a 'said' y devuelve la frase sin esas palabras, que es la que se pasa a beat::parseRequest.
+std::string readVoiceWords(const std::string& style, SongRequest& r, std::vector<std::string>& said);
+// Todo en uno: la letra y una frase con el estilo. 'summary' recibe lo que se ha entendido, para enseñarlo.
+SongRequest requestFrom(const std::string& lyrics, const std::string& style, uint32_t seed, std::string* summary = nullptr);
+// Varias canciones distintas con la misma letra (otra idea de instrumental, otro ritmo y otra melodía).
+std::vector<SongRequest> proposals(const SongRequest& r, int count);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// La canción
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Nota de la voz, en pulsos (beat::kTicksPerBeat por negra) desde el principio de la canción. Empieza donde suena la vocal.
+struct SungNote {
+    int start = 0, length = 0;
+    int pitch = 60;
+    int velocity = 96;
+    int end() const { return start + length; }
+    bool operator==(const SungNote&) const = default;
+};
+
+struct SungLine {
+    std::string id;                            // "v1-3": parte y número
+    int section = 0;                           // en Song::sections
+    Line line;
+    std::vector<std::vector<SungNote>> notes;  // una lista por sílaba; varias notas = adorno
+    Delivery delivery = Delivery::Sung;
+    int from = 0, to = 0;                      // el hueco que le toca (pulsos)
+    int tune = -1;                             // las líneas con el mismo número comparten melodía
+    uint32_t seed = 0;                         // 0: la de la canción; otra: "otra melodía para esta línea"
+    int take = 0;                              // 0: la primera; 1, 2...: "otra toma" de la misma melodía
+    bool triplet = false;                      // va en tresillos
+    bool edited = false;                       // la persona ha tocado sus notas: no se cambian solas
+    std::string sung;                          // huella de lo que se cantó la última vez ("": nunca)
+    bool empty() const { return notes.empty(); }
+    int start() const;                         // primera nota
+    int end() const;                           // final de la última
+    bool operator==(const SungLine&) const = default;
+};
+
+struct SongSection {
+    beat::SectionKind kind = beat::SectionKind::Verse;
+    std::string name;
+    int firstBar = 0, bars = 8;
+    int lyric = -1;                            // en la letra; -1: sin voz
+    bool operator==(const SongSection&) const = default;
+};
+
+enum class VoiceRole : int { Lead, Double, Harmony, Adlib, Count };
+const char* voiceRoleKey(VoiceRole r);  // "lead", "double", "harmony", "adlib" (contrato)
+
+struct VoicePart {
+    std::string id;                            // "principal", "doble-izq", "coro-alto", "adornos"...
+    std::string name;                          // "Voz principal"
+    VoiceRole role = VoiceRole::Lead;
+    float volumeDb = 0, pan = 0;               // respecto a la principal
+    std::vector<SungLine> lines;               // su 'id' es el de la línea principal a la que acompañan
+    bool operator==(const VoicePart&) const = default;
+};
+
+// Cómo tiene que cantar (0..1), para el trabajador.
+struct SingStyle {
+    float glide = 0.3f, vibrato = 0.3f, tune = 0.3f, energy = 0.6f, breath = 0.4f, loose = 0.2f;
+    bool operator==(const SingStyle&) const = default;
+};
+
+struct Song {
+    bool ok = false;
+    std::string error;                         // en español, para enseñarlo tal cual
+    SongRequest request;
+    beat::BeatRequest beat;                    // la petición de la instrumental, con la forma de esta letra y sitio para la voz
+    std::string title;                         // para nombrar el proyecto
+    double bpm = 120;
+    int num = 4, den = 4;
+    int key = 0;
+    pitch::Scale scale = pitch::Scale::Minor;
+    std::vector<compose::Chord> chords;        // el ciclo de acordes, que empieza con cada parte
+    std::vector<int> chordTicks;
+    int low = 48, high = 67;                   // registro que se ha usado para esta voz (notas MIDI)
+    std::vector<SongSection> sections;
+    std::vector<VoicePart> parts;              // la primera es la voz principal
+    SingStyle style;
+    std::string sungBy;                        // archivo de la voz que la cantó la última vez ("": nadie)
+    // Lo que medía la música sola y lo que midió la mezcla con la voz al hacer el máster de la canción (LUFS; 0: aún no).
+    // No cuentan al comparar: son del proyecto, no de la composición.
+    double musicLufs = 0, mixLufs = 0;
+    std::vector<Notice> notices;               // los de la letra y los de la canción
+    int barTicks() const { return beat::kTicksPerBeat * 4 * num / den; }
+    int bars() const { return sections.empty() ? 0 : sections.back().firstBar + sections.back().bars; }
+    int ticks() const { return bars() * barTicks(); }
+    double secondsOf(int tick) const { return double(tick) / beat::kTicksPerBeat * 60.0 / bpm; }
+    double seconds() const { return secondsOf(ticks()); }
+    const VoicePart* lead() const { return parts.empty() ? nullptr : &parts[0]; }
+    const SungLine* find(const std::string& lineId, const std::string& part = "principal") const;
+    SungLine* find(const std::string& lineId, const std::string& part = "principal");
+    const compose::Chord& chordAt(int tick) const;  // acorde que suena en ese instante
+    int sectionAt(int tick) const;             // índice, -1 si no hay
+    std::string describe() const;              // "Trap triste · 140 BPM · Fa menor · 2:12 · 24 líneas"
+    bool operator==(const Song& o) const;
+};
+
+// Compone la canción entera. Función pura.
+Song compose(const SongRequest& r);
+// Vuelve a componer con otra petición respetando las líneas que la persona ha tocado a mano o ha pedido cambiar (si
+// siguen con el mismo texto en el mismo sitio de su parte y el compás no ha cambiado).
+Song recompose(const SongRequest& r, const Song& before);
+// "Otra melodía para esta línea": cambia solo sus notas (y las de sus dobles y coros). Con 'repeats', también donde esa
+// misma frase vuelve a sonar (los demás estribillos). false si no existe la línea.
+bool rewriteLine(Song& s, const std::string& lineId, uint32_t seed, bool repeats = false);
+// Lleva las notas de esa línea a las demás veces que se canta la misma frase (los otros estribillos). Cuántas ha cambiado.
+int copyToRepeats(Song& s, const std::string& lineId);
+// "Otra toma de esta línea": la misma letra y las mismas notas, cantadas otra vez (con sus dobles y coros). Queda pendiente
+// de cantar. false si no existe la línea.
+bool anotherTake(Song& s, const std::string& lineId);
+// Notas puestas a mano en una línea (una lista por sílaba). false si no casan con sus sílabas.
+bool setLineNotes(Song& s, const std::string& lineId, const std::vector<std::vector<SungNote>>& notes);
+// Vuelve a escribir dobles, coros y adornos a partir de la voz principal, y el sitio que le deja la instrumental.
+void rebuildParts(Song& s);
+// Si un cambio pedido a la instrumental ("más lenta", "en La menor", "con puente") obliga a volver a componer la voz.
+bool needsNewVoice(const beat::BeatRequest& before, const beat::BeatRequest& after);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Medidas (para las pruebas, la consola y quien quiera enseñar un resumen)
+// ---------------------------------------------------------------------------------------------------------------------
+struct SongStats {
+    int lines = 0, syllables = 0, notes = 0;
+    double stressStrong = 0;      // % de sílabas acentuadas en parte fuerte (pulso o acento propio del género)
+    double stressBeat = 0;        // % que caen justo en un pulso
+    double weakDown = 0;          // % de átonas en el primer pulso del compás (cuantas menos, mejor)
+    double chordStrong = 0;       // % de notas en pulso o largas que son del acorde
+    double chordOrColor = 0;      // % que son del acorde o un color que casa con él (novena, sexta, séptima...)
+    double rateMean = 0, rateMax = 0;  // sílabas por segundo (media cantando y peor línea)
+    int low = 0, high = 0;        // ámbito
+    double stepwise = 0;          // % de movimientos de nota repetida o de grado
+    double bigLeaps = 0;          // % de saltos de más de una quinta
+    int maxLeap = 0;              // mayor salto dentro de una línea
+    int stillRun = 0;             // sílabas seguidas en la misma nota, en la línea cantada que más
+    double verseCenter = 0, chorusCenter = 0;   // altura media (pesada por duración)
+    double verseLong = 0, chorusLong = 0;       // la nota más larga de cada línea, de media (segundos)
+    double tuneRepeat = 0;        // % de notas de versos con la misma melodía que coinciden con su modelo
+    double chorusRepeat = 0;      // % del estribillo cuyo ritmo ya había sonado en él
+    double restMin = 0, restMean = 0;  // silencio entre líneas (segundos)
+    double melisma = 0;           // % de sílabas con más de una nota
+};
+SongStats measure(const Song& s);
+// Choques de la voz con la instrumental: notas de la voz que se quedan 0,3 s o más a medio tono de otra que suena, sin ser
+// del acorde ni un color suyo; y notas de la melodía de la instrumental que empiezan mientras se canta.
+struct Clash {
+    int semitones = 0;            // notas de la voz que chocan
+    int leadOver = 0;             // notas de melodía o contramelodía encima de la voz
+};
+Clash countClashes(const Song& s, const beat::BeatPlan& plan);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// El proyecto
+// ---------------------------------------------------------------------------------------------------------------------
+struct ApplyOptions {
+    int64_t at = -1;            // donde empieza (muestras); -1: donde está la instrumental del proyecto, o el principio
+    bool setLyrics = true;      // pone la letra con sus tiempos en el apuntador
+};
+struct ApplyResult {
+    std::string trackId;        // pista MIDI de la melodía
+    std::vector<std::string> notes;
+};
+// Pone (o sustituye) la pista de la melodía con su letra. Llamarla dentro de un paso de deshacer. Si devuelve false no
+// ha cambiado nada.
+bool apply(Project& p, const Song& s, const ApplyOptions& o, ApplyResult& out, std::string& error);
+// La canción que hay en el proyecto, con lo que la persona haya cambiado en el piano roll ya puesto.
+bool currentSong(const Project& p, Song& out);
+// Compara la pista de la melodía con la canción: mete en 's' las notas cambiadas, marca esas líneas como tocadas y
+// devuelve sus identificadores. 'warnings' avisa de sílabas que se han quedado sin nota.
+std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings = nullptr);
+// Guarda en el proyecto el estado de la canción (tras cantar o cambiar una línea).
+void store(Project& p, const Song& s);
+
+// ---- Cantar ----
+struct SingOptions {
+    std::string baseDir, guideDir;             // modelos del motor y voz guía
+    std::string outDir;                        // carpeta de los WAV
+    std::string guideVoice = "auto";
+    std::string device = "auto", precision = "auto";
+    int threads = 0;
+    std::string cancelFile;
+    int sampleRate = 48000;
+    uint32_t seed = 1;
+    std::vector<std::string> lines;            // vacío: todas; si no, solo esas (con sus dobles y coros)
+};
+struct SingOutput {
+    std::string part;                          // id de la parte
+    std::string path;                          // WAV que escribirá
+};
+struct SingJob {
+    nlohmann::json request;                    // orden «sing» del trabajador
+    std::vector<SingOutput> outputs;
+    std::vector<std::string> lines;            // líneas que canta
+    std::string voice;                         // archivo de la voz que las canta
+    double origin = 0;                         // segundo de la canción en el que empieza el WAV (0 si es entera)
+    double seconds = 0;
+};
+// Prepara la petición. false si la voz no tiene el permiso en regla o no hay nada que cantar (el motivo, en 'error').
+bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions& o, SingJob& out, std::string& error);
+// Líneas que hay que (volver a) cantar: las que no se han cantado o han cambiado desde entonces (ellas, sus coros o sus
+// adornos). Con 'voice', todas si las cantó otra voz.
+std::vector<std::string> pendingLines(const Song& s, const std::string& voice = {});
+void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice = {});
+// Líneas que el cantante no ha podido hacer (lo dice en sus avisos): salen del trabajo antes de colocar las voces, así que
+// su trozo de antes no se toca y siguen pendientes. Devuelve false si no queda ninguna cantada.
+bool dropFailed(Song& s, SingJob& job, const std::vector<std::string>& failed);
+
+// ---- Las voces cantadas, al proyecto ----
+struct SungFile {
+    std::string part;                          // id de la parte
+    std::shared_ptr<MediaItem> media;          // el WAV ya importado
+};
+struct VoiceMix {
+    std::string part;
+    std::vector<Effect> chain;                 // cadena de services/vocal para este estilo (sin identificadores)
+    float volumeDb = 0, pan = 0, reverbDb = -60, delayDb = -60;
+    double peakDb = -200;                      // pico habitual mientras canta, con su cadena y antes del fader (solo la principal)
+    std::vector<std::string> notes;            // por qué cada ajuste
+};
+// Analiza las voces y decide su cadena, su nivel y sus envíos. Tarda unos segundos: en un hilo de trabajo. 'musicLufs' es
+// la sonoridad de la instrumental antes del master (musicLoudness): la voz se pone respecto a ella.
+double musicLoudness(const Project& p);
+std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel = nullptr);
+struct PlaceResult {
+    std::vector<std::string> trackIds;
+    std::vector<std::string> notes;
+};
+// Crea las pistas de voz, con sus buses, silencia la melodía MIDI y hace que la música baje un poco mientras se canta; si 'job' es solo de algunas líneas y las pistas ya
+// están, cambia nada más esos trozos (lo de antes queda como toma anterior, para poder volver). 'mix' puede ir vacío si
+// las pistas ya existen. Llamarla dentro de un paso de deshacer. Si devuelve false no ha cambiado nada.
+bool placeVoices(Project& p, Song& s, const SingJob& job, const std::vector<SungFile>& files, const std::vector<VoiceMix>& mix,
+                 PlaceResult& out, std::string& error);
+// El máster de la instrumental se midió sin nadie cantando: con la voz encima, la canción saldría más fuerte de la cuenta y
+// el limitador trabajaría de más. Esto mide la mezcla con las voces ya puestas y prepara el suyo. Tarda unos segundos: en un
+// hilo de trabajo, con una copia del proyecto que ya tenga las voces ('pool' debe tener sus audios).
+MasterPlan planSongMaster(Project withVoices, const MediaPool& pool, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
+// Lo pone, dentro del mismo paso de deshacer que las voces. Un máster hecho a mano no se toca: entonces devuelve false.
+bool setSongMaster(Project& p, const MasterPlan& plan);
+
+// ---- En texto (para el proyecto) ----
+std::string songToText(const Song& s);
+bool songFromText(const std::string& text, Song& out);
+
+}  // namespace surge::song

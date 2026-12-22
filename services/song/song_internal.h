@@ -1,0 +1,205 @@
+#pragma once
+// Interno de services/song: lectura de palabras, ritmos de cada género y piezas del compositor. La interfaz usa song.h.
+#include <algorithm>
+#include <array>
+#include <string>
+#include <vector>
+
+#include "services/beat/beat_internal.h"
+#include "services/song/song.h"
+
+namespace surge::song {
+
+using beat::Genre;
+using beat::mixSeed;
+using beat::SectionKind;
+using compose::Chord;
+using compose::Rng;
+
+// ---- Letras y texto ----
+using Text = std::u32string;
+Text toText32(const std::string& utf8);
+std::string toUtf8(const Text& t);
+char32_t lowerOf(char32_t c);          // minúscula, también con tilde
+char32_t upperOf(char32_t c);
+char32_t plainOf(char32_t c);          // minúscula sin tilde ni diéresis (la eñe se queda)
+bool isLetter(char32_t c);             // letra latina, con o sin tilde
+bool isDigit(char32_t c);
+bool isUpper(char32_t c);
+bool isVowelLetter(char32_t c);        // a e i o u, con o sin tilde
+Text lowered(const Text& t);
+std::string plainText(const std::string& utf8);   // minúsculas, sin tildes ni signos y con un espacio entre palabras
+std::string trimmed(const std::string& s);
+
+// ---- Palabras ----
+// Una sílaba suelta, antes de juntarla con las vecinas.
+struct ReadSyl {
+    std::string text;
+    std::vector<std::string> onset, nucleus, coda;
+    float weight = 0;
+    bool stretch = false;
+};
+struct ReadWord {
+    std::string text;                  // como se canta
+    std::vector<ReadSyl> syl;
+    bool pause = false;                // detrás hay coma, punto...
+    bool foreign = false;
+};
+
+bool isVowelPhone(const std::string& p);     // a e i o u
+bool isGlidePhone(const std::string& p);     // j w
+
+// Parte una palabra escrita en español. 'stress' fuerza la sílaba tónica (-1: según las reglas, contando desde el
+// final con valores negativos menores: -2 la última, -3 la penúltima).
+ReadWord splitSpanish(const Text& word, Accent accent, int stress = -1);
+// Cuánto pesa el acento de una palabra al cantarla: 0 átona .. 1 palabra con contenido.
+float wordWeight(const std::string& lowerWord);
+// Un trozo sin espacios de la letra ("24/7", "BMW", "baby", "corazón,") en las palabras que se cantan. 'english': la
+// palabra de al lado es inglesa ("come on"). 'caps': toda la línea va en mayúsculas.
+std::vector<ReadWord> readToken(const Text& token, const Text& next, bool english, bool caps, Accent accent, int source, std::vector<Notice>* notices);
+// Si es una palabra inglesa del diccionario que no se confunde con una española.
+bool clearlyEnglish(const Text& token);
+// Pone la tilde que falta («corazon», «tu me miras»), si no hay duda. 'next' es la palabra de detrás ("" al acabar la línea).
+bool restoreAccent(Text& word, const Text& next);
+// "veintitrés mil" ... El género de "uno" depende de lo que se cuenta.
+std::string numberWords(long long n, bool feminine, bool beforeNoun);
+// Primera entrada mal escrita del diccionario, o vacío. Para las pruebas.
+std::string dictionaryProblem();
+
+// ---- Cómo se canta cada género ----
+struct FlowDef {
+    Genre genre;
+    Delivery verse, chorus;
+    float rateVerse, rateChorus, rateMax;   // sílabas por segundo: cómodas en verso y estribillo, y el tope
+    std::array<float, 16> strong;           // fuerza de cada semicorchea del compás para una sílaba acentuada (12 en 3/4)
+    float repeat;                           // gusto por repetir nota (0 canto, 1 rap)
+    float leap;                             // gusto por los saltos
+    float melisma;                          // parte de los finales de frase con adorno
+    float triplet;                          // parte de las melodías que van en tresillos
+    float penta;                            // cuánto se evitan los grados que no son de la pentatónica
+    SingStyle style;
+    int doubles, harmonies, adlibs;         // 0 ninguna, 1 pocas, 2 muchas
+    const char* adlibWords;                 // "ey|yeah|uh"
+    std::array<const char*, 4> verseTunes, chorusTunes;   // melodía de cada cuatro líneas: "a?b.a?c."
+    int fillBars;                           // compases sin voz detrás del estribillo (interludio del género)
+};
+const FlowDef& flowDef(Genre g);
+// Cómo se dice una parte con esta petición.
+Delivery deliveryOf(const SongRequest& r, const FlowDef& f, SectionKind k, Delivery asked);
+// Un pulso cuenta como parte fuerte si es negra o uno de los acentos propios del género.
+constexpr float kStrong = 0.56f;
+
+// ---- Forma ----
+struct LineSlot {
+    int line = 0;                  // en su parte de la letra
+    int bar = 0, bars = 2;         // desde el principio de la parte; 0 compases: medio (dos líneas cortas en uno)
+    bool half = false;             // la segunda mitad de ese compás
+};
+struct FormPart {
+    SectionKind kind = SectionKind::Verse;
+    std::string name;
+    int lyric = -1, bars = 8;
+    std::vector<LineSlot> lines;
+};
+// Partes y compases que pide esta letra a este tempo. Añade a 'notices' las líneas que no caben con holgura.
+std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const FlowDef& f, double bpm, int num, int den, std::vector<Notice>& notices);
+// Sílabas que cuenta una línea a efectos de tiempo (las comas y las alargadas ocupan).
+double lineWeight(const Line& l);
+double rateOf(const SongRequest& r, const FlowDef& f, SectionKind k, Delivery d);   // sílabas por segundo cómodas
+// Dónde partir una línea larga: índice de la primera sílaba de la segunda mitad (0: no se puede).
+int splitPoint(const Line& l);
+
+// ---- Ritmo ----
+// El carácter rítmico de una melodía: se elige con la semilla y lo comparten todas las líneas que la cantan.
+struct Groove {
+    uint32_t seed = 1;
+    int start = 0;                 // dónde le gusta empezar (pasos; negativo: anacrusa)
+    float pace = 1;                // más apretada (<1) o más suelta (>1)
+    bool triplet = false;
+    bool echo = false;             // la segunda mitad repite el dibujo de la primera
+    float drag = 1;                // cuánto alarga las acentuadas
+};
+struct RhythmIn {
+    const Line* line = nullptr;
+    int perBar = 16, perBeat = 4;  // pasos por compás y por pulso
+    int earliest = 0;              // primer paso en el que puede empezar (negativo si cabe una anacrusa)
+    int latest = 15;               // último paso en el que puede empezar una sílaba
+    double pace = 2;               // pasos por sílaba cómodos
+    double steady = 1.25;          // cuánto insiste en esa velocidad (más al cantar: notas largas de verdad)
+    double hold = 0;               // cuánto se quedan las acentuadas (el estribillo las sostiene)
+    const float* strong = nullptr;
+    Groove groove;
+    const std::vector<int>* model = nullptr;        // dónde empieza cada sílaba de la melodía que se imita
+    int modelStress = -1000;                        // y dónde cae su último acento
+};
+// Paso en el que empieza cada sílaba. Vacío si no caben. 'score': lo bueno que es el reparto (media por sílaba).
+std::vector<int> placeSyllables(const RhythmIn& in, double* score = nullptr);
+int lastStress(const Line& l);     // índice de la última sílaba acentuada
+
+// ---- Melodía ----
+// Los acordes de la canción, contados desde el principio de cada parte.
+struct Harmony {
+    std::vector<Chord> chords;
+    std::vector<int> ticks;
+    int key = 0;
+    bool major = false;
+    uint32_t mask = 0;                 // notas de la tonalidad
+    int loop() const;
+    int indexAt(int tick) const;       // tick desde el principio de la parte
+    // El acorde de una nota es el que suena mientras dura casi toda ella: la que se adelanta al compás ya es del siguiente.
+    int indexFor(int start, int length) const { return indexAt(start + std::max(0, length / 2 - 1)); }
+    uint32_t maskOver(int chord) const;   // las que se pueden cantar encima de ese acorde
+};
+// Cómo casa una nota con un acorde: 1 es suya, 0.5 un color que le va, 0 choca.
+float fitOf(const Chord& c, int pitch, bool major);
+
+// Una nota por poner.
+struct Slot {
+    int start = 0, length = 0;         // pulsos desde el principio de la parte
+    float weight = 0;                  // acento de la sílaba
+    float strong = 0;                  // fuerza de su sitio en el compás
+    bool wordEnd = false, stress = false, breath = false;   // breath: delante hay un silencio
+    bool lastStress = false;
+};
+enum class Cadence : int { Open, Closed };
+// El dibujo de una melodía.
+struct Shape {
+    uint32_t seed = 1;
+    std::array<float, 5> contour{};    // altura (-1..1) al 0, 25, 50, 75 y 100 % de la frase
+    float center = 60, span = 5;       // notas MIDI
+    int lo = 48, hi = 72;
+    Cadence cadence = Cadence::Closed;
+    float repeat = 0.4f, leap = 0.4f, penta = 0.2f;
+    float tick = 0.0005f;              // segundos de un pulso
+    bool spoken = false;
+};
+// Una nota por hueco. 'model' (vacío o del mismo tamaño): la nota a la que se quiere parecer (-1: libre). 'score' recibe
+// la puntuación media por nota.
+std::vector<int> drawMelody(const std::vector<Slot>& slots, const Harmony& h, const Shape& s, const std::vector<int>& model, double* score = nullptr);
+// Lo que tiene de pegadiza una frase (más es mejor): variedad justa, un solo punto alto, dibujo claro.
+double hookScore(const std::vector<Slot>& slots, const std::vector<int>& pitches, bool chorus, bool spoken);
+
+// ---- Composición ----
+// Lo que hace falta para escribir una línea, sacado de la canción (vale también para una abierta de un proyecto).
+struct Stage {
+    const Song& s;
+    const FlowDef& f;
+    Harmony h;
+    int bar = 3840;                    // pulsos por compás
+    explicit Stage(const Song& song);
+    int ticksOf(double seconds) const { return int(seconds * s.bpm * beat::kTicksPerBeat / 60.0 + 0.5); }
+    double secondsOf(int ticks) const { return double(ticks) / beat::kTicksPerBeat * 60.0 / s.bpm; }
+    int swung(int tick) const;         // con el mismo balanceo que la batería
+    int sectionStart(int section) const { return s.sections[size_t(section)].firstBar * bar; }
+    const Chord& chordAt(int section, int tick) const { return h.chords[size_t(h.indexAt(tick - sectionStart(section)))]; }
+    const Chord& chordFor(int section, int start, int length) const { return h.chords[size_t(h.indexFor(start - sectionStart(section), length))]; }
+    float strongAt(int section, int tick, bool triplet) const;   // fuerza de ese sitio del compás
+};
+// Dobles, coros y adornos a partir de la voz principal, y los huecos que deja libres la instrumental.
+void writeBackings(Song& s);
+int midiOf(double hz);
+
+// Una nota de la voz de apoyo o del adorno: cuánto dura una sílaba cantada deprisa pero clara.
+constexpr double kShortest = 0.11;     // segundos
+
+}  // namespace surge::song

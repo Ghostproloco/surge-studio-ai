@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <sstream>
 
 #include "dsp/effects/fx_params.h"
 #include "services/compose/compose.h"
@@ -18,6 +19,47 @@ namespace surge {
 // ===========================================================================
 // Normalizacion y utilidades de texto
 // ===========================================================================
+
+bool findInstrument(const std::string& words, InstrumentType& type, const InstrumentPreset*& sound) {
+    const auto split = [](std::string t) {
+        std::vector<std::string> v;
+        for (char& c : t)
+            if (c == '_' || c == '-' || c == ',' || c == '.' || c == ':' || c == ';') c = ' ';
+        std::istringstream in(t);
+        for (std::string w; in >> w;)
+            if (w != "de" && w != "del" && w != "la" && w != "el" && w != "un" && w != "una" && w != "con" && w != "y" && w != "surge") v.push_back(w);
+        return v;
+    };
+    // "campanas" y "campana", "electricas" y "electrica": la s del plural no cuenta.
+    const auto same = [](std::string a, std::string b) {
+        if (a.size() > 3 && a.back() == 's') a.pop_back();
+        if (b.size() > 3 && b.back() == 's') b.pop_back();
+        return a == b || (a.size() >= 4 && b.rfind(a, 0) == 0);
+    };
+    const std::vector<std::string> asked = split(producerNormalize(words));
+    if (asked.empty()) return false;
+    double best = 0;
+    const auto offer = [&](const std::string& name, InstrumentType t, const InstrumentPreset* s, double extra) {
+        const std::vector<std::string> has = split(producerNormalize(name));
+        double score = has.size() == asked.size() ? 5 + extra : 0;  // el nombre entero gana a un trozo de otro mas largo
+        for (size_t i = 0; i < asked.size(); ++i) {
+            const auto it = std::find_if(has.begin(), has.end(), [&](const std::string& h) { return same(asked[i], h); });
+            if (it == has.end()) return;
+            score += 10 + (size_t(it - has.begin()) == i ? 3 : 0) + (*it == asked[i] ? 1 : 0);
+        }
+        score -= double(has.size()) * 0.5;  // de dos que responden, el mas corto: "piano" antes que "piano electrico"
+        if (score > best) best = score, type = t, sound = s;
+    };
+    for (int k = 0; k < int(InstrumentType::Count); ++k) {
+        const InstrumentInfo& in = instrumentInfo(InstrumentType(k));
+        const std::vector<InstrumentPreset>& all = instrumentPresets(in.type);
+        const InstrumentPreset* first = all.empty() ? nullptr : &all.front();
+        offer(in.name, in.type, first, 1);  // el instrumento por su nombre: su primer sonido
+        offer(in.key, in.type, first, 1);
+        for (const InstrumentPreset& q : all) offer(q.name, in.type, &q, 0.5), offer(q.key, in.type, &q, 0);
+    }
+    return best > 0;
+}
 
 std::string producerNormalize(const std::string& text) {
     std::string out;

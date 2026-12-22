@@ -73,6 +73,8 @@ private:
     float preR_[kMaxBlock];
     float dryL_[kMaxBlock];
     float dryR_[kMaxBlock];
+    float skipL_[kMaxBlock];  // salida que se descarta al cebar buses y master
+    float skipR_[kMaxBlock];
     std::vector<float> busBuf_;  // kMaxBuses x 2 x kMaxBlock (en el monton)
     std::vector<float> scBuf_;   // kMaxSidechains x 2 x kMaxBlock
     float* scL(int i) { return scBuf_.data() + size_t(i) * 2 * kMaxBlock; }
@@ -88,6 +90,7 @@ private:
     SlotState slots_[kMaxTracks];
     float master_ = 1.0f;
     bool masterInit_ = false;
+    bool cold_ = true;  // tras un reset(): faltan por cebar los buses y el master con latencia
     float smoothK_ = 0.004f;
     int sampleRate_ = 48000;
     uint32_t epoch_ = 1;  // reset() lo incrementa: los efectos vacian su estado al verlo cambiar

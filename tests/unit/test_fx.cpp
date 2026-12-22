@@ -139,6 +139,37 @@ TEST(eq_corte_de_graves_24_db_por_octava) {
     CHECK_NEAR(d.magnitudeDb(200, kSr), -3.0, 0.05);  // Butterworth: -3 dB en el corte
 }
 
+TEST(eq_corte_de_agudos_como_el_diseno) {
+    FxParams p = fxDefaults(FxType::Eq);
+    p[EqLpf] = 2000;
+    EqDesign d;
+    d.design(p.data(), kSr);
+    for (double hz : {300.0, 2000.0, 4000.0, 9000.0}) {
+        const Sig s = run(FxType::Eq, p, sineSig(hz, 0.5f, 24000));
+        CHECK_NEAR(toneDb(s.L, hz, 12000, 24000) - (-6.0206), d.magnitudeDb(hz, kSr), 0.1);
+    }
+}
+
+// Un barrido de filtro (lo que hace una subida o una intro) no deja chasquidos: con una nota grave de entrada no puede
+// aparecer nada en lo mas agudo, ni al cruzar los 20 kHz, donde la banda se enciende y se apaga.
+TEST(eq_corte_de_agudos_se_mueve_sin_chasquidos) {
+    auto fx = createFxProcessor(FxType::Eq, kSr);
+    fx->reset();
+    FxParams p = fxDefaults(FxType::Eq);
+    Sig s = sineSig(300, 0.5f, 96000);
+    const float cuts[] = {20000, 900, 19900, 9000, 2600, 20000, 5000, 20000};
+    for (size_t d = 0; d < s.L.size(); d += 64) {
+        p[EqLpf] = cuts[(d / 12000) % 8];
+        fx->process(s.L.data() + d, s.R.data() + d, 64, p, FxContext{});
+    }
+    // La cuarta diferencia multiplica por 7 lo que haya en 15 kHz y borra la nota.
+    double worst = 0;
+    for (size_t i = 4; i < s.L.size(); ++i)
+        worst = std::max(worst, std::fabs(double(s.L[i]) - 4.0 * s.L[i - 1] + 6.0 * s.L[i - 2] - 4.0 * s.L[i - 3] + s.L[i - 4]));
+    std::printf("  lo mas agudo al mover el corte: %.1f dB\n", 20 * std::log10(worst / 7.6 / 0.5));
+    CHECK(20 * std::log10(worst / 7.6 / 0.5) < -66);
+}
+
 TEST(eq_ganancia_de_salida) {
     FxParams p = fxDefaults(FxType::Eq);
     p[EqOut] = -6;

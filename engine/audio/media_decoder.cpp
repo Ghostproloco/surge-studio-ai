@@ -147,4 +147,13 @@ bool streamMedia(const fs::path& file, const MediaInfo& info, const MediaSink& s
     return any && go;
 }
 
+AudioBufferPtr atRate(const AudioBufferPtr& audio, int rate) {
+    if (!audio || audio->sampleRate == rate || rate <= 0 || audio->channels.empty()) return audio;
+    const auto out = std::make_shared<AudioBuffer>();
+    out->sampleRate = rate;
+    for (const std::vector<float>& ch : audio->channels) out->channels.push_back(dsp::resample(ch, audio->sampleRate, rate));
+    out->frames = int64_t(out->channels[0].size());
+    return out;
+}
+
 }  // namespace surge

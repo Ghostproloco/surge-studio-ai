@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "dsp/instruments/inst_engine.h"
+
 namespace surge {
 
 namespace {
@@ -181,18 +183,72 @@ const char* drumNoteName(int pitch) {
     }
 }
 
+namespace {
+
+inst::EngineEntry engineEntry(InstrumentType t) {
+    switch (t) {
+        case InstrumentType::Bass808: return inst::bass808Entry();
+        case InstrumentType::Kit: return inst::kitEntry();
+        case InstrumentType::Keys: return inst::keysEntry();
+        case InstrumentType::Piano: return inst::pianoEntry();
+        case InstrumentType::Plucked: return inst::pluckedEntry();
+        case InstrumentType::Ensemble: return inst::ensembleEntry();
+        case InstrumentType::Wind: return inst::windEntry();
+        case InstrumentType::Lead: return inst::leadEntry();
+        default: return inst::fxEntry();
+    }
+}
+
+std::unique_ptr<inst::InstEngine> makeEngine(InstrumentType t, int sr) {
+    switch (t) {
+        case InstrumentType::Bass808: return inst::makeBass808(sr);
+        case InstrumentType::Kit: return inst::makeKit(sr);
+        case InstrumentType::Keys: return inst::makeKeys(sr);
+        case InstrumentType::Piano: return inst::makePiano(sr);
+        case InstrumentType::Plucked: return inst::makePlucked(sr);
+        case InstrumentType::Ensemble: return inst::makeEnsemble(sr);
+        case InstrumentType::Wind: return inst::makeWind(sr);
+        case InstrumentType::Lead: return inst::makeLead(sr);
+        case InstrumentType::Fx: return inst::makeFx(sr);
+        default: return nullptr;
+    }
+}
+
+bool hasEngine(InstrumentType t) { return t >= InstrumentType::Bass808 && t < InstrumentType::Count; }
+
+}  // namespace
+
 const InstrumentInfo& instrumentInfo(InstrumentType t) {
-    const int i = std::clamp(int(t), 0, int(InstrumentType::Count) - 1);
-    return kInfos[i];
+    if (hasEngine(t)) return engineEntry(t).info;
+    return kInfos[std::clamp(int(t), 0, int(InstrumentType::Drums))];
 }
 
 bool instrumentTypeFromKey(const std::string& key, InstrumentType& out) {
-    for (const auto& i : kInfos)
-        if (key == i.key) {
-            out = i.type;
+    for (int i = 0; i < int(InstrumentType::Count); ++i)
+        if (key == instrumentInfo(InstrumentType(i)).key) {
+            out = InstrumentType(i);
             return true;
         }
     return false;
+}
+
+const std::vector<InstrumentPreset>& instrumentPresets(InstrumentType t) {
+    static const std::vector<InstrumentPreset> none;
+    return hasEngine(t) ? engineEntry(t).presets : none;
+}
+
+const InstrumentPreset* findInstrumentPreset(const std::string& key) {
+    for (int i = int(InstrumentType::Bass808); i < int(InstrumentType::Count); ++i)
+        for (const InstrumentPreset& p : instrumentPresets(InstrumentType(i)))
+            if (key == p.key) return &p;
+    return nullptr;
+}
+
+const char* instrumentNoteName(InstrumentType t, int pitch) {
+    if (t == InstrumentType::Drums) return drumNoteName(pitch);
+    if (t == InstrumentType::Kit) return inst::kitNoteName(pitch);
+    if (t == InstrumentType::Fx) return inst::fxNoteName(pitch);
+    return "";
 }
 
 InstParams instrumentDefaults(InstrumentType t) {
@@ -228,10 +284,12 @@ std::string instrumentFormatParam(InstrumentType t, int index, float v) {
     if (unit == "ms") return fmt(v < 100.0f ? "%.1f ms" : "%.0f ms", v);
     if (unit == "%") return fmt("%.0f %%", v);
     if (unit == "dB") return fmt("%.1f dB", v);
+    if (unit == "s") return fmt("%.2f s", v);
     return fmt("%.2f", v);
 }
 
 double instrumentTailSeconds(InstrumentType t, const InstParams& p) {
+    if (hasEngine(t)) return inst::engineTailSeconds(t, p);
     if (t == InstrumentType::Drums) {
         using namespace instp;
         // Cada golpe dura hasta -80 dB = el doble de su duracion (-40 dB).
@@ -246,9 +304,11 @@ double instrumentTailSeconds(InstrumentType t, const InstParams& p) {
 // ---------------------------------------------------------------------------
 
 InstrumentProcessor::InstrumentProcessor(InstrumentType type, int sampleRate)
-    : type_(type), sr_(std::max(8000, sampleRate)) {
+    : type_(type), sr_(std::max(8000, sampleRate)), engine_(makeEngine(type, sr_)) {
     for (auto& e : liveBuf_) e.store(0);
 }
+
+InstrumentProcessor::~InstrumentProcessor() = default;
 
 bool InstrumentProcessor::pushLive(bool on, int pitch, float velocity) {
     const uint32_t w = liveW_.load(std::memory_order_relaxed);
@@ -271,6 +331,7 @@ bool InstrumentProcessor::active() const {
 int InstrumentProcessor::activeVoices() const { return activeCount_.load(std::memory_order_relaxed); }
 
 void InstrumentProcessor::resetTimeline() {
+    if (engine_) engine_->reset();
     for (Voice& v : voices_)
         if (!v.live) v.on = false;
     expectPos_ = INT64_MIN;
@@ -702,8 +763,92 @@ void InstrumentProcessor::renderVoices(int64_t pos, int from, int to, bool timel
     }
 }
 
+// Mismo reparto que render() para los motores 2.0. La nota-off la pone cada motor en su muestra.
+// Salto de posicion: se sueltan las notas que sonaban y entran las que ya estaban en curso aqui.
+// Un bus con latencia obliga a leer un poco por delante, asi que la nota que cae justo en el punto de partida (o al
+// volver al principio de un bucle) parece ya empezada: sin mas, perderia el ataque. Las que han empezado hace nada se
+// recorren desde su principio; si aun quedan colas sonando no se pueden adelantar, y entran enteras un poco tarde.
+void InstrumentProcessor::jumpEngine(const InstNote* notes, size_t count, int64_t pos, const InstParams& p) {
+    constexpr int kCatchUp = 1024;  // muestras: mas que la latencia del limitador del master
+    engine_->releaseTimeline();
+    auto begin = [&](const InstNote& q, int64_t at, int64_t elapsed) {
+        engine_->start(inst::NoteEvent{q.pitch, q.velocity, false, at, q.end, elapsed, inst::noteSeed(q.start, q.pitch)}, p);
+    };
+    const InstNote* const end = notes + count;
+    const InstNote* const recent = std::lower_bound(notes, end, pos - kCatchUp, [](const InstNote& a, int64_t v) { return a.start < v; });
+    const bool any = recent != end && recent->start < pos, quiet = engine_->voices() == 0;
+    const int64_t from = any && quiet ? recent->start : pos;
+    int chased = 0;
+    for (const InstNote* q = notes; q != recent && chased < kInstVoices; ++q)
+        if (q->end > from) {
+            begin(*q, q->start, from - q->start);
+            ++chased;
+        }
+    if (!any) return;
+    if (!quiet) {
+        for (const InstNote* q = recent; q != end && q->start < pos; ++q)
+            if (q->end > pos) begin(*q, pos, 0);
+        return;
+    }
+    float skipL[kCatchUp] = {}, skipR[kCatchUp] = {};
+    int cursor = 0;
+    for (const InstNote* q = recent; q != end && q->start < pos; ++q) {
+        const int off = int(q->start - from);
+        engine_->process(from, cursor, off, p, skipL, skipR);
+        begin(*q, q->start, 0);
+        cursor = off;
+    }
+    engine_->process(from, cursor, int(pos - from), p, skipL, skipR);
+}
+
+void InstrumentProcessor::renderEngine(const InstNote* notes, size_t count, int64_t pos, int n, bool timeline,
+                                       const InstParams& p, float* L, float* R) {
+    using inst::NoteEvent;
+    if (allOff_.exchange(false, std::memory_order_acq_rel)) engine_->releaseLive(-1);
+    uint32_t r = liveR_.load(std::memory_order_relaxed);
+    const uint32_t w = liveW_.load(std::memory_order_acquire);
+    while (r != w) {
+        const uint32_t ev = liveBuf_[r % kLiveCap].load(std::memory_order_relaxed);
+        ++r;
+        const int pitch = int((ev >> 8) & 0x7F);
+        if (ev & 0x80000000u)
+            engine_->start(NoteEvent{pitch, float(ev & 0x7F) / 127.0f, true, pos, INT64_MAX, 0,
+                                     inst::noteSeed(int64_t(++ageCounter_), pitch)},
+                           p);
+        else
+            engine_->releaseLive(pitch);
+    }
+    liveR_.store(r, std::memory_order_release);
+
+    auto begin = [&](const InstNote& q, int64_t elapsed) {
+        engine_->start(NoteEvent{q.pitch, q.velocity, false, q.start, q.end, elapsed, inst::noteSeed(q.start, q.pitch)}, p);
+    };
+    int cursor = 0;
+    if (!timeline) {
+        engine_->releaseTimeline();
+        if (expectPos_ != INT64_MIN) freePos_ = expectPos_;
+        expectPos_ = INT64_MIN;
+        pos = freePos_;
+        freePos_ += n;
+    } else {
+        if (pos != expectPos_) jumpEngine(notes, count, pos, p);
+        const InstNote* q =
+            std::lower_bound(notes, notes + count, pos, [](const InstNote& a, int64_t v) { return a.start < v; });
+        for (; q < notes + count && q->start < pos + n; ++q) {
+            const int off = int(q->start - pos);
+            engine_->process(pos, cursor, off, p, L, R);
+            begin(*q, 0);
+            cursor = off;
+        }
+        expectPos_ = pos + n;
+    }
+    engine_->process(pos, cursor, n, p, L, R);
+    activeCount_.store(engine_->voices(), std::memory_order_relaxed);
+}
+
 void InstrumentProcessor::render(const InstNote* notes, size_t count, int64_t pos, int n, bool timeline,
                                  const InstParams& p, const SampleRef& smp, float* L, float* R) {
+    if (engine_) return renderEngine(notes, count, pos, n, timeline, p, L, R);
     // Notas en vivo (al principio del bloque).
     if (allOff_.exchange(false, std::memory_order_acq_rel))
         for (Voice& v : voices_)
