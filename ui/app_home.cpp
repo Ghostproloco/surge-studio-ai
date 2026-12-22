@@ -244,11 +244,15 @@ void App::drawHome() {
         const fs::path lp = pathFromUtf8(last);
         if (fs::exists(lp, ec)) {
             ImGui::SetCursorPosX(x0);
-            const std::string title = "Continuar con \"" + pathToUtf8(lp.stem()) + "\"";
-            const std::string sub = "Último proyecto, guardado " + ageOf(lp) + "  -  " + pathToUtf8(lp.parent_path().filename());
             const ProjectGlimpse& gl = glimpseOf(lp);
             const ImVec2 c0 = ImGui::GetCursorScreenPos();
             const float ch = 84 * s;
+            // A la derecha va el dibujo de la cancion.
+            const float room = contentW * (gl.rows > 0 && !narrow ? 0.5f : 1.0f) - 104 * s;
+            ImGui::PushFont(fonts().semibold);
+            const std::string title = fitText(("Continuar con «" + pathToUtf8(lp.stem()) + "»").c_str(), room);
+            ImGui::PopFont();
+            const std::string sub = fitText(("Último proyecto, guardado " + ageOf(lp) + "  -  " + pathToUtf8(lp.parent_path().filename())).c_str(), room);
             if (actionCard("continue", Icon::Play, title.c_str(), sub.c_str(), ImVec2(contentW, ch), kGreen)) openProject(last);
             ImGui::SetItemTooltip("%s", last.c_str());
             if (gl.rows > 0 && !narrow) {
@@ -439,22 +443,22 @@ void App::drawHome() {
         fs::path p = pathFromUtf8(r);
         bool exists = fs::exists(p, ec);
         ImGui::PushID(r.c_str());
-        if (ImGui::Selectable(pathToUtf8(p.stem()).c_str(), false, exists ? 0 : ImGuiSelectableFlags_Disabled))
+        const std::string name = pathToUtf8(p.stem()), folder = pathToUtf8(p.parent_path().filename()), age = exists ? ageOf(p) : "(no encontrado)";
+        const float aw = ImGui::CalcTextSize(age.c_str()).x, room = ImGui::GetContentRegionAvail().x - aw - 16 * s;
+        if (ImGui::Selectable((fitText(name.c_str(), room) + "###abrir").c_str(), false, exists ? 0 : ImGuiSelectableFlags_Disabled))
             openRecent = r;
         ImGui::SetItemTooltip("%s\nClic derecho: quitar de la lista (no borra nada)", r.c_str());
         if (ImGui::BeginPopupContextItem("recentctx")) {
             if (ImGui::MenuItem("Quitar de la lista")) removeRecent = r;
             ImGui::EndPopup();
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", exists ? pathToUtf8(p.parent_path().filename()).c_str() : "(no encontrado)");
-        if (exists) {
-            const std::string age = ageOf(p);
-            const float aw = ImGui::CalcTextSize(age.c_str()).x;
+        if (folder != name && ImGui::CalcTextSize((name + folder).c_str()).x + 12 * s < room) {
             ImGui::SameLine();
-            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 8 * s, ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - aw));
-            ImGui::TextDisabled("%s", age.c_str());
+            ImGui::TextDisabled("%s", folder.c_str());
         }
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - aw));
+        ImGui::TextDisabled("%s", age.c_str());
         ImGui::PopID();
         ++shown;
     }

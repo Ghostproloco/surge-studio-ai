@@ -160,11 +160,13 @@ TEST(exportar_y_parar_a_medias_no_deja_nada) {
         req.flac = kind == 1;
         req.normalize = kind == 2;
         req.path = dir / "x.wav";
-        {
-            MixExport x(*g, req);
-            for (int i = 0; i < 30; ++i) CHECK(x.step());
+        for (double until : {0.3, 0.951}) {  // calculando, y ya comprobando lo escrito
+            {
+                MixExport x(*g, req);
+                while (x.fraction() < until) CHECK(x.step());
+            }
+            CHECK(fs::is_empty(dir));
         }
-        CHECK(fs::is_empty(dir));
     }
     // Lo que había con ese nombre sigue intacto.
     std::string err;

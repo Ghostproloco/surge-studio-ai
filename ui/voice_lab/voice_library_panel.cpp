@@ -413,7 +413,9 @@ void voicePicker(App& app) {
     fx::gradientV(dl, a, b, mix(kPanelHi, color, 0.12f + 0.06f * hv), mix(kPanel, color, 0.04f), 12 * s);
     dl->AddRect(a, b, col(mix(kBorder, color, 0.35f + 0.4f * hv)), 12 * s);
     const float cy = a.y + h * 0.5f;
+    const char* const none = vl.voices.empty() ? "Todavía no tienes voces" : "Elige una voz";
     const char* change = c ? "Cambiar" : vl.voices.empty() ? "Ver opciones" : "Elegir";
+    if (!c && ImGui::CalcTextSize(none).x + ImGui::CalcTextSize(change).x > w - 130 * s) change = "";  // basta la flecha
     const ImVec2 ts = ImGui::CalcTextSize(change);
     if (c) {
         const float room = w - ts.x - 112 * s;
@@ -428,8 +430,7 @@ void voicePicker(App& app) {
     } else {
         drawIcon(dl, Icon::Mic, ImVec2(a.x + 34 * s, cy), 24 * s, col(kVioletHi));
         ImGui::PushFont(fonts().semibold);
-        dl->AddText(ImVec2(a.x + 70 * s, cy - ImGui::GetTextLineHeight() * 0.5f), col(kText),
-                    vl.voices.empty() ? "Todavía no tienes voces" : "Elige una voz");
+        dl->AddText(ImVec2(a.x + 70 * s, cy - ImGui::GetTextLineHeight() * 0.5f), col(kText), none);
         ImGui::PopFont();
     }
     dl->AddText(ImVec2(b.x - ts.x - 30 * s, cy - ts.y * 0.5f), col(mix(kText2, kText, hv)), change);

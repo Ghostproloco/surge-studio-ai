@@ -284,7 +284,14 @@ struct MixExport::State {
 };
 
 MixExport::MixExport(const RenderGraph& graph, const ExportRequest& req) : s_(std::make_unique<State>(graph, req)) {}
-MixExport::~MixExport() = default;
+MixExport::~MixExport() {
+    // Dejada mientras se comprobaba: el archivo ya estaba en su sitio, pero nadie lo quiere.
+    const bool dropped = s_->phase == State::Phase::Verify;
+    const fs::path file = s_->req.path;
+    s_.reset();
+    std::error_code ec;
+    if (dropped) fs::remove(file, ec);
+}
 
 bool MixExport::step() {
     switch (s_->phase) {

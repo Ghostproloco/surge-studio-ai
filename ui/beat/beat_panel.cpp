@@ -226,6 +226,7 @@ void start(App& app, BeatIdea& d) {
         job.progress.store(1.0);
         return [&app, id, b, heard, wave] {
             if (BeatIdea* const x = app.bt_->find(id)) {
+                b->plan.title = x->plan.title;
                 x->build = b;
                 x->error = b->error;
                 x->heard = heard;
@@ -253,6 +254,7 @@ BeatIdea ideaOf(BeatUi& bt, const BeatRequest& r, bool toSong) {
     d.id = bt.nextId++;
     d.request = r;
     d.plan = beat::compose(r);
+    if (const int n = ++bt.named[d.plan.title]; n > 1) d.plan.title += " " + std::to_string(n);  // dos ideas no se llaman igual
     d.shape = shapeOf(d.plan, kColumns);
     d.toSong = toSong;
     return d;

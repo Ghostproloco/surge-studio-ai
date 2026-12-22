@@ -1978,10 +1978,9 @@ void App::drawCommandPalette() {
     if (asking) {
         const Command& c = commands_[size_t(paletteAsk_)];
         const std::vector<std::string> options = commandOptions(c.argHint);
-        std::string low = query;
-        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+        const std::string typed = producerNormalize(query);
         for (const std::string& o : options)
-            if (o.find(low) != std::string::npos) rows.push_back({Icon::Check, o, "", c.name + " " + o});
+            if (producerNormalize(o).find(typed) != std::string::npos) rows.push_back({Icon::Check, o, "", c.name + " " + o});
         if (options.empty() && !query.empty()) rows.push_back({Icon::Check, c.label, query, c.name + " " + query});
         if (query.empty() && !c.argHint.empty() && c.argHint.front() == '[')
             rows.insert(rows.begin(), Row{Icon::Check, c.label, "sin valor", c.name});
@@ -2054,8 +2053,11 @@ void App::drawCommandPalette() {
         ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
+    // Esc, a la primera: si pide un valor vuelve a la lista; si no, cierra.
+    const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    if (!asking && escape) ImGui::CloseCurrentPopup();
     if (asking) {
-        if (ImGui::SmallButton("Volver")) {
+        if (ImGui::SmallButton("Volver") || escape) {
             paletteAsk_ = -1;
             paletteQuery_[0] = 0;
             paletteSel_ = 0;
@@ -2064,7 +2066,8 @@ void App::drawCommandPalette() {
         }
         ImGui::SameLine();
     }
-    if (!narrowScreen()) ImGui::TextDisabled("Flechas: elegir     Intro: hacerlo     Esc: cerrar     El valor va detrás: «volumen de pista -3»");
+    if (!narrowScreen())
+        ImGui::TextDisabled(asking ? "Flechas: elegir     Intro: hacerlo     Esc: volver" : "Flechas: elegir     Intro: hacerlo     Esc: cerrar     El valor va detrás: «volumen de pista -3»");
     ImGui::EndPopup();
 }
 

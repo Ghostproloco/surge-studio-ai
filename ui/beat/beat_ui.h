@@ -3,6 +3,7 @@
 // queda en la canción es la instrumental elegida, con su receta (Project::beat).
 #include <array>
 #include <atomic>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -40,6 +41,7 @@ struct BeatUi {
     int count = 2;                       // cuántas ideas
     std::vector<BeatIdea> ideas;         // las más nuevas, primero
     int nextId = 1;
+    std::map<std::string, int> named;    // cuántas ideas han salido con cada nombre
     bool toSong = true;                  // al tempo de la canción, cuando ya hay algo grabado
     bool atCursor = false;
     uint32_t seed = 0;                   // 0: aún sin elegir
