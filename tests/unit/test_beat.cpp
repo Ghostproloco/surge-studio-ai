@@ -182,6 +182,20 @@ TEST(beat_artistas_solo_estilo) {
     CHECK(mentions(q.warnings, "género") || mentions(q.warnings, "estilo"));
 }
 
+// Si a la anterior nadie le puso tempo ni tonalidad (los decide el género), «más lenta» parte de los que suenan.
+TEST(beat_cambios_sobre_una_sin_decidir) {
+    const BeatRequest open = parseRequest("reggaeton romantico con piano", nullptr, 3).request;
+    CHECK(open.bpm == 0 && open.key < 0);
+    const BeatPlan a = beat::compose(open);
+    for (const char* t : {"más lenta", "mucho más lenta", "baja el tempo", "otra más lenta"}) {
+        const double v = parseRequest(t, &open, 5).request.bpm;
+        CHECK(v <= a.bpm - 3 && v > a.bpm * 0.7);
+    }
+    const double v = parseRequest("más rápida", &open, 5).request.bpm;
+    CHECK(v >= a.bpm + 3 && v < a.bpm * 1.3);
+    CHECK(parseRequest("sube dos semitonos", &open, 5).request.key == (a.key + 2) % 12);
+}
+
 TEST(beat_cambios_sobre_la_anterior) {
     const ParsedRequest first = parseRequest("trap oscuro a 140 en fa menor");
     const BeatPlan a = beat::compose(first.request);

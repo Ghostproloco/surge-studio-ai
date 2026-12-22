@@ -217,7 +217,28 @@ struct MainLoop {
     bool idle() const {
         return !app->engine_.isPlaying() && !app->engine_.playRequested() &&
                !app->engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
-               busyFrames == 0 && !touch.waitingLongPress() && !app->needsContinuousFrames();
+               busyFrames == 0 && later.empty() && !touch.waitingLongPress() && !app->needsContinuousFrames();
+    }
+
+    // Ctrl+V pulsado deprisa con el ordenador cargado: si la letra y el soltar Ctrl caen en el mismo fotograma, ImGui ve la
+    // letra sin Ctrl y el atajo se pierde. Soltar Ctrl, Mayús o Alt espera al fotograma siguiente, y con ello lo que venga
+    // detrás, para no cambiar el orden.
+    std::vector<SDL_Event> later;
+    bool pressed = false;   // hay una letra pulsada que ningún fotograma ha visto todavía
+    static bool modifier(SDL_Keycode k) {
+        return k == SDLK_LCTRL || k == SDLK_RCTRL || k == SDLK_LSHIFT || k == SDLK_RSHIFT || k == SDLK_LALT || k == SDLK_RALT || k == SDLK_LGUI || k == SDLK_RGUI;
+    }
+    void feed(SDL_Event& ev) {
+        if (!later.empty() || (pressed && ev.type == SDL_KEYUP && modifier(ev.key.keysym.sym))) return later.push_back(ev);
+        if (ev.type == SDL_KEYDOWN && !modifier(ev.key.keysym.sym)) pressed = true;
+        handle(ev);
+    }
+    void resume() {   // antes de atender lo nuevo
+        if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0) return;
+        pressed = false;
+        std::vector<SDL_Event> old;
+        old.swap(later);
+        for (SDL_Event& ev : old) feed(ev);
     }
 
     // Milisegundos que se puede esperar a un evento antes del fotograma siguiente.
@@ -299,9 +320,10 @@ struct MainLoop {
             busyFrames = 3;
         }
         SDL_Event ev;
-        bool any = false;
+        bool any = !later.empty();
+        resume();
         while (SDL_PollEvent(&ev)) {
-            handle(ev);
+            feed(ev);
             any = true;
         }
         // Tras cualquier evento se dibujan varios fotogramas seguidos: ImGui necesita
@@ -466,12 +488,13 @@ int main(int argc, char** argv) {
         // En reposo se espera a eventos (no gasta CPU). Pero ImGui reparte
         // las pulsaciones en varios fotogramas: mientras queden en su cola,
         // o justo despues de un evento, se siguen dibujando fotogramas.
+        loop.resume();
         const int wait = loop.waitMs(double(SDL_GetTicks()));
         if (loop.busyFrames > 0) --loop.busyFrames;
         bool got = wait > 0 ? SDL_WaitEventTimeout(&ev, wait) : SDL_PollEvent(&ev);
         if (got) loop.busyFrames = 3, loop.lastInput = double(SDL_GetTicks());
         while (got) {
-            loop.handle(ev);
+            loop.feed(ev);
             got = SDL_PollEvent(&ev);
         }
         if (app.quitConfirmed()) loop.running = false;

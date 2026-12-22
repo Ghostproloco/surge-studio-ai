@@ -52,11 +52,11 @@ std::vector<int> placeSyllables(const RhythmIn& in, double* score) {
         else v = -1.3 * std::max(0.0f, m - 0.70f) - (wrap(g) == 0 && i > 0 ? 0.7 : 0.0);
         // El carácter de esta melodía, que vuelve cada compás o cada dos.
         v += 0.42 * whim(in.groove.seed, 1, ((g % cycle) + cycle) % cycle);
-        if (in.model) v += inModel[size_t(g - lo)] ? 0.75 : -0.35;
+        if (in.model) v += in.grip * (inModel[size_t(g - lo)] ? 0.75 : -0.35);
         if (i == stressEnd) {
             // El último acento, en un pulso; las líneas de una misma melodía riman en el mismo sitio.
             if (wrap(g) % beat == 0) v += 0.9;
-            if (in.modelStress > -1000) v += g == in.modelStress ? 2.2 : -0.18 * std::min(6, std::abs(g - in.modelStress));
+            if (in.modelStress > -1000) v += in.grip * (g == in.modelStress ? 2.2 : -0.18 * std::min(6, std::abs(g - in.modelStress)));
         }
         if (i == 0) {
             v -= 0.10 * std::fabs(double(g - in.groove.start));

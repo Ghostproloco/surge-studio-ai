@@ -281,8 +281,13 @@ void drawPlaylist(App& app) {
     if (ImGui::Button("+", ImVec2(tb, tb))) app.spp_ = std::max(app.spp_ / 1.5, 0.05);
     ImGui::SetItemTooltip("Acercar (Ctrl + rueda). Se puede llegar a ver muestras individuales.");
     ImGui::SameLine();
+    // Recien abierto el programa, la Playlist aun no tiene su ancho: se repite hasta que deja de cambiar.
+    static float widthBefore = 0;
+    const bool settled = widthBefore == ImGui::GetWindowWidth() && !ImGui::IsWindowAppearing();
+    widthBefore = ImGui::GetWindowWidth();
     if (ImGui::Button("Ajustar", ImVec2(0, tb)) || app.fitPending_) {
-        app.fitPending_ = false;
+        if (settled) app.fitPending_ = false;
+        else app.animating_ = true;
         int64_t end = std::max<int64_t>(P.contentEnd(), int64_t(sr) * 10);
         app.spp_ = std::max(1.0, double(end) / std::max(200.0f, ImGui::GetWindowWidth() - 230 * s) * 1.05);
         app.viewStart_ = 0;

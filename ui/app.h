@@ -70,6 +70,7 @@ namespace smf {
 struct File;
 }
 struct BeatUi;  // ventana «Crear una instrumental» (ui/beat/beat_ui.h)
+struct SongUi;  // ventana «Canción desde la letra» (ui/song/song_ui.h)
 
 struct Toast {
     std::string text;
@@ -847,6 +848,10 @@ public:
     std::shared_ptr<BeatUi> bt_;
     bool showBeat_ = false;
     void openBeat();  // abre la ventana, con un proyecto nuevo si no hay ninguno
+    // ---- Canción desde la letra (lo demás, en ui/song) ----
+    std::shared_ptr<SongUi> sg_;
+    bool showSong_ = false;
+    void openSong();
     void createBeat(const std::string& text);  // crea una, o cambia la que hay, con una frase
     bool producerAskBeat(const std::string& request);  // true si la peticion era para la instrumental
     bool fitPending_ = false;  // la Playlist debe ajustarse para que se vea la cancion entera

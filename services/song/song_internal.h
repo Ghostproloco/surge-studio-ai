@@ -2,6 +2,7 @@
 // Interno de services/song: lectura de palabras, ritmos de cada género y piezas del compositor. La interfaz usa song.h.
 #include <algorithm>
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -101,8 +102,26 @@ struct FormPart {
     int lyric = -1, bars = 8;
     std::vector<LineSlot> lines;
 };
+// Compases que ya tenía una línea (0: es nueva), para no mover la canción entera al cambiar unas palabras o el tempo.
+struct HeldLine {
+    double bars = 0;
+    bool same = false;             // dice lo mismo que antes
+    bool firm = false;             // y al mismo tempo: cabe seguro
+};
+struct HeldForm {
+    std::vector<std::vector<HeldLine>> lines;          // por parte de la letra; una lista vacía: no hay nada que conservar
+    std::map<SectionKind, int> silent;                 // lo que duraban la entrada, el final y las partes sin voz
+    int again = -1;                                    // ¿volvía al final el estribillo que la letra solo trae una vez? -1: no se sabe
+};
+HeldForm heldForm(const SongRequest& r, const Lyrics& l, const FlowDef& f, const Song& was, double bpm);
 // Partes y compases que pide esta letra a este tempo. Añade a 'notices' las líneas que no caben con holgura.
-std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const FlowDef& f, double bpm, int num, int den, std::vector<Notice>& notices);
+std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const FlowDef& f, double bpm, int num, int den, const HeldForm& held, std::vector<Notice>& notices);
+// Qué línea de antes es cada una de ahora: la que decía lo mismo en la misma parte o, si han cambiado sus palabras, la que
+// ocupaba su sitio. Las que no estaban no salen.
+std::map<std::string, const SungLine*> twinsOf(const Song& now, const Song& was);
+size_t lineNumber(const std::string& id);   // "v1-3" -> 2
+// ¿Suena igual en las dos canciones, aunque en una vaya más tarde? 'shift': pulsos que se ha movido.
+bool sungAlike(const Song& a, const std::string& lineA, const Song& b, const std::string& lineB, int& shift);
 // Sílabas que cuenta una línea a efectos de tiempo (las comas y las alargadas ocupan).
 double lineWeight(const Line& l);
 double rateOf(const SongRequest& r, const FlowDef& f, SectionKind k, Delivery d);   // sílabas por segundo cómodas
@@ -131,6 +150,7 @@ struct RhythmIn {
     Groove groove;
     const std::vector<int>* model = nullptr;        // dónde empieza cada sílaba de la melodía que se imita
     int modelStress = -1000;                        // y dónde cae su último acento
+    double grip = 1;                                // cuánto se agarra a ella (0: solo mandan las palabras)
 };
 // Paso en el que empieza cada sílaba. Vacío si no caben. 'score': lo bueno que es el reparto (media por sílaba).
 std::vector<int> placeSyllables(const RhythmIn& in, double* score = nullptr);
@@ -195,8 +215,18 @@ struct Stage {
     const Chord& chordFor(int section, int start, int length) const { return h.chords[size_t(h.indexFor(start - sectionStart(section), length))]; }
     float strongAt(int section, int tick, bool triplet) const;   // fuerza de ese sitio del compás
 };
+// Los adornos que ya tenía una línea que no ha cambiado (ninguno si iba sola), para que tampoco cambien.
+struct HeldAdlibs {
+    std::vector<SungLine> lines;
+    int from = 0, next = 0;        // dónde empezaba el hueco de la línea, y la línea siguiente
+};
+using Adlibs = std::map<std::string, HeldAdlibs>;
+// Los que tenía 'was'. 'same': cada línea de ahora que no ha cambiado, con la que era. 'shift': semitonos que se ha movido la canción.
+Adlibs holdAdlibs(const Song& was, const std::map<std::string, const SungLine*>& same, int shift = 0);
 // Dobles, coros y adornos a partir de la voz principal, y los huecos que deja libres la instrumental.
-void writeBackings(Song& s);
+void writeBackings(Song& s, const Adlibs& held = {});
+// Lo mismo después de tocar alguna línea de 'was': las que siguen igual conservan sus adornos.
+void refreshBackings(Song& s, const Song& was);
 int midiOf(double hz);
 
 // Una nota de la voz de apoyo o del adorno: cuánto dura una sílaba cantada deprisa pero clara.

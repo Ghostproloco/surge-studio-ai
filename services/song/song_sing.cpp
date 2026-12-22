@@ -143,6 +143,35 @@ Space spaceOf(Genre g) {
 
 }  // namespace
 
+bool sungAlike(const Song& a, const std::string& lineA, const Song& b, const std::string& lineB, int& shift) {
+    if (a.bpm != b.bpm || !(a.style == b.style) || a.request.accent != b.request.accent || takeOf(a, lineA) != takeOf(b, lineB)) return false;
+    const auto voices = [](const Song& s, const std::string& id) {
+        std::vector<std::pair<std::string, const SungLine*>> v;
+        for (const VoicePart& p : s.parts)
+            for (const SungLine& l : p.lines)
+                if (l.id == id && !l.empty()) v.push_back({p.id, &l});
+        return v;
+    };
+    const auto x = voices(a, lineA), y = voices(b, lineB);
+    if (x.empty() || x.size() != y.size()) return false;
+    shift = y[0].second->from - x[0].second->from;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const SungLine &p = *x[i].second, &q = *y[i].second;
+        if (x[i].first != y[i].first || p.delivery != q.delivery || p.notes.size() != q.notes.size() || p.line.syllables.size() != q.line.syllables.size()) return false;
+        for (size_t k = 0; k < p.line.syllables.size(); ++k)
+            if (p.line.syllables[k].phones != q.line.syllables[k].phones || p.line.syllables[k].stress != q.line.syllables[k].stress) return false;
+        for (size_t k = 0; k < p.notes.size(); ++k) {
+            if (p.notes[k].size() != q.notes[k].size()) return false;
+            for (size_t n = 0; n < p.notes[k].size(); ++n) {
+                SungNote m = p.notes[k][n];
+                m.start += shift;
+                if (!(m == q.notes[k][n])) return false;
+            }
+        }
+    }
+    return true;
+}
+
 std::vector<std::string> pendingLines(const Song& s, const std::string& voice) {
     std::vector<std::string> out;
     if (!s.ok || s.parts.empty()) return out;
@@ -173,15 +202,32 @@ void markSung(Song& s, const std::vector<std::string>& lines, const std::string&
     }
 }
 
-void carrySung(Song& now, const Song& sung) {
-    if (!sung.sungBy.empty()) now.sungBy = sung.sungBy;
-    for (VoicePart& p : now.parts) {
-        const auto from = std::find_if(sung.parts.begin(), sung.parts.end(), [&](const VoicePart& x) { return x.id == p.id; });
-        if (from == sung.parts.end()) continue;
-        p.mix = from->mix;
-        for (SungLine& l : p.lines)
-            if (const SungLine* x = sung.find(l.id, p.id)) l.sung = x->sung, l.take = x->take;
+std::vector<std::string> landSung(Song& now, const Song& base, const Song& sent, const std::vector<std::string>& rewritten, SingJob& job) {
+    const Song was = now;
+    bool changed = false;
+    for (const std::string& id : rewritten) {
+        const SungLine *b = base.find(id), *x = sent.find(id);
+        SungLine* n = now.find(id);
+        if (!b || !x || !n || n->from != b->from || n->to != b->to || n->notes != b->notes || !(n->line == b->line)) continue;
+        *n = *x;
+        changed = true;
     }
+    if (changed) refreshBackings(now, was);
+    const auto setTake = [&](const std::string& id, int take) {
+        for (VoicePart& p : now.parts)
+            for (SungLine& l : p.lines)
+                if (l.id == id) l.take = take;
+    };
+    std::vector<std::string> lost;
+    std::erase_if(job.lines, [&](const std::string& id) {
+        const int had = takeOf(now, id);
+        setTake(id, takeOf(sent, id));
+        if (printOf(now, id) == printOf(sent, id)) return false;
+        setTake(id, had);
+        lost.push_back(id);
+        return true;
+    });
+    return lost;
 }
 
 bool dropFailed(Song& s, SingJob& job, const std::vector<std::string>& failed) {

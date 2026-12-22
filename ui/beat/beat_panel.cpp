@@ -14,6 +14,7 @@
 #include "ui/components/widgets.h"
 #include "ui/fx/fx.h"
 #include "ui/platform/file_dialogs.h"
+#include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
 #include "ui/voice_lab/voice_ui.h"
 
@@ -331,6 +332,11 @@ void useIdea(App& app, int id) {
     if (!d || d->state != State::Ready || !d->build) return;
     app.stopPreview();
     if (!app.hasProject_) app.newUntitledProject();
+    if (!app.project_.song.empty()) {   // la canción se queda con su letra y su forma, y cambia de música
+        app.openSong();
+        app.toast("Hago esta música con la forma de tu canción.", kGreen, 7);
+        return songui::changeMusic(app, d->request);
+    }
     ApplyOptions o;
     o.at = bt.atCursor ? app.engine_.position() : 0;
     o.setTempoAndKey = !(bt.toSong && hasOwnMaterial(app.project_));
@@ -747,9 +753,16 @@ void changing(App& app, float width) {
     if (!bt.plan.chords.empty()) ImGui::TextWrapped("Acordes: %s", bt.plan.chordsText().c_str());
     ImGui::PopStyleColor();
     ImGui::Spacing();
+    const auto go = [&](const std::string& what) {
+        if (!bt.changing) return app.createBeat(what);
+        bt.waiting += (bt.waiting.empty() ? "" : ", ") + what;
+        bt.waitingFor = app.project_.id;
+    };
+    bool space = false;
+    if (inputPhrase("##cambio", &bt.change, ImVec2(-1, 48 * s), "Dime qué le cambio: más triste y sin piano, súbela a 150...", &space) && !bt.change.empty()) go(bt.change), bt.change.clear();
+    if (space) app.togglePlay();
+    if (!bt.waiting.empty() && beatui::waiting(bt.waiting, s)) bt.waiting.clear();
     ImGui::BeginDisabled(bt.changing);
-    const auto go = [&](const std::string& what) { app.createBeat(what); };
-    if (inputPhrase("##cambio", &bt.change, ImVec2(-1, 48 * s), "Dime qué le cambio: más triste y sin piano, súbela a 150...") && !bt.change.empty()) go(bt.change), bt.change.clear();
     if (bt.change != bt.readChange) bt.readChange = bt.change, bt.changeRead = bt.change.empty() ? ParsedRequest() : parseRequest(bt.change, &now, 1);
     const ImVec2 at = ImGui::GetCursorScreenPos();
     if (!bt.change.empty()) {
@@ -788,7 +801,7 @@ void changing(App& app, float width) {
     ImGui::Spacing();
     if (bt.changing) {
         voiceui::progress(bt.changingWhat, bt.changeProgress ? bt.changeProgress->load() : 0.0);
-        if (ImGui::Button("Cancelar") && bt.changeCancel) bt.changeCancel->store(true);
+        if (ImGui::Button("Cancelar") && bt.changeCancel) bt.changeCancel->store(true), bt.waiting.clear();
     } else {
         ImGui::BeginDisabled(!app.history_.canUndo());
         if (ImGui::Button("Deshacer", ImVec2(0, 30 * s))) app.undo();
@@ -918,6 +931,10 @@ void App::createBeat(const std::string& text) {
     auto& bt = *bt_;
     if (bt.changing) return toast("Espera a que termine el cambio de antes.", kYellow, 5);
     if (!hasProject_) newUntitledProject();
+    if (!project_.song.empty()) {  // es la música de una canción: el cambio pasa por ella, para que la voz siga casando
+        openSong();
+        return songui::changePhrase(*this, text);
+    }
     BeatRequest now;
     const bool has = currentRequest(project_, now);
     const ParsedRequest q = parseRequest(text, has ? &now : nullptr, nextSeed(bt));
@@ -983,6 +1000,23 @@ bool App::producerAskBeat(const std::string& request) {
     p.steps.push_back({"beat.create", request, "Instrumental: " + q.summary()});
     producerShowPlan(p, request, false);
     return true;
+}
+
+void beatui::tick(App& app) {
+    auto& bt = *app.bt_;
+    if (bt.waiting.empty() || bt.changing) return;
+    const std::string text = std::move(bt.waiting);
+    bt.waiting.clear();
+    if (app.hasProject_ && app.project_.id == bt.waitingFor) app.createBeat(text);
+}
+
+bool beatui::waiting(const std::string& what, float s) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kCyan));
+    ImGui::TextUnformatted(fitText(("Al terminar: «" + what + "»").c_str(), ImGui::GetContentRegionAvail().x - 34 * s).c_str());
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 6 * s);
+    return iconButton("##quitar", Icon::Cross, 26 * s, false, false, "Quitar este cambio");
 }
 
 void beatui::window(App& app) {

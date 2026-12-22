@@ -1246,6 +1246,9 @@ void Parser::run() {
     }
 }
 
+// El tempo de una petición, también si lo dejó al género.
+double tempoOf(const BeatRequest& r) { return r.bpm > 0 ? r.bpm : compose(r).bpm; }
+
 void Parser::finish(uint32_t seed) {
     for (const Tok& x : t)
         if (!x.used) out.notUnderstood.push_back(x.raw);
@@ -1322,7 +1325,7 @@ void Parser::finish(uint32_t seed) {
                 if (now.idea != before.idea || genreDef(r.genre).palettes.size() < 2) break;
             }
         }
-        if (tempoFactor != 1.0) r.bpm = double(int(std::clamp((r.bpm > 0 ? r.bpm : prev->bpm) * tempoFactor, 40.0, 240.0) + 0.5));
+        if (tempoFactor != 1.0) r.bpm = double(int(std::clamp((r.bpm > 0 ? r.bpm : tempoOf(*prev)) * tempoFactor, 40.0, 240.0) + 0.5));
     } else {
         out.kind = RequestKind::Change;
         const uint32_t s = seed;
@@ -1342,7 +1345,7 @@ void Parser::finish(uint32_t seed) {
                 tempoFactor *= calm ? 0.95 : (hot ? 1.04 : 1.0);
             }
         }
-        if (shift) r.key = ((prev->key + shift) % 12 + 12) % 12;
+        if (shift) r.key = (((prev->key >= 0 ? prev->key : compose(*prev).key) + shift) % 12 + 12) % 12;
         // Los acordes escritos por su nombre siguen a la tonalidad.
         if (r.key != prev->key && prev->key >= 0 && r.key >= 0 && r.progression == prev->progression)
             r.progression = transposed(r.progression, prev->key, r.key, r.mode == 1 ? pitch::Scale::Major : pitch::Scale::Minor);
@@ -1362,7 +1365,7 @@ void Parser::finish(uint32_t seed) {
             if (n > 1 && r.palette == prev->palette) r.palette = (r.palette + 1) % n;
         }
         if (tempoFactor != 1.0) {
-            const double base = r.bpm > 0 ? r.bpm : prev->bpm;
+            const double base = r.bpm > 0 ? r.bpm : tempoOf(*prev);
             double v = base * tempoFactor;
             // Que se note: al menos tres pulsos.
             if (tempoFactor > 1.0) v = std::max(v, base + 3);

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 
 #include "services/song/song_internal.h"
 
@@ -98,8 +99,82 @@ std::string cutText(const Line& l, int at) {
     return a.empty() || b.empty() ? std::string() : a + "\n" + b;
 }
 
-// Compases de cada línea de una parte.
-std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool waltz, int& total, std::vector<Notice>& notices) {
+// ---- Lo que se conserva ----
+// Una parte, solo para compararla con otra.
+struct Verse {
+    SectionKind kind = SectionKind::Verse;
+    std::vector<std::string> lines;   // sin tildes ni signos
+};
+// Lo que se parecen dos líneas: mucho si dicen lo mismo; algo, si comparten palabras; y un poco solo por estar en su sitio.
+double likeness(const std::string& a, const std::string& b) {
+    if (a == b) return 8;
+    const auto wordsOf = [](const std::string& t) {
+        std::set<std::string> w;
+        std::string x;
+        for (char c : t + " ") {
+            if (c != ' ') x += c;
+            else if (!x.empty()) w.insert(x), x.clear();
+        }
+        return w;
+    };
+    const std::set<std::string> p = wordsOf(a), q = wordsOf(b);
+    size_t both = 0;
+    for (const std::string& w : p) both += q.count(w);
+    return 1 + 3.0 * double(both) / double(std::max<size_t>(1, std::max(p.size(), q.size())));
+}
+// Parejas en orden entre dos listas, las que más suman (de cada una de 'n', cuál de 'm'; -1: ninguna). A igualdad, las primeras.
+template <class Like> std::vector<int> pairUp(size_t n, size_t m, const Like& like, double* sum = nullptr) {
+    std::vector<std::vector<double>> best(n + 1, std::vector<double>(m + 1, 0)), one(n, std::vector<double>(m, 0));
+    for (size_t i = n; i-- > 0;)
+        for (size_t j = m; j-- > 0;) {
+            one[i][j] = like(i, j);
+            best[i][j] = std::max({best[i + 1][j], best[i][j + 1], one[i][j] > 0 ? one[i][j] + best[i + 1][j + 1] : 0.0});
+        }
+    std::vector<int> out(n, -1);
+    for (size_t i = 0, j = 0; i < n && j < m;) {
+        if (one[i][j] > 0 && one[i][j] + best[i + 1][j + 1] >= best[i][j] - 1e-9) out[i++] = int(j++);
+        else if (best[i][j + 1] >= best[i + 1][j]) ++j;
+        else ++i;
+    }
+    if (sum) *sum = best[0][0];
+    return out;
+}
+std::vector<int> pairLines(const Verse& a, const Verse& b, double* sum = nullptr) {
+    return pairUp(a.lines.size(), b.lines.size(), [&](size_t i, size_t j) { return likeness(a.lines[i], b.lines[j]); }, sum);
+}
+std::vector<int> pairVerses(const std::vector<Verse>& a, const std::vector<Verse>& b) {
+    return pairUp(a.size(), b.size(), [&](size_t i, size_t j) {
+        if (a[i].kind != b[j].kind) return 0.0;
+        double sum = 0;
+        pairLines(a[i], b[j], &sum);
+        return 1 + sum;
+    });
+}
+// Las partes de una canción, con todas sus líneas (también las que cantan los coros).
+std::vector<Verse> versesOf(const Song& s) {
+    std::vector<Verse> out;
+    for (const SongSection& x : s.sections) out.push_back({x.kind, {}});
+    for (const VoicePart& p : s.parts) {
+        if (p.id != "principal" && p.id != "coros") continue;
+        for (const SungLine& l : p.lines) {
+            std::vector<std::string>& v = out[size_t(l.section)].lines;
+            const size_t i = lineNumber(l.id);
+            if (v.size() <= i) v.resize(i + 1);
+            v[i] = plainText(l.line.text);
+        }
+    }
+    return out;
+}
+const SungLine* lineAt(const Song& s, int section, size_t number) {
+    for (const VoicePart& p : s.parts)
+        if (p.id == "principal" || p.id == "coros")
+            for (const SungLine& l : p.lines)
+                if (l.section == section && lineNumber(l.id) == number) return &l;
+    return nullptr;
+}
+
+// Compases de cada línea de una parte. 'held': los que ya tenía; se respetan mientras la letra nueva quepa bien en ellos.
+std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool waltz, const std::vector<HeldLine>& held, int& total, std::vector<Notice>& notices) {
     const size_t n = s.lines.size();
     std::vector<double> w(n);
     for (size_t i = 0; i < n; ++i) w[i] = lineWeight(s.lines[i]);
@@ -127,7 +202,28 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
         c += 0.55 * gap * gap;
         if (c < best) best = c, base = b;
     }
-    const std::vector<double> bars = barsFor(base);
+    std::vector<double> bars = barsFor(base);
+    if (held.size() == n && std::any_of(held.begin(), held.end(), [](const HeldLine& h) { return h.bars > 0; })) {
+        std::map<double, int> often;
+        for (const HeldLine& h : held)
+            if (h.bars > 0) ++often[h.bars];
+        base = std::max_element(often.begin(), often.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        // Con otras líneas que se quedan, una más corta se canta con más aire antes que mover a las demás.
+        const bool company = std::any_of(held.begin(), held.end(), [](const HeldLine& h) { return h.same; });
+        for (size_t i = 0; i < n; ++i) {
+            const double was = held[i].bars > 0 ? held[i].bars : base;
+            bars[i] = was;
+            if (held[i].firm || (fit.fits(w[i], was) && (held[i].same || fit.cost(w[i], was) < (company ? 6.0 : 1.2)))) continue;
+            for (double b : {was / 2, was * 2})
+                if (b >= (waltz ? 2 : 1) && b <= 4 && fit.cost(w[i], b) < fit.cost(w[i], bars[i])) bars[i] = b;
+        }
+        // Las de medio compás van de dos en dos.
+        for (size_t i = 0; i < n; ++i) {
+            if (bars[i] >= 1) continue;
+            if (i + 1 < n && bars[i + 1] < 1) ++i;
+            else bars[i] = 1;
+        }
+    }
     std::vector<LineSlot> out;
     double at = 0;
     const auto roundUp = [&](double to) { at = std::ceil(at / to - 1e-9) * to; };
@@ -167,10 +263,77 @@ bool wants(const std::vector<SectionKind>& v, SectionKind k) { return std::find(
 
 }  // namespace
 
-std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const FlowDef& f, double bpm, int num, int den, std::vector<Notice>& notices) {
+std::map<std::string, const SungLine*> twinsOf(const Song& now, const Song& was) {
+    std::map<std::string, const SungLine*> out;
+    const std::vector<Verse> a = versesOf(now), b = versesOf(was);
+    const std::vector<int> parts = pairVerses(a, b);
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (parts[i] < 0) continue;
+        const std::vector<int> lines = pairLines(a[i], b[size_t(parts[i])]);
+        for (size_t k = 0; k < lines.size(); ++k) {
+            const SungLine *x = lineAt(now, int(i), k), *o = lines[k] < 0 ? nullptr : lineAt(was, parts[i], size_t(lines[k]));
+            if (x && o) out[x->id] = o;
+        }
+    }
+    return out;
+}
+
+HeldForm heldForm(const SongRequest& r, const Lyrics& l, const FlowDef& f, const Song& was, double bpm) {
+    // La letra de antes: cada parte escrita, una vez aunque la canción la repita.
+    const std::vector<Verse> all = versesOf(was);
+    std::vector<Verse> now, old;
+    std::vector<int> from;
+    for (const LyricSection& s : l.sections) {
+        now.push_back({s.kind, {}});
+        for (const Line& x : s.lines) now.back().lines.push_back(plainText(x.text));
+    }
+    for (size_t i = 0; i < all.size(); ++i) {
+        const int lyric = was.sections[i].lyric;
+        if (lyric < 0 || std::any_of(from.begin(), from.end(), [&](int k) { return was.sections[size_t(k)].lyric == lyric; })) continue;
+        from.push_back(int(i));
+        old.push_back(all[i]);
+    }
+    const std::vector<int> parts = pairVerses(now, old);
+    const double bar = std::max(1, was.barTicks());
+    const bool steady = std::abs(bpm - was.bpm) < 0.01;
+    HeldForm out;
+    out.lines.resize(now.size());
+    for (size_t i = 0; i < now.size(); ++i) {
+        if (parts[i] < 0) continue;
+        const Verse& o = old[size_t(parts[i])];
+        const std::vector<int> lines = pairLines(now[i], o);
+        const Delivery how = deliveryOf(r, f, l.sections[i].kind, l.sections[i].delivery);
+        out.lines[i].resize(lines.size());
+        for (size_t k = 0; k < lines.size(); ++k) {
+            const SungLine* x = lines[k] < 0 ? nullptr : lineAt(was, from[size_t(parts[i])], size_t(lines[k]));
+            if (!x) continue;
+            // Lo que antes se cantaba y ahora se rapea pide otros compases.
+            if (x->delivery != how) {
+                out.lines[i].clear();
+                break;
+            }
+            const bool same = now[i].lines[k] == o.lines[size_t(lines[k])];
+            out.lines[i][k] = {double(x->to - x->from) / bar, same, same && steady};
+        }
+    }
+    for (const SongSection& x : was.sections)
+        if (x.lyric < 0) out.silent.emplace(x.kind, x.bars);
+    // Cuántos estribillos distintos traía la letra, y si alguno sonaba dos veces.
+    std::map<int, int> choruses;
+    for (const SongSection& x : was.sections)
+        if (x.kind == SectionKind::Chorus && x.lyric >= 0) ++choruses[x.lyric];
+    if (choruses.size() == 1) out.again = choruses.begin()->second > 1 ? 1 : 0;
+    return out;
+}
+
+std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const FlowDef& f, double bpm, int num, int den, const HeldForm& held, std::vector<Notice>& notices) {
     const double bar = 60.0 / bpm * 4.0 * num / den;
     const bool waltz = num == 3;
     std::vector<FormPart> out;
+    const auto lasted = [&](SectionKind k, int bars) {
+        const auto it = held.silent.find(k);
+        return it != held.silent.end() ? it->second : bars;
+    };
     const auto silent = [&](SectionKind k, int bars, const char* name) {
         FormPart p;
         p.kind = k;
@@ -188,13 +351,13 @@ std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const Flow
         p.lyric = int(i);
         if (s.instrumental || s.lines.empty()) {
             p.lyric = -1;
-            p.bars = s.kind == SectionKind::Intro || s.kind == SectionKind::Outro ? edge : 8 * bar > 20 ? 4 : 8;
+            p.bars = lasted(s.kind, s.kind == SectionKind::Intro || s.kind == SectionKind::Outro ? edge : 8 * bar > 20 ? 4 : 8);
             out.push_back(std::move(p));
             continue;
         }
         const Delivery d = deliveryOf(r, f, s.kind, s.delivery);
         Fit fit{rateOf(r, f, s.kind, d), double(f.rateMax) * (1 + 0.05 * r.pace), idealFill(d, f, s.kind), bar, d == Delivery::Sung ? 0.42 : 0.30};
-        p.lines = planLines(s, fit, waltz, p.bars, notices);
+        p.lines = planLines(s, fit, waltz, i < held.lines.size() ? held.lines[i] : std::vector<HeldLine>{}, p.bars, notices);
         // La letra que se repite dura lo mismo.
         out.push_back(std::move(p));
     }
@@ -205,7 +368,7 @@ std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const Flow
         sung += out[i].bars;
     }
     const bool lastIs = only == int(out.size()) - 1;
-    const bool again = r.repeatChorus == 1 ? choruses > 0 : r.repeatChorus != 0 && choruses == 1 && out.size() > 1 && (!lastIs || sung * bar < 75);
+    const bool again = r.repeatChorus == 1 ? choruses > 0 : r.repeatChorus != 0 && choruses == 1 && out.size() > 1 && (held.again >= 0 ? held.again == 1 : !lastIs || sung * bar < 75);
     if (again) {
         FormPart p = out[size_t(only)];
         auto at = out.end();
@@ -230,10 +393,10 @@ std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const Flow
         auto at = out.end();
         for (auto it = out.begin(); it != out.end(); ++it)
             if (it->kind == SectionKind::Chorus) at = it;
-        out.insert(at, silent(SectionKind::Bridge, 8 * bar > 20 ? 4 : 8, "Puente"));
+        out.insert(at, silent(SectionKind::Bridge, lasted(SectionKind::Bridge, 8 * bar > 20 ? 4 : 8), "Puente"));
     }
     const bool noIntro = wants(r.beat.dropSections, SectionKind::Intro) || r.beat.startWithChorus;
-    if (!noIntro && out.front().kind != SectionKind::Intro) out.insert(out.begin(), silent(SectionKind::Intro, edge, "Intro"));
+    if (!noIntro && out.front().kind != SectionKind::Intro) out.insert(out.begin(), silent(SectionKind::Intro, lasted(SectionKind::Intro, edge), "Intro"));
     if (!wants(r.beat.dropSections, SectionKind::Outro) && (out.back().kind != SectionKind::Outro || out.back().lyric >= 0)) out.push_back(silent(SectionKind::Outro, waltz ? 8 : f.genre == Genre::House ? 8 : 4, "Final"));
     return out;
 }

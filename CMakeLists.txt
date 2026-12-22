@@ -260,6 +260,8 @@ if(SURGE_BUILD_APP)
         ui/import/import_panel.cpp
         ui/links/links_panel.cpp
         ui/beat/beat_panel.cpp
+        ui/song/song_run.cpp
+        ui/song/song_panel.cpp
         ui/voice_lab/voice_library_panel.cpp
         ui/voice_lab/voice_auto_panel.cpp
         ui/tune/tune_panel.cpp

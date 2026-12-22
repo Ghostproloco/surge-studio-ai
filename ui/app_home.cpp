@@ -77,14 +77,14 @@ static bool heroCard(const char* id, Icon icon, const char* title, const char* t
     fx::gradientV(dl, i0, i1, mix(from, 0xFFFFFF, 0.18f), mix(to, 0x000000, 0.10f), 11 * u);
     dl->AddRect(i0, i1, col(0xFFFFFF, 0.22f), 11 * u);
     drawIcon(dl, icon, ImVec2((i0.x + i1.x) * 0.5f, (i0.y + i1.y) * 0.5f), ic * (0.54f + 0.04f * hv), col(0xFFFFFF));
-    const float x = i1.x + 15 * u, ty = a.y + (size.y - fonts().title->FontSize - ImGui::GetTextLineHeight() - 5 * u) * 0.5f;
+    ImFont* const tf = fonts().title;
+    const float ts = size.x < 640 * u ? std::floor(tf->FontSize * 0.68f) : tf->FontSize;  // a media pantalla, sitio para el dibujo
+    const float x = i1.x + 15 * u, ty = a.y + (size.y - ts - ImGui::GetTextLineHeight() - 5 * u) * 0.5f;
     dl->PushClipRect(a, ImVec2(b.x - 10 * u, b.y), true);
-    dl->AddText(fonts().title, fonts().title->FontSize, ImVec2(x, ty), col(kText), title);
-    dl->AddText(ImVec2(x, ty + fonts().title->FontSize + 5 * u), col(kText2), text);
+    dl->AddText(tf, ts, ImVec2(x, ty), col(kText), title);
+    dl->AddText(ImVec2(x, ty + ts + 5 * u), col(kText2), text);
     dl->PopClipRect();
-    ImGui::PushFont(fonts().title);
-    const float used = x + std::max(ImGui::CalcTextSize(title).x, 0.0f);
-    ImGui::PopFont();
+    const float used = x + tf->CalcTextSizeA(ts, FLT_MAX, 0, title).x;
     const ImVec2 p(std::max(used, x + ImGui::CalcTextSize(text).x) + 26 * u, a.y + 18 * u), q(b.x - 20 * u, b.y - 18 * u);
     if (q.x - p.x > 90 * u) art(dl, p, q, hv);
     return pressed;
@@ -266,9 +266,41 @@ void App::drawHome() {
             ImGui::Dummy(ImVec2(0, 2 * s));
         }
     }
-    // Crear una cancion desde cero.
+    // Crear desde cero: una canción entera, o solo la música.
+    const bool side = contentW > 820 * s;
+    const ImVec2 hero(side ? (contentW - 12 * s) * 0.5f : contentW, 92 * s);
     ImGui::SetCursorPosX(x0);
-    if (heroCard("##beat", Icon::Keys, "Crear una instrumental", "Di cómo la quieres, óyela y métela por pistas", ImVec2(contentW, 92 * s), kViolet, kPink,
+    if (heroCard("##cancion", Icon::Mic, "Canción desde la letra", "Tu letra, tu estilo y tu voz entrenada", hero, kPink, kViolet,
+                 [&](ImDrawList* d, ImVec2 a, ImVec2 b, float hv) {
+                     // Un verso: cada sílaba en su nota, y la luz que las va cantando.
+                     constexpr float pitch[] = {3, 4, 5, 4, 2, 3, 6, 5, 4, 2, 1, 0}, length[] = {1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 3};
+                     constexpr int n = IM_ARRAYSIZE(pitch);
+                     float total = 0;
+                     for (const float l : length) total += l;
+                     const float w = std::min(b.x - a.x, 300 * s), left = b.x - w, u = w / total, rh = (b.y - a.y) / 7;
+                     const double at = reducedMotion() ? -9.0 : std::fmod(ImGui::GetTime() * 5.0, double(total) + 3.0);
+                     float x = left;
+                     double t = 0;
+                     for (int i = 0; i < n; ++i) {
+                         const double since = at - t;
+                         const float lit = since >= 0 && since < length[i] + 2 ? float(1.0 - since / (length[i] + 2)) : 0.0f;
+                         const float y = b.y - (pitch[i] + 1) * rh;
+                         const ImVec2 p(x, y), q(x + u * length[i] - 3 * s, y + rh * 0.86f);
+                         const unsigned c = mix(kPink, kCyan, float(i) / float(n - 1));
+                         d->AddRectFilled(p, q, col(mix(c, 0xFFFFFF, 0.5f * lit), 0.42f + 0.15f * hv + 0.4f * lit), 3 * s);
+                         if (lit > 0.05f) {
+                             fx::additive(d);
+                             fx::glowDot(d, ImVec2((p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f), 20 * s, col(c, 0.42f * lit));
+                             fx::normal(d);
+                         }
+                         x += u * length[i];
+                         t += length[i];
+                     }
+                 }))
+        openSong();
+    if (side) ImGui::SameLine(0, 12 * s);
+    else ImGui::SetCursorPosX(x0);
+    if (heroCard("##beat", Icon::Keys, "Crear una instrumental", side ? "Di cómo la quieres y óyela" : "Di cómo la quieres, óyela y métela por pistas", hero, kViolet, kPink,
                  [&](ImDrawList* d, ImVec2 a, ImVec2 b, float hv) {
                      // Un compás de trap: charles, caja y bombo, con una luz que lo recorre.
                      constexpr const char* rows[] = {"x.x.x.xxx.x.xxxx", "........X.......", "X.....x...X..x.."};

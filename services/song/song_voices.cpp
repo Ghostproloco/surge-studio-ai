@@ -105,7 +105,36 @@ void swingAll(const Stage& st, std::vector<std::vector<SungNote>>& v) {
 
 }  // namespace
 
-void writeBackings(Song& s) {
+Adlibs holdAdlibs(const Song& was, const std::map<std::string, const SungLine*>& same, int shift) {
+    Adlibs out;
+    for (const auto& [id, o] : same) {
+        HeldAdlibs h;
+        h.from = o->from;
+        h.next = was.ticks();
+        for (const SungLine& x : was.parts[0].lines)
+            if (!x.empty() && x.start() > o->start()) h.next = std::min(h.next, x.start());
+        for (const VoicePart& p : was.parts)
+            if (p.id == "adornos")
+                for (const SungLine& x : p.lines)
+                    if (x.id == o->id) {
+                        h.lines.push_back(x);
+                        for (auto& v : h.lines.back().notes)
+                            for (SungNote& q : v) q.pitch += shift;
+                    }
+        out[id] = std::move(h);
+    }
+    return out;
+}
+
+void refreshBackings(Song& s, const Song& was) {
+    std::map<std::string, const SungLine*> same;
+    if (!was.parts.empty() && was.request.adlibs == s.request.adlibs && was.request.accent == s.request.accent)
+        for (const SungLine& l : s.parts[0].lines)
+            if (const SungLine* o = was.find(l.id); o && !l.empty() && o->notes == l.notes && o->line == l.line && o->from == l.from) same[l.id] = o;
+    writeBackings(s, holdAdlibs(was, same));
+}
+
+void writeBackings(Song& s, const Adlibs& held) {
     if (s.parts.empty()) return;
     // Se conservan la principal y las líneas que la letra da a los coros; lo demás se escribe de nuevo.
     std::vector<VoicePart> keep;
@@ -183,6 +212,28 @@ void writeBackings(Song& s) {
         const int room = std::min(next - air, end + 2 * s.barTicks());
         Rng rng(mixSeed(s.request.seeds.parts, 0x40u + uint32_t(i)));
         const int near = l.notes.back().empty() ? (s.low + s.high) / 2 : l.notes.back().back().pitch;
+        if (const auto was = held.find(l.id); was != held.end()) {
+            // La línea es la de antes: lo que la acompaña también, si la siguiente no se le ha echado encima.
+            const int shift = l.from - was->second.from;
+            const bool roomy = next >= was->second.next + shift;
+            const auto fits = [&](const SungLine& o) { return roomy || o.end() + shift <= next - air; };
+            if (std::all_of(was->second.lines.begin(), was->second.lines.end(), fits)) {
+                bool tail = false;
+                for (const SungLine& o : was->second.lines) {
+                    SungLine x = o;
+                    x.id = l.id;
+                    x.section = l.section;
+                    x.from = l.from;
+                    x.to = l.to;
+                    for (auto& v : x.notes)
+                        for (SungNote& q : v) q.start += shift;
+                    tail = tail || x.start() >= l.end();
+                    extra.lines.push_back(std::move(x));
+                }
+                if (!tail && quiet > 0) --quiet;
+                continue;
+            }
+        }
         bool used = false;
         for (const Aside& a : l.line.asides) {
             SungLine o;

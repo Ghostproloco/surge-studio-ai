@@ -15,6 +15,7 @@
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
+#include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
 
 namespace surge {
@@ -47,6 +48,7 @@ std::string lyricsName(const App& app) {
 }  // namespace
 
 void App::lyricsImportFile(const std::string& pathUtf8) {
+    if (songui::takeLyricsFile(*this, pathUtf8)) return;  // la ventana de canciones está abierta: es para ella
     std::ifstream f(pathFromUtf8(pathUtf8), std::ios::binary);
     if (!f) {
         toast("No se pudo abrir " + pathUtf8, kRed, 6);

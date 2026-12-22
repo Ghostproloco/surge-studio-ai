@@ -491,6 +491,7 @@ void App::drawTopBar() {
             if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) showLinks_ = true;
             if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
             if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
+            if (ImGui::MenuItem("Canción desde la letra...")) openSong();
             if (ImGui::MenuItem("Crear una instrumental...")) openBeat();
             if (hp && beginSubmenu("Nueva pista de instrumento")) {
                 instrumentMenu();
@@ -515,6 +516,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
                 ImGui::MenuItem("Voice Lab", nullptr, &showVoiceLab_);
                 ImGui::MenuItem("Audio desde enlaces", nullptr, &showLinks_);
+                ImGui::MenuItem("Canción desde la letra", nullptr, &showSong_);
                 ImGui::MenuItem("Crear una instrumental", nullptr, &showBeat_);
                 ImGui::MenuItem("SURGE TUNE (afinacion)", nullptr, &showTune_);
                 ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);

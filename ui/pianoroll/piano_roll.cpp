@@ -584,9 +584,18 @@ void drawPianoRoll(App& app) {
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
 
-    // Vista inicial: el clip entero a lo ancho y centrado en sus notas.
+    // Vista inicial: el clip entero a lo ancho y centrado en sus notas. Con letra, más cerca si hace falta para leer las
+    // sílabas (casi todas: una muy corta no obliga a perder de vista el resto).
     if (U.spp <= 0) {
         U.spp = std::max(1.0, double(clip->length) / std::max(100.0f, gw) * 1.05);
+        std::vector<double> legible;
+        for (auto& n : clip->notes)
+            if (!n.text.empty()) legible.push_back(double(n.length) / (ImGui::CalcTextSize(n.text.c_str()).x + 7 * s));
+        if (!legible.empty()) {
+            const auto at = legible.begin() + long(legible.size() / 8);
+            std::nth_element(legible.begin(), at, legible.end());
+            U.spp = std::clamp(*at, U.spp / 4, U.spp);
+        }
         U.viewStart = std::max<double>(0.0, double(clip->start) - U.spp * 8);
     }
     const float keyH = std::clamp(U.keyH, 6.0f, 40.0f) * s;
@@ -660,10 +669,13 @@ void drawPianoRoll(App& app) {
         fx::gradientV(dl, na, nb, mix(cc, 0xFFFFFF, lt ? 0.18f : 0.14f), mix(cc, 0x000000, lt ? 0.02f : 0.12f), 3.0f * s, audible ? 1.0f : 0.35f);
         dl->AddRect(na, nb, col(sl ? kText : mix(c, lt ? 0x000000 : kBg, lt ? 0.30f : 0.5f), sl ? 1.0f : 0.9f), 3.0f * s, 0, sl ? 2.0f : 1.0f);
         // Con letra se lee la silaba (lo que canta la nota); la altura ya la dice el teclado y sale al pasar por encima.
-        const float textW = n.text.empty() ? 34 * s : ImGui::CalcTextSize(n.text.c_str()).x + 6 * s;
-        if (x1 - x0 > textW && keyH >= 12 * s)
-            dl->AddText(ImVec2(x0 + (n.text.empty() ? 4 : 3) * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(fx::relativeLuminance(cc) > 0.30f ? 0x0B0D12 : 0xFFFFFF, 0.92f),
+        // Si no cabe por poco, se escribe algo más pequeña.
+        const float room = n.text.empty() ? (x1 - x0 > 34 * s ? 1.0f : 0.0f) : (x1 - x0 - 5 * s) / ImGui::CalcTextSize(n.text.c_str()).x;
+        if (room > 0.7f && keyH >= 12 * s) {
+            const float size = ImGui::GetFontSize() * std::min(1.0f, room);
+            dl->AddText(ImGui::GetFont(), size, ImVec2(x0 + (n.text.empty() ? 4 : 3) * s, y + (keyH - size) * 0.5f), col(fx::relativeLuminance(cc) > 0.30f ? 0x0B0D12 : 0xFFFFFF, 0.92f),
                         (n.text.empty() ? noteLabel(n.pitch) : n.text).c_str());
+        }
     }
     // Cursor de reproduccion.
     const float px = xOf(double(app.engine_.position()));

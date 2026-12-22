@@ -21,7 +21,9 @@
 #include "ui/fx/fx.h"
 #include "ui/import/import_panel.h"
 #include "ui/beat/beat_ui.h"
+#include "ui/song/song_ui.h"
 #include "ui/links/links_ui.h"
+#include "ui/voice_lab/voice_ui.h"
 #include "ui/timeline/clip_tools.h"
 #include "json.hpp"
 
@@ -46,7 +48,7 @@ const char* snapModeName(SnapMode m) {
 }
 
 App::App(SDL_Window* window, std::string assetsDir, std::string baseDir)
-    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)), bt_(std::make_shared<BeatUi>()) {
+    : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)), bt_(std::make_shared<BeatUi>()), sg_(std::make_shared<SongUi>()) {
     mp3SetSearchDir(baseDir_);  // libmp3lame-0.dll va junto al ejecutable
 }
 
@@ -734,6 +736,7 @@ bool App::openProject(std::string file) {
     projectFile_ = file;
     hasProject_ = true;
     playlistFirst_ = 6;
+    fitPending_ = std::any_of(project_.tracks.begin(), project_.tracks.end(), [](const Track& t) { return !t.clips.empty(); });   // se abre viendo la cancion entera
     if (engine_.config().sampleRate != project_.sampleRate || !engine_.isRunning()) startAudio();
     settings_.addRecent(file);
     saveSettings(settings_, err);
@@ -1612,7 +1615,11 @@ void App::drawDockspace() {
     linksTick(lk_);
     voiceAutoTick();
     if (showLinks_) linksui::window(*this);
+    beatui::tick(*this);
+    songui::tick(*this);
     if (showBeat_) beatui::window(*this);
+    if (showSong_) songui::window(*this);
+    voiceui::rightsWindow(*this);  // se puede pedir desde cualquiera de las de arriba
     importui::window(*this);
     if (showTune_) drawTune(*this);
     else tuneFocused_ = false;

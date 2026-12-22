@@ -1,0 +1,158 @@
+#pragma once
+// Ventana «Canción desde la letra»: de la letra y una frase con el estilo a una canción con su música, su melodía y la voz
+// entrenada cantándola, cada cosa en su pista.
+//
+// La canción vive en el proyecto (Project::song). Aquí está lo que se escribe, lo que se está haciendo ahora y lo último
+// que se ha leído del proyecto. Reparto: song_panel.cpp dibuja; song_run.cpp hace (crear, cantar, otras tomas).
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "services/beat/beat.h"
+#include "services/song/song.h"
+#include "services/voice/voice_sing.h"
+#include "ui/app.h"
+
+namespace surge {
+
+struct SongUi {
+    // ---- Lo que se escribe ----
+    std::string lyrics, style;           // la letra, y la frase del estilo: los botones escriben en ella
+    bool mine = false;                   // ha dicho que la letra es suya o que puede usarla
+    bool sing = true;                    // la canta la voz entrenada; si no, la persona
+    bool toSong = true;                  // al tempo de lo que ya hay grabado
+    // Lo elegido con los botones. -1: lo que diga la frase o pida el género.
+    struct Choices {
+        int accent = -1, verse = -1, chorus = -1;
+        int backing = -1;                // 0 sin coros, 1 pocos, 2 muchos, 3 "según el género" pulsado a mano
+        int tune = -1;                   // 0 natural, 1 suave, 2 marcado, 3 "según el género" pulsado a mano
+        int pace = -2;                   // -1 suelta, 0 normal, 1 apretada
+        int transpose = 0;               // semitonos
+        bool operator==(const Choices&) const = default;
+    } pick;
+    song::SongRequest said;              // lo que decía la frase la última vez: si cambia, manda sobre el botón
+    song::SongRequest asked;             // la petición de verdad: la frase con los botones encima
+    uint32_t seed = 0;
+
+    // Lo leído de lo escrito. Se rehace un momento después de dejar de teclear.
+    std::string askedKey = "?", readKey = "?";
+    double readAt = 0;
+    song::Lyrics letter;                 // la letra, partida en líneas y sílabas
+    song::Song draft;                    // la canción tal como saldría
+    beat::ParsedRequest styleRead;       // lo entendido de la frase, para enseñarlo
+    std::string styleNote;               // "No has dicho el estilo: la hago pop..."
+    double musicSeconds = 0;             // lo que tardará la instrumental en este equipo
+    std::string saved;                   // borrador que ya está en el disco
+    double saveAt = 0;
+    bool loaded = false;
+
+    // ---- Lo que se está haciendo ----
+    enum class Stage { Idle, Music, Guide, Singing, Mixing };
+    Stage stage = Stage::Idle;
+    bool withVoice = false;              // detrás de la música viene la voz (para enseñar los pasos)
+    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
+    struct Watch {                       // lo que cuentan los trabajos de voz, desde su hilo
+        std::mutex m;
+        std::string text, line;
+        voice::SingProgress sing;
+    };
+    std::shared_ptr<Watch> watch = std::make_shared<Watch>();
+    std::string error;                   // lo último que ha salido mal: se queda a la vista
+    struct Ask {
+        std::string line;
+        bool melody = false;             // otra melodía; si no, otra toma de la misma
+    };
+    std::vector<Ask> queue;              // lo pedido mientras cantaba
+
+    // ---- La voz guía ----
+    voice::SingTools tools;
+    bool checking = false;
+
+    // ---- La canción que hay en el proyecto ----
+    struct Now {
+        uint64_t stamp = 0;
+        double lookAt = 0;
+        bool has = false;
+        song::Song song;
+        int64_t start = 0;               // muestra en la que empieza
+        std::set<std::string> pending;   // líneas por cantar con la voz elegida
+        std::vector<std::string> edits;  // lo cambiado a mano en la melodía que no se puede cantar tal cual
+    } now;
+    int tab = 0;                         // 0 la canción, 1 crear otra
+    bool front = false;                  // ponerse delante de las demás
+    bool tell = false;                   // lo ha pedido el asistente: el resultado se cuenta también allí
+    std::string change;                  // "más lenta", "con piano"
+    std::string waiting, waitingFor;     // lo pedido mientras trabajaba, y en qué proyecto
+    struct Rewrite {                     // un verso reescrito que aún no está en la canción: se ve ya con sus palabras nuevas
+        int source = -1;                 // línea de la letra
+        std::string was, now;
+        bool sent = false;               // ya se está haciendo
+    };
+    std::vector<Rewrite> rewrites;
+    std::set<std::string> changed;       // versos que acaban de cambiar, para señalarlos un momento
+    double changedAt = -10;
+    std::vector<std::string> warnings;   // de la última vez que se cantó
+    voice::SungRange range;
+    std::string editingId, editingText;  // línea que se está reescribiendo
+    bool editingFocus = false;
+    bool whole = false;                  // la letra entera, en una caja
+    std::string wholeText;
+    std::string heardLine;               // la que suena, para seguirla en la lista
+};
+
+namespace songui {
+
+void window(App& app);
+
+// ---- song_run.cpp ----
+// Cada fotograma, esté o no la ventana: en cuanto termina, hace el cambio que se quedó esperando.
+void tick(App& app);
+// La voz elegida, si puede cantar (permiso en regla y sin errores); si no, nullptr.
+const voice::VoiceCard* singer(App& app);
+// Por qué no se puede cantar ahora mismo, o vacío. No cuenta que falte la voz guía: esa se pone al cantar.
+std::string blocked(App& app);
+// Relee lo escrito si hace falta ('now': sin esperar a que deje de teclear).
+void read(App& app, bool now = false);
+// Relee la canción del proyecto si ha cambiado.
+void look(App& app, bool now = false);
+// Mira si está la voz guía.
+void checkTools(App& app);
+// Lo escrito, convertido en una canción nueva. Si hay voz, después la canta.
+void create(App& app);
+// Otra letra para la canción que hay: las líneas que no cambian se quedan como están.
+void changeLyrics(App& app, const std::string& lyrics);
+// Un verso con otras palabras. Si está trabajando, se apunta y se hace en cuanto acabe.
+void rewrite(App& app, int source, const std::string& text);
+// El verso de esa línea de la letra que está por cambiar, o nullptr.
+const SongUi::Rewrite* rewritten(const SongUi& sg, int source);
+// Cambia la canción que hay por otra petición. 'label' es el nombre del paso de deshacer.
+void change(App& app, const song::SongRequest& r, const std::string& label, bool thenSing);
+void changePhrase(App& app, const std::string& text);
+// Un cambio con palabras, ahora o en cuanto acabe lo que está haciendo.
+void request(App& app, const std::string& text);
+// La misma canción con otra instrumental (una idea elegida en «Crear una instrumental»).
+void changeMusic(App& app, const beat::BeatRequest& music);
+// Canta esas líneas, o todas las que falten.
+void sing(App& app, std::vector<std::string> lines = {});
+// Otra toma de una línea, u otra melodía para ella.
+void again(App& app, const std::string& line, bool melody);
+// Suena desde un poco antes de ese verso.
+void hear(App& app, const std::string& line);
+void cancel(App& app);
+// Un archivo de letra (.txt, .lrc) que se abre o se suelta con esta ventana delante.
+bool takeLyricsFile(App& app, const std::string& path);
+uint32_t nextSeed(SongUi& sg);
+bool busy(const SongUi& sg);
+// Los versos en su orden: los de la voz principal y los que solo cantan los coros (los que van entre paréntesis).
+std::vector<const song::SungLine*> verses(const song::Song& s);
+void saveDraft(App& app);
+void loadDraft(App& app);
+
+}  // namespace songui
+}  // namespace surge

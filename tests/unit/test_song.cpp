@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -283,6 +284,87 @@ TEST(cancion_respeta_lo_cambiado_a_mano) {
     CHECK(!setLineNotes(a, "v1-3", {}));
 }
 
+TEST(cancion_cambiar_un_verso_no_mueve_los_demas) {
+    int tried = 0, stay = 0, others = 0, music = 0;
+    double strong = 0, fresh = 0, close = 0;
+    for (const songtest::Letra& l : songtest::letras()) {
+        const SongRequest r = ask(l, 5);
+        Song a = song::compose(r);
+        CHECK(a.ok);
+        markSung(a, pendingLines(a), "voz");
+        for (size_t i = tried % 3; i < a.parts[0].lines.size(); i += 4) {
+            const SungLine& old = a.parts[0].lines[i];
+            if (old.empty()) continue;
+            const char* words = tried % 2 ? "Ya no quiero verte" : "Con esa mirada encendiste la noche";
+            SongRequest q = r;
+            q.lyrics = withLyricLine(r.lyrics, old.line.source, words);
+            const Song b = recompose(q, a);
+            CHECK(b.ok && b.sungBy == "voz");
+            ++tried;
+            // Lo nuevo se canta con las palabras nuevas, dentro de su sitio y sin pisar a las vecinas.
+            for (const VoicePart& p : b.parts) {
+                if (p.id != "principal") continue;
+                for (size_t k = 0; k < p.lines.size(); ++k) {
+                    const SungLine& x = p.lines[k];
+                    if (x.empty()) continue;
+                    if (k + 1 < p.lines.size() && !p.lines[k + 1].empty()) CHECK(x.end() <= p.lines[k + 1].start());
+                    if (x.line.text != words) continue;
+                    CHECK(x.notes.size() == x.line.syllables.size());
+                    for (const auto& v : x.notes)
+                        for (const SungNote& n : v) CHECK(n.pitch >= b.low - 1 && n.pitch <= b.high + 1 && n.length > 0);
+                    if (x.id != old.id) continue;
+                    // Los acentos caen igual de bien que en una canción escrita de cero, y la melodía es la que había.
+                    const auto accents = [&](Song s) {
+                        const SungLine* one = s.find(x.id);
+                        if (!one) return 0.0;
+                        s.parts[0].lines = {*one};
+                        return measure(s).stressStrong;
+                    };
+                    strong += accents(b);
+                    fresh += accents(song::compose(q));
+                    double off = 0;
+                    for (const auto& v : x.notes) {
+                        double near = 1e9, pitch = 0;
+                        for (const auto& w : old.notes)
+                            if (std::fabs(double(w[0].start - old.from - v[0].start + x.from)) < near) near = std::fabs(double(w[0].start - old.from - v[0].start + x.from)), pitch = w[0].pitch;
+                        off += std::fabs(v[0].pitch - pitch) <= 2 ? 1 : 0;
+                    }
+                    close += off / double(x.notes.size());
+                }
+            }
+            if (b.seconds() != a.seconds()) continue;
+            ++stay;
+            music += b.beat == a.beat ? 1 : 0;
+            for (const std::string& id : pendingLines(b))
+                if (const SungLine* x = b.find(id); x && x->line.text != words) ++others;
+        }
+    }
+    std::printf("  %d cambios: %d sin cambiar la duración, %d con la misma música, %d versos vecinos movidos; acentos %.0f %% (de cero, %.0f %%), notas cerca de las de antes %.0f %%\n", tried, stay, music,
+                others, strong / tried, fresh / tried, 100 * close / tried);
+    CHECK(tried > 60);
+    CHECK(stay * 10 >= tried * 9);        // la canción casi nunca cambia de duración
+    CHECK(others * 50 <= stay);           // y los demás versos no hay que volver a cantarlos
+    CHECK(music * 100 >= stay * 93);      // ni volver a hacer la música
+    CHECK(strong > 85 * tried && strong > fresh - 7 * tried);   // los acentos siguen cayendo en su sitio, aunque la frase vaya más apretada
+    CHECK(close > 0.75 * tried);          // y se reconoce la melodía
+    // Mismas sílabas y mismos acentos: ni una nota distinta.
+    SongRequest r = ask(letra("reggaeton"));
+    const Song a = song::compose(r);
+    const SungLine* v = a.find("v1-2");
+    CHECK(v && v->line.text == "Con ese vestido encendiste el salón");
+    if (!v) return;
+    r.lyrics = withLyricLine(r.lyrics, v->line.source, "Con ese vestido encendiste el balcón");
+    const Song b = recompose(r, a);
+    CHECK(b.find("v1-2")->notes == v->notes && b.find("v1-2")->line.text != v->line.text && b.find("v1-2")->line.syllables != v->line.syllables);
+    CHECK(b.beat == a.beat);
+    // Cambiar solo quién acompaña tampoco toca la melodía.
+    SongRequest alone = a.request;
+    alone.doubles = alone.harmonies = alone.adlibs = 0;
+    const Song c = recompose(alone, a);
+    CHECK(c.parts.size() <= 2);
+    for (size_t i = 0; i < a.parts[0].lines.size(); ++i) CHECK(c.parts[0].lines[i].notes == a.parts[0].lines[i].notes);
+}
+
 TEST(cancion_en_texto_ida_y_vuelta) {
     for (const songtest::Letra& l : songtest::letras()) {
         Song a = song::compose(ask(l, 3));
@@ -407,6 +489,12 @@ TEST(cancion_en_el_proyecto) {
     Song now;
     CHECK(currentSong(p, now));
     CHECK(now == s);
+    // La música que apunta el proyecto es la que apunta la canción: al cambiar unas palabras se sabe que no hay que rehacerla.
+    beat::BeatRequest music;
+    CHECK(beat::currentRequest(p, music) && music == now.beat);
+    SongRequest words = now.request;
+    words.lyrics = withLyricLine(words.lyrics, now.find("v1-2")->line.source, "Ya no quiero verte");
+    CHECK(recompose(words, now).beat == music);
 
     // Guardar y abrir: vuelven la letra de las notas y la canción.
     std::string error, text = serializeProject(p, MediaPool{}, tempDir("cancion"));
@@ -524,6 +612,18 @@ TEST(cancion_cambios_en_el_piano_roll) {
     CHECK(onlyLine(edited, "v1-2"));
     CHECK(warnings.size() == 1 && warnings[0].find("no tiene nota") != std::string::npos);
     for (const auto& v : b.find("v1-2")->notes) CHECK(!v.empty());
+    // Otra nota encima de una que ya canta: la voz se queda con la de la sílaba, y se avisa.
+    const SungLine& near = *s.find("v1-1");
+    Clip& d = clipOf(near);
+    MidiNote over = d.notes[size_t(indexAt(d, near.notes[1][0].start))];
+    over.pitch += 4;
+    over.length *= 2;
+    over.text.clear();
+    d.notes.push_back(over);
+    warnings.clear();
+    CHECK(currentSong(p, a, &warnings));
+    CHECK(warnings.size() == 2 && warnings[0].find("a la vez") != std::string::npos);
+    CHECK(!a.find("v1-1")->edited && a.find("v1-1")->notes == near.notes);
 }
 
 // El nombre del proyecto sale del estribillo, sin palabras colgando al final.
@@ -581,6 +681,40 @@ TEST(cancion_cambia_el_tempo) {
     CHECK_NEAR(recompose(now.request, now).bpm, fast.bpm, 0.51);
 }
 
+// Los cambios de música se piden sobre lo que suena; la forma sigue siendo cosa de la letra, y la tonalidad, de la voz.
+TEST(cancion_cambiar_la_musica) {
+    const Song s = song::compose(ask(letra("reggaeton")));
+    CHECK(s.request.beat.bpm == 0 && s.request.beat.key < 0);
+    const beat::BeatRequest music = musicOf(s);
+    CHECK(music.bpm == s.bpm && music.key == s.key && music.mode != 0 && music.palette == s.beat.palette && music.palette >= 0);
+    const auto asked = [&](const char* t) { return recompose(withMusic(s, beat::parseRequest(t, &music, 5).request), s); };
+    const Song slow = asked("más lenta"), fast = asked("más rápida"), strings = asked("con violines"), sol = asked("en sol menor");
+    CHECK(slow.ok && slow.bpm <= s.bpm - 3 && slow.bpm > s.bpm * 0.85);
+    CHECK(fast.ok && fast.bpm >= s.bpm + 3 && fast.bpm < s.bpm * 1.15);
+    CHECK(slow.key == s.key && slow.chords == s.chords);
+    // Lo que no se ha pedido se queda como está, y la tonalidad sigue libre por si la canta otra voz.
+    CHECK(strings.bpm == s.bpm && strings.key == s.key && strings.chords == s.chords && strings.request.beat.key < 0);
+    CHECK(sol.key == 7 && sol.request.beat.key == 7);
+    // «Otra melodía con la misma música» es con la misma: solo se mueve la melodía de la instrumental, que calla al cantar.
+    for (uint32_t seed = 2; seed < 12; ++seed) {
+        SongRequest q = s.request;
+        q.seeds = SongSeeds::from(seed);
+        const Song other = recompose(q, s);
+        CHECK(other.ok && other.key == s.key && other.chords == s.chords && !(other.parts[0].lines == s.parts[0].lines));
+        for (beat::Part x : beat::changedParts(s.beat, other.beat)) CHECK(x == beat::Part::Lead || x == beat::Part::Counter);
+        CHECK(other.request.beat.key < 0);
+    }
+    // Con la receta que guarda el proyecto (la forma ya hecha) no se pierde lo que se pidió sobre las partes.
+    SongRequest r = ask(letra("pop"));
+    r.beat.dropSections = {beat::SectionKind::Intro};
+    const Song plain = song::compose(r);
+    const SongRequest back = withMusic(plain, plain.beat);
+    CHECK(back.beat.dropSections == r.beat.dropSections && back.beat.sections.empty() && back.beat.sung.empty() && back.beat.key < 0);
+    const Song same = recompose(back, plain);
+    CHECK(same.sections == plain.sections && same.bpm == plain.bpm && same.key == plain.key);
+    CHECK(same.parts[0].lines == plain.parts[0].lines && same.beat == plain.beat);
+}
+
 // Meter compases en medio (o mover partes) deja notas de unas frases donde iban otras: no se toman por retoques.
 TEST(cancion_partes_movidas) {
     const Song s = song::compose(ask(letra("pop")));
@@ -616,6 +750,122 @@ TEST(cancion_midi_con_letra) {
         accents = accents || t->notes[i].text.find("ó") != std::string::npos;
     }
     CHECK(accents);
+}
+
+TEST(cancion_lo_cantado_se_va_con_su_verso) {
+    for (const char* key : {"reggaeton", "trap", "balada"}) {
+        const SongRequest r = ask(letra(key), 3);
+        const Song composed = song::compose(r);
+        const std::vector<std::string> text = [&] {
+            std::vector<std::string> v(1);
+            for (char c : r.lyrics) {
+                if (c == '\n') v.emplace_back();
+                else v.back() += c;
+            }
+            return v;
+        }();
+        const SungLine* second = composed.find("v1-2");
+        CHECK(second != nullptr);
+        if (!second) return;
+        const auto lyricsWith = [&](const std::function<void(std::vector<std::string>&, size_t)>& change) {
+            std::vector<std::string> v = text;
+            change(v, size_t(second->line.source - 1));
+            std::string out;
+            for (size_t i = 0; i < v.size(); ++i) out += (i ? "\n" : "") + v[i];
+            return out;
+        };
+        const std::vector<std::string> versions = {
+            // Un verso tan largo que pide más compases, uno que se añade, dos que se quitan y una parte entera de más.
+            lyricsWith([](auto& v, size_t i) { v[i] = "Te lo dije mil veces, te lo dije llorando, y nunca me quisiste escuchar ni mirarme a la cara ni una sola vez en toda la semana"; }),
+            lyricsWith([](auto& v, size_t i) { v.insert(v.begin() + long(i), {"Ayer pasé por tu calle", "Nadie me quiso abrir"}); }),
+            lyricsWith([](auto& v, size_t i) { v.erase(v.begin() + long(i), v.begin() + long(i) + 2); }),
+            "[Verso]\nHoy empiezo otra vez de cero\nHoy no miro para atrás\nHoy me quito este sombrero\nHoy no vuelvo a preguntar\n\n" + r.lyrics,
+        };
+        for (size_t n = 0; n < versions.size(); ++n) {
+            Project p = projectWith(composed);
+            Song was;
+            CHECK(currentSong(p, was));
+            SingJob job;
+            std::string error;
+            CHECK(makeSingJob(was, card(165, 233, 392), singTo("/salida"), job, error));
+            std::vector<SungFile> files;
+            for (const SingOutput& o : job.outputs) files.push_back({o.part, mediaFrom(sine(1, int64_t(job.seconds * p.sampleRate), p.sampleRate, 220, 0.2f), o.part + ".wav")});
+            PlaceResult pr;
+            CHECK(placeVoices(p, was, job, files, {}, pr, error));
+            CHECK(pendingLines(was).empty());
+            const std::string lead = p.song.tracks[0].second;
+            SongRequest q = was.request;
+            q.lyrics = versions[n];
+            Song now = recompose(q, was);
+            CHECK(now.ok && (n == 2 || now.seconds() != was.seconds()));
+            const int kept = moveSung(p, was, now);
+            const std::vector<std::string> left = pendingLines(now);
+            int all = 0;
+            for (const VoicePart& part : now.parts)
+                if (part.id == "principal" || part.id == "coros")
+                    for (const SungLine& l : part.lines) all += l.empty() ? 0 : 1;
+            CHECK(kept > 8 && kept + int(left.size()) == all);
+            std::printf("  %s %d: %d de %d versos se conservan\n", key, int(n), kept, all);
+            ApplyResult ar;
+            CHECK(song::apply(p, now, {}, ar, error));
+            // Debajo de cada línea que se conserva suena lo que se cantó para ella, en todas sus voces.
+            const double k = p.samplesPerBeat() / 960.0;
+            int checked = 0;
+            for (const VoicePart& part : now.parts) {
+                const auto t = std::find_if(p.song.tracks.begin(), p.song.tracks.end(), [&](const auto& x) { return x.first == part.id; });
+                if (t == p.song.tracks.end()) continue;
+                const Track& track = *p.findTrack(t->second);
+                for (const SungLine& l : part.lines) {
+                    const bool pending = std::find(left.begin(), left.end(), l.id) != left.end();
+                    const int64_t at = p.song.start + int64_t(double(l.start() + l.end()) / 2 * k);
+                    const auto c = std::find_if(track.clips.begin(), track.clips.end(), [&](const Clip& x) { return !x.muted && x.start <= at && x.end() > at; });
+                    if (pending) {
+                        CHECK(c == track.clips.end());   // la letra vieja no suena en otro sitio
+                        continue;
+                    }
+                    CHECK(c != track.clips.end());
+                    if (c == track.clips.end()) continue;
+                    // La línea de antes que se canta en ese punto del audio dice lo mismo.
+                    const double tick = double(c->offset + (at - c->start)) / k;
+                    const VoicePart* old = nullptr;
+                    for (const VoicePart& x : was.parts)
+                        if (x.id == part.id) old = &x;
+                    CHECK(old != nullptr);
+                    const auto o = std::find_if(old->lines.begin(), old->lines.end(), [&](const SungLine& x) { return !x.empty() && x.start() <= tick && x.end() > tick; });
+                    CHECK(o != old->lines.end() && o->line.text == l.line.text && std::fabs((o->start() + o->end()) / 2.0 - tick) < 2);
+                    ++checked;
+                }
+                // Sin trozos encima de otros.
+                for (size_t i = 0; i + 1 < track.clips.size(); ++i) CHECK(track.clips[i].end() <= track.clips[i + 1].start);
+                CHECK(track.clips.size() <= 5);
+            }
+            CHECK(checked > 12);
+            // Y lo que falta se canta en su hueco, sin tocar lo demás.
+            CHECK(n == 2 || !left.empty());
+            if (left.empty()) continue;
+            SingOptions rest = singTo("/salida");
+            rest.lines = left;
+            SingJob more;
+            CHECK(makeSingJob(now, card(165, 233, 392), rest, more, error));
+            files.clear();
+            for (const SingOutput& o : more.outputs) files.push_back({o.part, mediaFrom(sine(1, int64_t(more.seconds * p.sampleRate), p.sampleRate, 220, 0.2f), o.part + "2.wav")});
+            CHECK(placeVoices(p, now, more, files, {}, pr, error));
+            CHECK(pendingLines(now).empty());
+            for (const SungLine& l : now.parts[0].lines) {
+                if (l.empty()) continue;
+                const int64_t at = p.song.start + int64_t(double(l.start() + l.end()) / 2 * k);
+                CHECK(std::any_of(p.findTrack(lead)->clips.begin(), p.findTrack(lead)->clips.end(), [&](const Clip& x) { return !x.muted && x.start <= at && x.end() > at; }));
+            }
+        }
+        // Nada que mover si solo cambian palabras.
+        Project p = projectWith(composed);
+        Song was = composed;
+        markSung(was, pendingLines(was), "voz");
+        SongRequest q = was.request;
+        q.lyrics = lyricsWith([](auto& v, size_t i) { v[i] = "Ya no quiero verte"; });
+        Song now = recompose(q, was);
+        CHECK(moveSung(p, was, now) == 0);
+    }
 }
 
 TEST(cancion_voces_al_proyecto) {
@@ -780,21 +1030,60 @@ TEST(cancion_otra_voz_vuelve_a_mezclar) {
 }
 
 TEST(cancion_lo_cantado_mientras_se_cambiaba) {
-    // Mientras canta, la persona cambia una línea en el piano roll y pide otra toma de otra: solo esas quedan pendientes.
-    Song sent = song::compose(ask(letra("pop"))), now = sent;
-    CHECK(rewriteLine(now, "v1-2", 7));
-    CHECK(anotherTake(sent, "v1-3"));   // esta toma es justo la que se ha cantado
-    markSung(sent, pendingLines(sent), "voz.surgevoice");
-    sent.parts[0].mix = "abc";
-    carrySung(now, sent);
-    CHECK(pendingLines(now, "voz.surgevoice") == std::vector<std::string>{"v1-2"});
-    CHECK(now.sungBy == "voz.surgevoice" && now.parts[0].mix == "abc" && now.find("v1-3")->take == 1);
-    // La canción que se cantó tenía una parte que ya no está: no pasa nada.
-    Song fewer = now;
-    fewer.parts.resize(1);
-    fewer.parts[0].lines.resize(3);
-    carrySung(fewer, sent);
-    CHECK(fewer.parts.size() == 1 && pendingLines(fewer, "voz.surgevoice") == std::vector<std::string>{"v1-2"});
+    const Song base = song::compose(ask(letra("pop")));
+    SingJob all;
+    std::string error;
+    CHECK(makeSingJob(base, card(165, 233, 392), singTo("/salida"), all, error));
+    using Ids = std::vector<std::string>;
+    {   // Mientras canta, la persona cambia una línea en el piano roll y otra se canta con otra toma: solo queda pendiente la primera.
+        Song sent = base, now = base;
+        CHECK(rewriteLine(now, "v1-2", 7));
+        CHECK(anotherTake(sent, "v1-3"));
+        SingJob job = all;
+        CHECK(landSung(now, base, sent, {}, job) == Ids{"v1-2"});
+        CHECK(job.lines.size() + 1 == all.lines.size() && now.find("v1-3")->take == 1);
+        markSung(now, job.lines, job.voice);
+        CHECK(pendingLines(now, job.voice) == Ids{"v1-2"});
+    }
+    {   // La melodía nueva llega con su voz, y lo que se ha tocado mientras tanto se respeta.
+        Song sent = base, now = base;
+        CHECK(rewriteLine(sent, "v1-2", 7) && rewriteLine(sent, "v1-3", 8));
+        std::vector<std::vector<SungNote>> mine = now.find("v1-3")->notes;
+        for (auto& v : mine)
+            for (SungNote& n : v) n.pitch += 2;
+        CHECK(setLineNotes(now, "v1-3", mine));
+        SingJob job = all;
+        job.lines = {"v1-2", "v1-3"};
+        CHECK(landSung(now, base, sent, {"v1-2", "v1-3"}, job) == Ids{"v1-3"});
+        CHECK(job.lines == Ids{"v1-2"} && now.find("v1-2")->notes == sent.find("v1-2")->notes && now.find("v1-3")->notes == mine);
+    }
+    {   // Se ha deshecho un cambio que añadía compases: lo cantado para la otra forma no se pone encima de lo bueno.
+        SongRequest longer = base.request;
+        longer.lyrics = "[Verso]\nHoy empiezo otra vez de cero\nHoy no miro para atrás\nHoy me quito este sombrero\nHoy no vuelvo a preguntar\n\n" + longer.lyrics;
+        const Song sent = recompose(longer, base);
+        Song now = base;
+        SingJob job = all;
+        job.lines = pendingLines(sent);
+        const size_t asked = job.lines.size();
+        CHECK(landSung(now, sent, sent, {}, job).size() == asked && job.lines.empty() && now == base);
+    }
+    {   // Ya no quedan ni la voz de apoyo ni media canción: no pasa nada.
+        Song now = base;
+        now.parts.resize(1);
+        now.parts[0].lines.resize(3);
+        SingJob job = all;
+        landSung(now, base, base, {}, job);
+        CHECK(now.parts.size() == 1 && job.lines.size() <= 3);
+    }
+    {   // Los adornos de las líneas que no se tocan no cambian al reescribir otra.
+        Song s = song::compose(ask(letra("trap"), 4));
+        const Song before = s;
+        CHECK(rewriteLine(s, "v1-2", 7));
+        markSung(s, pendingLines(s), "voz");
+        Song again = s;
+        CHECK(rewriteLine(again, "v1-2", 9) && pendingLines(again) == Ids{"v1-2"});
+        CHECK(before.find("v1-1")->notes == again.find("v1-1")->notes);
+    }
 }
 
 TEST(cancion_donde_empieza) {

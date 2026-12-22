@@ -267,9 +267,19 @@ struct Song {
 
 // Compone la canción entera. Función pura.
 Song compose(const SongRequest& r);
-// Vuelve a componer con otra petición respetando las líneas que la persona ha tocado a mano o ha pedido cambiar (si
-// siguen con el mismo texto en el mismo sitio de su parte y el compás no ha cambiado).
+// Vuelve a componer con otra petición a partir de la canción que ya hay. Si la música de debajo no cambia (mismo tempo,
+// tonalidad y acordes), las líneas que dicen lo mismo se quedan nota por nota y las que han cambiado de palabras siguen la
+// melodía que había en su sitio: cambiar un verso no mueve los demás. Si cambia, se respetan las líneas que la persona ha
+// tocado a mano o ha pedido cambiar.
 Song recompose(const SongRequest& r, const Song& before);
+// La instrumental calla donde canta la voz. Si con la melodía de ahora tampoco la pisa más que antes, la canción se queda con
+// la que hay ('music') y no hace falta volver a hacerla. true si vale la que hay.
+bool keepMusic(Song& s, const Song& before, const beat::BeatRequest& music);
+// La música de la canción tal como ha quedado (tempo, tonalidad, modo y sonidos ya decididos): es a la que se le piden cambios
+// con beat::parseRequest. Y la petición de la canción con esa música cambiada: la forma la sigue poniendo la letra, y la
+// tonalidad que nadie ha pedido se vuelve a buscar para la voz.
+beat::BeatRequest musicOf(const Song& s);
+SongRequest withMusic(const Song& s, beat::BeatRequest music);
 // "Otra melodía para esta línea": cambia solo sus notas (y las de sus dobles y coros). Con 'repeats', también donde esa
 // misma frase vuelve a sonar (los demás estribillos). false si no existe la línea.
 bool rewriteLine(Song& s, const std::string& lineId, uint32_t seed, bool repeats = false);
@@ -280,8 +290,6 @@ int copyToRepeats(Song& s, const std::string& lineId);
 bool anotherTake(Song& s, const std::string& lineId);
 // Notas puestas a mano en una línea (una lista por sílaba). false si no casan con sus sílabas.
 bool setLineNotes(Song& s, const std::string& lineId, const std::vector<std::vector<SungNote>>& notes);
-// Vuelve a escribir dobles, coros y adornos a partir de la voz principal, y el sitio que le deja la instrumental.
-void rebuildParts(Song& s);
 // Si un cambio pedido a la instrumental ("más lenta", "en La menor", "con puente") obliga a volver a componer la voz.
 bool needsNewVoice(const beat::BeatRequest& before, const beat::BeatRequest& after);
 
@@ -331,13 +339,17 @@ struct ApplyResult {
 // Pone (o sustituye) la pista de la melodía con su letra. Llamarla dentro de un paso de deshacer. Si devuelve false no
 // ha cambiado nada.
 bool apply(Project& p, const Song& s, const ApplyOptions& o, ApplyResult& out, std::string& error);
-// La canción que hay en el proyecto, con lo que la persona haya cambiado en el piano roll ya puesto.
-bool currentSong(const Project& p, Song& out);
+// La canción que hay en el proyecto, con lo que la persona haya cambiado en el piano roll ya puesto ('warnings': ver readEdits).
+bool currentSong(const Project& p, Song& out, std::vector<std::string>* warnings = nullptr);
 // Compara la pista de la melodía con la canción: mete en 's' las notas cambiadas, marca esas líneas como tocadas y
-// devuelve sus identificadores. 'warnings' avisa de sílabas que se han quedado sin nota.
+// devuelve sus identificadores. 'warnings' avisa de lo que no se puede cantar tal cual: sílabas sin nota, dos notas a la vez.
 std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings = nullptr);
 // Guarda en el proyecto el estado de la canción (tras cantar o cambiar una línea).
 void store(Project& p, const Song& s);
+// La canción ha cambiado de forma (una parte con más compases, un verso nuevo): lo ya cantado se va con su verso y sigue
+// valiendo. El audio de las líneas que han cambiado o ya no están se quita de la pista. Antes de apply(), con la canción que
+// hay en el proyecto y la nueva. Devuelve cuántas líneas cantadas se conservan (0: no había nada que mover).
+int moveSung(Project& p, const Song& was, Song& now);
 // Muestra del proyecto en la que empieza la canción: la persona puede haber movido su melodía.
 int64_t songStart(const Project& p, const Song& s);
 
@@ -371,8 +383,10 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
 // adornos). Con 'voice', todas si las cantó otra voz.
 std::vector<std::string> pendingLines(const Song& s, const std::string& voice = {});
 void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice = {});
-// Lo que se ha cantado con 'sung', a la canción de ahora. Si mientras tanto se ha tocado una línea, esa sigue pendiente.
-void carrySung(Song& now, const Song& sung);
+// Ha terminado de cantar 'sent' (que salió de 'base') y mientras tanto la canción ha cambiado: 'now'. Quita del trabajo las
+// líneas que ya no casan (se han tocado, se han movido o no están) y las devuelve; las demás se pueden colocar. 'rewritten':
+// las que estrenaban melodía, que entra a la vez que su voz si nadie las ha tocado.
+std::vector<std::string> landSung(Song& now, const Song& base, const Song& sent, const std::vector<std::string>& rewritten, SingJob& job);
 // Líneas que el cantante no ha podido hacer (lo dice en sus avisos): salen del trabajo antes de colocar las voces, así que
 // su trozo de antes no se toca y siguen pendientes. Devuelve false si no queda ninguna cantada.
 bool dropFailed(Song& s, SingJob& job, const std::vector<std::string>& failed);

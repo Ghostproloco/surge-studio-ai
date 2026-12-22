@@ -435,7 +435,7 @@ void voicePicker(App& app) {
     drawIcon(dl, Icon::Forward, ImVec2(b.x - 16 * s, cy), 11 * s, col(kText2));
     if (hit) {
         if (vl.voices.empty())
-            vl.wantTab = "voces";
+            app.openVoiceLab("voces");
         else
             ImGui::OpenPopup("##voces");
     }

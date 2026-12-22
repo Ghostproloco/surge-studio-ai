@@ -15,6 +15,7 @@
 #include "ui/command_search.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
+#include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
 #include "ui/timeline/clip_tools.h"
 #include "ui/timeline/sections_band.h"
@@ -1278,6 +1279,34 @@ void App::registerCommands() {
              for (bool& b : compose_.part) b = true;
              if (!composeAll(r)) return false;
              r = "Acordes, bajo, bateria y melodia creados";
+             return true;
+         }},
+        {"song.open", "Canción desde la letra: tu letra, el estilo y la voz entrenada que la canta", "",
+         [this](const std::string&, std::string& r) {
+             openSong();
+             r = "Canción desde la letra";
+             return true;
+         }},
+        {"song.change", "Cambiar la canción que hay con una frase: más lenta, con piano, sin coros, rapeada...", "petición",
+         [this](const std::string& a, std::string& r) {
+             if (!hasProject_ || project_.song.empty()) {
+                 r = "Este proyecto no tiene una canción hecha desde la letra";
+                 return false;
+             }
+             openSong();
+             if (!a.empty()) songui::changePhrase(*this, a);
+             r = "Canción desde la letra";
+             return true;
+         }},
+        {"song.sing", "Cantar con la voz entrenada los versos que falten de la canción", "",
+         [this](const std::string&, std::string& r) {
+             if (!hasProject_ || project_.song.empty()) {
+                 r = "Este proyecto no tiene una canción hecha desde la letra";
+                 return false;
+             }
+             openSong();
+             songui::sing(*this);
+             r = "Cantando";
              return true;
          }},
         {"beat.create", "Crear o cambiar una instrumental con una frase: trap oscuro a 140 con campanas, más triste, sin piano...", "petición",

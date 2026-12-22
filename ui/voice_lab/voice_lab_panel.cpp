@@ -434,7 +434,6 @@ void drawVoiceLab(App& app) {
         ImGui::EndTabBar();
     }
     engineDialogs(app);
-    voiceui::rightsWindow(app);
     ImGui::End();
 }
 

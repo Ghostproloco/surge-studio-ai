@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 
 #include "imgui_internal.h"
 #include "ui/fx/fx.h"
+#include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 
 namespace surge::ui {
@@ -482,6 +484,43 @@ bool primaryButton(const char* label, ImVec2 size) {
     return hit;
 }
 
+// Una ventana recordada de un monitor o de una ventana del programa más grandes vuelve a caber entera: al abrirla y cuando
+// cambia el tamaño del programa. El resto del tiempo se puede dejar medio fuera arrastrándola.
+static void keepInside(const char* name, const ImGuiWindow* w, bool appearing, float s) {
+    const ImGuiViewport* const vp = ImGui::GetMainViewport();
+    static ImVec2 area;
+    static int changed = 0;
+    if (area.x != vp->WorkSize.x || area.y != vp->WorkSize.y) area = vp->WorkSize, changed = ImGui::GetFrameCount();
+    if (!appearing && changed != ImGui::GetFrameCount()) return;
+    ImVec2 pos, size;
+    if (w) {
+        if (w->DockNode || w->DockId) return;
+        pos = w->Pos, size = w->SizeFull;
+    } else if (const ImGuiWindowSettings* const st = ImGui::FindWindowSettingsByID(ImHashStr(name)); st && !st->DockId && st->Size.x > 0) {
+        pos = ImVec2(vp->Pos.x + st->Pos.x, vp->Pos.y + st->Pos.y), size = ImVec2(st->Size.x, st->Size.y);
+    } else {
+        return;
+    }
+    // Si se encogió por falta de sitio y nadie la ha tocado, al haber más sitio recupera su tamaño.
+    struct Shrunk {
+        ImVec2 was, now;
+    };
+    static std::map<std::string, Shrunk> shrunk;
+    const auto it = shrunk.find(name);
+    const ImVec2 real = size;
+    if (it != shrunk.end()) {
+        if (it->second.now.x == size.x && it->second.now.y == size.y) size = it->second.was;
+        else shrunk.erase(it);
+    }
+    const float m = 6 * s;
+    const ImVec2 lo(vp->WorkPos.x + m, vp->WorkPos.y + m), hi(vp->WorkPos.x + vp->WorkSize.x - m, vp->WorkPos.y + vp->WorkSize.y - m);
+    const ImVec2 fit = ImFloor(ImVec2(std::min(size.x, hi.x - lo.x), std::min(size.y, hi.y - lo.y)));
+    if (fit.x < ImFloor(size.x) || fit.y < ImFloor(size.y)) shrunk[name] = {size, fit};
+    const ImVec2 at(std::clamp(pos.x, lo.x, std::max(lo.x, hi.x - fit.x)), std::clamp(pos.y, lo.y, std::max(lo.y, hi.y - fit.y)));
+    if (fit.x != real.x || fit.y != real.y) ImGui::SetNextWindowSize(fit);
+    if (at.x != pos.x || at.y != pos.y) ImGui::SetNextWindowPos(ImFloor(at));
+}
+
 bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindowFlags flags) {
     const float s = ImGui::GetFontSize() / 15.0f;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -489,7 +528,9 @@ bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindow
     ImVec2 lo = vp->WorkPos, sz = vp->WorkSize;
     if (const ImGuiWindow* pl = ImGui::FindWindowByName("Playlist###playlist"); pl && pl->DockNode && pl->Active) lo = pl->DockNode->Pos, sz = ImVec2(pl->DockNode->Size.x, vp->WorkPos.y + vp->WorkSize.y - pl->DockNode->Pos.y);
     static int cascade = 0;
-    if (const ImGuiWindow* w = ImGui::FindWindowByName(name); !w || !w->WasActive) ++cascade;
+    const ImGuiWindow* const now = ImGui::FindWindowByName(name);
+    const bool appearing = !now || !now->WasActive;
+    if (appearing) ++cascade;
     size = ImVec2(std::min(size.x, vp->WorkSize.x - 24 * s), std::min(size.y, vp->WorkSize.y - 24 * s));
     const float off = float(cascade % 5 - 2) * 26 * s;
     ImVec2 pos(lo.x + (sz.x - size.x) * 0.5f + off, lo.y + (sz.y - size.y) * 0.45f + off);
@@ -497,6 +538,7 @@ bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindow
     pos.y = std::clamp(pos.y, vp->WorkPos.y + 12 * s, vp->WorkPos.y + vp->WorkSize.y - size.y - 12 * s);
     ImGui::SetNextWindowPos(ImFloor(pos), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
+    keepInside(name, now, appearing, s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.5f, 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * s, 8 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
@@ -560,13 +602,14 @@ static void wrapPhrase(char* s, int n, float width, float height, float bar) {
     }
 }
 
-bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint) {
+bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint, bool* space) {
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImVec2 pad = st.FramePadding, box = ImGui::CalcItemSize(size, ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 3);
     struct Data {
         std::string text;
         float w, h, bar;
-    } d{*text, box.x - pad.x * 2 - 2, box.y - pad.y * 2, st.ScrollbarSize};
+        bool* space;
+    } d{*text, box.x - pad.x * 2 - 2, box.y - pad.y * 2, st.ScrollbarSize, space};
     wrapPhrase(d.text.data(), int(d.text.size()), d.w, d.h, d.bar);
     const auto keep = [](ImGuiInputTextCallbackData* e) {
         auto* x = static_cast<Data*>(e->UserData);
@@ -574,6 +617,10 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
             x->text.resize(size_t(e->BufTextLen));
             e->Buf = x->text.data();
         } else {
+            if (x->space && e->BufTextLen > 0 && e->Buf[0] == ' ') {
+                if (e->BufTextLen == 1) *x->space = true;
+                e->DeleteChars(0, 1);
+            }
             wrapPhrase(e->Buf, e->BufTextLen, x->w, x->h, x->bar);
         }
         return 0;
@@ -582,6 +629,7 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
                                           kLines | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_CallbackAlways |
                                               ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_NoHorizontalScroll,
                                           keep, &d);
+    if (enter && space && !platform::kIsWeb) ImGui::SetKeyboardFocusHere(-1);   // en un movil taparia media pantalla con el teclado
     std::replace(d.text.begin(), d.text.end(), '\n', ' ');
     *text = d.text;
     return enter;

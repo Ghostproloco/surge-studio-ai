@@ -58,6 +58,7 @@ struct BeatUi {
     std::string change, readChange = "?";
     beat::ParsedRequest changeRead;
     bool changing = false;               // se está rehaciendo
+    std::string waiting, waitingFor;     // lo pedido mientras tanto, y en qué proyecto
     std::string changingWhat;
     std::shared_ptr<std::atomic<bool>> changeCancel;
     std::shared_ptr<std::atomic<double>> changeProgress;
@@ -70,6 +71,10 @@ struct BeatUi {
 namespace beatui {
 
 void window(App& app);
+// Cada fotograma, esté o no la ventana: en cuanto termina un cambio, hace el que se quedó esperando.
+void tick(App& app);
+// «Al terminar: más lenta», con su botón de quitar. true si se ha pulsado.
+bool waiting(const std::string& what, float s);
 // Lo que se está oyendo: "idea:<n>".
 std::string tagOf(const BeatIdea& d);
 
