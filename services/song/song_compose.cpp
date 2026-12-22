@@ -985,6 +985,9 @@ Song recompose(const SongRequest& r, const Song& before) {
     }
     // Lo que ya estaba cantado y no ha cambiado no hay que volver a cantarlo.
     for (const VoicePart& p : before.parts)
+        for (VoicePart& x : s.parts)
+            if (x.id == p.id) x.mix = p.mix;
+    for (const VoicePart& p : before.parts)
         for (const SungLine& o : p.lines)
             if (SungLine* l = o.sung.empty() ? nullptr : s.find(o.id, p.id)) l->sung = o.sung, l->take = o.take;
     if (changed) writeBackings(s);

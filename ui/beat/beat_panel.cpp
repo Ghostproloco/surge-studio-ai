@@ -26,9 +26,6 @@ using State = BeatIdea::State;
 
 namespace {
 
-constexpr int kColumns = 170;            // columnas de la onda de una tarjeta
-constexpr size_t kMaxIdeas = platform::kIsWeb ? 3 : 6;  // una idea de dos minutos y medio ocupa unos 60 MB
-
 struct GenreLook {
     const char* name;
     unsigned color;
@@ -38,23 +35,22 @@ constexpr GenreLook kGenres[] = {{"Trap", 0x8965FF},   {"Reggaetón", 0xFF7A59},
                                  {"Afrobeat", 0x35D08B}, {"Corrido", 0xE8A93A},   {"House", 0x3FD2F2},  {"Pop", 0xFF78C0},    {"Lo-fi", 0x86BFA8}, {"Balada", 0x7EA9FF}};
 static_assert(IM_ARRAYSIZE(kGenres) == int(Genre::Count));
 
-struct MoodLook {
-    Mood mood;
-    const char* name;
-    unsigned color;
-};
+using beatui::MoodLook;
 constexpr MoodLook kMoods[] = {{Mood::Dark, "Oscuro", 0x8A6BE0}, {Mood::Sad, "Triste", 0x5D8BF0}, {Mood::Romantic, "Romántico", 0xFF6FA0}, {Mood::Happy, "Alegre", 0xFFC94A}, {Mood::Aggressive, "Agresivo", 0xFF5A50},
                               {Mood::Chill, "Tranquilo", 0x4CC9C0}, {Mood::Epic, "Épico", 0xFF9A45}, {Mood::Party, "De fiesta", 0xE963D8}, {Mood::Dreamy, "Soñador", 0xA9A2FF}};
 
-struct SoundLook {
-    Sound sound;
-    const char* name;
-};
-constexpr SoundLook kSounds[] = {{Sound::Bell, "Campanas"}, {Sound::Piano, "Piano"}, {Sound::NylonGuitar, "Guitarra"}, {Sound::Flute, "Flauta"}, {Sound::Strings, "Cuerdas"}, {Sound::Choir, "Coro"}, {Sound::Organ, "Órgano"},
-                                {Sound::Marimba, "Marimba"}, {Sound::Accordion, "Acordeón"}, {Sound::Trumpet, "Trompeta"}, {Sound::SynthLead, "Sinte"}, {Sound::Bass808, "808"}};
+}  // namespace
 
-const char* kKeys[] = {"Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si"};
+// ---- Piezas compartidas con «Canción desde la letra» ----
 
+namespace beatui {
+
+const char* genreName(Genre g) { return kGenres[std::clamp(int(g), 0, int(Genre::Count) - 1)].name; }
+unsigned genreColor(Genre g) { return kGenres[std::clamp(int(g), 0, int(Genre::Count) - 1)].color; }
+const std::vector<MoodLook>& moods() {
+    static const std::vector<MoodLook> k(std::begin(kMoods), std::end(kMoods));
+    return k;
+}
 unsigned sectionColor(SectionKind k) {
     switch (k) {
         case SectionKind::Chorus: return kPink;
@@ -64,16 +60,10 @@ unsigned sectionColor(SectionKind k) {
         default: return kBlue;
     }
 }
-
-bool wantsSound(const BeatRequest& r, Sound s) { return std::find(r.want.begin(), r.want.end(), s) != r.want.end(); }
-
-// Hay algo en el proyecto que no es de la instrumental: entonces manda el tempo que ya tiene.
-bool hasSong(const Project& p) {
-    return std::any_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) {
-        return !t.clips.empty() && std::none_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == t.id; });
-    });
+bool hasOwnMaterial(const Project& p) {
+    const auto in = [](const auto& list, const std::string& id) { return std::any_of(list.begin(), list.end(), [&](const auto& x) { return x.second == id; }); };
+    return std::any_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return !t.clips.empty() && t.id != p.song.melodyId && !in(p.beat.tracks, t.id) && !in(p.song.tracks, t.id); });
 }
-
 std::string bpmText(double v) {
     char s[24];
     std::snprintf(s, sizeof s, std::fabs(v - std::round(v)) < 0.05 ? "%.0f" : "%.1f", v);
@@ -85,6 +75,61 @@ std::string clock(double seconds) {
     std::snprintf(s, sizeof s, "%d:%02d", t / 60, t % 60);
     return s;
 }
+void flow(float width, float gap) {
+    const ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (ImGui::GetItemRectMax().x + gap + width <= w->WorkRect.Max.x + 0.5f) ImGui::SameLine(0, gap);
+}
+float chipWidth(const char* label, float s) { return ImGui::CalcTextSize(label).x + 24 * s; }
+bool chip(const char* label, bool on, unsigned color, float s, const char* tip) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
+    const bool hit = chipButton(label, on, color, ImVec2(chipWidth(label, s), 27 * s), tip);
+    ImGui::PopStyleVar();
+    return hit;
+}
+void heading(const char* text) {
+    ImGui::PushFont(fonts().semibold);
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+}
+void understood(const ParsedRequest& q, float s) {
+    bool any = false;
+    const auto put = [&](const std::string& t, unsigned color) {
+        const float w = ImGui::CalcTextSize(t.c_str()).x + 14 * s;
+        if (any) flow(w, 5 * s);
+        tag(t.c_str(), color);
+        any = true;
+    };
+    for (const std::string& u : q.understood) {
+        const auto is = [&](const char* k) { return u.rfind(k, 0) == 0; };
+        put(u, is("Género") ? kVioletHi : is("Ambiente") || is("Más") || is("Menos") ? kPink : is("Tempo") ? kCyan : is("Tonalidad") ? kGreen : is("Duración") || is("Bucle") ? kBlue : kText2);
+    }
+    for (const std::string& u : q.notUnderstood) put("¿" + u + "?", kYellow);
+}
+
+}  // namespace beatui
+
+using namespace beatui;
+
+namespace {
+
+constexpr int kColumns = 170;            // columnas de la onda de una tarjeta
+constexpr size_t kMaxIdeas = platform::kIsWeb ? 3 : 6;  // una idea de dos minutos y medio ocupa unos 60 MB
+
+struct SoundLook {
+    Sound sound;
+    const char* name;
+};
+constexpr SoundLook kSounds[] = {{Sound::Bell, "Campanas"}, {Sound::Piano, "Piano"}, {Sound::NylonGuitar, "Guitarra"}, {Sound::Flute, "Flauta"}, {Sound::Strings, "Cuerdas"}, {Sound::Choir, "Coro"}, {Sound::Organ, "Órgano"},
+                                {Sound::Marimba, "Marimba"}, {Sound::Accordion, "Acordeón"}, {Sound::Trumpet, "Trompeta"}, {Sound::SynthLead, "Sinte"}, {Sound::Bass808, "808"}};
+
+const char* kKeys[] = {"Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si"};
+
+
+bool wantsSound(const BeatRequest& r, Sound s) { return std::find(r.want.begin(), r.want.end(), s) != r.want.end(); }
+
+
 
 // La silueta de una idea antes de que suene: cuánto toca en cada momento, sacado de sus notas.
 std::vector<float> shapeOf(const BeatPlan& p, int columns) {
@@ -221,7 +266,7 @@ void create(App& app) {
     const ParsedRequest q = parseRequest(bt.text, nullptr, nextSeed(bt));
     if (q.kind == RequestKind::Nothing) return app.toast(q.summary(), kYellow, 8);
     BeatRequest r = q.request;
-    const bool toSong = bt.toSong && app.hasProject_ && hasSong(app.project_);
+    const bool toSong = bt.toSong && app.hasProject_ && hasOwnMaterial(app.project_);
     if (toSong) {
         r.bpm = app.project_.bpm;
         r.fixedBpm = true;
@@ -263,7 +308,7 @@ bool place(App& app, const BeatBuild& b, const ApplyOptions& o, const std::strin
     }
     app.beginEdit(label);
     // Un proyecto recien abierto y sin nombre toma el de la idea: es el que se propone al guardar.
-    if (app.projectFile_.empty() && copy.name == Project().name && !hasSong(app.project_)) copy.name = b.plan.title;
+    if (app.projectFile_.empty() && copy.name == Project().name && !hasOwnMaterial(app.project_)) copy.name = b.plan.title;
     app.project_ = std::move(copy);
     if (b.plan.request.loop && o.only.empty()) {  // un bucle se oye dando vueltas
         Project& p = app.project_;
@@ -288,7 +333,7 @@ void useIdea(App& app, int id) {
     if (!app.hasProject_) app.newUntitledProject();
     ApplyOptions o;
     o.at = bt.atCursor ? app.engine_.position() : 0;
-    o.setTempoAndKey = !(bt.toSong && hasSong(app.project_));
+    o.setTempoAndKey = !(bt.toSong && hasOwnMaterial(app.project_));
     if (!place(app, *d->build, o, "Crear instrumental")) return;
     for (BeatIdea& x : bt.ideas) x.used = x.id == id;
     app.seek(app.project_.beat.start);
@@ -298,25 +343,6 @@ void useIdea(App& app, int id) {
 
 // ---- Piezas de dibujo ----
 
-// Coloca el siguiente control en esta línea si cabe y, si no, en la de abajo.
-void flow(float width, float gap) {
-    const ImGuiWindow* w = ImGui::GetCurrentWindow();
-    if (ImGui::GetItemRectMax().x + gap + width <= w->WorkRect.Max.x + 0.5f) ImGui::SameLine(0, gap);
-}
-float chipWidth(const char* label, float s) { return ImGui::CalcTextSize(label).x + 24 * s; }
-bool chip(const char* label, bool on, unsigned color, float s, const char* tip = nullptr) {
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
-    const bool hit = chipButton(label, on, color, ImVec2(chipWidth(label, s), 27 * s), tip);
-    ImGui::PopStyleVar();
-    return hit;
-}
-void heading(const char* text) {
-    ImGui::PushFont(fonts().semibold);
-    ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-    ImGui::TextUnformatted(text);
-    ImGui::PopStyleColor();
-    ImGui::PopFont();
-}
 
 bool genreTile(App& app, Genre g, bool on, ImVec2 size) {
     const float s = app.uiScale(), r = 10 * s;
@@ -514,21 +540,6 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     return act;
 }
 
-// Etiquetas con lo que se ha entendido y, en amarillo, lo que no.
-void understood(const ParsedRequest& q, float s) {
-    bool any = false;
-    const auto put = [&](const std::string& t, unsigned color) {
-        const float w = ImGui::CalcTextSize(t.c_str()).x + 14 * s;
-        if (any) flow(w, 5 * s);
-        tag(t.c_str(), color);
-        any = true;
-    };
-    for (const std::string& u : q.understood) {
-        const auto is = [&](const char* k) { return u.rfind(k, 0) == 0; };
-        put(u, is("Género") ? kVioletHi : is("Ambiente") || is("Más") || is("Menos") ? kPink : is("Tempo") ? kCyan : is("Tonalidad") ? kGreen : is("Duración") || is("Bucle") ? kBlue : kText2);
-    }
-    for (const std::string& u : q.notUnderstood) put("¿" + u + "?", kYellow);
-}
 
 // ---- Las dos pestañas ----
 
@@ -657,7 +668,7 @@ void creating(App& app, float width) {
         const bool on = x.seconds < 0 ? r.loop : !r.loop && r.bars == 0 && int(r.seconds + 0.5) == x.seconds;
         if (chip(x.name, on, kBlue, s, x.tip)) bt.text = x.seconds < 0 ? withLoop(bt.text, on ? 0 : 8) : withLength(bt.text, on ? 0 : x.seconds);
     }
-    const bool song = app.hasProject_ && hasSong(app.project_), fixed = song && bt.toSong;
+    const bool song = app.hasProject_ && hasOwnMaterial(app.project_), fixed = song && bt.toSong;
     flow(118 * s, 12 * s);
     ImGui::BeginDisabled(fixed);
     ImGui::SetNextItemWidth(118 * s);
@@ -919,9 +930,9 @@ void App::createBeat(const std::string& text) {
     bo.only = ao.only;
     // El tempo de la canción no se cambia si ya hay algo grabado, salvo que se pida.
     const bool asked = !has || q.request.bpm != now.bpm || q.request.fixedBpm != now.fixedBpm;
-    ao.setTempoAndKey = !hasSong(project_) || (has && asked);
+    ao.setTempoAndKey = !hasOwnMaterial(project_) || (has && asked);
     BeatRequest request = q.request;
-    if (!has && hasSong(project_) && request.bpm == 0) request.bpm = project_.bpm, request.fixedBpm = true;
+    if (!has && hasOwnMaterial(project_) && request.bpm == 0) request.bpm = project_.bpm, request.fixedBpm = true;
     bt.changing = true;
     bt.changingWhat = has ? "Cambiando la instrumental" : "Creando la instrumental";
     bt.changeCancel = std::make_shared<std::atomic<bool>>(false);

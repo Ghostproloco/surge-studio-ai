@@ -150,6 +150,7 @@ add_library(surge_core STATIC
     services/voice/voice_engine.cpp
     services/voice/voice_library.cpp
     services/voice/voice_auto.cpp
+    services/voice/voice_sing.cpp
     services/media/links.cpp
     services/tune/clip_tune.cpp
     services/stretch/clip_render.cpp
@@ -362,6 +363,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_voice.cpp
         tests/unit/test_links.cpp
         tests/unit/test_voice_auto.cpp
+        tests/unit/test_voice_sing.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp
         tests/unit/test_restore.cpp

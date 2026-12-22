@@ -173,6 +173,17 @@ void markSung(Song& s, const std::vector<std::string>& lines, const std::string&
     }
 }
 
+void carrySung(Song& now, const Song& sung) {
+    if (!sung.sungBy.empty()) now.sungBy = sung.sungBy;
+    for (VoicePart& p : now.parts) {
+        const auto from = std::find_if(sung.parts.begin(), sung.parts.end(), [&](const VoicePart& x) { return x.id == p.id; });
+        if (from == sung.parts.end()) continue;
+        p.mix = from->mix;
+        for (SungLine& l : p.lines)
+            if (const SungLine* x = sung.find(l.id, p.id)) l.sung = x->sung, l.take = x->take;
+    }
+}
+
 bool dropFailed(Song& s, SingJob& job, const std::vector<std::string>& failed) {
     for (const std::string& id : failed) {
         std::erase(job.lines, id);

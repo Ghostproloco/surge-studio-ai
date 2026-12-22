@@ -708,6 +708,106 @@ TEST(cancion_voces_al_proyecto) {
     CHECK(!placeVoices(p, s, part, {}, {}, r, error) && !error.empty() && p.tracks.size() == keep.tracks.size());
 }
 
+TEST(cancion_otra_voz_vuelve_a_mezclar) {
+    Project p = projectWith(song::compose(ask(letra("reggaeton"))));
+    Song s;
+    CHECK(currentSong(p, s));
+    SingJob job;
+    std::string error;
+    CHECK(makeSingJob(s, card(165, 233, 392), singTo("/salida"), job, error));
+    const auto sung = [&](const SingJob& j) {
+        std::vector<SungFile> v;
+        for (const SingOutput& o : j.outputs) v.push_back({o.part, mediaFrom(sine(1, int64_t(j.seconds * p.sampleRate), p.sampleRate, 220, 0.2f), o.part + ".wav")});
+        return v;
+    };
+    const auto mix = [&](float volume, float reverb, int effects) {
+        std::vector<VoiceMix> v;
+        for (const SingOutput& o : job.outputs) {
+            VoiceMix m;
+            m.part = o.part, m.volumeDb = volume, m.reverbDb = reverb, m.delayDb = -20, m.peakDb = double(volume);
+            for (int i = 0; i < effects; ++i) {
+                Effect e;
+                e.type = FxType::Compressor;
+                e.params = fxDefaults(e.type);
+                m.chain.push_back(e);
+            }
+            v.push_back(m);
+        }
+        return v;
+    };
+    const auto ducks = [&] {
+        size_t n = 0;
+        for (const Bus& b : p.buses)
+            for (const Effect& e : b.inserts) n += e.sidechain == p.song.tracks[0].second ? 1 : 0;
+        return n;
+    };
+    PlaceResult r;
+    CHECK(placeVoices(p, s, job, sung(job), mix(-3, -15, 1), r, error));
+    CHECK(ducks() == 1);
+    const size_t tracks = p.tracks.size();
+    // La persona mueve el fader de una de las voces y cambia una línea de la melodía; luego la canta otra voz, entera.
+    const std::string lead = p.song.tracks[0].second, touched = p.song.tracks[1].second;
+    p.findTrack(touched)->volumeDb = -8;
+    CHECK(currentSong(p, s));
+    CHECK(rewriteLine(s, "v1-2", 5));
+    s = recompose(s.request, s);
+    Song copy;
+    CHECK(songFromText(songToText(s), copy) && copy == s);
+    s = copy;
+    SingJob again;
+    voice::VoiceCard other = card(120, 160, 280);
+    other.path = "/voces/Otra.surgevoice";
+    CHECK(makeSingJob(s, other, singTo("/salida2"), again, error));
+    CHECK(placeVoices(p, s, again, sung(again), mix(-6, -60, 2), r, error));
+    CHECK(p.tracks.size() == tracks && ducks() == 1 && s.sungBy == other.path && pendingLines(s, other.path).empty());
+    for (const auto& [part, id] : p.song.tracks) {
+        const Track* t = p.findTrack(id);
+        CHECK(t && t->clips.size() == 1);
+        if (!t) continue;
+        const bool mine = id == touched;
+        CHECK_NEAR(t->volumeDb, mine ? -8.0 : -6.0, 1e-6);
+        CHECK(t->inserts.size() == (mine ? 1u : 2u) && t->sends.size() == (mine ? 2u : 1u));   // sin reverb ya no hay envío
+    }
+    CHECK(std::count_if(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("has cambiado su mezcla a mano") != std::string::npos; }) == 1);
+    // Sin mezcla nueva, o cantando solo una línea, la que hay no se toca.
+    CHECK(anotherTake(s, "v1-1"));
+    SingOptions one = singTo("/salida3");
+    one.lines = {"v1-1"};
+    CHECK(makeSingJob(s, other, one, again, error));
+    CHECK(placeVoices(p, s, again, sung(again), mix(-1, -10, 0), r, error));
+    CHECK_NEAR(p.findTrack(lead)->volumeDb, -6.0, 1e-6);
+    CHECK(p.findTrack(lead)->inserts.size() == 2);
+}
+
+TEST(cancion_lo_cantado_mientras_se_cambiaba) {
+    // Mientras canta, la persona cambia una línea en el piano roll y pide otra toma de otra: solo esas quedan pendientes.
+    Song sent = song::compose(ask(letra("pop"))), now = sent;
+    CHECK(rewriteLine(now, "v1-2", 7));
+    CHECK(anotherTake(sent, "v1-3"));   // esta toma es justo la que se ha cantado
+    markSung(sent, pendingLines(sent), "voz.surgevoice");
+    sent.parts[0].mix = "abc";
+    carrySung(now, sent);
+    CHECK(pendingLines(now, "voz.surgevoice") == std::vector<std::string>{"v1-2"});
+    CHECK(now.sungBy == "voz.surgevoice" && now.parts[0].mix == "abc" && now.find("v1-3")->take == 1);
+    // La canción que se cantó tenía una parte que ya no está: no pasa nada.
+    Song fewer = now;
+    fewer.parts.resize(1);
+    fewer.parts[0].lines.resize(3);
+    carrySung(fewer, sent);
+    CHECK(fewer.parts.size() == 1 && pendingLines(fewer, "voz.surgevoice") == std::vector<std::string>{"v1-2"});
+}
+
+TEST(cancion_donde_empieza) {
+    Project p = projectWith(song::compose(ask(letra("pop"))));
+    Song s;
+    CHECK(currentSong(p, s));
+    const int64_t at = songStart(p, s);
+    CHECK(at == p.song.start);
+    for (Clip& c : p.findTrack(p.song.melodyId)->clips) c.start += 96000;
+    CHECK(std::llabs(songStart(p, s) - at - 96000) <= 2);
+    CHECK(songStart(Project{}, s) == 0);
+}
+
 TEST(cancion_mezcla_de_las_voces) {
     // Una «voz» de mentira (tono con armónicos que sube y baja): la mezcla la deja al nivel pedido respecto a la música.
     const Song s = song::compose(ask(letra("pop")));

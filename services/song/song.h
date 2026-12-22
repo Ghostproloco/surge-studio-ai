@@ -133,6 +133,9 @@ Lyrics readLyrics(const std::string& text, Accent accent = Accent::Latin);
 Line readLine(const std::string& text, Accent accent = Accent::Latin, std::vector<Notice>* notices = nullptr);
 // "te vi bai-LAN-do SO-la en_el": cómo se ha partido, para enseñarlo y para las pruebas.
 std::string spelled(const Line& l);
+// Una línea de la letra tal como se escribió (la primera es la 1), y la letra con esa línea cambiada.
+std::string lyricLine(const std::string& lyrics, int source);
+std::string withLyricLine(const std::string& lyrics, int source, const std::string& line);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // La petición
@@ -217,6 +220,7 @@ struct VoicePart {
     VoiceRole role = VoiceRole::Lead;
     float volumeDb = 0, pan = 0;               // respecto a la principal
     std::vector<SungLine> lines;               // su 'id' es el de la línea principal a la que acompañan
+    std::string mix = {};                      // huella de la mezcla que le puso el programa ("": aún no tiene pista)
     bool operator==(const VoicePart&) const = default;
 };
 
@@ -334,6 +338,8 @@ bool currentSong(const Project& p, Song& out);
 std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings = nullptr);
 // Guarda en el proyecto el estado de la canción (tras cantar o cambiar una línea).
 void store(Project& p, const Song& s);
+// Muestra del proyecto en la que empieza la canción: la persona puede haber movido su melodía.
+int64_t songStart(const Project& p, const Song& s);
 
 // ---- Cantar ----
 struct SingOptions {
@@ -365,6 +371,8 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
 // adornos). Con 'voice', todas si las cantó otra voz.
 std::vector<std::string> pendingLines(const Song& s, const std::string& voice = {});
 void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice = {});
+// Lo que se ha cantado con 'sung', a la canción de ahora. Si mientras tanto se ha tocado una línea, esa sigue pendiente.
+void carrySung(Song& now, const Song& sung);
 // Líneas que el cantante no ha podido hacer (lo dice en sus avisos): salen del trabajo antes de colocar las voces, así que
 // su trozo de antes no se toca y siguen pendientes. Devuelve false si no queda ninguna cantada.
 bool dropFailed(Song& s, SingJob& job, const std::vector<std::string>& failed);
@@ -389,9 +397,11 @@ struct PlaceResult {
     std::vector<std::string> trackIds;
     std::vector<std::string> notes;
 };
-// Crea las pistas de voz, con sus buses, silencia la melodía MIDI y hace que la música baje un poco mientras se canta; si 'job' es solo de algunas líneas y las pistas ya
-// están, cambia nada más esos trozos (lo de antes queda como toma anterior, para poder volver). 'mix' puede ir vacío si
-// las pistas ya existen. Llamarla dentro de un paso de deshacer. Si devuelve false no ha cambiado nada.
+// Crea las pistas de voz, con sus buses, silencia la melodía MIDI y hace que la música baje un poco mientras se canta. Si
+// 'job' es solo de algunas líneas y las pistas ya están, cambia nada más esos trozos (lo de antes queda como toma anterior,
+// para poder volver). 'mix' puede ir vacío si las pistas ya existen; si trae la de una que ya estaba y se ha cantado la
+// canción entera, la sustituye, salvo que la persona la haya tocado. Llamarla dentro de un paso de deshacer. Si devuelve
+// false no ha cambiado nada.
 bool placeVoices(Project& p, Song& s, const SingJob& job, const std::vector<SungFile>& files, const std::vector<VoiceMix>& mix,
                  PlaceResult& out, std::string& error);
 // El máster de la instrumental se midió sin nadie cantando: con la voz encima, la canción saldría más fuerte de la cuenta y

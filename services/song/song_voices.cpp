@@ -1,6 +1,7 @@
 // Las voces que acompañan: dobles en el estribillo, coros por terceras, ecos de la última palabra, los «ey» del género y lo
 // que la letra trae entre paréntesis. La regla es no pasarse: nunca tapan una frase y no contestan a todas.
 #include <algorithm>
+#include <map>
 #include <cmath>
 
 #include "services/song/song_internal.h"
@@ -108,8 +109,11 @@ void writeBackings(Song& s) {
     if (s.parts.empty()) return;
     // Se conservan la principal y las líneas que la letra da a los coros; lo demás se escribe de nuevo.
     std::vector<VoicePart> keep;
-    for (VoicePart& p : s.parts)
+    std::map<std::string, std::string> mixes;
+    for (VoicePart& p : s.parts) {
         if (p.id == "principal" || p.id == "coros") keep.push_back(std::move(p));
+        else mixes[p.id] = p.mix;
+    }
     s.parts = std::move(keep);
     const Stage st(s);
     const FlowDef& f = st.f;
@@ -249,6 +253,7 @@ void writeBackings(Song& s) {
     for (VoicePart* p : {&left, &right, &high, &low, &extra})
         if (!p->lines.empty()) {
             for (SungLine& l : p->lines) l.edited = false, l.seed = 0, l.sung.clear();
+            p->mix = mixes[p->id];
             s.parts.push_back(std::move(*p));
         }
 

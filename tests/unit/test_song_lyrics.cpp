@@ -282,3 +282,16 @@ TEST(letra_archivos_y_parentesis) {
     const Line n = readLine("Te quiero amooor");
     CHECK(n.syllables.back().stretch);
 }
+
+TEST(letra_cambiar_una_linea) {
+    const std::string t = "[Verso]\r\nTe vi bailando\n\nsola en el balcón\rcon la luna";
+    CHECK(lyricLine(t, 1) == "[Verso]" && lyricLine(t, 2) == "Te vi bailando" && lyricLine(t, 3).empty() && lyricLine(t, 4) == "sola en el balcón" && lyricLine(t, 5) == "con la luna");
+    CHECK(lyricLine(t, 0).empty() && lyricLine(t, 6).empty());
+    CHECK(withLyricLine(t, 4, "sola en la terraza") == "[Verso]\nTe vi bailando\n\nsola en la terraza\ncon la luna");
+    CHECK(withLyricLine(t, 9, "x") == t);
+    // El número es el que dan las líneas leídas: cambiar la que se está viendo cambia esa y ninguna otra.
+    const Lyrics read = readLyrics(t);
+    CHECK(read.ok());
+    for (const LyricSection& p : read.sections)
+        for (const Line& l : p.lines) CHECK(lyricLine(t, l.source).find(l.text) != std::string::npos);
+}

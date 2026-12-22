@@ -870,14 +870,8 @@ void rhymeScheme(LyricSection& s) {
         if (l.scheme != '-') l.scheme = order[l.scheme];
 }
 
-}  // namespace
-
-Lyrics readLyrics(const std::string& text, Accent accent) {
-    Lyrics out;
-    if (trimmed(text).empty()) {
-        out.error = "Falta la letra. Escríbela o pégala, con una frase en cada línea.";
-        return out;
-    }
+// Las líneas del texto, con cualquier salto de línea (\n, \r\n o \r).
+std::vector<std::string> rowsOf(const std::string& text) {
     std::vector<std::string> rows(1);
     for (size_t i = 0; i < text.size(); ++i) {
         if (text[i] == '\r') {
@@ -886,6 +880,32 @@ Lyrics readLyrics(const std::string& text, Accent accent) {
         } else if (text[i] == '\n') rows.emplace_back();
         else rows.back() += text[i];
     }
+    return rows;
+}
+
+}  // namespace
+
+std::string lyricLine(const std::string& lyrics, int source) {
+    const std::vector<std::string> rows = rowsOf(lyrics);
+    return source >= 1 && size_t(source) <= rows.size() ? rows[size_t(source) - 1] : std::string();
+}
+
+std::string withLyricLine(const std::string& lyrics, int source, const std::string& line) {
+    std::vector<std::string> rows = rowsOf(lyrics);
+    if (source < 1 || size_t(source) > rows.size()) return lyrics;
+    rows[size_t(source) - 1] = line;
+    std::string out;
+    for (size_t i = 0; i < rows.size(); ++i) out += (i ? "\n" : "") + rows[i];
+    return out;
+}
+
+Lyrics readLyrics(const std::string& text, Accent accent) {
+    Lyrics out;
+    if (trimmed(text).empty()) {
+        out.error = "Falta la letra. Escríbela o pégala, con una frase en cada línea.";
+        return out;
+    }
+    const std::vector<std::string> rows = rowsOf(text);
     if (rows.size() > 600) {
         out.error = "La letra es demasiado larga para una canción (más de 600 líneas). Pega solo la de una.";
         return out;

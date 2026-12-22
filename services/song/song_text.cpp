@@ -130,6 +130,7 @@ std::string songToText(const Song& s) {
             if (p.role == VoiceRole::Lead) lead.emplace(l.id, &l);
         }
         parts.push_back({{"id", p.id}, {"name", p.name}, {"role", int(p.role)}, {"mix", json::array({p.volumeDb, p.pan})}, {"lines", std::move(lines)}});
+        if (!p.mix.empty()) parts.back()["placed"] = p.mix;
     }
     for (const Notice& n : s.notices) notices.push_back(json::array({int(n.kind), n.source, n.text, n.word, n.fix}));
     j["chords"] = std::move(chords), j["sections"] = std::move(sections), j["parts"] = std::move(parts), j["notices"] = std::move(notices);
@@ -171,6 +172,7 @@ bool songFromText(const std::string& text, Song& out) {
             p.role = VoiceRole(std::clamp(x.value("role", 0), 0, int(VoiceRole::Count) - 1));
             p.volumeDb = x.at("mix").at(0).get<float>();
             p.pan = std::clamp(x.at("mix").at(1).get<float>(), -1.0f, 1.0f);
+            p.mix = x.value("placed", "");
             for (const json& y : x.at("lines")) {
                 SungLine l;
                 l.id = y.at("id").get<std::string>();

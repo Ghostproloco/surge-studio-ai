@@ -276,6 +276,8 @@ void store(Project& p, const Song& s) {
     if (!p.song.empty()) p.song.recipe = songToText(s);
 }
 
+int64_t songStart(const Project& p, const Song& s) { return p.song.empty() || s.parts.empty() ? p.song.start : placeOf(p, s).start; }
+
 bool currentSong(const Project& p, Song& out) {
     if (p.song.empty() || !songFromText(p.song.recipe, out)) return false;
     readEdits(p, out);
@@ -386,14 +388,34 @@ void duckMusic(Project& p, const std::string& voiceTrack, double peakDb) {
     // 6 dB por encima del umbral a 1,5:1 son 2 dB menos de música.
     Effect e = effect(FxType::Compressor, {{CompThr, float(peakDb) - 6.0f}, {CompRatio, 1.5f}, {CompAtk, 12.0f}, {CompRel, 180.0f}, {CompKnee, 6.0f}});
     e.sidechain = voiceTrack;
-    // Si la persona borró la pista de voz, el compresor se quedó sin nadie a quien escuchar: se aprovecha el mismo.
+    // Si ya estaba (canta otra voz), o si la persona borró la pista de voz y se quedó sin nadie a quien escuchar, es el mismo.
     for (Effect& old : b->inserts)
-        if (old.type == e.type && old.sidechain.empty() && old.params[CompRatio] == e.params[CompRatio] && old.params[CompRel] == e.params[CompRel]) {
+        if (old.type == e.type && (old.sidechain.empty() || old.sidechain == voiceTrack) && old.params[CompRatio] == e.params[CompRatio] && old.params[CompRel] == e.params[CompRel]) {
             old.params = e.params;
             old.sidechain = voiceTrack;
             return;
         }
     if (int(b->inserts.size()) < kMaxInserts) b->inserts.push_back(std::move(e));
+}
+
+// Huella de cómo está mezclada una pista. Si no ha cambiado desde que la puso el programa, la puede volver a ajustar; si la
+// persona ha tocado algo, manda lo suyo.
+std::string mixPrint(const Track& t) {
+    uint64_t h = 1469598103934665603ull;
+    const auto add = [&](double v) {
+        const int64_t n = std::llround(v * 1000.0);
+        for (int i = 0; i < 8; ++i) h = (h ^ uint64_t((n >> (8 * i)) & 0xFF)) * 1099511628211ull;
+    };
+    add(t.volumeDb), add(t.pan), add(double(t.inserts.size()));
+    for (const Effect& e : t.inserts) {
+        add(int(e.type)), add(e.enabled ? 1 : 0), add(e.sidechain.empty() ? 0 : 1);
+        for (float v : e.params) add(v);
+    }
+    for (const Send& x : t.sends) add(x.levelDb), add(x.preFader ? 1 : 0);
+    add(double(t.volumeAuto.size())), add(double(t.paramAuto.size()));
+    char text[24];
+    std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(h));
+    return text;
 }
 
 }  // namespace
@@ -462,8 +484,24 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
     const auto at = [&](int tick) { return p.song.start + int64_t(std::llround(double(tick) * k)); };
     const int64_t base = p.song.start + int64_t(std::llround(job.origin * p.sampleRate));
     const int64_t fade = p.sampleRate / 100;   // 10 ms en cada unión
+    // Cadena, nivel y envíos de una voz.
+    const auto dress = [&](const std::string& id, const VoicePart& part, const VoiceMix& m) {
+        Track& t = *p.findTrack(id);
+        t.inserts = edit::cloneChain(m.chain);
+        t.volumeDb = m.volumeDb;
+        t.pan = m.pan;
+        const auto send = [&](const std::string& bus, float level) {
+            if (bus.empty()) return;
+            if (level > -60) edit::setSend(p, id, bus, level, false);
+            else edit::removeSend(p, id, bus);
+        };
+        send(reverb, m.reverbDb);
+        send(echo, m.delayDb);
+        if (part.role == VoiceRole::Lead) duckMusic(p, id, m.peakDb);
+        for (const std::string& n : m.notes) out.notes.push_back(part.name + ": " + n);
+    };
     int place = 0;
-    for (const VoicePart& part : s.parts) {
+    for (VoicePart& part : s.parts) {
         const auto f = std::find_if(good.begin(), good.end(), [&](const SungFile* x) { return x->part == part.id; });
         const auto known = have.find(part.id);
         if (f == good.end()) {
@@ -472,6 +510,7 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
         }
         const MediaItem& media = *(*f)->media;
         const bool isNew = known == have.end();
+        const auto own = std::find_if(mix.begin(), mix.end(), [&](const VoiceMix& m) { return m.part == part.id; });
         std::string id;
         if (isNew) {
             Track& t = edit::addTrack(p, part.name, roleOf(part.role));
@@ -480,24 +519,22 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
             t.outputBus = group;
             t.volumeDb = std::clamp(part.volumeDb, -60.0f, 6.0f);
             t.pan = part.pan;
-            float toReverb = -16, toEcho = -60;
-            for (const VoiceMix& m : mix)
-                if (m.part == part.id) {
-                    t.inserts = edit::cloneChain(m.chain);
-                    t.volumeDb = m.volumeDb;
-                    t.pan = m.pan;
-                    toReverb = m.reverbDb;
-                    toEcho = m.delayDb;
-                    for (const std::string& n : m.notes) out.notes.push_back(part.name + ": " + n);
-                }
-            if (!reverb.empty() && toReverb > -60) edit::setSend(p, id, reverb, toReverb, false);
-            if (!echo.empty() && toEcho > -60) edit::setSend(p, id, echo, toEcho, false);
+            if (own != mix.end()) dress(id, part, *own);
+            else if (!reverb.empty()) edit::setSend(p, id, reverb, -16.0f, false);
             edit::moveTrack(p, id, place);
             p.song.tracks.emplace_back(part.id, id);
-            for (const VoiceMix& m : mix)
-                if (m.part == part.id && part.role == VoiceRole::Lead) duckMusic(p, id, m.peakDb);
+            part.mix = mixPrint(*p.findTrack(id));
         } else {
             id = known->second;
+            // Cantada entera otra vez (otra voz, otro tono): su mezcla se vuelve a ajustar, si nadie la ha tocado.
+            if (whole && own != mix.end() && !part.mix.empty()) {
+                if (part.mix == mixPrint(*p.findTrack(id))) {
+                    dress(id, part, *own);
+                    part.mix = mixPrint(*p.findTrack(id));
+                } else {
+                    out.notes.push_back("«" + part.name + "»: has cambiado su mezcla a mano, así que se queda como la tienes.");
+                }
+            }
         }
         place = trackIndexOf(p, id) + 1;
         Track& t = *p.findTrack(id);

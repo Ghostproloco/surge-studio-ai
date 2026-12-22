@@ -73,5 +73,27 @@ void window(App& app);
 // Lo que se está oyendo: "idea:<n>".
 std::string tagOf(const BeatIdea& d);
 
+// ---- Piezas que comparte con «Canción desde la letra» ----
+const char* genreName(beat::Genre g);
+unsigned genreColor(beat::Genre g);
+struct MoodLook {
+    beat::Mood mood;
+    const char* name;
+    unsigned color;
+};
+const std::vector<MoodLook>& moods();
+unsigned sectionColor(beat::SectionKind k);
+// Hay algo en el proyecto que no es de la instrumental ni de la canción hecha con ella: entonces manda el tempo que ya tiene.
+bool hasOwnMaterial(const Project& p);
+std::string bpmText(double bpm);
+std::string clock(double seconds);  // "2:12"
+// Coloca el siguiente control en esta línea si cabe y, si no, en la de abajo.
+void flow(float width, float gap);
+float chipWidth(const char* label, float s);
+bool chip(const char* label, bool on, unsigned color, float s, const char* tip = nullptr);
+void heading(const char* text);
+// Etiquetas con lo que se ha entendido y, en amarillo, lo que no.
+void understood(const beat::ParsedRequest& q, float s);
+
 }  // namespace beatui
 }  // namespace surge
