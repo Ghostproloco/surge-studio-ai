@@ -156,3 +156,14 @@
 118. La lista de herramientas no cubre todos los comandos de la paleta (automatización, sidechain, preajustes, edición de clips, MIDI...): lo que no está, el modelo no lo puede hacer; el motor de reglas tampoco lo cubre todo.
 119. El proveedor externo por internet (con clave propia) no existe: sigue desactivado y sin código.
 120. En la versión web no hay modelo local.
+
+## Composición (1.7.0-alpha.1)
+121. Son reglas, no un modelo entrenado: no aprende de tu música ni imita a un artista. Las melodías son correctas (escala, acordes, frases) pero sencillas y no piensan en una letra.
+122. SURGE Drums es síntesis (estilo caja de ritmos), no muestras: no suena a batería acústica. No hay volumen ni salida por pieza; para eso, pon cada pieza en su propia pista.
+123. Los acordes van siempre a 4 voces y el registro de la disposición se limita a 3 octavas.
+124. En compases que no son de 4/4 los patrones de batería y el tresillo se recortan al compás (no hay ritmos propios de 3/4 o 6/8).
+125. "Sustituir lo último generado" solo recuerda lo creado en esta sesión de la ventana: al reabrir el proyecto añade otro clip.
+126. En SURGE PRODUCER (reglas), una progresión escrita con comas ("I, V, vi, IV") se lee como órdenes separadas: escríbela con espacios o guiones.
+127. Con el modelo local, el de 3B acierta el tipo de parte pero se equivoca a menudo en el ritmo o añade pasos: revisa el plan antes de ejecutarlo.
+128. Los nombres de los acordes en español usan siempre la misma grafía (Do#, Mib, Fa#, Lab, Sib) aunque la tonalidad pida otra (Re bemol en lugar de Do#).
+129. Los proyectos que importaron percusión MIDI antes de la 1.7 la siguen teniendo en un SURGE Synth: cambia el instrumento a SURGE Drums en el Inspector.

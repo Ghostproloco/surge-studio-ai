@@ -1,5 +1,8 @@
 #pragma once
 // Instrumentos integrados (fase 9): SURGE Synth (sustractivo polifonico) y Sampler.
+// 1.7: SURGE Drums, kit de bateria sintetizado con el mapa General MIDI (36 bombo, 38 caja,
+// 39 palmas, 42/44/46 charles, 41-50 toms, 49/51/57 platos, 56 cencerro...). Cada golpe suena
+// entero (ignora la nota-off) y el charles cerrado ahoga al abierto.
 //
 // Parametros: informacion pura (se guarda en el proyecto) con la misma descripcion que
 // los efectos (FxParamInfo), asi la interfaz reutiliza sus controles.
@@ -20,7 +23,7 @@
 
 namespace surge {
 
-enum class InstrumentType : int { Synth, Sampler, Count };
+enum class InstrumentType : int { Synth, Sampler, Drums, Count };
 
 constexpr int kInstMaxParams = 16;
 constexpr int kInstVoices = 16;
@@ -38,6 +41,8 @@ struct InstrumentInfo {
 const InstrumentInfo& instrumentInfo(InstrumentType t);
 bool instrumentTypeFromKey(const std::string& key, InstrumentType& out);
 InstParams instrumentDefaults(InstrumentType t);
+// Sonidos de partida de SURGE Synth: "pad", "bass", "lead", "keys" (otro valor: los de por defecto).
+InstParams synthPreset(const std::string& key);
 float instrumentClampParam(InstrumentType t, int index, float v);
 std::string instrumentFormatParam(InstrumentType t, int index, float v);
 // Duracion maxima de la cola tras soltar una nota (segundos).
@@ -46,6 +51,8 @@ double instrumentTailSeconds(InstrumentType t, const InstParams& p);
 namespace instp {
 enum Synth { SyWave, SyDetune, SyMix2, SyCutoff, SyReso, SyEnvAmt, SyFDecay, SyAtk, SyDec, SySus, SyRel, SyGain, SyVel };
 enum Sampler { SaAtk, SaDec, SaSus, SaRel, SaGain, SaVel, SaTune, SaRoot, SaOneShot };
+enum Drums { DrKickTune, DrKickDecay, DrKickPunch, DrSnareTone, DrSnareDecay, DrSnappy, DrHatDecay, DrOpenDecay,
+             DrTomDecay, DrCymDecay, DrDrive, DrGain, DrVel };
 }  // namespace instp
 
 // Nota de la linea temporal en posiciones absolutas (muestras).
@@ -64,6 +71,15 @@ struct SampleRef {
 
 // Nombre de una nota MIDI (60 = "Do4").
 std::string midiNoteName(int pitch);
+// Pieza de SURGE Drums en esa nota ("Bombo", "Caja"...) o "" si la nota no suena en el kit.
+const char* drumNoteName(int pitch);
+// Notas General MIDI que usa el kit.
+namespace gm {
+enum : int { Kick2 = 35, Kick = 36, Rim = 37, Snare = 38, Clap = 39, Snare2 = 40, TomLowFloor = 41, HatClosed = 42,
+             TomHighFloor = 43, HatPedal = 44, TomLow = 45, HatOpen = 46, TomLowMid = 47, TomHiMid = 48,
+             Crash = 49, TomHigh = 50, Ride = 51, China = 52, RideBell = 53, Splash = 55, Cowbell = 56, Crash2 = 57,
+             Ride2 = 59 };
+}
 
 // Nota a frecuencia (La4 = 69 = 440 Hz).
 inline double midiToHz(double pitch) { return 440.0 * std::exp2((pitch - 69.0) / 12.0); }
@@ -109,6 +125,14 @@ private:
         float ic1 = 0.0f, ic2 = 0.0f;    // filtro (SVF)
         double spos = 0.0;               // posicion en la muestra (Sampler)
         uint32_t age = 0;
+        // SURGE Drums.
+        int64_t t = 0;                   // muestras desde el golpe
+        uint32_t rng = 1;
+        double mph[6] = {0, 0, 0, 0, 0, 0};  // osciladores metalicos (charles, platos, cencerro)
+        float g1 = 0.0f, g2 = 0.0f;      // coeficientes de los filtros
+        float d1 = 0.0f, d2 = 0.0f;      // segundo filtro
+        float choke = 1.0f;              // fundido al ahogar el charles abierto
+        bool choking = false;
     };
     void startVoice(int pitch, float vel, bool live, int64_t end, int64_t elapsed, const InstParams& p);
     void releaseLive(int pitch);
@@ -116,6 +140,8 @@ private:
                       float* R);
     float synthSample(Voice& v, const InstParams& p);
     void samplerSample(Voice& v, const InstParams& p, const SampleRef& s, float& l, float& r);
+    // Devuelve false cuando el golpe ha terminado.
+    bool drumSample(Voice& v, const InstParams& p, float& l, float& r);
 
     InstrumentType type_;
     int sr_;

@@ -9,6 +9,7 @@
 #include <map>
 
 #include "json.hpp"
+#include "services/compose/compose.h"
 
 namespace surge {
 
@@ -195,11 +196,55 @@ std::vector<Entry> buildCatalog() {
             step(o, "track.create_vocal", a.s.at("name"), "Crear la pista de voz '" + a.s.at("name") + "'");
             return true;
         });
-    add("track_create_instrument", "Crea una pista de instrumento", {C("kind", "Instrumento", {"synth", "sampler"})},
+    add("track_create_instrument", "Crea una pista de instrumento vacia (synth, sampler o drums = bateria SURGE Drums)",
+        {C("kind", "Instrumento", {"synth", "sampler", "drums"})},
         [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const bool synth = a.s.at("kind") == "synth";
-            step(o, synth ? "track.create_synth" : "track.create_sampler", "",
-                 synth ? "Crear una pista de SURGE Synth" : "Crear una pista de Sampler");
+            const std::string& k = a.s.at("kind");
+            if (k == "synth") step(o, "track.create_synth", "", "Crear una pista de SURGE Synth");
+            else if (k == "drums") step(o, "track.create_drums", "", "Crear una pista de bateria SURGE Drums");
+            else step(o, "track.create_sampler", "", "Crear una pista de Sampler");
+            return true;
+        });
+
+    // ---- Composicion (1.7): crean una pista de instrumento con notas en el cursor ----
+    {
+        ToolParam prog = P("progression", T::Text, "Grados (I V vi IV, i VI III VII, ii7 V7 Imaj7) o acordes (Am F C G)");
+        prog.maxLength = 120;
+        add("compose_chords", "Crea acordes en una pista nueva (en la tonalidad del proyecto)",
+            {optional(prog), optional(C("rhythm", "Ritmo", {"sostenidos", "blancas", "negras", "corcheas", "arpegio", "tresillo"}))},
+            [](const Args& a, const ProducerContext& ctx, std::vector<ProducerStep>& o, std::string& err) {
+                std::string p = a.s.count("progression") ? a.s.at("progression") : "";
+                if (!p.empty()) {
+                    int key = 0;
+                    pitch::Scale sc = pitch::Scale::Major;
+                    if (!ctx.key.empty()) pitch::parseKey(ctx.key, key, sc);
+                    std::vector<compose::Chord> chords;
+                    if (!compose::parseProgression(p, key, sc, chords, err)) return false;
+                }
+                const std::string r = a.s.count("rhythm") ? a.s.at("rhythm") : "";
+                step(o, "compose.chords", p + (r.empty() ? "" : " @" + r),
+                     "Crear acordes" + (p.empty() ? std::string() : ": " + p) + (r.empty() ? "" : " (" + r + ")"));
+                return true;
+            });
+    }
+    add("compose_bass", "Crea la linea de bajo de la progresion en una pista nueva",
+        {optional(C("style", "Estilo", {"fundamental", "corcheas", "octavas", "tresillo"}))},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            const std::string st = a.s.count("style") ? a.s.at("style") : "";
+            step(o, "compose.bass", st, "Crear el bajo" + (st.empty() ? std::string() : " (" + st + ")"));
+            return true;
+        });
+    add("compose_drums", "Crea un patron de bateria (SURGE Drums) en una pista nueva",
+        {C("style", "Estilo", {"reggaeton", "trap", "boombap", "pop", "house", "rock"})},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            step(o, "compose.drums", a.s.at("style"), "Crear una bateria de " + a.s.at("style"));
+            return true;
+        });
+    add("compose_melody", "Crea una melodia sobre la progresion en una pista nueva",
+        {optional(C("notes", "Cantidad de notas (otra = otra variacion)", {"pocas", "normal", "muchas", "otra"}))},
+        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
+            const std::string d = a.s.count("notes") ? a.s.at("notes") : "";
+            step(o, "compose.melody", d, "Crear una melodia" + (d.empty() ? std::string() : " (" + d + ")"));
             return true;
         });
 
@@ -523,6 +568,11 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
             case ToolParamType::Text: {
                 std::string s;
                 if (!cleanText(v, p.maxLength, s, err, where)) return false;
+                // "@ultima" es una referencia a una pista, no un nombre: un texto no puede empezar por '@'.
+                if (!s.empty() && s[0] == '@') {
+                    err = where + ": '" + s + "' no es un texto valido";
+                    return false;
+                }
                 a.s[p.name] = s;
                 break;
             }
@@ -568,7 +618,9 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
         }
     std::vector<ProducerStep> steps;
     if (!e->build(a, ctx, steps, err)) return false;
-    static const char* creators[] = {"track_create", "track_create_vocal", "track_create_instrument", "track_duplicate", "vocal_parts"};
+    static const char* creators[] = {"track_create",  "track_create_vocal", "track_create_instrument", "track_duplicate",
+                                     "vocal_parts",   "compose_chords",     "compose_bass",            "compose_drums",
+                                     "compose_melody"};
     for (const char* c : creators)
         if (e->spec.name == c) created = true;
     out.insert(out.end(), steps.begin(), steps.end());
@@ -777,6 +829,8 @@ std::string producerSystemPrompt(const ProducerContext& ctx) {
          "- Izquierda = pan negativo, derecha = pan positivo (30 si no dice cuanto).\n"
          "- Silenciar = track_mute con on=true. Reverb en una pista = track_send_reverb. Masterizar = master_auto "
          "(Spotify/YouTube = streaming). Exportar = export_song. Mezclar todo = auto_mix.\n"
+         "- Crear musica nueva (acordes, bajo, bateria, melodia) = compose_chords, compose_bass, compose_drums, "
+         "compose_melody; cada una crea su propia pista.\n"
          "- Un paso por accion pedida; nada que no se haya pedido. Borrar solo si lo piden nombrando la pista.\n"
          "- \"@ultima\" SOLO para una pista creada antes en este mismo plan.\n"
          "- \"reply\" dice en futuro lo que se va a hacer (\"Bajo el beat 3 dB\"); la persona lo confirma despues.\n"

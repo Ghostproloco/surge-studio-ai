@@ -424,7 +424,7 @@ void drawProducer(App& app) {
     if (P.log.empty()) {
         ImGui::TextDisabled("Ejemplos:");
         static const char* ex[] = {"produce la cancion", "masteriza para Spotify", "sube la voz 2 dB y ponle reverb",
-                                   "crea una pista de voz llamada Coro", "exporta en mp3", "que puedes hacer"};
+                                   "crea una pista de voz llamada Coro", "exporta en mp3", "haz una bateria de reggaeton", "que puedes hacer"};
         for (const char* e : ex) {
             ImGui::PushID(e);
             if (ImGui::SmallButton(e)) app.producerAsk(e);

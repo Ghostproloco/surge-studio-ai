@@ -77,6 +77,20 @@ pero las pruebas deben hacerse sobre copias.
    dirección: debe rechazarla.
 6. Con el Monitor de recursos de Windows, comprueba que SURGE solo abre conexiones a 127.0.0.1.
 
+### Composición y SURGE Drums (1.7)
+
+1. Proyecto nuevo. Ventanas > Composición: La menor, progresión Pop, 2 repeticiones, batería Reggaeton, pulsa
+   "Tempo a 95 bpm" y "Crear las partes marcadas". Deben salir 4 pistas (Acordes, Bajo, Batería, Melodía).
+2. Dale al play con auriculares: escucha que no hay chasquidos, que el bombo, la caja y el charles se distinguen y
+   que nada distorsiona (el medidor del master no debe llegar a 0 dB). Apunta la CPU del indicador.
+3. Ctrl+Z: desaparecen las 4 pistas de una vez. Ctrl+Y: vuelven.
+4. Doble clic en el clip de la batería: el piano roll muestra "Bombo", "Caja", "Charles cerrado"... Toca notas
+   con el teclado del ordenador en esa pista.
+5. "Otra melodía" varias veces con "Sustituir lo último generado" marcado: cambia la melodía en el mismo clip.
+6. Archivo > Exportar MIDI y ábrelo en otro programa (FL Studio, Reaper...): la batería debe sonar como batería
+   (canal 10). Impórtalo de nuevo en SURGE: la batería vuelve en una pista de SURGE Drums.
+7. SURGE PRODUCER: "haz una batería de trap y ponle una melodía tranquila" → Ejecutar.
+
 ## 4. Voice Lab en CPU
 
 1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.

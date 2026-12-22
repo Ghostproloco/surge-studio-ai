@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.6.0
+    VERSION 1.7.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -78,6 +78,7 @@ add_library(surge_core STATIC
     services/producer/producer.cpp
     services/producer/tool_api.cpp
     services/producer/local_llm.cpp
+    services/compose/compose.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
@@ -188,7 +189,8 @@ if(SURGE_BUILD_APP)
         ui/pianoroll/piano_roll.cpp
         ui/mixer/plugin_ui.cpp
         ui/mastering/master_panel.cpp
-    ui/producer/producer_panel.cpp
+        ui/producer/producer_panel.cpp
+        ui/compose/compose_panel.cpp
         ui/vocal/vocal_panel.cpp
         ui/lyrics/lyrics_panel.cpp
         ui/voice_lab/voice_train_panel.cpp
@@ -250,6 +252,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_mix.cpp
         tests/unit/test_tools.cpp
         tests/unit/test_local_llm.cpp
+        tests/unit/test_compose.cpp
         tests/unit/test_voice.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp

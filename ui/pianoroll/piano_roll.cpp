@@ -438,6 +438,8 @@ void drawPianoRoll(App& app) {
             ImGui::SameLine();
             if (ImGui::Button("Nueva pista Sampler")) app.addInstrumentTrack(InstrumentType::Sampler);
             ImGui::SameLine();
+            if (ImGui::Button("Nueva pista SURGE Drums")) app.addInstrumentTrack(InstrumentType::Drums);
+            ImGui::SameLine();
             if (ImGui::Button("Importar MIDI...")) app.importMidiDialog();
         }
         ImGui::End();
@@ -445,6 +447,12 @@ void drawPianoRoll(App& app) {
     }
     const std::string cid = clip->id, tid = owner->id;
     const unsigned color = owner->color;
+    // SURGE Drums: cada nota es una pieza del kit (36 bombo, 38 caja...).
+    const bool drumKit = owner->instrument.type == InstrumentType::Drums;
+    auto noteLabel = [drumKit](int pitch) {
+        if (drumKit && *drumNoteName(pitch)) return std::string(drumNoteName(pitch));
+        return midiNoteName(pitch);
+    };
     const int64_t origin = midi::clipOrigin(*clip);
     const int64_t grid = gridSamples(app);
     const double spb = P.samplesPerBeat();
@@ -519,7 +527,7 @@ void drawPianoRoll(App& app) {
     ImVec2 avail = ImGui::GetContentRegionAvail();
     avail.x = std::max(avail.x, 200 * s);
     avail.y = std::max(avail.y, 160 * s);
-    const float kw = 56 * s, rh = 18 * s, vh = std::min(70 * s, avail.y * 0.22f);
+    const float kw = (drumKit ? 120 : 56) * s, rh = 18 * s, vh = std::min(70 * s, avail.y * 0.22f);
     const float gx0 = origin0.x + kw, gx1 = origin0.x + avail.x;
     const float gy0 = origin0.y + rh, gy1 = origin0.y + avail.y - vh - 4 * s;
     const float vy0 = gy1 + 4 * s, vy1 = origin0.y + avail.y;
@@ -596,7 +604,7 @@ void drawPianoRoll(App& app) {
                     2.0f, 0, sl ? 2.0f : 1.0f);
         if (x1 - x0 > 34 * s && keyH >= 12 * s)
             dl->AddText(ImVec2(x0 + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(kBg, 0.85f),
-                        midiNoteName(n.pitch).c_str());
+                        noteLabel(n.pitch).c_str());
     }
     // Cursor de reproduccion.
     const float px = xOf(double(app.engine_.position()));
@@ -612,9 +620,15 @@ void drawPianoRoll(App& app) {
         const float right = isBlack(p) ? gx0 - kw * 0.35f : gx0;
         dl->AddRectFilled(ImVec2(origin0.x, y), ImVec2(right, y + keyH), col(kc));
         dl->AddLine(ImVec2(origin0.x, y + keyH), ImVec2(gx0, y + keyH), col(kBorder));
-        if (p % 12 == 0 && keyH >= 9 * s)
+        if (drumKit && *drumNoteName(p) && keyH >= 11 * s) {
+            dl->PushClipRect(ImVec2(origin0.x, y), ImVec2(gx0, y + keyH), true);
+            dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f),
+                        col(isBlack(p) ? kText : kBg), drumNoteName(p));
+            dl->PopClipRect();
+        } else if (p % 12 == 0 && keyH >= 9 * s && !drumKit) {
             dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(kBg),
                         midiNoteName(p).c_str());
+        }
     }
     dl->PopClipRect();
 
@@ -671,7 +685,7 @@ void drawPianoRoll(App& app) {
     else if (g.kind == Drag::Move) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     if (hovered && hoverNote >= 0 && g.kind == Drag::None) {
         const MidiNote& n = clip->notes[size_t(hoverNote)];
-        ImGui::SetTooltip("%s  vel %d  %s", midiNoteName(n.pitch).c_str(), n.velocity,
+        ImGui::SetTooltip("%s  vel %d  %s", noteLabel(n.pitch).c_str(), n.velocity,
                           app.formatBarsBeats(origin + n.start).c_str());
     }
     auto sound = [&](int pitch) {

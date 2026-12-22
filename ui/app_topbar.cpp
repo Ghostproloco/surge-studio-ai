@@ -403,6 +403,7 @@ void App::drawTopBar() {
             if (hp && beginSubmenu("Nueva pista de instrumento")) {
                 if (ImGui::MenuItem("SURGE Synth")) addInstrumentTrack(InstrumentType::Synth);
                 if (ImGui::MenuItem("Sampler")) addInstrumentTrack(InstrumentType::Sampler);
+                if (ImGui::MenuItem("SURGE Drums (bateria)")) addInstrumentTrack(InstrumentType::Drums);
                 endSubmenu();
             }
             if (ImGui::MenuItem("Exportar...", "Ctrl+E", false, hp)) showExport_ = true;
@@ -429,6 +430,7 @@ void App::drawTopBar() {
                 ImGui::MenuItem("Mastering", nullptr, &showMaster_);
                 ImGui::MenuItem("Voz inteligente", nullptr, &showVocal_);
                 ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
+                ImGui::MenuItem("Composicion (acordes, bateria, melodia)", nullptr, &showCompose_);
                 ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
                 ImGui::MenuItem("Letras", nullptr, &showLyrics_);
                 ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);

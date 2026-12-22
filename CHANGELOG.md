@@ -1,5 +1,20 @@
 # Cambios
 
+## 1.7.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+Composición: acordes, bajo, batería y melodía por reglas, y una batería sintetizada.
+- **SURGE Drums**, instrumento nuevo (menú Archivo > Nueva pista de instrumento, piano roll o `track.create_drums`): batería sintetizada con el mapa General MIDI: bombo (36), caja (38), palmas (39), aro (37), charles cerrado, pedal y abierto (42, 44, 46), seis toms (41 a 50), crash, splash, china, ride y su campana, y cencerro. 13 controles: afinación, duración y pegada del bombo, tono y bordonera de la caja, duraciones de charles, toms y platos, saturación, volumen y sensibilidad a la velocidad. El charles cerrado corta al abierto. Cada golpe suena entero aunque la nota sea corta. No usa muestras.
+- El piano roll muestra el nombre de cada pieza ("Bombo", "Caja", "Charles cerrado"...) en las pistas de SURGE Drums.
+- MIDI: al importar, el canal 10 (percusión) va a una pista de SURGE Drums; al exportar, las pistas de SURGE Drums salen por el canal 10.
+- **Composición** (menú Ventanas o `view.compose`): elige tonalidad y progresión (seis preajustes o escrita: `I V vi IV`, `i VI III VII`, `ii7 V7 Imaj7`, `Am F C G`, `Lam Fa Do Sol`, `C/E`, `F#m7`...), compases por acorde y repeticiones. Crea en el compás del cursor, cada una en su pista con un sonido de partida:
+  - **Acordes** (Synth con sonido de pad): sostenidos, blancas, negras, corcheas, arpegio o tresillo 3+3+2. Las voces se mueven lo menos posible de un acorde al siguiente.
+  - **Bajo** (Synth con sonido de bajo): fundamental, corcheas, octavas o tresillo.
+  - **Batería** (SURGE Drums): reggaeton (dembow), trap (con redobles de charles que cambian con la variación), boom bap, pop, house o rock. Redobles cada 4 compases, swing, humanizar y botón para poner el tempo típico del estilo.
+  - **Melodía** (Synth con sonido lead): frases de 4 compases que repiten el motivo, notas del acorde en los tiempos fuertes, de la escala entre medias, sin saltos de más de una octava y acabando en la tónica. Cantidad de notas, registro y "Otra melodía".
+  - "Crear las partes marcadas" las pone todas a la vez; "Sustituir lo último generado" cambia las notas del último clip en vez de añadir otro. Cada acción se deshace con un Ctrl+Z.
+- Comandos: `compose.chords`, `compose.bass`, `compose.drums`, `compose.melody` y `compose.all`.
+- SURGE PRODUCER entiende "haz una batería de reggaeton", "crea acordes I V vi IV", "ponle una melodía tranquila", "compón una canción de trap"... El modelo local tiene cuatro herramientas nuevas (`compose_chords`, `compose_bass`, `compose_drums`, `compose_melody`) y `track_create_instrument` admite `drums`.
+- Son reglas de armonía y ritmo, no un modelo entrenado: todo sale editable en el piano roll.
+
 ## 1.6.0-alpha.1 – 21-12-2026 (desarrollo hacia la 2.0, no publicada)
 Producer AI: SURGE PRODUCER puede usar un modelo de lenguaje que tengas en tu propio ordenador.
 - **Motor** en la ventana SURGE PRODUCER: "Reglas" (como hasta ahora, por defecto) o "Modelo local en este ordenador": un servidor de modelos tuyo (Ollama, llama.cpp server, LM Studio...) con la API compatible con OpenAI. Escribe la dirección (por ejemplo `http://127.0.0.1:11434`), pulsa **Probar** y elige el modelo.

@@ -11,6 +11,7 @@
 #include <set>
 
 #include "dsp/effects/fx_params.h"
+#include "services/compose/compose.h"
 
 namespace surge {
 
@@ -308,7 +309,7 @@ public:
     }
 
 private:
-    enum class Intent { None, Volume, Pan, Fx, Mute, Solo, Other };
+    enum class Intent { None, Volume, Pan, Fx, Mute, Solo, Compose, Other };
 
     const std::string& orig_;
     const ProducerContext& ctx_;
@@ -485,7 +486,7 @@ private:
 
     // ---- Una orden ----
     void clause(const Clause& c) {
-        if (tryHelp(c) || tryHistory(c) || tryAutoProduce(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
+        if (tryHelp(c) || tryHistory(c) || tryAutoProduce(c) || tryCompose(c) || tryMidi(c) || tryViews(c) || tryMaster(c) ||
             tryExport(c) || tryBus(c) || tryCreateTrack(c) || tryRename(c) || tryDuplicateDelete(c) || tryVocalParts(c) || tryVocal(c) || tryFx(c) ||
             tryTempo(c) || tryKey(c) || tryVolume(c, false) || tryPan(c, false) || tryMuteSolo(c) || tryTransport(c) ||
             trySave(c) || tryAnalyze(c) || tryImport(c) || tryInherited(c))
@@ -541,6 +542,97 @@ private:
         return true;
     }
 
+    // ---- Composicion (1.7) ----
+    static const char* drumStyleIn(const Clause& c) {
+        if (c.anyPrefix({"reggaet", "reguet", "regget", "dembow", "perreo"})) return "reggaeton";
+        if (c.word("trap") || c.word("drill")) return "trap";
+        if (c.word("boombap") || c.phrase("boom bap") || c.phrase("hip hop") || c.word("hiphop")) return "boombap";
+        if (c.word("house") || c.word("techno") || c.word("electronica")) return "house";
+        if (c.word("rock")) return "rock";
+        if (c.word("pop")) return "pop";
+        return "";
+    }
+    bool tryCompose(const Clause& c) {
+        const bool verb = c.anyPrefix({"crea", "haz", "hazme", "genera", "compon", "invent", "escrib", "program"}) ||
+                          (c.anyPrefix({"pon", "mete", "anad", "agreg"}) && c.any({"un", "una", "unos", "unas", "otra", "otro"}));
+        const bool drums = c.anyPrefix({"bateria", "drum"}) || c.phrase("patron de ritmo") ||
+                           (c.word("beat") && !c.phrase("beat completo"));
+        const bool chords = c.anyPrefix({"acorde", "progresion"});
+        const bool melody = c.anyPrefix({"melodi"});
+        const bool bass = c.phrase("linea de bajo") || c.word("bajo") || c.word("bass");
+        const bool all = c.phrase("beat completo") || c.phrase("base completa") || c.phrase("cancion completa") ||
+                         c.phrase("instrumental completo") || (c.anyPrefix({"compon"}) && c.anyPrefix({"cancion", "tema", "todo", "algo"}));
+        if (!(drums || chords || melody || bass || all)) return false;
+        const bool inherited = !verb && lastIntent_ == Intent::Compose;
+        if (!verb && !inherited) return false;
+        if (c.anyPrefix({"pista", "canal", "track"}) && !all) return false;  // "crea una pista de bateria": pista vacia
+        if (!needProject()) return true;
+        const std::string style = drumStyleIn(c);
+        if (all) {
+            step("compose.all", style, std::string("Componer acordes, bajo, bateria") + (style.empty() ? "" : " (" + style + ")") +
+                                           " y melodia en el cursor");
+            lastIntent_ = Intent::Compose;
+            return true;
+        }
+        if (chords) {
+            int key = 0;
+            pitch::Scale sc = pitch::Scale::Major;
+            if (!ctx_.key.empty()) pitch::parseKey(ctx_.key, key, sc);
+            const bool minor = compose::isMinorScale(sc);
+            // Lo que va justo despues de "acordes"/"progresion" y se lee como acordes es la progresion
+            // ("acordes i v vi iv", "progresion lam fa do sol"); si no, un preajuste por su nombre.
+            std::string arg;
+            bool after = false;
+            for (size_t wi = 0; wi < c.w.size(); ++wi) {
+                const std::string& w = c.w[wi];
+                if (!after) {
+                    after = w.compare(0, 6, "acorde") == 0 || w.compare(0, 10, "progresion") == 0;
+                    continue;
+                }
+                if (arg.empty() && (w == "de" || w == "en" || w == "con" || w == "tipo")) continue;
+                // "en la menor" es una tonalidad, no el acorde La.
+                if (wi + 1 < c.w.size() && (c.w[wi + 1] == "menor" || c.w[wi + 1] == "mayor")) break;
+                const std::string fixed = compose::fixLowercaseProgression(w, minor);
+                std::vector<compose::Chord> one;
+                std::string err;
+                if (!compose::parseProgression(fixed, key, sc, one, err)) break;
+                arg += (arg.empty() ? "" : " ") + fixed;
+            }
+            if (arg.empty())
+                for (const auto& pr : compose::progressionPresets())
+                    if (c.word(pr.key) || (std::string(pr.key) == "urbano" && style == "reggaeton") ||
+                        (std::string(pr.key) == "emotivo" && c.anyPrefix({"trist", "emoti", "melanc"})))
+                        arg = minor ? pr.minor : pr.major;
+            std::string rhythm;
+            if (c.anyPrefix({"arpeg"})) rhythm = "arpegio";
+            else if (c.word("tresillo") || style == "reggaeton") rhythm = "tresillo";
+            else if (c.word("corcheas")) rhythm = "corcheas";
+            else if (c.word("negras")) rhythm = "negras";
+            const std::string full = arg + (rhythm.empty() ? "" : " @" + rhythm);
+            step("compose.chords", full, "Crear acordes" + (arg.empty() ? std::string(" (los de la ventana Composicion)") : ": " + arg) +
+                                             (rhythm.empty() ? "" : " en " + rhythm));
+        }
+        if (bass) {
+            std::string b;
+            if (c.word("octavas")) b = "octavas";
+            else if (c.word("corcheas")) b = "corcheas";
+            else if (c.word("tresillo") || style == "reggaeton") b = "tresillo";
+            step("compose.bass", b, "Crear el bajo de la progresion" + (b.empty() ? std::string() : " (" + b + ")"));
+        }
+        if (drums) {
+            step("compose.drums", style, std::string("Crear una bateria") + (style.empty() ? " (estilo de la ventana Composicion)" : " de " + style));
+        }
+        if (melody) {
+            std::string d;
+            if (c.anyPrefix({"lent", "tranquil", "suave", "senc", "simple"}) || c.phrase("pocas notas")) d = "pocas";
+            else if (c.anyPrefix({"rapid", "movid"}) || c.phrase("muchas notas")) d = "muchas";
+            else if (c.word("otra") || c.word("otro") || c.word("diferente")) d = "otra";
+            step("compose.melody", d, "Crear una melodia sobre la progresion" + (d.empty() ? std::string() : " (" + d + ")"));
+        }
+        lastIntent_ = Intent::Compose;
+        return true;
+    }
+
     bool tryMidi(const Clause& c) {
         if (!c.word("midi")) return false;
         if (!needProject()) return true;
@@ -565,6 +657,7 @@ private:
             {{"apuntador", "teleprompter", "prompter"}, "view.prompter", "Abrir el apuntador", false, false},
             {{"letra", "letras", "lyrics"}, "view.lyrics", "Abrir las letras", true, false},
             {{"piano roll", "piano", "pianoroll"}, "view.pianoroll", "Abrir el piano roll", true, false},
+            {{"composicion", "componer", "compositor"}, "view.compose", "Abrir Composicion", true, false},
             {{"surge tune", "afinacion", "afinador", "tune"}, "view.tune", "Abrir SURGE TUNE", true, false},
             {{"stems", "acapella", "separar pistas", "separacion"}, "view.stems", "Abrir Separar pistas", false, true},
             {{"restaurar", "restauracion"}, "view.restore", "Abrir Restaurar audio", false, false},
@@ -687,7 +780,11 @@ private:
         std::string name = nameAfter({"llamada ", "llamado ", "que se llame ", "con el nombre ", "con nombre ", "de nombre "});
         for (int i = 0; i < count; ++i) {
             const std::string nm = (count > 1 && !name.empty()) ? name + " " + std::to_string(i + 1) : name;
-            if (c.anyPrefix({"sinte", "synth", "instrumento", "teclado"})) {
+            if (c.phrase("surge drums") || c.phrase("caja de ritmos") || c.phrase("bateria electronica") ||
+                c.phrase("bateria sintetizada") || c.phrase("bateria midi")) {
+                step("track.create_drums", "", "Crear una pista de bateria SURGE Drums");
+                lastNewName_ = "SURGE Drums";
+            } else if (c.anyPrefix({"sinte", "synth", "instrumento", "teclado"})) {
                 step("track.create_synth", "", "Crear una pista de instrumento SURGE Synth");
                 lastNewName_ = "SURGE Synth";
             } else if (c.word("sampler")) {

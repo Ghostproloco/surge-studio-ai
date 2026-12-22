@@ -26,6 +26,7 @@
 #include "engine/timeline/history.h"
 #include "engine/timeline/project.h"
 #include "services/export/exporter.h"
+#include "services/compose/compose.h"
 #include "services/producer/producer.h"
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
@@ -636,6 +637,24 @@ public:
         bool fieldsLoaded = false;
     } producer_;
     bool showProducer_ = false;
+
+    // ---- Composicion (1.7) ----
+    struct ComposeUi {
+        compose::Settings s;
+        std::string projectKey;      // tonalidad del proyecto la ultima vez que se leyo
+        char prog[160] = "I V vi IV";
+        int preset = 0;              // -1 = escrita a mano
+        bool part[int(compose::PartKind::Count)] = {true, true, true, true};
+        bool replaceLast = false;    // sustituir las notas de lo ultimo generado en vez de anadir
+        std::string trackId[int(compose::PartKind::Count)], lastClip[int(compose::PartKind::Count)];
+        std::string error;
+    } compose_;
+    bool showCompose_ = false;
+    void composeSync();  // tonalidad del proyecto -> ventana (si ha cambiado)
+    // Una parte en la posicion del cursor (al principio de su compas), un paso de deshacer.
+    bool composePart(compose::PartKind kind, std::string& error);
+    // Las partes marcadas, todas en el mismo compas y en un solo paso de deshacer.
+    bool composeAll(std::string& error);
     int editGroup_ = 0;  // > 0: beginEdit no abre pasos nuevos (todo va al paso abierto)
     ProducerContext producerContext() const;
     void producerAsk(const std::string& request);
@@ -716,6 +735,7 @@ void drawFxEditor(App& app);
 void drawMastering(App& app);
 void drawVocal(App& app);
 void drawProducer(App& app);
+void drawCompose(App& app);
 // Plugins VST3 (ui/mixer/plugin_ui.cpp).
 void drawPluginMenu(App& app, std::vector<Effect>& chain);
 void drawPluginParams(App& app, Effect& e);

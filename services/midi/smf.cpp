@@ -306,7 +306,8 @@ std::vector<std::string> importToProject(const File& f, Project& p, int64_t at, 
             std::string name = st.name.empty() ? baseName : st.name;
             if (name.empty()) name = "MIDI";
             if (nch > 1 || ch == 9) name += ch == 9 ? " (percusion)" : " (canal " + std::to_string(ch + 1) + ")";
-            surge::Track& tr = edit::addInstrumentTrack(p, name, InstrumentType::Synth);
+            // El canal 10 (percusion General MIDI) suena con SURGE Drums.
+            surge::Track& tr = edit::addInstrumentTrack(p, name, ch == 9 ? InstrumentType::Drums : InstrumentType::Synth);
             const std::string tid = tr.id;
             // El clip empieza en el compas de la primera nota.
             const int64_t firstBar = int64_t(std::floor(double(firstTick) * spt / bar));
@@ -335,7 +336,7 @@ std::vector<std::string> importToProject(const File& f, Project& p, int64_t at, 
 }
 
 static void addTrackNotes(File& f, const std::string& name, const std::vector<midi::AbsNote>& notes, int64_t base,
-                          double tps) {
+                          double tps, int channel = 0) {
     Track st;
     st.name = name;
     for (const auto& n : notes) {
@@ -344,6 +345,7 @@ static void addTrackNotes(File& f, const std::string& name, const std::vector<mi
         sn.lenTicks = std::max<int64_t>(1, int64_t(std::llround(double(n.end - n.start) * tps)));
         sn.pitch = n.pitch;
         sn.velocity = n.velocity;
+        sn.channel = channel;
         if (sn.tick >= 0) st.notes.push_back(sn);
     }
     std::stable_sort(st.notes.begin(), st.notes.end(), [](const Note& a, const Note& b) { return a.tick < b.tick; });
@@ -366,7 +368,8 @@ File exportFromProject(const Project& p, const std::vector<std::string>& trackId
             const auto v = midi::audibleNotes(c);
             all.insert(all.end(), v.begin(), v.end());
         }
-        addTrackNotes(f, t.name, all, 0, tps);
+        // SURGE Drums sale por el canal 10 (percusion General MIDI), como lo esperan otros programas.
+        addTrackNotes(f, t.name, all, 0, tps, t.instrument.type == InstrumentType::Drums ? 9 : 0);
     }
     return f;
 }
@@ -377,9 +380,14 @@ File exportClip(const Project& p, const std::string& clipId) {
     f.tsNum = p.timeSigNum;
     f.tsDen = p.timeSigDen;
     f.tempos.push_back({0, p.bpm});
+    const surge::Track* owner = nullptr;
+    for (const surge::Track& t : p.tracks)
+        for (const surge::Clip& k : t.clips)
+            if (k.id == clipId) owner = &t;
     const Clip* c = p.findClip(clipId);
     if (!c || !c->midi) return f;
-    addTrackNotes(f, c->name, midi::audibleNotes(*c), c->start, double(f.ppq) / p.samplesPerBeat());
+    const int ch = owner && owner->instrument.type == InstrumentType::Drums ? 9 : 0;
+    addTrackNotes(f, c->name, midi::audibleNotes(*c), c->start, double(f.ppq) / p.samplesPerBeat(), ch);
     return f;
 }
 

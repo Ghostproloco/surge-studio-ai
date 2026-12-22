@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.6.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.7.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -75,6 +75,22 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
+## 1.7 · Composición
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| SURGE Drums (kit sintetizado, mapa General MIDI, 13 controles, charles que se ahoga) | Probada automáticamente y manualmente | Pruebas `bateria_*` (6). Centroide espectral medido: bombo 82 Hz, tom grave 246 Hz, palmas 2.330 Hz, caja 5.248 Hz, crash 10.095 Hz, charles 10.481 Hz. Todos los golpes se apagan antes de la cola declarada; el charles cerrado deja el abierto a 0 (antes 0,0014 RMS); velocidad, paneo y saturación sin pasar de 0 dBFS; 10 s de bateria densa (16 voces) en ~290 ms (34x tiempo real, Linux). En la app: suena en la reproducción |
+| Progresiones (grados y nombres en inglés y español, séptimas, sus, add9, disminuidos, alteraciones, barra), 6 preajustes | Probada automáticamente | Prueba `composicion_grados_y_nombres`: 30 comprobaciones, errores con la palabra que falla |
+| Disposición de acordes con poco movimiento | Probada automáticamente | Prueba `composicion_disposicion_con_poco_movimiento`: 8 acordes, todas las notas del acorde, fundamental y tercera siempre, movimiento total ≤ 10 semitonos entre acordes |
+| Ritmos de acordes y bajo | Probada automáticamente | Prueba `composicion_ritmos_de_acordes_y_bajo` (tresillo en 0, 3, 6, 8, 11, 14 semicorcheas; bajo en Do2-Si2; acorde con barra) |
+| Patrones de batería (6 estilos, redobles, swing, humanizar, variación) | Probada automáticamente | Prueba `composicion_patrones_de_bateria`: dembow en 3, 6, 11, 14; todas las notas existen en SURGE Drums; misma semilla = mismas notas; swing retrasa solo las semicorcheas pares; la semilla cambia los redobles del trap |
+| Melodía por reglas | Probada automáticamente | Prueba `composicion_melodia_por_reglas`: 72 melodías (2 tonalidades × 12 semillas × 3 densidades): 0 notas fuera de la escala, 0 saltos de más de una octava, 100 % notas del acorde en los tiempos 1 y 3, final en la tónica (o en la fundamental del último acorde si no la tiene), sin solapes, determinista; más densidad = más notas |
+| Partes en el proyecto, sustituir, guardar/abrir, MIDI canal 10, 3/4 | Probada automáticamente | Pruebas `composicion_partes_en_el_proyecto`, `composicion_bateria_por_el_canal_10_del_midi`, `composicion_compases_de_tres` |
+| Ventana Composición, comandos, un paso de deshacer | Probada manualmente | En la app (Linux, pantalla virtual): La menor, `i VI III VII` ×2, acordes en tresillo, bajo en tresillo, reggaeton, tempo a 95 → 4 pistas en 8 compases; reproducido y grabado de la salida: pico −3,1 dBFS, sin recortes. `compose.all reggaeton` desde la paleta → 4 pistas en el compás del cursor; un Ctrl+Z las quita todas. Piano roll de la batería con los nombres de las piezas |
+| SURGE PRODUCER (reglas) | Probada automáticamente y manualmente | Prueba `producer_composicion_por_frases` (16 frases, incluidas las que no deben activarlo: "pon el bajo a -3 dB"). En la app: "haz una bateria de trap y ponle una melodia tranquila" → 2 pasos, ejecutados |
+| SURGE PRODUCER (modelo local) | Probada manualmente | Qwen2.5 3B en CPU, 3 peticiones: "bateria de reggaeton y acordes en tresillo" correcta; "melodia con pocas notas y bajo en octavas" a medias (añadió 2 pasos no pedidos; uno, una pista llamada "@ultima", ahora se rechaza); en la app "acordes en arpegio y bajo en octavas" (37,9 s) a medias: puso corcheas en vez de arpegio |
+| En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
+
 ## 1.6 · Producer AI
 
 | Función | Estado | Comprobación real |
@@ -118,7 +134,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 |---|---|
 | 1.5 DSP y mezcla | En desarrollo (1.5.0-alpha.1: ver arriba) |
 | 1.6 Producer AI (API de herramientas, modelo local, proveedor externo desactivado por defecto) | En desarrollo (1.6.0-alpha.1: ver arriba) |
-| 1.7 Composición | Pendiente |
+| 1.7 Composición (acordes, bajo, batería, melodía por reglas; SURGE Drums) | En desarrollo (1.7.0-alpha.1: ver arriba) |
 | 1.8 Edición inteligente | Pendiente |
 | 1.9 Optimización y distribución | Pendiente |
 | 2.0 Beta / RC / Estable | Pendiente |
@@ -127,9 +143,9 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 251 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
+| C++ `surge_tests` (Linux) | 267 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 283 s, ejecutadas de nuevo en la 1.6 (no cambia Python) |
+| Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 283 s, ejecutadas en la 1.6; no se repiten en la 1.7 porque no cambia nada de Python |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

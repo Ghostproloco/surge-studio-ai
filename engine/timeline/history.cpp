@@ -20,6 +20,13 @@ bool History::undo(Project& current, std::string* label) {
     return true;
 }
 
+bool History::cancelLast(Project& current) {
+    if (undo_.empty()) return false;
+    current = std::move(undo_.back().state);
+    undo_.pop_back();
+    return true;
+}
+
 bool History::redo(Project& current, std::string* label) {
     if (redo_.empty()) return false;
     Entry e = std::move(redo_.back());

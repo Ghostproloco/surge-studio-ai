@@ -21,6 +21,8 @@ public:
     // Devuelve false si no hay nada; 'current' pasa a ser el estado restaurado.
     bool undo(Project& current, std::string* label = nullptr);
     bool redo(Project& current, std::string* label = nullptr);
+    // Anula el ultimo push (una edicion que fallo a medias): vuelve al estado guardado sin dejar rehacer.
+    bool cancelLast(Project& current);
     void clear();
     const std::string& undoLabel() const;
     const std::string& redoLabel() const;

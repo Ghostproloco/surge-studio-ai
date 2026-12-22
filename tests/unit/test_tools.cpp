@@ -178,3 +178,28 @@ TEST(herramientas_instrucciones_del_modelo_sin_datos_privados) {
     ProducerContext none;
     CHECK(producerSystemPrompt(none).find("no hay ningun proyecto") != std::string::npos);
 }
+
+TEST(herramientas_de_composicion) {
+    auto c = ctx2();
+    c.key = "La menor";
+    ProducerPlan p = planFromModelText(
+        R"({"steps":[{"tool":"compose_chords","args":{"progression":"i VI III VII","rhythm":"tresillo"}},)"
+        R"({"tool":"compose_drums","args":{"style":"reggaeton"}},{"tool":"track_set_volume","args":{"track":"@ultima","db":-4}},)"
+        R"({"tool":"compose_bass","args":{}},{"tool":"compose_melody","args":{"notes":"pocas"}}]})",
+        c);
+    CHECK(p.problems.empty());
+    CHECK(cmds(p) == "compose.chords i VI III VII @tresillo;compose.drums reggaeton;track.select @ultima;track.set_volume -4;"
+                     "compose.bass;compose.melody pocas;");
+    // Progresion que no se entiende y estilo que no existe: no hay plan.
+    p = planFromModelText(R"({"steps":[{"tool":"compose_chords","args":{"progression":"I V hola"}}]})", c);
+    CHECK(p.steps.empty() && !p.problems.empty());
+    p = planFromModelText(R"({"steps":[{"tool":"compose_drums","args":{"style":"salsa"}}]})", c);
+    CHECK(p.steps.empty() && !p.problems.empty());
+    // Un nombre no puede ser una referencia (lo hizo un modelo de 3B en una prueba real).
+    p = planFromModelText(R"({"steps":[{"tool":"compose_melody","args":{}},{"tool":"track_create_vocal","args":{"name":"@ultima"}}]})", c);
+    // Se queda el paso valido y se avisa del otro (el plan del modelo siempre se confirma).
+    CHECK(cmds(p) == "compose.melody;" && p.problems.size() == 1 && p.problems[0].find("@ultima") != std::string::npos);
+    // Bateria como instrumento vacio.
+    p = planFromModelText(R"({"steps":[{"tool":"track_create_instrument","args":{"kind":"drums"}}]})", c);
+    CHECK(cmds(p) == "track.create_drums;");
+}

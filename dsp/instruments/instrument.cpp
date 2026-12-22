@@ -57,6 +57,22 @@ const FxParamInfo kSampler[] = {
     P("one_shot", "Sonar entera (ignora soltar)", "", 0, 1, 0, S::Toggle),
 };
 
+const FxParamInfo kDrums[] = {
+    P("kick_tune", "Bombo: afinacion", "Hz", 35, 90, 52, S::Linear),
+    P("kick_decay", "Bombo: duracion", "ms", 80, 2000, 450, S::Log),
+    P("kick_punch", "Bombo: pegada", "%", 0, 100, 60, S::Linear),
+    P("snare_tone", "Caja: tono", "Hz", 120, 320, 190, S::Linear),
+    P("snare_decay", "Caja y palmas: duracion", "ms", 40, 800, 190, S::Log),
+    P("snappy", "Caja: bordonera", "%", 0, 100, 65, S::Linear),
+    P("hat_decay", "Charles cerrado: duracion", "ms", 10, 250, 55, S::Log),
+    P("open_decay", "Charles abierto: duracion", "ms", 80, 1500, 420, S::Log),
+    P("tom_decay", "Toms: duracion", "ms", 80, 1500, 380, S::Log),
+    P("cym_decay", "Platos: duracion", "ms", 300, 5000, 1600, S::Log),
+    P("drive", "Saturacion", "%", 0, 100, 15, S::Linear),
+    P("gain", "Volumen", "dB", -24, 6, -4, S::Linear),
+    P("velocity", "Sensibilidad a la velocidad", "%", 0, 100, 80, S::Linear),
+};
+
 const InstrumentInfo kInfos[] = {
     {InstrumentType::Synth, "synth", "SURGE Synth",
      "Sintetizador sustractivo: dos osciladores, filtro paso bajo resonante y envolventes",
@@ -64,6 +80,9 @@ const InstrumentInfo kInfos[] = {
     {InstrumentType::Sampler, "sampler", "Sampler",
      "Toca un audio a distintas alturas desde una nota raiz, con envolvente", int(sizeof kSampler / sizeof kSampler[0]),
      kSampler},
+    {InstrumentType::Drums, "drums", "SURGE Drums",
+     "Bateria sintetizada (mapa General MIDI): bombo 36, caja 38, palmas 39, charles 42/46, toms 41-50, platos 49/51",
+     int(sizeof kDrums / sizeof kDrums[0]), kDrums},
 };
 
 std::string fmt(const char* f, double v) {
@@ -110,6 +129,56 @@ std::string midiNoteName(int pitch) {
     static const char* const n[] = {"Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"};
     pitch = std::clamp(pitch, 0, 127);
     return std::string(n[pitch % 12]) + std::to_string(pitch / 12 - 1);
+}
+
+InstParams synthPreset(const std::string& key) {
+    using namespace instp;
+    InstParams p = instrumentDefaults(InstrumentType::Synth);
+    auto set = [&](std::initializer_list<std::pair<int, float>> v) {
+        for (auto& [i, x] : v) p[size_t(i)] = x;
+    };
+    if (key == "pad")  // sierras desafinadas, ataque y cola largos, filtro oscuro
+        set({{SyWave, 0}, {SyDetune, 14}, {SyMix2, 70}, {SyCutoff, 1600}, {SyReso, 10}, {SyEnvAmt, 15},
+             {SyFDecay, 1500}, {SyAtk, 350}, {SyDec, 800}, {SySus, 80}, {SyRel, 900}, {SyGain, -12}, {SyVel, 40}});
+    else if (key == "bass")  // cuadrada filtrada y con golpe de filtro
+        set({{SyWave, 1}, {SyDetune, 3}, {SyMix2, 30}, {SyCutoff, 420}, {SyReso, 25}, {SyEnvAmt, 45},
+             {SyFDecay, 180}, {SyAtk, 2}, {SyDec, 250}, {SySus, 75}, {SyRel, 80}, {SyGain, -6}, {SyVel, 60}});
+    else if (key == "lead")
+        set({{SyWave, 0}, {SyDetune, 6}, {SyMix2, 40}, {SyCutoff, 3800}, {SyReso, 20}, {SyEnvAmt, 30},
+             {SyFDecay, 300}, {SyAtk, 8}, {SyDec, 300}, {SySus, 70}, {SyRel, 220}, {SyGain, -9}, {SyVel, 70}});
+    else if (key == "keys")
+        set({{SyWave, 2}, {SyDetune, 4}, {SyMix2, 35}, {SyCutoff, 2600}, {SyReso, 5}, {SyEnvAmt, 50},
+             {SyFDecay, 600}, {SyAtk, 3}, {SyDec, 900}, {SySus, 30}, {SyRel, 400}, {SyGain, -10}, {SyVel, 70}});
+    return p;
+}
+
+const char* drumNoteName(int pitch) {
+    switch (pitch) {
+        case gm::Kick2: return "Bombo 2";
+        case gm::Kick: return "Bombo";
+        case gm::Rim: return "Aro";
+        case gm::Snare: return "Caja";
+        case gm::Clap: return "Palmas";
+        case gm::Snare2: return "Caja 2";
+        case gm::TomLowFloor: return "Tom base grave";
+        case gm::HatClosed: return "Charles cerrado";
+        case gm::TomHighFloor: return "Tom base";
+        case gm::HatPedal: return "Charles pedal";
+        case gm::TomLow: return "Tom grave";
+        case gm::HatOpen: return "Charles abierto";
+        case gm::TomLowMid: return "Tom medio";
+        case gm::TomHiMid: return "Tom medio agudo";
+        case gm::Crash: return "Crash";
+        case gm::TomHigh: return "Tom agudo";
+        case gm::Ride: return "Ride";
+        case gm::China: return "China";
+        case gm::RideBell: return "Campana del ride";
+        case gm::Splash: return "Splash";
+        case gm::Cowbell: return "Cencerro";
+        case gm::Crash2: return "Crash 2";
+        case gm::Ride2: return "Ride 2";
+        default: return "";
+    }
 }
 
 const InstrumentInfo& instrumentInfo(InstrumentType t) {
@@ -163,6 +232,12 @@ std::string instrumentFormatParam(InstrumentType t, int index, float v) {
 }
 
 double instrumentTailSeconds(InstrumentType t, const InstParams& p) {
+    if (t == InstrumentType::Drums) {
+        using namespace instp;
+        // Cada golpe dura hasta -80 dB = el doble de su duracion (-40 dB).
+        const float m = std::max({p[DrKickDecay], p[DrSnareDecay], p[DrOpenDecay], p[DrTomDecay], p[DrCymDecay]});
+        return 2.0 * double(m) / 1000.0 + 0.05;
+    }
     // La liberacion llega a -40 dB en su tiempo y a -80 dB (fin de la voz) en el doble.
     const float rel = t == InstrumentType::Synth ? p[instp::SyRel] : p[instp::SaRel];
     return 2.0 * double(std::max(5.0f, rel)) / 1000.0 + 0.01;
@@ -227,6 +302,50 @@ void InstrumentProcessor::startVoice(int pitch, float vel, bool live, int64_t en
     }
     const bool stolen = v->on;
     const float prevEnv = stolen ? v->env : 0.0f;
+    if (type_ == InstrumentType::Drums) {
+        // Un golpe no se retoma a mitad (tras un salto de posicion).
+        if (elapsed > 0) return;
+        // El charles cerrado o el de pedal ahogan al abierto.
+        if (pitch == gm::HatClosed || pitch == gm::HatPedal)
+            for (Voice& c : voices_)
+                if (c.on && c.pitch == gm::HatOpen) c.choking = true;
+        v->on = true;
+        v->live = live;
+        v->released = false;
+        v->pitch = pitch;
+        v->vel = std::clamp(vel, 0.0f, 1.0f);
+        v->end = end;
+        v->age = ++ageCounter_;
+        v->t = 0;
+        v->rng = 0x9E3779B9u ^ (uint32_t(pitch) * 2654435761u) ^ v->age;
+        for (double& m : v->mph) m = 0.0;
+        v->ph1 = v->ph2 = 0.0;
+        v->ic1 = v->ic2 = v->d1 = v->d2 = 0.0f;
+        v->choke = 1.0f;
+        v->choking = false;
+        v->env = 1.0f;
+        // Un golpe que roba una voz que sonaba empieza con un fundido de 2 ms (sin chasquido).
+        v->fenv = stolen && prevEnv > 1e-3f ? 0.0f : 1.0f;
+        auto g = [&](double fc) { return float(std::tan(3.141592653589793 * std::min(fc, 0.45 * sr_) / sr_)); };
+        switch (pitch) {
+            case gm::Snare:
+            case gm::Snare2: v->g1 = g(1000); v->g2 = g(5500); break;
+            case gm::Clap: v->g1 = g(1150); v->g2 = g(3200); break;
+            case gm::HatClosed:
+            case gm::HatPedal:
+            case gm::HatOpen: v->g1 = g(7200); v->g2 = g(13000); break;
+            case gm::Crash:
+            case gm::Crash2:
+            case gm::Splash:
+            case gm::China: v->g1 = g(4800); v->g2 = g(14000); break;
+            case gm::Ride:
+            case gm::Ride2:
+            case gm::RideBell: v->g1 = g(3200); v->g2 = g(12000); break;
+            case gm::Cowbell: v->g1 = g(780); break;
+            default: v->g1 = g(3000); v->g2 = g(8000); break;
+        }
+        return;
+    }
     const bool synth = type_ == InstrumentType::Synth;
     const float atk = synth ? p[instp::SyAtk] : p[instp::SaAtk];
     const float dec = synth ? p[instp::SyDec] : p[instp::SaDec];
@@ -318,10 +437,221 @@ void InstrumentProcessor::samplerSample(Voice& v, const InstParams& p, const Sam
     v.spos += std::exp2((double(v.pitch) - double(p[instp::SaRoot]) + double(p[instp::SaTune])) / 12.0);
 }
 
+namespace {
+
+inline float noise(uint32_t& s) {
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    return float(int32_t(s)) * (1.0f / 2147483648.0f);
+}
+// Filtro de variables de estado (TPT). k = 1/Q. Devuelve paso bajo, banda y alto.
+inline void svf(float x, float g, float k, float& ic1, float& ic2, float& lp, float& bp, float& hp) {
+    const float a1 = 1.0f / (1.0f + g * (g + k));
+    const float v1 = a1 * (ic1 + g * (x - ic2));
+    const float v2 = ic2 + g * v1;
+    ic1 = 2.0f * v1 - ic1;
+    ic2 = 2.0f * v2 - ic2;
+    lp = v2;
+    bp = v1;
+    hp = x - k * v1 - v2;
+}
+// Envolvente exponencial que llega a -40 dB en 'sec' segundos.
+inline float decayEnv(float ts, float sec) { return std::exp(-4.6f * ts / std::max(0.001f, sec)); }
+
+// Frecuencias de los seis osciladores cuadrados del charles y los platos (inarmonicas, al estilo de
+// las cajas de ritmos analogicas).
+constexpr double kMetal[6] = {205.3, 304.4, 369.6, 522.7, 540.0, 800.0};
+
+}  // namespace
+
+bool InstrumentProcessor::drumSample(Voice& v, const InstParams& p, float& l, float& r) {
+    using namespace instp;
+    const float ts = float(v.t) / float(sr_);
+    ++v.t;
+    const double sr = double(sr_);
+    float s = 0.0f, env = 0.0f, pan = 0.0f;
+    auto metal = [&](double mult) {
+        float m = 0.0f;
+        for (int i = 0; i < 6; ++i) {
+            v.mph[i] += kMetal[i] * mult / sr;
+            if (v.mph[i] >= 1.0) v.mph[i] -= 1.0;
+            m += v.mph[i] < 0.5 ? 1.0f : -1.0f;
+        }
+        return m / 6.0f;
+    };
+    float lp, bp, hp, lp2, bp2, hp2;
+    switch (v.pitch) {
+        case gm::Kick2:
+        case gm::Kick: {
+            const float punch = p[DrKickPunch] / 100.0f;
+            const double f = double(p[DrKickTune]) * (v.pitch == gm::Kick2 ? 0.9 : 1.0) *
+                             (1.0 + 3.0 * punch * std::exp(-ts / 0.03f));
+            v.ph1 += f / sr;
+            if (v.ph1 >= 1.0) v.ph1 -= 1.0;
+            env = decayEnv(ts, p[DrKickDecay] / 1000.0f);
+            const float click = noise(v.rng) * std::exp(-ts / 0.0012f) * 0.35f * punch;
+            s = float(std::sin(v.ph1 * 6.283185307179586)) * env + click;
+            break;
+        }
+        case gm::Snare:
+        case gm::Snare2:
+        case gm::Rim: {
+            if (v.pitch == gm::Rim) {
+                v.ph1 += 1700.0 / sr;
+                v.ph2 += 455.0 / sr;
+                if (v.ph1 >= 1.0) v.ph1 -= 1.0;
+                if (v.ph2 >= 1.0) v.ph2 -= 1.0;
+                env = decayEnv(ts, 0.035f);
+                s = (0.6f * float(std::sin(v.ph1 * 6.283185307179586)) + 0.4f * float(std::sin(v.ph2 * 6.283185307179586))) *
+                        env + noise(v.rng) * std::exp(-ts / 0.0008f) * 0.4f;
+                break;
+            }
+            const float snappy = p[DrSnappy] / 100.0f;
+            const float dec = p[DrSnareDecay] / 1000.0f * (v.pitch == gm::Snare2 ? 0.8f : 1.0f);
+            const double f = double(p[DrSnareTone]) * (1.0 + 0.25 * std::exp(-ts / 0.01f));
+            v.ph1 += f / sr;
+            v.ph2 += f * 1.62 / sr;
+            if (v.ph1 >= 1.0) v.ph1 -= 1.0;
+            if (v.ph2 >= 1.0) v.ph2 -= 1.0;
+            const float te = decayEnv(ts, dec * 0.45f);
+            const float tone = (0.65f * float(std::sin(v.ph1 * 6.283185307179586)) +
+                                0.35f * float(std::sin(v.ph2 * 6.283185307179586))) * te;
+            svf(noise(v.rng), v.g1, 1.4f, v.ic1, v.ic2, lp, bp, hp);
+            svf(hp, v.g2, 1.4f, v.d1, v.d2, lp2, bp2, hp2);
+            const float ne = decayEnv(ts, dec);
+            env = std::max(te, ne);
+            s = tone * (1.0f - 0.6f * snappy) + lp2 * ne * snappy * 1.3f;
+            break;
+        }
+        case gm::Clap: {
+            const float dec = p[DrSnareDecay] / 1000.0f;
+            // Tres palmadas seguidas y la cola.
+            float e = 0.0f;
+            for (float t0 : {0.0f, 0.011f, 0.022f})
+                if (ts >= t0) e = std::max(e, std::exp(-(ts - t0) / 0.0045f));
+            const float tail = ts >= 0.031f ? 0.7f * decayEnv(ts - 0.031f, dec * 0.9f) : 0.0f;
+            env = std::max(e, tail);
+            svf(noise(v.rng), v.g1, 0.7f, v.ic1, v.ic2, lp, bp, hp);
+            svf(bp, v.g2, 1.2f, v.d1, v.d2, lp2, bp2, hp2);
+            s = lp2 * env * 2.6f;
+            if (ts < 0.031f) env = 1.0f;  // no terminar entre palmadas
+            break;
+        }
+        case gm::HatClosed:
+        case gm::HatPedal:
+        case gm::HatOpen: {
+            const float dec = v.pitch == gm::HatOpen ? p[DrOpenDecay] : p[DrHatDecay] * (v.pitch == gm::HatPedal ? 0.7f : 1.0f);
+            const float m = metal(1.0) * 0.8f + noise(v.rng) * 0.2f;
+            svf(m, v.g1, 1.2f, v.ic1, v.ic2, lp, bp, hp);
+            svf(hp, v.g2, 1.0f, v.d1, v.d2, lp2, bp2, hp2);
+            env = decayEnv(ts, dec / 1000.0f);
+            s = lp2 * env * 1.6f;
+            pan = 0.25f;
+            break;
+        }
+        case gm::TomLowFloor:
+        case gm::TomHighFloor:
+        case gm::TomLow:
+        case gm::TomLowMid:
+        case gm::TomHiMid:
+        case gm::TomHigh: {
+            double base = 80;
+            switch (v.pitch) {
+                case gm::TomLowFloor: base = 78; pan = -0.35f; break;
+                case gm::TomHighFloor: base = 92; pan = -0.25f; break;
+                case gm::TomLow: base = 110; pan = -0.1f; break;
+                case gm::TomLowMid: base = 130; pan = 0.05f; break;
+                case gm::TomHiMid: base = 155; pan = 0.2f; break;
+                default: base = 185; pan = 0.3f; break;
+            }
+            v.ph1 += base * (1.0 + 0.6 * std::exp(-ts / 0.06f)) / sr;
+            if (v.ph1 >= 1.0) v.ph1 -= 1.0;
+            env = decayEnv(ts, p[DrTomDecay] / 1000.0f * float(110.0 / base));
+            s = float(std::sin(v.ph1 * 6.283185307179586)) * env + noise(v.rng) * std::exp(-ts / 0.004f) * 0.25f;
+            break;
+        }
+        case gm::Crash:
+        case gm::Crash2:
+        case gm::Splash:
+        case gm::China:
+        case gm::Ride:
+        case gm::Ride2:
+        case gm::RideBell: {
+            const bool ride = v.pitch == gm::Ride || v.pitch == gm::Ride2 || v.pitch == gm::RideBell;
+            float dec = p[DrCymDecay] / 1000.0f;
+            if (ride) dec *= 0.65f;
+            if (v.pitch == gm::Splash) dec *= 0.35f;
+            const float m = metal(v.pitch == gm::RideBell ? 1.0 : (ride ? 1.45 : 1.9)) * (v.pitch == gm::RideBell ? 0.9f : 0.55f) +
+                            noise(v.rng) * (ride ? 0.15f : 0.45f);
+            svf(m, v.g1, 1.0f, v.ic1, v.ic2, lp, bp, hp);
+            svf(hp, v.g2, 1.0f, v.d1, v.d2, lp2, bp2, hp2);
+            env = decayEnv(ts, dec);
+            // Ataque de 2 ms en los crash: sin el golpe seco del charles.
+            const float atk = ride ? 1.0f : std::min(1.0f, ts / 0.002f);
+            s = lp2 * env * atk * (ride ? 1.0f : 1.2f);
+            pan = v.pitch == gm::Crash2 || v.pitch == gm::Ride2 ? 0.3f : -0.2f;
+            break;
+        }
+        case gm::Cowbell: {
+            float m = 0.0f;
+            for (int i = 4; i < 6; ++i) {
+                v.mph[i] += kMetal[i] / sr;
+                if (v.mph[i] >= 1.0) v.mph[i] -= 1.0;
+                m += v.mph[i] < 0.5 ? 0.5f : -0.5f;
+            }
+            svf(m, v.g1, 0.5f, v.ic1, v.ic2, lp, bp, hp);
+            env = decayEnv(ts, 0.18f) * 0.6f + 0.4f * std::exp(-ts / 0.012f);
+            s = bp * env;
+            pan = 0.15f;
+            break;
+        }
+        default: return false;  // nota que no esta en el kit
+    }
+    if (v.choking) {
+        v.choke *= std::exp(-1.0f / (0.004f * float(sr_)));  // ~4 ms
+        s *= v.choke;
+        env *= v.choke;
+    }
+    if (v.fenv < 1.0f) {
+        v.fenv = std::min(1.0f, v.fenv + 1.0f / (0.002f * float(sr_)));
+        s *= v.fenv;
+    }
+    l = s * std::min(1.0f, 1.0f - pan);
+    r = s * std::min(1.0f, 1.0f + pan);
+    v.env = env;
+    return env > 1e-4f;
+}
+
 void InstrumentProcessor::renderVoices(int64_t pos, int from, int to, bool timeline, const InstParams& p,
                                        const SampleRef& smp, float* L, float* R) {
     if (to <= from) return;
     using namespace instp;
+    if (type_ == InstrumentType::Drums) {
+        const float velSens = p[DrVel] / 100.0f;
+        const float gain = dbLin(p[DrGain]) * 0.7f;
+        const float drive = p[DrDrive] / 100.0f;
+        const float k = 1.0f + 3.0f * drive;
+        const float norm = 1.0f / std::tanh(k);
+        for (Voice& v : voices_) {
+            if (!v.on) continue;
+            const float vg = gain * ((1.0f - velSens) + velSens * v.vel * v.vel);
+            for (int i = from; i < to; ++i) {
+                float l, r;
+                if (!drumSample(v, p, l, r)) {
+                    v.on = false;
+                    break;
+                }
+                if (drive > 0.0f) {
+                    l = std::tanh(k * l) * norm;
+                    r = std::tanh(k * r) * norm;
+                }
+                L[i] += l * vg;
+                R[i] += r * vg;
+            }
+        }
+        return;
+    }
     const bool synth = type_ == InstrumentType::Synth;
     const float atkInc = 1.0f / std::max(1.0f, (synth ? p[SyAtk] : p[SaAtk]) * 0.001f * float(sr_));
     const float kd = expCoef(synth ? p[SyDec] : p[SaDec], sr_);

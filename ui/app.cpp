@@ -1483,6 +1483,7 @@ void App::drawDockspace() {
     if (showVocal_) drawVocal(*this);
     producerTick();
     if (showProducer_) drawProducer(*this);
+    if (showCompose_) drawCompose(*this);
     if (showHistory_) drawHistoryPanel();
     if (showMonitor_) drawMonitor();
 }

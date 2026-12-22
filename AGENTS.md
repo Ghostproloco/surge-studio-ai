@@ -68,6 +68,10 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   (cliente HTTP mínimo **solo loopback**; no quitar la doble comprobación de host ni añadir DNS, proxy o
   redirecciones). Los planes del modelo siempre se confirman. Esquemas con `nlohmann::ordered_json` (el orden de
   las claves importa). Ver `docs/PRODUCER_AI.md`.
+  1.7: `services/compose/compose.*` (funciones puras y deterministas: acordes, disposición, bajo, batería y
+  melodía; generador propio `Rng`, **nunca** distribuciones de `<random>`, que cambian entre compiladores) y
+  `ui/compose/compose_panel.cpp`. SURGE Drums es `InstrumentType::Drums` en `dsp/instruments/instrument.*`
+  (añadir un tipo = antes de `Count`; el formato guarda la clave, no el número). Ver `docs/COMPOSITION.md`.
   Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
 - Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),

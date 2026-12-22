@@ -2,6 +2,7 @@
 #include <cfloat>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include "services/projects/fx_presets.h"
@@ -503,6 +504,13 @@ void App::registerCommands() {
              if (!needProject(r)) return false;
              addInstrumentTrack(InstrumentType::Sampler);
              r = "Pista Sampler creada";
+             return true;
+         }},
+        {"track.create_drums", "Crear pista de bateria SURGE Drums (mapa General MIDI)", "",
+         [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             addInstrumentTrack(InstrumentType::Drums);
+             r = "Pista SURGE Drums creada";
              return true;
          }},
         {"midi.import", "Importar un archivo MIDI (.mid)", "", [this, needProject](const std::string&, std::string& r) {
@@ -1030,6 +1038,84 @@ void App::registerCommands() {
              showMaster_ = true;
              if (!masteringStart(key, r)) return false;
              r = "Masterizando (" + key + ")...";
+             return true;
+         }},
+        {"view.compose", "Mostrar Composicion (acordes, bajo, bateria y melodia por reglas)", "",
+         [this](const std::string&, std::string& r) {
+             showCompose_ = true;
+             r = "Composicion";
+             return true;
+         }},
+        {"compose.chords", "Crear acordes en el cursor: progresion (I V vi IV, Am F C G...) y, si quieres, @ritmo "
+                           "(sostenidos, blancas, negras, corcheas, arpegio, tresillo)",
+         "progresion",
+         [this](const std::string& a, std::string& r) {
+             std::string prog = a, rhythm;
+             if (const size_t at = a.find('@'); at != std::string::npos) {
+                 prog = a.substr(0, at);
+                 rhythm = a.substr(at + 1);
+             }
+             while (!prog.empty() && prog.back() == ' ') prog.pop_back();
+             while (!rhythm.empty() && rhythm.front() == ' ') rhythm.erase(rhythm.begin());
+             if (!rhythm.empty() && !compose::chordRhythmFromKey(rhythm, compose_.s.chordRhythm)) {
+                 r = "Ritmo desconocido: " + rhythm;
+                 return false;
+             }
+             composeSync();
+             if (!prog.empty()) {
+                 std::vector<compose::Chord> c;
+                 if (!compose::parseProgression(prog, compose_.s.key, compose_.s.scale, c, r)) return false;
+                 std::snprintf(compose_.prog, sizeof compose_.prog, "%s", prog.c_str());
+                 compose_.preset = -1;
+             }
+             if (!composePart(compose::PartKind::Chords, r)) return false;
+             r = std::string("Acordes creados: ") + compose_.prog;
+             return true;
+         }},
+        {"compose.bass", "Crear el bajo de la progresion en el cursor (fundamental, corcheas, octavas, tresillo)", "estilo",
+         [this](const std::string& a, std::string& r) {
+             if (!a.empty() && !compose::bassStyleFromKey(a, compose_.s.bassStyle)) {
+                 r = "Estilo de bajo desconocido: " + a;
+                 return false;
+             }
+             if (!composePart(compose::PartKind::Bass, r)) return false;
+             r = "Bajo creado";
+             return true;
+         }},
+        {"compose.drums", "Crear un patron de bateria en el cursor: reggaeton, trap, boombap, pop, house o rock", "estilo",
+         [this](const std::string& a, std::string& r) {
+             if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
+                 r = "Estilo de bateria desconocido: " + a;
+                 return false;
+             }
+             if (!composePart(compose::PartKind::Drums, r)) return false;
+             r = std::string("Bateria creada: ") + compose::drumStyleName(compose_.s.drumStyle);
+             return true;
+         }},
+        {"compose.melody", "Crear una melodia sobre la progresion en el cursor (pocas, normal o muchas notas; otra = otra variacion)",
+         "notas",
+         [this](const std::string& a, std::string& r) {
+             if (a == "pocas") compose_.s.melody.density = 0.15f;
+             else if (a == "normal") compose_.s.melody.density = 0.5f;
+             else if (a == "muchas") compose_.s.melody.density = 0.85f;
+             else if (a == "otra") compose_.s.melody.seed = compose_.s.melody.seed % 99999 + 1;
+             else if (!a.empty()) {
+                 r = "Usa pocas, normal, muchas u otra";
+                 return false;
+             }
+             if (!composePart(compose::PartKind::Melody, r)) return false;
+             r = "Melodia creada";
+             return true;
+         }},
+        {"compose.all", "Crear acordes, bajo, bateria y melodia en el cursor (estilo de bateria opcional)", "estilo",
+         [this](const std::string& a, std::string& r) {
+             if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
+                 r = "Estilo de bateria desconocido: " + a;
+                 return false;
+             }
+             for (bool& b : compose_.part) b = true;
+             if (!composeAll(r)) return false;
+             r = "Acordes, bajo, bateria y melodia creados";
              return true;
          }},
         {"view.vocal", "Mostrar Voz inteligente (analisis de la toma y cadena de voz por estilo)", "",

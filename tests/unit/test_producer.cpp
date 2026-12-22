@@ -315,3 +315,28 @@ TEST(producer_dobles_y_armonias) {
     // Duplicar una pista sigue siendo duplicar.
     expectPlan("duplica la voz principal", "track.select(t1) track.duplicate()", c);
 }
+
+TEST(producer_composicion_por_frases) {
+    auto c = ctx3();
+    expectPlan("haz una batería de reggaetón", "compose.drums(reggaeton)", c);
+    expectPlan("hazme un beat de trap", "compose.drums(trap)", c);
+    expectPlan("crea acordes I V vi IV", "compose.chords(I V vi IV)", c);
+    expectPlan("pon unos acordes de pop en arpegio", "compose.chords(I V vi IV @arpegio)", c);
+    expectPlan("ponle una melodía tranquila", "compose.melody(pocas)", c);
+    expectPlan("crea acordes y una linea de bajo y luego una bateria de house",
+               "compose.chords() compose.bass() compose.drums(house)", c);
+    expectPlan("compón una canción de reggaeton", "compose.all(reggaeton)", c);
+    expectPlan("haz otra melodia", "compose.melody(otra)", c);
+    // Con la tonalidad del proyecto en menor, los grados en minusculas se leen en menor.
+    c.key = "La menor";
+    expectPlan("crea la progresion i vi iii vii", "compose.chords(i VI III VII)", c);
+    expectPlan("haz acordes lam fa do sol", "compose.chords(lam fa do sol)", c);
+    expectPlan("haz unos acordes tristes", "compose.chords(VI III VII i)", c);
+    // "en la menor" no es el acorde La.
+    expectPlan("haz acordes en la menor", "compose.chords()", c);
+    // No se confunde con otras ordenes.
+    expectPlan("pon el bajo a -3 dB", "", c);
+    expectPlan("crea una pista de batería", "track.create(Bateria)", c);  // pista de audio, como antes
+    expectPlan("crea una pista de caja de ritmos", "track.create_drums()", c);
+    expectPlan("abre la composicion", "view.compose()", c);
+}
