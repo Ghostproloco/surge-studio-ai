@@ -55,6 +55,13 @@ const std::vector<CommandText> kOrders = {
     {"history.undo", "Deshacer", ""},
     {"bus.create", "Crear un bus", "nombre"},
     {"track.create_vocal", "Crear pista vocal", ""},
+    {"clip.delete", "Borrar los clips elegidos", ""},
+    {"track.delete", "Quitar la pista elegida, con todo lo que tiene", ""},
+    {"time.delete", "Quitar de la canción la zona de bucle, en todas las pistas, y cerrar el hueco", ""},
+    {"clip.split", "Dividir clip en el cursor", ""},
+    {"edit.trim_start", "Recortar el principio de los clips hasta su primer golpe", ""},
+    {"view.tune", "Mostrar SURGE TUNE (afinación nota a nota) con el clip seleccionado", ""},
+    {"section.create", "Empezar una parte de la canción en el cursor: intro, verso, estribillo...", "nombre"},
 };
 std::string first(const std::string& q) {
     const auto r = searchCommands(q, kOrders);
@@ -85,7 +92,7 @@ TEST(buscador_entiende_el_valor_del_final) {
 TEST(buscador_identificador_exacto_y_recientes) {
     CHECK((first("track.set_volume  -6 ")) == (std::string("track.set_volume=-6")));
     CHECK((first("Track.Create Coro 2")) == (std::string("track.create=Coro 2")));
-    CHECK((first("view.")) == (std::string("view.stems=")));
+    CHECK((first("view.s")) == (std::string("view.stems=")));
     const auto all = searchCommands("", kOrders, {"clip.fade", "ya.no.existe"});
     CHECK((all.size()) == (kOrders.size()));
     CHECK((kOrders[size_t(all.front().index)].name) == (std::string("clip.fade")));
@@ -99,4 +106,15 @@ TEST(buscador_opciones_para_elegir) {
     CHECK(commandOptions("dB|quitar").empty());
     CHECK((std::string(commandShortcut("project.save"))) == (std::string("Ctrl+S")));
     CHECK((std::string(commandShortcut("fx.add"))) == (std::string("")));
+}
+
+TEST(buscador_entiende_como_habla_la_gente) {
+    CHECK((first("borrar")) == (std::string("clip.delete=")));  // y no la pista entera, ni un trozo de toda la canción
+    CHECK((first("eliminar")) == (std::string("clip.delete=")));
+    CHECK((first("eliminar pista")) == (std::string("track.delete=")));
+    CHECK((first("borrar compases")) == (std::string("time.delete=")));
+    CHECK((first("cortar")) == (std::string("clip.split=")));
+    CHECK((first("afinar")) == (std::string("view.tune=")));
+    CHECK((first("marcador")) == (std::string("section.create=")));
+    CHECK((first("reverb")) == (std::string("fx.add=")));
 }

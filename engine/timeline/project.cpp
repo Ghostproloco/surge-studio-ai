@@ -25,6 +25,10 @@ const char* trackRoleName(TrackRole r) {
     }
 }
 
+bool isVocalRole(TrackRole r) {
+    return r == TrackRole::LeadVocal || r == TrackRole::SecondVocal || r == TrackRole::Doubles || r == TrackRole::Harmonies || r == TrackRole::Adlibs;
+}
+
 const char* trackRoleKey(TrackRole r) {
     switch (r) {
         case TrackRole::LeadVocal: return "lead_vocal";
@@ -848,11 +852,30 @@ std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId
             break;
         }
     const int64_t a0 = segs[active].start, a1 = segs[active].start + segs[active].length;
+    // Como en una cinta: donde se graba suena lo nuevo. Lo anterior que sobresale se corta y sigue sonando; si no llega a medio
+    // segundo (un respiro, el final de una palabra), se calla entero.
+    const int64_t seam = std::max<int64_t>(1, p.sampleRate / 100), scrap = p.sampleRate / 2;
+    const auto beneath = [&, voice = isVocalRole(t->role)](const Clip& c) {
+        return !c.midi && !c.muted && (voice || !c.takeGroup.empty()) && std::min(c.end(), a1) - std::max(c.start, a0) > seam;
+    };
+    std::vector<std::string> crossed;
+    for (const Clip& c : t->clips)
+        if (beneath(c)) crossed.push_back(c.id);
+    std::vector<std::pair<std::string, std::string>> before, after;  // lo que se queda fuera por delante y por detras, y su toma
+    for (const std::string& id : crossed) {
+        if (p.findClip(id)->end() - a1 > scrap)
+            if (const std::string r = splitClip(p, id, a1); !r.empty()) after.push_back({r, id});
+        if (a0 - p.findClip(id)->start > scrap)
+            if (const std::string r = splitClip(p, id, a0); !r.empty()) {
+                before.push_back({id, r});
+                if (!after.empty() && after.back().second == id) after.back().second = r;
+            }
+    }
     // Clips previos tapados por la toma activa.
     int prevMax = 0;
     std::vector<std::string> oldGroups;
     for (auto& c : t->clips) {
-        if (c.start >= a0 && c.end() <= a1) {
+        if ((c.start >= a0 && c.end() <= a1) || (beneath(c) && c.start >= a0 - scrap && c.end() <= a1 + scrap)) {
             c.muted = true;
             if (!c.takeGroup.empty()) oldGroups.push_back(c.takeGroup);
             c.takeGroup = group;
@@ -881,6 +904,15 @@ std::vector<std::string> addRecordedTakes(Project& p, const std::string& trackId
         t->clips.push_back(c);
         ids.push_back(c.id);
     }
+    // Lo que sigue sonando es de la misma toma que su trozo tapado, y se junta con lo nuevo con un fundido cruzado.
+    for (const auto* side : {&before, &after})
+        for (const auto& [id, twin] : *side) {
+            Clip* const c = p.findClip(id);
+            const Clip* const o = p.findClip(twin);
+            c->takeGroup = o->takeGroup, c->takeNo = o->takeNo;
+            c->length += seam;
+            if (side == &after) c->start -= seam, c->offset -= seam;
+        }
     sortClips(*t);
     return ids;
 }

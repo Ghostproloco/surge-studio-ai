@@ -127,6 +127,9 @@ struct Lyrics {
     // La letra con sus partes marcadas ("[Verso 1]"), para enseñar la propuesta y que se pueda retocar.
     std::string toText() const;
 };
+// La letra que se leyó, con el nombre de cada parte escrito delante de la suya. Lo demás no se toca: el título, los acordes,
+// las acotaciones y los paréntesis se quedan como estaban.
+std::string withMarks(const std::string& lyrics, const Lyrics& read);
 // Bytes de un archivo de texto (UTF-8, UTF-16 o el ANSI de Windows) a UTF-8.
 std::string decodeLyricsFile(const std::string& bytes);
 Lyrics readLyrics(const std::string& text, Accent accent = Accent::Latin);
@@ -249,9 +252,6 @@ struct Song {
     std::vector<VoicePart> parts;              // la primera es la voz principal
     SingStyle style;
     std::string sungBy;                        // archivo de la voz que la cantó la última vez ("": nadie)
-    // Lo que medía la música sola y lo que midió la mezcla con la voz al hacer el máster de la canción (LUFS; 0: aún no).
-    // No cuentan al comparar: son del proyecto, no de la composición.
-    double musicLufs = 0, mixLufs = 0;
     std::vector<Notice> notices;               // los de la letra y los de la canción
     int barTicks() const { return beat::kTicksPerBeat * 4 * num / den; }
     int bars() const { return sections.empty() ? 0 : sections.back().firstBar + sections.back().bars; }
@@ -407,9 +407,11 @@ struct VoiceMix {
     double peakDb = -200;                      // pico habitual mientras canta, con su cadena y antes del fader (solo la principal)
     std::vector<std::string> notes;            // por qué cada ajuste
 };
-// Analiza las voces y decide su cadena, su nivel y sus envíos. Tarda unos segundos: en un hilo de trabajo. 'musicLufs' es
-// la sonoridad de la instrumental antes del master (musicLoudness): la voz se pone respecto a ella.
-double musicLoudness(const Project& p);
+// Lo que mide la música sola, sin las voces cantadas ni el máster (LUFS): la instrumental de SURGE o la que haya puesto la
+// persona, con sus volúmenes de ahora. Hace la mezcla entera: en un hilo de trabajo.
+double musicLoudness(Project p, const MediaPool& pool, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
+// Analiza las voces y decide su cadena, su nivel y sus envíos. Tarda unos segundos: en un hilo de trabajo. La voz se pone
+// respecto a 'musicLufs' (musicLoudness).
 std::vector<VoiceMix> planVoices(const Song& s, const std::vector<SungFile>& files, double musicLufs, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr);
 struct PlaceResult {
     std::vector<std::string> trackIds;

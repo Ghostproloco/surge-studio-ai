@@ -26,10 +26,13 @@
 #include "imgui_internal.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
+#include "services/jobs/job_manager.h"
+#include "services/jobs/remote_work.h"
 #include "services/util/failure.h"
 #include "ui/app.h"
 #include "ui/fx/fx.h"
 #include "ui/platform/file_dialogs.h"
+#include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
 
 #ifdef _WIN32
@@ -288,7 +291,7 @@ struct MainLoop {
     //   60   hay un trabajo en marcha y nadie toca nada: basta para las barras, y el ordenador queda para el trabajo
     //   250  reposo: cuatro fotogramas por segundo (avisos de tareas, autoguardado)
     int waitMs(double now) const {
-        const bool working = app->jobs_.busy();
+        const bool working = app->jobs_.working();
 #ifdef __EMSCRIPTEN__
         if (working) return 0;  // en el navegador los trabajos avanzan con los fotogramas
 #endif
@@ -396,6 +399,7 @@ struct MainLoop {
         if (busyFrames > 0) --busyFrames;
         lastFrame = now;
         render();
+        app->frameWork_ = (emscripten_get_now() - now) / 1000;
     }
 #endif
 };
@@ -435,16 +439,60 @@ EMSCRIPTEN_KEEPALIVE void surge_web_notice(const char* textUtf8, int level) {
     g_loop->guard([&] { g_loop->app->toast(textUtf8, level == 2 ? surge::theme::kRed : level == 1 ? surge::theme::kYellow : surge::theme::kViolet, 8); });
     g_loop->busyFrames = 10;
 }
+// ---- En el trabajador (web/obrero.js): otra copia de este programa, sin main() ni pantalla, que hace un encargo y se va.
+static surge::remote::Pack g_answer;
+static std::atomic<double> g_workProgress{0};
+// Sitio para el audio del encargo. Los canales van seguidos en memoria, y despues se reparten.
+static std::vector<float> g_orderRaw;
+static int g_orderChannels = 0;
+EMSCRIPTEN_KEEPALIVE float* surge_work_room(int channels, int frames) {
+    g_orderChannels = channels;
+    g_orderRaw.assign(size_t(channels) * size_t(frames), 0.0f);
+    return g_orderRaw.data();
+}
+EMSCRIPTEN_KEEPALIVE int surge_work(const char* kind, const char* text, int rate) {
+    surge::remote::Pack order{text, nullptr};
+    if (g_orderChannels > 0) {
+        const size_t frames = g_orderRaw.size() / size_t(g_orderChannels);
+        const auto a = std::make_shared<surge::AudioBuffer>();
+        a->sampleRate = rate;
+        a->frames = int64_t(frames);
+        if (g_orderChannels == 1) a->channels.push_back(std::move(g_orderRaw));  // sin copia: puede ser largo
+        else for (int c = 0; c < g_orderChannels; ++c) a->channels.emplace_back(g_orderRaw.begin() + long(size_t(c) * frames), g_orderRaw.begin() + long(size_t(c + 1) * frames));
+        g_orderRaw = {};
+        order.audio = a;
+    }
+    surge::onPulse = [] { EM_ASM({ if (self.surgeProgress) self.surgeProgress($0); }, g_workProgress.load()); };
+    const std::string why = surge::attempt([&] { g_answer = surge::remote::run(kind, order, &g_workProgress); });
+    if (!why.empty()) g_answer = {why, nullptr};
+    return why.empty() ? 1 : 0;
+}
+EMSCRIPTEN_KEEPALIVE const char* surge_work_text() { return g_answer.text.c_str(); }
+EMSCRIPTEN_KEEPALIVE int surge_work_channels() { return g_answer.audio ? g_answer.audio->numChannels() : 0; }
+EMSCRIPTEN_KEEPALIVE int surge_work_frames() { return g_answer.audio ? int(g_answer.audio->frames) : 0; }
+EMSCRIPTEN_KEEPALIVE int surge_work_rate() { return g_answer.audio ? g_answer.audio->sampleRate : 0; }
+EMSCRIPTEN_KEEPALIVE const float* surge_work_audio(int c) { return g_answer.audio->channel(c); }
+
 // Hay algo que se perderia al cerrar.
 EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() {
     return g_loop && !g_loop->broken && (g_loop->app->isDirty() || g_loop->app->rec_.active || g_loop->app->storagePending()) ? 1 : 0;
 }
+// Se esta preparando un archivo para descargarlo: si se cierra la pagina, no llega.
+EMSCRIPTEN_KEEPALIVE int surge_web_exporting() {
+    return g_loop && !g_loop->broken && (g_loop->app->export_.running || g_loop->app->zipping_) ? 1 : 0;
+}
+// Trabajos en marcha: mientras los haya, la pagina no deja que el movil se duerma.
+EMSCRIPTEN_KEEPALIVE int surge_web_jobs() { return g_loop && !g_loop->broken ? int(g_loop->app->jobs_.active().size()) : 0; }
 // Se esta grabando: la toma crece todo el rato, y no hay que mandarla entera al navegador cada minuto.
 EMSCRIPTEN_KEEPALIVE int surge_web_recording() { return g_loop && !g_loop->broken && g_loop->app->rec_.active ? 1 : 0; }
 // La pagina se esconde o se cierra: la copia automatica, ya. Dice si la hay.
 EMSCRIPTEN_KEEPALIVE int surge_web_autosave() {
     bool ok = false;
-    if (g_loop) g_loop->guard([&] { ok = g_loop->app->settings_.autosaveMinutes > 0 && g_loop->app->autosaveTick(true); });
+    if (g_loop) g_loop->guard([&] {
+        g_loop->app->settingsTick(true);
+        surge::songui::saveDraft(*g_loop->app);
+        ok = g_loop->app->settings_.autosaveMinutes > 0 && g_loop->app->autosaveTick(true);
+    });
     return ok ? 1 : 0;
 }
 // Escondida no hay fotogramas, pero la grabacion, los trabajos y la copia automatica siguen: la pagina llama aqui cada segundo.
@@ -597,6 +645,12 @@ int main(int argc, char** argv) {
     const std::string base = baseDirectory();
     static surge::App app(window, base + "assets", base);
     loop.app = &app;
+    surge::platform::onWait = [] { app.captureTick(); };
+#ifdef _WIN32
+    // Mover la ventana o tener abierto un cuadro del sistema para el programa, pero Windows sigue repartiendo sus avisos: con un
+    // reloj, lo que entra por el microfono se sigue recogiendo.
+    SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR, DWORD) { surge::platform::onWait(); });
+#endif
     app.dpiScale_ = dpiScale;
 #ifdef __EMSCRIPTEN__
     {
@@ -634,6 +688,7 @@ int main(int argc, char** argv) {
         }
         if (app.quitConfirmed()) loop.running = false;
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+            loop.guard([] { loop.app->backstage(); });  // se puede estar grabando mientras se lee la letra en otra ventana
             SDL_Delay(30);
             continue;
         }

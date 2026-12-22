@@ -233,8 +233,23 @@ void interpolateAR(float* x, int64_t n, const std::vector<int64_t>& missing, con
         }
     }
     for (int i = 0; i < m; ++i) A[size_t(i) * m + i] += 1e-9;
-    if (!choleskySolve(A, b, m)) return;
-    for (int i = 0; i < m; ++i) x[missing[size_t(i)]] = float(b[size_t(i)]);
+    bool ok = choleskySolve(A, b, m);
+    // Un modelo casi inestable se dispara (un petardo de +30 dB en una voz limpia): lo reconstruido no destaca sobre lo que tiene al
+    // lado. Si destaca, una linea recta de lado a lado: son pocas muestras y no se nota.
+    float around = 0.0f;
+    for (int64_t t = std::max<int64_t>(0, missing.front() - 64); t <= std::min(n - 1, missing.back() + 64); ++t)
+        if (idx(t) < 0) around = std::max(around, std::fabs(x[t]));
+    for (int i = 0; i < m && ok; ++i) ok = std::fabs(b[size_t(i)]) <= 1.5 * around;
+    if (ok) {
+        for (int i = 0; i < m; ++i) x[missing[size_t(i)]] = float(b[size_t(i)]);
+        return;
+    }
+    for (int i = 0, j = 0; i < m; i = j + 1) {
+        for (j = i; j + 1 < m && missing[size_t(j) + 1] == missing[size_t(j)] + 1;) ++j;
+        const int64_t l = missing[size_t(i)] - 1, r = missing[size_t(j)] + 1;
+        const float from = l >= 0 ? x[l] : r < n ? x[r] : 0.0f, to = r < n ? x[r] : from;
+        for (int k = i; k <= j; ++k) x[missing[size_t(k)]] = from + (to - from) * float(k - i + 1) / float(j - i + 2);
+    }
 }
 
 // ---------------------------------------------------------------------------

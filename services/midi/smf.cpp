@@ -322,7 +322,7 @@ std::vector<std::string> importToProject(const File& f, Project& p, int64_t at, 
                 }
             std::string name = st.name.empty() ? baseName : st.name;
             if (name.empty()) name = "MIDI";
-            if (nch > 1 || ch == 9) name += ch == 9 ? " (percusion)" : " (canal " + std::to_string(ch + 1) + ")";
+            if (nch > 1 || ch == 9) name += ch == 9 ? " (percusión)" : " (canal " + std::to_string(ch + 1) + ")";
             // El canal 10 (percusion General MIDI) suena con SURGE Drums.
             surge::Track& tr = edit::addInstrumentTrack(p, name, ch == 9 ? InstrumentType::Drums : InstrumentType::Synth);
             const std::string tid = tr.id;

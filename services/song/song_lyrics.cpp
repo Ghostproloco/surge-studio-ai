@@ -1041,9 +1041,16 @@ Lyrics readLyrics(const std::string& text, Accent accent) {
                 continue;
             }
             // Una parte sin letra: la misma de antes («[Coro]» a secas) o un trozo instrumental.
-            int from = -1;
+            // Con número: la que lo lleve escrito; si ninguna, la que ocupe ese puesto; y si no hay tantas, la última («[Estribillo 3]» y
+            // solo hay uno: es ese). Sin número, la última.
+            int from = -1, last = -1, place = 0, inPlace = -1;
             for (const auto& [l, at] : done)
-                if (l.kind == b.label.kind && !b.label.instrumental && (b.label.number == 0 || l.number == b.label.number || l.kind == SectionKind::Chorus)) from = int(at);
+                if (l.kind == b.label.kind && !b.label.instrumental) {
+                    if (b.label.number > 0 && l.number == b.label.number) from = int(at);
+                    if (++place == b.label.number) inPlace = int(at);
+                    last = int(at);
+                }
+            if (from < 0) from = b.label.number == 0 ? last : b.label.kind == SectionKind::Chorus ? (inPlace >= 0 ? inPlace : last) : -1;
             if (from >= 0 && (b.label.kind == SectionKind::Chorus || b.label.kind == SectionKind::PreChorus || b.label.number > 0)) {
                 LyricSection s = out.sections[size_t(from)];
                 while (s.sameAs >= 0) {
@@ -1095,6 +1102,23 @@ Lyrics readLyrics(const std::string& text, Accent accent) {
     return out;
 }
 
+std::string withMarks(const std::string& lyrics, const Lyrics& read) {
+    std::map<int, std::string> before;   // delante de qué línea va cada nombre
+    for (const LyricSection& s : read.sections)
+        if (!s.lines.empty()) before.emplace(s.lines.front().source, s.title);
+    const std::vector<std::string> rows = rowsOf(lyrics);
+    std::string out;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (i) out += "\n";
+        if (const auto it = before.find(int(i) + 1); it != before.end()) {
+            if (i && !trimmed(rows[i - 1]).empty()) out += "\n";
+            out += "[" + it->second + "]\n";
+        }
+        out += rows[i];
+    }
+    return out;
+}
+
 std::string Lyrics::toText() const {
     std::string out;
     for (const LyricSection& s : sections) {
@@ -1102,15 +1126,23 @@ std::string Lyrics::toText() const {
         out += "[" + s.title + "]\n";
         if (s.sameAs >= 0 && s.times == sections[size_t(s.sameAs)].times && s.kind == SectionKind::Chorus) continue;   // el nombre basta
         for (const Line& l : s.lines) {
-            // Los paréntesis vuelven a su sitio.
+            // Los paréntesis vuelven a su sitio: detrás de la palabra que los lleva.
             std::string t;
             if (l.background) t = "(" + l.text + ")";
             else {
-                t = l.text;
-                for (const Aside& a : l.asides) {
-                    if (a.after < 0) t = "(" + a.text + ") " + t;
-                    else t += " (" + a.text + ")";
+                std::vector<std::string> words(1);
+                for (char c : l.text) {
+                    if (c == ' ') words.emplace_back();
+                    else words.back() += c;
                 }
+                const bool match = words.size() == l.words.size();
+                std::string front;
+                for (const Aside& a : l.asides) {
+                    if (a.after < 0) front += "(" + a.text + ") ";
+                    else words[match ? size_t(l.syllables[size_t(a.after)].word) : words.size() - 1] += " (" + a.text + ")";
+                }
+                t = front;
+                for (size_t i = 0; i < words.size(); ++i) t += (i ? " " : "") + words[i];
             }
             out += t + "\n";
             if (l.stanzaEnd) out += "\n";

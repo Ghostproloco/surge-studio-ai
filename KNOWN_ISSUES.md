@@ -214,3 +214,4 @@
 161. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay MP3, plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
 162. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.
 163. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.
+164. Versión web: el sonido y el dibujo comparten hilo. En un equipo lento, o sin tarjeta gráfica, puede haber tirones al reproducir (en las pruebas, sin gráfica y con ocho pistas, un 14 % del tiempo). Subir el búfer a 4096 ayuda.

@@ -312,19 +312,20 @@ TEST(tomas_crea_grupo_y_elige) {
     CHECK(b->muted);
     CHECK(a->takeGroup == b->takeGroup && !a->takeGroup.empty());
     const Clip* o = p.findClip(oldId);
-    CHECK(o->end() > 4000);  // no queda tapado del todo: sigue sonando y fuera del grupo
-    CHECK(!o->muted && o->takeGroup.empty());
+    CHECK(o->end() > 4000);  // sobresale, pero menos de medio segundo: se calla entero y queda como la toma 1
+    CHECK(o->muted && o->takeGroup == a->takeGroup && o->takeNo == 1);
+    CHECK(a->takeNo == 2 && b->takeNo == 3);
     auto alts = edit::takeAlternatives(p, ids[1]);
-    CHECK(alts.size() == 2 && alts[0] == ids[0] && alts[1] == ids[1]);
+    CHECK(alts.size() == 3 && alts[0] == oldId && alts[1] == ids[0] && alts[2] == ids[1]);
     CHECK(edit::chooseTake(p, ids[1]));
     CHECK(p.findClip(ids[0])->muted && !p.findClip(ids[1])->muted);
-    CHECK(!edit::chooseTake(p, oldId));
+    CHECK(edit::chooseTake(p, oldId) && !p.findClip(oldId)->muted && p.findClip(ids[1])->muted);
 
     // Segunda grabacion que tapa por completo la anterior: todo al mismo grupo, numeracion seguida.
     auto ids2 = edit::addRecordedTakes(p, tid, *rec, edit::recordSegments(1000, 0, 3000, false, 0, 0, 1), "Voz");
     CHECK(ids2.size() == 1);
     const Clip* c = p.findClip(ids2[0]);
-    CHECK(c->takeNo == 3 && !c->muted);
+    CHECK(c->takeNo == 4 && !c->muted);
     CHECK(p.findClip(ids[0])->muted && p.findClip(ids[1])->muted);
     CHECK(p.findClip(ids[0])->takeGroup == c->takeGroup);
 }
@@ -614,6 +615,55 @@ TEST(comping_elige_toma_por_tramos) {
     CHECK(sounding(5950) == 2 && sounding(5899) == 1 && sounding(6000) == 1);
     // Una toma que no existe no cambia nada.
     CHECK(edit::compRange(p, tid, 7, 0, 1000, 100).empty());
+}
+
+TEST(tomas_encima_de_otra_mas_larga_suena_solo_la_nueva) {
+    const int64_t S = 48000;
+    Project p;
+    p.sampleRate = int(S);
+    MediaPool pool;
+    auto one = mediaFrom(constant(1, 8 * S, int(S), 0.1f), "una.wav"), two = mediaFrom(constant(1, 5 * S, int(S), 0.3f), "dos.wav");
+    pool.add(one), pool.add(two);
+    const std::string tid = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    const auto rec = [&](const MediaItem& m, int64_t at) { return edit::addRecordedTakes(p, tid, m, edit::recordSegments(at, 0, m.buffer->frames, false, 0, 0, 1), "Voz"); };
+    const auto a = rec(*one, 0), b = rec(*two, S);  // la nueva va de 1 a 6 s, en medio de la de 8
+    CHECK(a.size() == 1 && b.size() == 1);
+    const Clip* const n = p.findClip(b[0]);
+    CHECK(n->takeNo == 2 && !n->muted && n->name == "Voz - toma 2");
+    CHECK(edit::trackTakeNumbers(*p.findTrack(tid)) == std::vector<int>({1, 2}));
+    for (const Clip& c : p.findTrack(tid)->clips) CHECK(c.takeGroup == n->takeGroup && c.takeNo == (c.id == b[0] ? 2 : 1));
+    TrackSlots slots;
+    Renderer r;
+    r.setSampleRate(int(S));
+    std::vector<float> L(size_t(8 * S)), R(size_t(8 * S));
+    const auto render = [&] { r.render(*buildRenderGraph(p, pool, slots), 0, 8 * S, L.data(), R.data(), nullptr); };
+    render();
+    const float k = 0.70710678f;
+    for (const double at : {0.2, 0.9, 6.1, 7.8}) CHECK_NEAR(L[size_t(at * S)], 0.1f * k, 1e-4);  // lo que sobresale sigue
+    for (const double at : {1.1, 3.0, 5.9}) CHECK_NEAR(L[size_t(at * S)], 0.3f * k, 1e-4);       // y donde se ha grabado, solo lo nuevo
+    float most = 0;
+    for (float x : L) most = std::max(most, x);
+    CHECK(most < 0.3f * k * 1.42f);  // en las uniones, fundido cruzado: nunca la suma
+    // Y se puede volver a la primera en el tramo.
+    CHECK(!edit::compRange(p, tid, 1, 2 * S, 4 * S, 480).empty());
+    render();
+    CHECK_NEAR(L[size_t(3 * S)], 0.1f * k, 1e-4);
+    CHECK_NEAR(L[size_t(5 * S)], 0.3f * k, 1e-4);
+}
+
+TEST(tomas_una_nueva_no_corta_un_beat_ni_lo_de_al_lado) {
+    const int64_t S = 48000;
+    Project p;
+    p.sampleRate = int(S);
+    auto beat = mediaFrom(constant(1, 20 * S, int(S), 0.1f), "beat.wav"), take = mediaFrom(constant(1, 4 * S, int(S), 0.3f), "toma.wav");
+    const std::string b = edit::addTrack(p, "Beat", TrackRole::Instrumental).id, v = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    const std::string bid = edit::addClip(p, b, *beat, 0), before = edit::addClip(p, v, *take, 0), after = edit::addClip(p, v, *take, 8 * S);
+    const auto segs = edit::recordSegments(4 * S, 0, 4 * S, false, 0, 0, 1);
+    CHECK(edit::addRecordedTakes(p, b, *take, segs, "Voz").size() == 1);  // por error, en la pista del beat: suenan los dos
+    CHECK(!p.findClip(bid)->muted && p.findClip(bid)->length == 20 * S);
+    CHECK(edit::addRecordedTakes(p, v, *take, segs, "Voz").size() == 1);  // justo entre dos frases
+    CHECK(!p.findClip(before)->muted && !p.findClip(after)->muted && p.findTrack(v)->clips.size() == 3);
+    CHECK(p.findClip(before)->length == 4 * S && p.findClip(after)->start == 8 * S);
 }
 
 TEST(loop_empezado_antes_suena_la_ultima_vuelta_completa) {

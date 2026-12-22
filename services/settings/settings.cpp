@@ -152,10 +152,7 @@ bool loadSettings(Settings& s, std::string& error) {
     return true;
 }
 
-bool saveSettings(const Settings& s, std::string& error) {
-    fs::path dir = configDirectory();
-    std::error_code ec;
-    fs::create_directories(dir, ec);
+std::string settingsText(const Settings& s) {
     json j;
     j["language"] = s.language;
     j["outputDevice"] = s.outputDevice;
@@ -205,7 +202,14 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["updateIncludeBeta"] = s.updateIncludeBeta;
     j["updateLastCheck"] = s.updateLastCheck;
     j["telemetry"] = false;
-    return writeFileAtomic(dir / "settings.json", j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), error);
+    return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+bool saveSettings(const Settings& s, std::string& error) {
+    const fs::path dir = configDirectory();
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return writeFileAtomic(dir / "settings.json", settingsText(s), error);
 }
 
 }  // namespace surge

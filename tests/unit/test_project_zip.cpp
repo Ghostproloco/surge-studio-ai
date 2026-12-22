@@ -88,6 +88,7 @@ TEST(proyecto_en_un_zip_ida_y_vuelta) {
         if (std::string(where) != "perdido") CHECK(writeWav(f, *wav, {}, err));
         pool.add(m);
         edit::addClip(p, edit::addTrack(p, where, TrackRole::Other).id, *m, 0);
+        if (std::string(where) == "perdido") m->buffer = nullptr;
     }
     const auto unused = mediaFrom(wav, "sobra.wav");
     pool.add(unused);
@@ -122,6 +123,34 @@ TEST(proyecto_en_un_zip_ida_y_vuelta) {
     CHECK((found) == (2));
 }
 
+TEST(proyecto_en_un_zip_los_nombres_no_chocan_en_windows) {
+    const fs::path d = tempDir("zip_mayusculas");
+    std::string err;
+    Project p;
+    p.name = "Tema";
+    MediaPool pool;
+    for (const char* name : {"a/Kick.wav", "b/kick.wav", "c/KICK.wav"}) {
+        const auto wav = sine(1, 480, 48000, 440, 0.4f);
+        const auto m = mediaFrom(wav, name);
+        const fs::path f = d / name;
+        fs::create_directories(f.parent_path());
+        CHECK(writeWav(f, *wav, {}, err));
+        m->path = pathToUtf8(f);
+        pool.add(m);
+        edit::addClip(p, edit::addTrack(p, name, TrackRole::Drums).id, *m, 0);
+    }
+    CHECK(packProject(p, pool, d / "x.zip").ok);
+    std::vector<ZipEntry> in;
+    CHECK(zipList(d / "x.zip", in, err));
+    std::set<std::string> low;
+    for (const ZipEntry& e : in) {
+        std::string n = e.name;
+        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        low.insert(n);
+    }
+    CHECK(in.size() == 4 && low.size() == 4);
+}
+
 TEST(zip_que_no_es_un_proyecto) {
     const auto entry = [](const char* name) {
         ZipEntry e;
@@ -133,6 +162,9 @@ TEST(zip_que_no_es_un_proyecto) {
     CHECK(!projectInZip({entry("__MACOSX/x/._x.surge"), entry("voz.wav")}));
     const std::vector<ZipEntry> deep = {entry("X/Revisions/vieja.surge"), entry("X/X.SURGE"), entry("X/Audio/a.wav")};
     CHECK(projectInZip(deep) == &deep[1]);
+    // Hecho a mano, por orden alfabético: las copias de seguridad van delante de la canción.
+    const std::vector<ZipEntry> byHand = {entry("Tema/Audio/a.wav"), entry("Tema/Backups/Tema_1.surge"), entry("Tema/Backups/Tema_2.surge"), entry("Tema/Backups/Tema_3.surge"), entry("Tema/Tema.surge")};
+    CHECK(projectInZip(byHand) == &byHand[4]);
 
     // Un ZIP malicioso no escribe fuera de la carpeta del proyecto.
     const fs::path d = tempDir("zip_malo");
@@ -245,4 +277,71 @@ TEST(proyectos_borrar_uno_no_deja_mudo_a_otro) {
     shelf.removeLoose(keep);
     CHECK(!fs::exists(take) && fs::exists(audio) && fs::exists(projects / "Uno" / "Audio" / "a.wav"));
     fs::remove_all(root);
+}
+
+TEST(proyecto_en_un_zip_con_audios_que_no_estan_en_el_disco) {
+    // Una toma que no cupo en el disco solo está en la memoria: tiene que ir en el ZIP igual.
+    const fs::path d = tempDir("zip_memoria");
+    std::string err;
+    Project p;
+    p.name = "Tema";
+    MediaPool pool;
+    const auto wav = sine(1, 4800, 48000, 440, 0.4f);
+    const auto take = mediaFrom(wav, "toma 1.wav"), usb = mediaFrom(wav, "coro.wav"), stretched = mediaFrom(wav, "estirado.wav");
+    take->path = pathToUtf8(d / "no" / "toma 1.wav"), take->pendingWrite = true;
+    usb->path = pathToUtf8(d / "usb quitado" / "coro.wav");
+    stretched->derived = stretched->pendingWrite = true;
+    for (const auto& m : {take, usb, stretched}) {
+        pool.add(m);
+        edit::addClip(p, edit::addTrack(p, m->name, TrackRole::LeadVocal).id, *m, 0);
+    }
+    const Packed z = packProject(p, pool, d / "x.zip");
+    CHECK(z.ok && z.missing.empty());
+    std::vector<ZipEntry> in;
+    CHECK(zipList(d / "x.zip", in, err));
+    CHECK(in.size() == 3);  // la canción, la toma y el coro; lo calculado se vuelve a calcular
+    size_t left = 0;
+    for (const auto& e : fs::directory_iterator(d)) left += e.path().filename() != "x.zip";
+    CHECK(left == 0);  // sin restos al lado
+    const fs::path file = unpackProject(d / "x.zip", d / "otro", err);
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(!file.empty() && loadProjectFile(file, q, media, err));
+    for (const MediaRef& m : media)
+        if (!m.resolvedPath.empty()) CHECK(probeMedia(pathFromUtf8(m.resolvedPath)).frames == 4800);
+}
+
+TEST(proyecto_en_un_zip_ya_hecho_con_nombres_que_chocan) {
+    const fs::path d = tempDir("zip_choca");
+    std::string err;
+    Project p;
+    p.name = "Tema";
+    MediaPool pool;
+    const auto one = mediaFrom(sine(1, 4800, 48000, 440, 0.4f), "Kick.wav"), two = mediaFrom(sine(1, 9600, 48000, 440, 0.4f), "kick.wav");
+    for (const auto& m : {one, two}) {
+        CHECK(writeWav(d / m->name, *m->buffer, {}, err));
+        m->path = "Audio/Originals/" + m->name;
+        pool.add(m);
+        edit::addClip(p, edit::addTrack(p, m->name, TrackRole::Drums).id, *m, 0);
+    }
+    nlohmann::json j = nlohmann::json::parse(serializeProject(p, pool, {}));
+    for (auto& m : j["media"]) m["path"] = m["absolutePath"], m["absolutePath"] = "";
+    {
+        ZipWriter w(d / "x.zip");
+        CHECK(w.add("Tema/Tema.surge", j.dump()));
+        CHECK(w.addFile("Tema/Audio/Originals/Kick.wav", d / "Kick.wav") && w.addFile("Tema/Audio/Originals/kick.wav", d / "kick.wav") && w.finish());
+    }
+    const fs::path file = unpackProject(d / "x.zip", d / "otro", err);
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(!file.empty() && loadProjectFile(file, q, media, err));
+    CHECK(media.size() == 2);
+    std::set<std::string> names;
+    for (const MediaRef& m : media) {
+        CHECK(probeMedia(pathFromUtf8(m.resolvedPath)).frames == (m.id == one->id ? 4800 : 9600));  // cada clip, con el suyo
+        std::string n = m.resolvedPath;
+        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        names.insert(n);
+    }
+    CHECK(names.size() == 2);
 }

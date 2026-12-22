@@ -144,7 +144,7 @@ std::vector<ClassInfo> readModuleInfo(const std::string& bundlePath) {
         ci.uid = str(c, "CID");
         ci.name = str(c, "Name");
         ci.vendor = str(c, "Vendor");
-        ci.version = str(c, "Versión");
+        ci.version = str(c, "Version");
         if (c.contains("Sub Categories") && c["Sub Categories"].is_array()) {
             for (const auto& s : c["Sub Categories"]) {
                 if (!s.is_string()) continue;

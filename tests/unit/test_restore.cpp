@@ -142,6 +142,20 @@ TEST(restaurar_quita_clics_sin_tocar_lo_limpio) {
     CHECK(worst > 20.0);
 }
 
+TEST(restaurar_un_modelo_que_se_dispara_no_mete_un_petardo) {
+    auto x = voice(0.2, 196.0);
+    const float top = *std::max_element(x.begin(), x.end());
+    const std::vector<double> wild = {2.6, -1.9, 0.2};  // un modelo que crece solo
+    std::vector<int64_t> miss;
+    for (int64_t t = 4000; t < 4040; ++t) miss.push_back(t), x[size_t(t)] = 0.0f;
+    const float a = x[3999], b = x[4040];
+    restore::interpolateAR(x.data(), int64_t(x.size()), miss, wild);
+    float most = 0;
+    for (int64_t t : miss) most = std::max(most, std::fabs(x[size_t(t)]));
+    CHECK(most <= 1.5f * top);
+    CHECK(std::fabs(x[4000] - a) < 0.1f && std::fabs(x[4039] - b) < 0.1f);  // sin salto en los bordes
+}
+
 TEST(restaurar_quita_el_zumbido) {
     auto clean = voice(3.0, 233.0);
     auto hum = clean;

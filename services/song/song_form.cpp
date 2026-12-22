@@ -79,24 +79,41 @@ std::string seconds(double v) {
     return b;
 }
 
-// La línea en dos, para proponerlo.
-std::string cutText(const Line& l, int at) {
+// La línea en dos, para proponerlo. Se parte tal como está escrita: lo que lleve entre paréntesis y el nombre de la parte
+// («Verso: ...») se quedan donde estaban.
+std::string cutText(const std::string& lyrics, const Line& l, int at) {
     if (at <= 0) return {};
-    std::vector<std::string> tokens(1);
+    const auto space = [](char c) { return c == ' ' || c == '\t'; };
+    std::vector<std::string> mine(1);
     for (char c : l.text) {
-        if (c == ' ') tokens.emplace_back();
-        else tokens.back() += c;
+        if (space(c)) mine.emplace_back();
+        else mine.back() += c;
     }
-    std::erase_if(tokens, [](const std::string& t) { return t.empty(); });
+    std::erase_if(mine, [](const std::string& t) { return t.empty(); });
     // Una cifra son varias palabras al cantarla: solo se corta el texto si casan una a una.
-    if (tokens.size() != l.words.size()) return {};
+    if (mine.size() != l.words.size()) return {};
     const size_t word = size_t(l.syllables[size_t(at)].word);
-    std::string a, b;
-    for (size_t k = 0; k < tokens.size(); ++k) {
-        std::string& to = k < word ? a : b;
-        to += (to.empty() ? "" : " ") + tokens[k];
+    const std::string row = lyricLine(lyrics, l.source);
+    size_t k = 0;
+    int depth = 0;
+    for (size_t i = 0, j = 0; i < row.size(); i = j) {
+        if (space(row[j = i])) {
+            ++j;
+            continue;
+        }
+        bool aside = depth > 0 && !l.background;
+        for (; j < row.size() && !space(row[j]); ++j) {
+            if (row[j] == '(' || row[j] == '[') ++depth, aside = aside || !l.background;
+            else if (row[j] == ')' || row[j] == ']') depth = std::max(0, depth - 1);
+        }
+        if (aside || k >= mine.size() || plainText(row.substr(i, j - i)) != plainText(mine[k])) continue;
+        if (k++ < word || word == 0) continue;
+        size_t end = i;
+        while (end > 0 && space(row[end - 1])) --end;
+        // Una que cantan los coros entera sigue siendo suya en las dos mitades.
+        return row.substr(0, end) + (l.background ? ")\n(" : "\n") + row.substr(i);
     }
-    return a.empty() || b.empty() ? std::string() : a + "\n" + b;
+    return {};
 }
 
 // ---- Lo que se conserva ----
@@ -175,7 +192,7 @@ const SungLine* lineAt(const Song& s, int section, size_t number) {
 
 // Compases de cada línea de una parte. 'held': los que ya tenía, y 'lasted' los de la parte entera; se respetan mientras la
 // letra nueva quepa bien en ellos.
-std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool waltz, const std::vector<HeldLine>& held, int lasted, int& total, std::vector<Notice>& notices) {
+std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool waltz, const std::vector<HeldLine>& held, int lasted, const std::string& lyrics, int& total, std::vector<Notice>& notices) {
     const size_t n = s.lines.size();
     std::vector<double> w(n);
     for (size_t i = 0; i < n; ++i) w[i] = lineWeight(s.lines[i]);
@@ -240,13 +257,13 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
         at += bars[i];
         const bool last = i + 1 == n;
         if (bars[i] > base && fit.cost(w[i], base) > 1.2 && (bars[i] >= 4 || !fit.fits(w[i], base))) {
-            const std::string fix = cutText(l, splitPoint(l));
+            const std::string fix = cutText(lyrics, l, splitPoint(l));
             Notice note{NoticeKind::TooLong, l.source, "La línea «" + l.text + "» es larga para este tempo: " + std::to_string(l.syllables.size()) + " sílabas no caben con calma en " +
                                                            seconds(base * fit.bar) + " s. Le he dado el doble de compases.", {}, fix};
             if (!fix.empty()) note.text += " Quedará mejor si la partes en dos.";
             if (std::none_of(notices.begin(), notices.end(), [&](const Notice& q) { return q.kind == note.kind && q.source == note.source; })) notices.push_back(std::move(note));
         } else if (!fit.fits(w[i], bars[i])) {
-            const std::string fix = cutText(l, splitPoint(l));
+            const std::string fix = cutText(lyrics, l, splitPoint(l));
             Notice note{NoticeKind::TooLong, l.source, "La línea «" + l.text + "» no cabe a este tempo: habría que cantar " + seconds(w[i] / std::max(0.1, bars[i] * fit.bar - fit.breath)) +
                                                            " sílabas por segundo. Pártela en dos o pide la canción más lenta.", {}, fix};
             if (std::none_of(notices.begin(), notices.end(), [&](const Notice& q) { return q.kind == note.kind && q.source == note.source; })) notices.push_back(std::move(note));
@@ -362,7 +379,7 @@ std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const Flow
         }
         const Delivery d = deliveryOf(r, f, s.kind, s.delivery);
         Fit fit{rateOf(r, f, s.kind, d), double(f.rateMax) * (1 + 0.05 * r.pace), idealFill(d, f, s.kind), bar, d == Delivery::Sung ? 0.42 : 0.30};
-        p.lines = planLines(s, fit, waltz, i < held.lines.size() ? held.lines[i] : std::vector<HeldLine>{}, i < held.bars.size() ? held.bars[i] : 0, p.bars, notices);
+        p.lines = planLines(s, fit, waltz, i < held.lines.size() ? held.lines[i] : std::vector<HeldLine>{}, i < held.bars.size() ? held.bars[i] : 0, r.lyrics, p.bars, notices);
         // La letra que se repite dura lo mismo.
         out.push_back(std::move(p));
     }

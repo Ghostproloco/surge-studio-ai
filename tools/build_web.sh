@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compila la version web (WebAssembly) y deja la carpeta lista para publicar en dist/web/.
-#   dist/web/app/   -> index.html + surge.js + surge.wasm + surge.data
+#   dist/web/app/   -> index.html + obrero.js + surge.js + surge.wasm + surge.data
 # Requisitos: emsdk activado (source <emsdk>/emsdk_env.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,7 +12,7 @@ VER="$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' CMakeLists.txt | head -1)"
 STAMP="${VER}-$(date -u +%Y%m%d%H%M)"
 OUT="dist/web/app"
 rm -rf dist/web && mkdir -p "$OUT"
-cp build/web/surge.js build/web/surge.wasm build/web/surge.data "$OUT/"
+cp build/web/surge.js build/web/surge.wasm build/web/surge.data web/obrero.js "$OUT/"
 peso() { stat -c %s "$OUT/$1" 2>/dev/null || stat -f %z "$OUT/$1"; }
 sed "s/__SURGE_VERSION__/${STAMP}/; s/__WASM_BYTES__/$(peso surge.wasm)/; s/__DATA_BYTES__/$(peso surge.data)/" web/app.html > "$OUT/index.html"
 echo "Version web ${STAMP} en $OUT:"

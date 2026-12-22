@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.10.0
+    VERSION 1.11.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -102,6 +102,7 @@ add_library(surge_core STATIC
     services/export/wav_writer.cpp
     services/export/flac_writer.cpp
     services/export/exporter.cpp
+    services/export/ready.cpp
     services/export/join_clips.cpp
     services/export/mp3_writer.cpp
     services/mastering/mastering.cpp
@@ -141,10 +142,13 @@ add_library(surge_core STATIC
     services/projects/templates.cpp
     services/update/update_check.cpp
     services/jobs/job_manager.cpp
+    services/jobs/remote_work.cpp
+    services/jobs/remote_voice.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
     services/util/paths.cpp
     services/util/failure.cpp
+    services/util/file_lock.cpp
     services/util/sha256.cpp
     services/util/inflate.cpp
     services/util/zip_reader.cpp
@@ -273,6 +277,7 @@ if(SURGE_BUILD_APP)
         ui/import/import_panel.cpp
         ui/links/links_panel.cpp
         ui/beat/beat_panel.cpp
+        ui/heavy.cpp
         ui/song/song_run.cpp
         ui/song/song_panel.cpp
         ui/voice_lab/voice_library_panel.cpp
@@ -315,7 +320,7 @@ if(SURGE_BUILD_APP)
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB
             -sEXPORTED_FUNCTIONS=_main,_malloc,_free
             -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString,stringToNewUTF8
-            -sMODULARIZE=0 -sENVIRONMENT=web -sEXIT_RUNTIME=0
+            -sMODULARIZE=0 -sENVIRONMENT=web,worker -sEXIT_RUNTIME=0
             -lidbfs.js
             --preload-file ${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets)
         return()
@@ -408,6 +413,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_tempo_key.cpp
         tests/unit/test_export_steps.cpp
         tests/unit/test_jobs.cpp
+        tests/unit/test_remote_work.cpp
         tests/unit/test_recovery.cpp
         tests/unit/test_project_zip.cpp
         ui/command_search.cpp

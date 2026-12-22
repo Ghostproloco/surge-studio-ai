@@ -36,10 +36,19 @@ struct Job {
     std::function<bool(Job&)> step;
     int framesWaited = 0;
 #endif
+    bool idle = false;  // lo pone 'step': solo espera a algo de fuera, que no se le vuelva a preguntar hasta el fotograma siguiente
 };
 
-// Copia el progreso de una tarea a otra periodicamente (hilo auxiliar).
-// Sin hilos no hace nada: el trabajo bloquea hasta terminar.
+// Los bucles largos la llaman a menudo. Sin hilos nadie mas puede contar por donde van: copia el progreso (ProgressMirror) y avisa
+// a 'onPulse', que en el trabajador del navegador se lo dice a la pagina. Con hilos no hace falta y no hace nada.
+#ifdef SURGE_NO_THREADS
+void pulse();
+extern void (*onPulse)();
+#else
+inline void pulse() {}
+#endif
+
+// Copia el progreso de una tarea a otra periodicamente (hilo auxiliar). Sin hilos, cada vez que el trabajo da señales con pulse().
 class ProgressMirror {
 public:
     explicit ProgressMirror(std::function<void()> tick);
@@ -51,6 +60,8 @@ private:
 #ifndef SURGE_NO_THREADS
     std::atomic<bool> done_{false};
     std::thread thread_;
+#else
+    std::function<void()> tick_;
 #endif
 };
 
@@ -80,6 +91,7 @@ public:
     };
     std::vector<View> active() const;
     bool busy() const;
+    bool working() const;  // hay alguno que necesita este hilo (y no solo esperar a otro)
 
 private:
     mutable std::mutex mutex_;

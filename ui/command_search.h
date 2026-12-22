@@ -27,6 +27,9 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
 // Valores que se pueden elegir de una lista: "eq|reverb|delay" -> tres. Vacio si el valor es libre.
 std::vector<std::string> commandOptions(const std::string& argHint);
 
+// Otras palabras con las que se busca lo mismo: «cortar» un clip es dividirlo, y lo del «micrófono» esta en los ajustes de audio.
+const char* commandAlso(const std::string& name);
+
 // Tecla que hace lo mismo, o "" si no hay.
 const char* commandShortcut(const std::string& name);
 

@@ -59,8 +59,9 @@ std::string lyricsName(const App& app) {
 
 }  // namespace
 
-void App::lyricsImportFile(const std::string& pathUtf8) {
-    if (songui::takeLyricsFile(*this, pathUtf8)) return;  // la ventana de canciones está abierta: es para ella
+void App::lyricsImportFile(const std::string& pathUtf8, bool here) {
+    here = here || ImGui::GetTime() - std::exchange(lyr_.pickedAt, -1000) < 300;
+    if (!here && songui::takeLyricsFile(*this, pathUtf8)) return;  // la ventana de canciones está abierta: es para ella
     std::ifstream f(pathFromUtf8(pathUtf8), std::ios::binary);
     if (!f) {
         toast("No se pudo abrir " + pathUtf8, kRed, 6);
@@ -99,16 +100,17 @@ void App::lyricsImportFile(const std::string& pathUtf8) {
 void App::lyricsImport() {
     if (platform::kIsWeb) {
         platform::webPickLyricsFile();  // llega despues por onDropFiles
+        lyr_.pickedAt = ImGui::GetTime();
         return;
     }
     auto r = platform::openLyricsFile();
     if (!r.available) {
         pathPromptTitle_ = "Importar letra: escribe la ruta completa del archivo .lrc o .txt";
-        pathPromptCallback_ = [this](const std::string& p) { lyricsImportFile(p); };
+        pathPromptCallback_ = [this](const std::string& p) { lyricsImportFile(p, true); };
         showPathPrompt_ = true;
         return;
     }
-    if (r.accepted && !r.paths.empty()) lyricsImportFile(r.paths.front());
+    if (r.accepted && !r.paths.empty()) lyricsImportFile(r.paths.front(), true);
 }
 
 void App::lyricsExport(bool lrc) {

@@ -128,3 +128,62 @@ TEST(toma_a_medias_vuelve_a_su_sitio) {
     CHECK(recovery::findTake(rec).lanes.empty() && !fs::exists(rec / "toma.json"));
     voice.close(err), room.close(err);
 }
+
+TEST(recuperacion_lo_pendiente_no_lo_pisa_nadie) {
+    const fs::path cfg = tempDir("mesa");
+    std::string err;
+    {  // se cae con una copia y una toma a medias
+        recovery::Desk a;
+        a.open(cfg);
+        CHECK(a.dir() == cfg / "Recovery");
+        CHECK(recovery::write(a.dir(), "{\"v\":1}", "", "Mi canción", err));
+        put(a.dir() / "toma.json", "{}");
+    }
+    recovery::Desk b;
+    b.open(cfg);
+    CHECK(b.dir() == cfg / "Recovery" && !fs::exists(b.dir() / "autosave.surge") && !fs::exists(b.dir() / "toma.json"));
+    recovery::Copy c = recovery::find(b.pending());
+    CHECK(c.ok && c.name == "Mi canción" && fs::exists(b.pending() / "toma.json"));
+    // La copia automática de otra canción, guardar y cerrar bien no la tocan.
+    CHECK(recovery::write(b.dir(), "{\"v\":2}", "", "Otra", err));
+    recovery::clear(b.dir());
+    std::string text;
+    CHECK(readFileToString(b.pending() / "autosave.surge", text, err) && text == "{\"v\":1}");
+    CHECK(recovery::find(b.pending()).ok);
+}
+
+TEST(recuperacion_dos_ventanas_cada_una_en_su_sitio) {
+    const fs::path cfg = tempDir("dos_ventanas");
+    std::string err;
+    recovery::Desk a;
+    a.open(cfg);
+    CHECK(recovery::write(a.dir(), "{\"v\":\"a\"}", "", "A", err));
+    {
+        recovery::Desk b;  // la primera sigue abierta: ni se le ofrece lo suyo ni escribe encima
+        b.open(cfg);
+        CHECK(b.dir() == cfg / "Recovery-2" && !recovery::find(b.pending()).ok);
+        CHECK(fs::exists(a.dir() / "autosave.surge"));
+        CHECK(recovery::write(b.dir(), "{\"v\":\"b\"}", "", "B", err));
+    }  // y la segunda se cae
+    recovery::Desk c;
+    c.open(cfg);
+    CHECK(c.dir() == cfg / "Recovery-2");
+    CHECK(recovery::find(c.pending()).name == "B" && fs::exists(a.dir() / "autosave.surge"));
+}
+
+TEST(recuperacion_recoge_lo_de_otra_ventana_que_ya_no_esta) {
+    const fs::path cfg = tempDir("ventana_caida");
+    std::string err;
+    CHECK(recovery::write(cfg / "Recovery-3", "{}", "", "Perdida", err));
+    recovery::Desk a;
+    a.open(cfg);
+    CHECK(a.dir() == cfg / "Recovery" && recovery::find(a.pending()).name == "Perdida");
+}
+
+TEST(candado_es_de_quien_lo_tiene) {
+    const fs::path f = tempDir("candado") / "abierto";
+    FileLock a, b;
+    CHECK(a.take(f) && a.held() && !b.take(f) && !b.held());
+    a.release();
+    CHECK(b.take(f));
+}

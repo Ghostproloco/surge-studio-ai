@@ -69,7 +69,7 @@ bool parseWorkerLine(const std::string& line, WorkerEvent& out);
 struct WorkerResult {
     bool ok = false;
     bool cancelled = false;
-    nlohmann::json result;
+    nlohmann::json result = nlohmann::json::object();  // vacio si ha fallado, pero siempre se le puede preguntar
     std::string error;
     std::string log;  // ultimas lineas que no eran eventos (para diagnostico)
 };

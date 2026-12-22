@@ -71,7 +71,6 @@ std::string producerHelp();
 // Sonoridad objetivo de cada papel (LUFS integrados de la pista sola, tras sus efectos).
 // La voz principal queda 1 LU por encima del instrumental; el resto, por debajo.
 double autoMixTargetLufs(TrackRole role);
-bool isVocalRole(TrackRole role);
 // Papel deducido del nombre de la pista ("Voz", "Beat", "Coros 2"...); Other si no se sabe.
 TrackRole guessRoleFromName(const std::string& name);
 

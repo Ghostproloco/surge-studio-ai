@@ -135,7 +135,7 @@ bool App::startFromTemplate(int k, std::string& error) {
         return false;
     }
     if (hasProject_ && !project_.tracks.empty()) {
-        error = "La plantilla se usa en un proyecto vacío: crea uno nuevo (Archivo > Nuevo) y vuelve a pedirla";
+        error = "La plantilla se usa en un proyecto vacío: crea uno nuevo desde el menú y vuelve a pedirla";
         return false;
     }
     if (!hasProject_) newUntitledProject();
@@ -498,7 +498,7 @@ void App::drawHome() {
     row("Motor de audio", st.running ? (st.nullBackend ? "Activo sin hardware (silencioso)" : "Activo - " + st.backend)
                                      : "Detenido",
         st.running ? (st.nullBackend ? kYellow : kGreen) : kRed);
-    row("Salida", st.running ? st.deviceName : "-", kText);
+    row("Salida", st.running ? deviceLabel(st.deviceName) : "-", kText);
     if (st.running) {
         char b[96];
         std::snprintf(b, sizeof b, "%d Hz, búfer %d (%.1f ms estimado)", st.sampleRate, st.bufferFrames,

@@ -30,7 +30,6 @@ struct BeatIdea {
     std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
     std::string error;
-    bool used = false;
 };
 
 struct BeatUi {

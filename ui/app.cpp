@@ -15,6 +15,7 @@
 
 #include "imgui_internal.h"
 #include "engine/timeline/edit_time.h"
+#include "services/export/ready.h"
 #include "services/projects/project_io.h"
 #include "services/projects/project_zip.h"
 #include "services/util/failure.h"
@@ -131,7 +132,6 @@ void App::init() {
 
     std::error_code ec;
     fs::path cfg = configDirectory();
-    fs::create_directories(cfg / "Recovery", ec);
     fs::create_directories(cfg / "workspaces", ec);
     rememberPanels();
     iniPath_ = pathToUtf8(cfg / "layout.ini");
@@ -143,13 +143,10 @@ void App::init() {
     fx::install();
     systemReducedMotion_ = fx::systemReducedMotion();
 
-    // Si existe el candado de sesion, la anterior no se cerro bien (en el navegador no hay cierre: existe siempre).
-    fs::path lock = cfg / "session.lock";
-    if (fs::exists(lock, ec)) {
-        recovery_ = recovery::find(cfg / "Recovery");
-        lostTake_ = recovery::findTake(cfg / "Recovery");
-    }
-    writeFileAtomic(lock, timestampIso(), err);
+    // Al cerrar bien no queda nada: si hay una copia o una toma a medias, la vez anterior no se cerro bien.
+    desk_.open(cfg);
+    recovery_ = recovery::find(desk_.pending());
+    lostTake_ = recovery::findTake(desk_.pending());
     jobs_.onFailure = [this](const std::string& label, const std::string& why) {
         editGroup_ = 0;
         keepSpareMemory();
@@ -198,17 +195,25 @@ void App::rebuildFonts() {
 void App::shutdown() {
     voiceTrainShutdown();  // pausa el entrenamiento (guarda) antes de cerrar
     voiceAutoShutdown();
-    jobs_.cancelAll();
-    jobs_.waitAll();
+    if (sg_) songui::cancel(*this), songui::saveDraft(*this);  // el cantante puede llevar medio minuto callado: no se le espera
+    do {  // al acabar uno puede empezar otro: el de mezclar lo que se acababa de cantar, por ejemplo
+        jobs_.cancelAll();
+        jobs_.waitAll();
+    } while (jobs_.busy());
     engine_.setPreview(nullptr);
     engine_.stopDevice();
     std::string err;
     ImGui::SaveIniSettingsToDisk(iniPath_.c_str());
     saveSettings(settings_, err);
     platform::persistStorage();
-    std::error_code ec;
-    fs::remove(configDirectory() / "session.lock", ec);
-    recovery::clear(configDirectory() / "Recovery");  // cierre limpio: la copia automatica ya no hace falta
+    recovery::clear(desk_.dir(), !takeLeft_.lanes.empty());  // cierre limpio: la copia automatica ya no hace falta
+}
+
+// La cancion recuperada ya esta guardada, o copiada otra vez: lo que se aparto sobra.
+void App::pendingSafe() {
+    if (!fromPending_) return;
+    fromPending_ = false;
+    recovery::clear(desk_.pending());
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +274,10 @@ void App::settle() {
 
 bool App::requestQuit() {
     settle();
+    if ((export_.running || zipping_ || songui::busy(*sg_)) && !exportQuit_) {
+        askExportQuit_ = true;
+        return false;
+    }
     if (!dirty_ || !hasProject_) {
         quitConfirmed_ = true;
         return true;
@@ -294,7 +303,10 @@ void App::dropToasts(const std::string& tag) {
 
 void App::toast(const std::string& text, unsigned color, double seconds) {
     toasts_.push_back({text, color, ImGui::GetTime() + seconds});
-    while (toasts_.size() > 5) toasts_.pop_front();
+    while (toasts_.size() > 5) {  // antes los que solo informan que los que esperan una respuesta
+        const auto plain = std::find_if(toasts_.begin(), toasts_.end(), [](const Toast& t) { return t.actions.empty() && t.tag.empty(); });
+        toasts_.erase(plain != toasts_.end() && std::next(plain) != toasts_.end() ? plain : toasts_.begin());
+    }
     statusLine_ = text;
 }
 
@@ -356,7 +368,8 @@ void App::applyAudioSettings() {
 
 void App::republish() {
     engine_.publish(buildRenderGraph(project_, pool_, slots_, &fxReg_, &instReg_));
-    engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
+    // Grabando, el bucle es el que habia al empezar: la toma se reparte con el. Al acabar se vuelve a pasar por aqui.
+    if (!rec_.active) engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
 }
 
 void App::beginEdit(const std::string& label) {
@@ -472,6 +485,15 @@ void App::copySelection(bool cut) {
         return;
     }
     clipboard_ = edit::copyClips(project_, ids);
+    clipMedia_.clear();
+    clipRate_ = project_.sampleRate;
+    {
+        Project only;
+        Track& t = only.tracks.emplace_back();
+        for (const auto& i : clipboard_.items) t.clips.push_back(i.clip);
+        for (const std::string& id : mediaInUse(only))
+            if (const auto m = pool_.get(id)) clipMedia_.push_back(m);
+    }
     if (cut) {
         beginEdit(ids.size() > 1 ? "Cortar clips" : "Cortar clip");
         for (auto& id : ids) edit::removeClip(project_, id);
@@ -515,6 +537,15 @@ void App::pasteClipboard() {
         toast("No hay clips copiados", kText2);
         return;
     }
+    // Copiados en otra cancion: sus audios vienen con ellos.
+    std::vector<std::shared_ptr<MediaItem>> fresh;
+    for (const auto& m : clipMedia_)
+        if (!pool_.get(m->id)) fresh.push_back(m);
+    if (!fresh.empty() && clipRate_ != project_.sampleRate) {
+        toast("Esos clips son de una canción a " + std::to_string(clipRate_) + " Hz y esta va a " + std::to_string(project_.sampleRate) + ": importa su audio en vez de pegarlos.", kYellow, 9);
+        return;
+    }
+    for (const auto& m : fresh) pool_.add(std::make_shared<MediaItem>(*m));
     int ti = 0;
     for (size_t i = 0; i < project_.tracks.size(); ++i)
         if (project_.tracks[i].id == selectedTrack_) ti = int(i);
@@ -681,14 +712,24 @@ void App::togglePlay() {
         play();
 }
 
+bool App::holdForRecording() {
+    if (!rec_.active) return false;
+    dropToasts("grabando");
+    toast("Para la grabación antes de mover el cursor o el bucle: si no, la toma no quedaría en su sitio.", kYellow, 4);
+    toasts_.back().tag = "grabando";
+    return true;
+}
+
 void App::seek(int64_t pos) {
+    if (holdForRecording()) return;
     pos = std::max<int64_t>(0, pos);
     engine_.seek(pos);
     if (!engine_.playRequested()) playStartPos_ = pos;
 }
 
 void App::toggleLoop() {
-    beginEdit("Loop");
+    if (holdForRecording()) return;
+    beginEdit("Bucle");
     if (project_.loopEnd <= project_.loopStart) {
         if (const Clip* c = project_.findClip(selectedClip_)) {
             project_.loopStart = c->start;
@@ -748,6 +789,7 @@ static void resetSession(App& a) {
     a.export_.fileName[0] = 0;  // el de la cancion que se abra
     a.export_.results.clear();
     a.export_.range = 0;
+    a.export_.waiting = false;
     a.typing_ = {};
     a.afterSave_ = a.afterSaveFailed_ = {};
     a.lyr_.buf = a.lyr_.bufFrom = a.lyr_.put = {};  // la letra a medio escribir era de la otra
@@ -771,7 +813,9 @@ void App::openVoiceLab(const char* tab) {
         newUntitledProject();
         pendingWorkspace_ = "Voice Lab";
     }
-    showVoiceLab_ = true;
+    showVoiceLab_ = vl_.front = true;
+    if (std::exchange(showSong_, false))  // es grande y va por encima: lo taparia casi entero
+        offer("Aquí está Voice Lab. Cuando acabes, la canción sigue donde estaba.", {{"Volver a la canción", [this] { openSong(); }}}, kVioletHi, 60);
     if (*tab) vl_.wantTab = tab;
     va_.manual = false;
 }
@@ -837,13 +881,19 @@ bool App::readableProject(const std::string& file) {
         toast(text, kRed, 12);
         return false;
     }
-    // El archivo danado se queda como esta: la copia se abre a su lado, con sus mismos audios.
+    // El archivo danado no se borra: la copia se abre en su sitio, con sus mismos audios.
     offer(text + " Queda su copia de seguridad anterior: " + recovery::when(recovery::dateOf(copy)) + ".", {{"Abrir la copia", [this, path, copy] {
-        const fs::path to = uniquePath(path.parent_path() / pathFromUtf8(pathToUtf8(path.stem()) + " (recuperada).surge"));
+        // Se queda con su nombre y el danado se aparta con otra extension: con dos .surge juntos, la carpeta ya no se reconoce como un proyecto.
+        const fs::path aside = uniquePath(pathFromUtf8(pathToUtf8(path) + ".danado"));
         std::error_code ec;
-        fs::copy_file(copy, to, ec);
+        fs::rename(path, aside, ec);
+        if (!ec) {
+            fs::copy_file(copy, path, ec);
+            if (std::error_code back; ec) fs::rename(aside, path, back);
+        }
+        platform::persistStorage();
         if (ec) toast("No se ha podido abrir la copia: " + ec.message(), kRed, 10);
-        else switchProject(pathToUtf8(to));
+        else switchProject(pathToUtf8(path));
     }}}, kRed, 60);
     return false;
 }
@@ -935,7 +985,7 @@ bool App::openProject(std::string file) {
         toasts_.back().tag = "faltan";
     } else toast("Proyecto abierto: " + project_.name, kGreen, 3);
     // La copia de emergencia que se descarga cuando el estudio se para trae tambien lo que se estaba grabando.
-    if (const fs::path dir = pathFromUtf8(file).parent_path(); !loose && dir != configDirectory() / "Recovery")
+    if (const fs::path dir = pathFromUtf8(file).parent_path(); !loose && dir != desk_.dir() && dir != desk_.pending())
         if (const recovery::Take take = recovery::findTake(dir); !take.lanes.empty()) {
             recovery::clearTake(dir);
             rescueTake(take);
@@ -949,21 +999,28 @@ bool App::saveProject() {
     std::string err;
     if (projectFile_.empty()) return saveProjectAs(settings_.projectsDir, project_.name);
     fs::path file = pathFromUtf8(projectFile_);
+    bringMediaBack(pathToUtf8(file.parent_path()));
     if (settings_.copyMediaIntoProject) {
         int n = consolidateMedia(pool_, file.parent_path(), err);
         if (!err.empty()) toast(err, kYellow, 8);
         if (n > 0) toast(std::to_string(n) + " archivo(s) copiados a Audio/Originals", kText2, 4);
     }
-    derivedFlushPending(pathToUtf8(file.parent_path()));  // audio calculado que aun esta solo en memoria
+    const std::vector<std::string> homeless = derivedFlushPending(pathToUtf8(file.parent_path()));  // audio que aun esta solo en memoria
     syncPluginStates(*this);
     if (!saveProjectFile(file, project_, pool_, err)) {
-        toast("ERROR al guardar: " + err + ". La version anterior sigue intacta.", kRed, 12);
+        toast("ERROR al guardar: " + err + ". La versión anterior sigue intacta.", kRed, 12);
+        return false;
+    }
+    if (!homeless.empty()) {  // decir «Guardado» seria mentira: esa toma se perderia al cerrar
+        toast("La canción está guardada, pero no cabe en el disco la toma «" + homeless.front() + "»" + (homeless.size() > 1 ? " y " + std::to_string(homeless.size() - 1) + " más" : "") +
+                  ". Haz sitio y guarda otra vez antes de cerrar.", kRed, 30);
         return false;
     }
     dirty_ = false;
     dropToasts("fallo");
     // La copia automatica se queda vieja: el proyecto lo tiene todo, menos lo que se este grabando. Su nota sigue y se apunta otra vez.
-    recovery::clear(configDirectory() / "Recovery", rec_.active);
+    recovery::clear(desk_.dir(), rec_.active || !takeLeft_.lanes.empty());
+    pendingSafe();
     rec_.noted = false;
     settings_.addRecent(projectFile_);
     saveSettings(settings_, err);  // la lista de recientes no debe depender de cerrar bien (web: no hay cierre)
@@ -1015,8 +1072,19 @@ bool App::saveProjectAs(const std::string& parentDir, const std::string& name) {
         toast(err, kRed, 8);
         return false;
     }
+    // Si no se puede guardar ahi (un USB lleno), la cancion sigue siendo la que era, en su sitio.
+    const std::string before = projectFile_;
+    std::map<std::string, std::string> paths;
+    for (const auto& [id, m] : pool_.items()) paths[id] = m->path;
     projectFile_ = pathToUtf8(file);
-    return saveProject();
+    if (saveProject()) return true;
+    std::error_code ec;
+    if (fs::exists(file, ec)) return false;  // guardada esta; lo que falta ya se ha dicho
+    projectFile_ = before;
+    for (const auto& [id, m] : pool_.items())
+        if (const auto it = paths.find(id); it != paths.end()) m->path = it->second;
+    fs::remove_all(file.parent_path(), ec);  // la acabamos de crear
+    return false;
 }
 
 void App::leaveProject(std::function<void()> then, std::function<void()> cancelled) {
@@ -1040,7 +1108,7 @@ void App::saveThen(std::function<void()> then, std::function<void()> failed) {
 void App::backupSoon() { lastAutosave_ = std::chrono::steady_clock::now() - std::chrono::hours(24); }
 
 void App::closeProject() {
-    recovery::clear(configDirectory() / "Recovery");
+    recovery::clear(desk_.dir());
     resetSession(*this);
     project_ = Project();
     projectFile_.clear();
@@ -1054,11 +1122,12 @@ bool App::autosaveTick(bool force) {
     if (!force && (settings_.autosaveMinutes <= 0 || now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes))) return true;
     takeTyped();
     lastAutosave_ = now;
-    const fs::path dir = configDirectory() / "Recovery";
+    const fs::path& dir = desk_.dir();
     std::string err;
     const bool ok = recovery::write(dir, serializeProject(project_, pool_, projectFile_.empty() ? dir : pathFromUtf8(projectDir())), projectFile_, project_.name, err);
     dropToasts("copia");
     if (ok) {
+        pendingSafe();
         statusLine_ = "Copia automática hecha a las " + timestampIso().substr(11, 5);
     } else {
         toast("No se ha podido hacer la copia automática: " + err + ". Guarda la canción.", kYellow, 12);
@@ -1118,7 +1187,7 @@ void App::openProjectZip(const std::string& zip) {
         std::error_code ec;
         if (platform::kIsWeb) fs::remove(pathFromUtf8(zip), ec);  // es una copia nuestra
         return [this, file, name, err, cancelled = job.cancel.load()] {
-            if (!file.empty()) switchProject(pathToUtf8(file), [this, file] {  // no la quiere: lo que se acaba de descomprimir, fuera
+            if (!file.empty()) switchProject(pathToUtf8(file), [file] {  // no la quiere: lo que se acaba de descomprimir, fuera
                 std::error_code e;
                 fs::remove_all(file.parent_path(), e);
                 platform::persistStorage();
@@ -1332,9 +1401,20 @@ void App::startExport() {
         end = clip->end();
     }
     if (end <= start) {
+        export_.waiting = false;
         toast("No hay nada que exportar en el rango elegido", kYellow, 6);
         return;
     }
+    // Un clip sin su audio sonaria en silencio, y la comprobacion lo daria por bueno.
+    const Unready lack = unready(project_, pool_, start, end);
+    if (!lack.coming.empty() && jobs_.busy()) {
+        if (!export_.waiting) toast("Falta por prepararse " + (lack.coming.size() == 1 ? "«" + lack.coming[0] + "»" : std::to_string(lack.coming.size()) + " audios") + ". La exportación empieza sola en cuanto esté.", kCyan, 8);
+        export_.waiting = true;
+        return;
+    }
+    export_.waiting = false;
+    export_.lacks = lack.gone;
+    export_.lacks.insert(export_.lacks.end(), lack.coming.begin(), lack.coming.end());
     // En la web lo exportado no se guarda en el navegador: se descarga.
     fs::path dir = platform::kIsWeb         ? fs::path("/tmp/surge-exports")
                    : projectFile_.empty() ? pathFromUtf8(settings_.projectsDir) / "Exports"
@@ -1390,6 +1470,10 @@ void App::startExport() {
     } else {
         for (const Track& t : project_.tracks)
             if (!t.clips.empty()) items->push_back({alone(t.id, nullptr), fileFor(base + " - " + sanitizeFileName(t.name))});
+    }
+    if (items->empty()) {
+        toast("Ninguna pista tiene nada que exportar", kYellow, 6);
+        return;
     }
     // Proyecto completo: se incluye la cola de reverb y delay tras el ultimo clip.
     if (export_.range == 0) {
@@ -1463,6 +1547,9 @@ void App::startExport() {
     }, [this, w] {
         export_.running = false;
         if (w->cancelled) {
+            std::error_code gone;  // las pistas que ya estaban: a medias no sirven, y la proxima vez mezclarian los nombres
+            for (const ExportResult& r : w->results)
+                if (r.ok) fs::remove(r.path, gone);
             toast("Exportación cancelada", kYellow, 4);
             return;
         }
@@ -1474,7 +1561,10 @@ void App::startExport() {
         } else if (platform::kIsWeb && some) {
             platform::webDownloadFile(pathToUtf8(w->results[0].path), pathToUtf8(w->results[0].path.filename()));
         }
-        if (std::all_of(w->results.begin(), w->results.end(), [](const ExportResult& r) { return r.ok && r.verify.allOk(); }))
+        const bool fine = !w->results.empty() && std::all_of(w->results.begin(), w->results.end(), [](const ExportResult& r) { return r.ok && r.verify.allOk(); });
+        if (fine && !export_.lacks.empty())
+            toast("Exportada, pero sin «" + export_.lacks[0] + "»" + (export_.lacks.size() > 1 ? " y " + std::to_string(export_.lacks.size() - 1) + " más" : "") + ": su audio no se encuentra y va en silencio.", kYellow, 15);
+        else if (fine)
             toast("Exportación terminada y verificada", kGreen, 5);
         else
             toast("La exportación no ha salido bien. En la ventana «Exportar» pone por qué", kRed, 8);
@@ -1553,6 +1643,16 @@ void App::updateMeters() {
 // Fotograma
 // ---------------------------------------------------------------------------
 
+// El espacio y las flechas son de la cancion. Sin esto, ImGui pulsa con el espacio el ultimo boton que se toco y con las flechas
+// va cambiando de boton. Quien va con el teclado recorre los botones con Tab (y ahi las flechas ya son suyas) y los pulsa con Intro.
+void App::claimKeys() {
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || ImGui::GetIO().WantTextInput) return;
+    const ImGuiID me = ImHashStr("surge/teclas");
+    ImGui::SetKeyOwner(ImGuiKey_Space, me);
+    if (ImGui::GetIO().NavVisible) return;
+    for (ImGuiKey k : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_Home, ImGuiKey_End}) ImGui::SetKeyOwner(k, me);
+}
+
 void App::handleShortcuts() {
     ImGuiIO& io = ImGui::GetIO();
     // Con teclas enviadas de golpe (macros, mandos) o a pocos fotogramas, Ctrl puede soltarse en el mismo fotograma
@@ -1580,7 +1680,7 @@ void App::handleShortcuts() {
     const bool idea = previewPath_.rfind("idea:", 0) == 0 && engine_.previewActive();
     if (idea && pressed(ImGuiKey_Space)) return stopPreview();
     if (!hasProject_) return;
-    if (pressed(ImGuiKey_Space)) togglePlay();
+    if (pressed(ImGuiKey_Space) && !(io.NavVisible && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) togglePlay();
     // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
     if (pianoFocused_) {
         if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
@@ -1702,8 +1802,64 @@ void App::frame() {
     }
 }
 
-void App::drawFrame() {
+void App::sizeJobs() {
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double every = now - std::exchange(frameAt_, now), idle = every - frameWork_;
+    // El sonido lo hace este mismo hilo: si esta sonando o grabando, no se le puede tener esperando mas de medio bufer.
+    const bool sound = engine_.isPlaying() || engine_.previewActive() || rec_.active;
+    if (every < 0.5) jobSlice_ = std::clamp(jobSlice_ + (every > 0.11 ? -0.01 : 0.5 * idle), sound ? 0.012 : 0.03, sound ? 0.02 : 0.08);
+}
+
+void App::backstage() {
+    recordTick();  // lo primero: la cola de lo que entra por el microfono no puede llenarse
+    if (platform::kIsWeb && jobSlice_ < 0.1) sizeJobs();  // escondida lleva casi todo el tiempo (surge_web_tick)
     jobs_.poll(jobSlice_);
+    engine_.collectGarbage();
+    importui::tick(*this);
+    linksTick(lk_);
+    voiceAutoTick();
+    // Lo que se pidio detras de otra cosa: sigue aunque la ventana este minimizada.
+    beatui::tick(*this);
+    songui::tick(*this);
+    producerTick();
+    // En este orden: lo estirado parte de lo restaurado y lo afinado, de lo estirado.
+    restoreEnsureRendered();
+    stretchEnsureRendered();
+    tuneEnsureRendered();
+    if (export_.waiting && !export_.running) startExport();
+    autosaveTick();
+    storageTick();
+    settingsTick();
+}
+
+void App::settingsTick(bool now) {
+    if (!platform::kIsWeb || (!now && std::chrono::steady_clock::now() - settingsAt_ < std::chrono::seconds(2))) return;
+    settingsAt_ = std::chrono::steady_clock::now();
+    const std::string text = settingsText(settings_);
+    if (text == settingsSaved_) return;
+    std::string err;
+    if (!settingsSaved_.empty() && saveSettings(settings_, err)) platform::persistStorage();
+    settingsSaved_ = text;
+}
+
+// Las ventanas del estudio solo se dibujan con una cancion delante. Si desde el inicio se pide una, se empieza una nueva.
+void App::windowsNeedSong() {
+    std::vector<bool*> all;
+    for (auto& [key, open] : panels()) all.push_back(open);
+    for (bool* open : {&showLinks_, &showBeat_, &showSong_, &showPrompter_, &showMaster_, &showVocal_, &showProducer_, &showCompose_, &showSmartEdit_, &showLyrics_}) all.push_back(open);
+    std::string now;
+    for (const bool* open : all) now += *open ? '1' : '0';
+    std::vector<bool*> asked;
+    for (size_t i = 0; i < std::min(now.size(), windowsWere_.size()); ++i)
+        if (now[i] == '1' && windowsWere_[i] == '0') asked.push_back(all[i]);
+    windowsWere_ = now;
+    if (asked.empty() || hasProject_) return;
+    newUntitledProject();
+    wanted_ = asked;
+}
+
+void App::drawFrame() {
+    backstage();
     if (styleRebuild_) {
         settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
         applyStyle(uiScale());
@@ -1718,10 +1874,8 @@ void App::drawFrame() {
         }
         for (auto& t : n) toast(t, kYellow, 10);
     }
-    engine_.collectGarbage();
     updateMeters();
     beginLights();
-    recordTick();
     if (!upd_.bootChecked) {
         upd_.bootChecked = true;
         // Solo si la persona lo activo, y como mucho una vez al dia.
@@ -1729,14 +1883,8 @@ void App::drawFrame() {
             update::dueForCheck(settings_.updateLastCheck, int64_t(std::time(nullptr))))
             checkUpdates(false);
     }
-    importui::tick(*this);
-    // En este orden: lo estirado parte de lo restaurado y lo afinado, de lo estirado.
-    restoreEnsureRendered();
-    stretchEnsureRendered();
-    tuneEnsureRendered();
-    autosaveTick();
-    storageTick();
     handleShortcuts();
+    claimKeys();
 
     // Titulo de la ventana con estado de guardado.
     static std::string lastTitle;
@@ -1747,6 +1895,7 @@ void App::drawFrame() {
     }
 
     drawTopBar();
+    windowsNeedSong();
     drawStatusBar();
     if (!testFail_.empty()) {
         ImGui::Begin("prueba");
@@ -1966,8 +2115,10 @@ void App::drawDockspace() {
         buildDefaultLayout(dock, pendingWorkspace_.empty() ? "Produccion" : pendingWorkspace_);
         resetLayout_ = false;
         pendingWorkspace_.clear();
+        for (bool* open : wanted_) *open = true;
         dockWidth_ = vp->WorkSize.x;
     }
+    wanted_.clear();
     // Al arrancar se compara con el ancho que tenia la distribucion guardada.
     ImGuiDockNode* root = ImGui::DockBuilderGetNode(dock);
     const float before = dockWidth_ > 0 ? dockWidth_ : root ? root->Size.x : 0;
@@ -1990,11 +2141,7 @@ void App::drawDockspace() {
     if (showInspector_) drawInspector(*this);
     if (showMixer_) drawMixer(*this);
     if (showVoiceLab_) drawVoiceLab(*this);
-    linksTick(lk_);
-    voiceAutoTick();
     if (showLinks_) linksui::window(*this);
-    beatui::tick(*this);
-    songui::tick(*this);
     if (showBeat_) beatui::window(*this);
     if (showSong_) songui::window(*this);
     voiceui::rightsWindow(*this);  // se puede pedir desde cualquiera de las de arriba
@@ -2010,7 +2157,6 @@ void App::drawDockspace() {
     if (showFxEditor_) drawFxEditor(*this);
     if (showMaster_) drawMastering(*this);
     if (showVocal_) drawVocal(*this);
-    producerTick();
     if (showProducer_) drawProducer(*this);
     if (showCompose_) drawCompose(*this);
     if (showSmartEdit_) drawSmartEdit(*this);

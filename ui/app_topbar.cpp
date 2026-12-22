@@ -222,6 +222,7 @@ void App::drawTopBar() {
                                       : 395 * s;
         static float rest = 0, snapW = 0;  // lo que ocuparon los demas en el fotograma anterior
         const char* const state = !hasProject_ ? "" : isDirty() ? (projectFile_.empty() ? "sin guardar" : "cambios sin guardar") : saveTicket_ ? "guardando..." : projectFile_.empty() ? "sin guardar" : "guardado";
+        const float stateRoom = ImGui::CalcTextSize("cambios sin guardar").x;  // siempre el mismo sitio: al guardar no se mueve ningun boton
         const unsigned stateCol = isDirty() ? kYellow : saveTicket_ || projectFile_.empty() ? kText2 : kGreen;
         float nameMax = (medium ? 200 : 320) * s;
         bool dot = false, snap = true;
@@ -230,7 +231,7 @@ void App::drawTopBar() {
             const float room = vp->Size.x - 2 * ImGui::GetStyle().WindowPadding.x - rightW - 14 * s - rest;
             for (int k = 0; k < 3; ++k) {
                 dot = k > 0, snap = k < 2;
-                const float left = room - (dot ? 10 * s : ImGui::CalcTextSize(state).x) - (snap ? snapW : 0);
+                const float left = room - (dot ? 10 * s : stateRoom) - (snap ? snapW : 0);
                 nameMax = std::clamp(left, 80 * s, most);
                 if (left >= enough) break;
             }
@@ -259,13 +260,18 @@ void App::drawTopBar() {
             if (dot) {
                 const ImVec2 p = ImGui::GetCursorScreenPos();
                 const float hh = ImGui::GetFrameHeight();
-                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * s, p.y + ImGui::GetTextLineHeight() * 0.5f), 4 * s, col(stateCol));
-                ImGui::Dummy(ImVec2(10 * s, hh - 6 * s));
+                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * s, p.y + hh * 0.5f), 4 * s, col(stateCol));
+                ImGui::Dummy(ImVec2(10 * s, hh));
                 ImGui::SetItemTooltip("%s", state);
             } else {
                 ImGui::TextColored(vec(stateCol), "%s", state);
             }
             stateW = ImGui::GetItemRectSize().x;
+            if (!dot && stateW < stateRoom) {
+                ImGui::SameLine(0, 0);
+                ImGui::Dummy(ImVec2(stateRoom - stateW, 1));
+                stateW = stateRoom;
+            }
         } else {
             ImGui::TextDisabled("Sin proyecto");
         }
@@ -285,7 +291,9 @@ void App::drawTopBar() {
 
         // Transporte.
         const bool playing = engine_.playRequested();
-        if (iconButton("start", Icon::ToStart, btn, false, !hp, "Ir al inicio (Inicio)")) seek(0);
+        // En un telefono estrecho no cabe todo: al inicio se va tambien pulsando Detener dos veces.
+        const bool slim = vp->Size.x < 420 * s;
+        if (!slim && iconButton("start", Icon::ToStart, btn, false, !hp, "Ir al inicio (Inicio)")) seek(0);
         if (!tiny) {
         ImGui::SameLine();
         if (iconButton("back", Icon::Back, btn, false, !hp, "Retroceder un compás")) {
@@ -294,7 +302,7 @@ void App::drawTopBar() {
             seek(int64_t(std::max(0.0, std::ceil(double(cur) / bar - 1.0001) * bar)));
         }
         }
-        ImGui::SameLine();
+        if (!slim) ImGui::SameLine();
         if (iconButton("play", playing ? Icon::Pause : Icon::Play, btn, playing, !hp,
                        playing ? "Pausa" : "Reproducir (Espacio)", kGreen)) {
             if (playing)
@@ -316,7 +324,7 @@ void App::drawTopBar() {
         }
         if (!tiny) {
             ImGui::SameLine();
-            if (iconButton("loop", Icon::Loop, btn, hp && project_.loopEnabled, !hp, "Loop (L)", kCyan)) toggleLoop();
+            if (iconButton("loop", Icon::Loop, btn, hp && project_.loopEnabled, !hp, "Bucle (L)", kCyan)) toggleLoop();
         }
         if (!compact) {
             ImGui::SameLine();
@@ -435,7 +443,7 @@ void App::drawTopBar() {
             ImGui::Dummy(ImVec2(12 * s, hh));
             ImGui::SetItemTooltip("%s", !st.running ? "Motor de audio detenido"
                                         : st.nullBackend ? "Sin dispositivo de salida (modo silencioso)"
-                                                         : ("Motor activo: " + st.backend + " - " + st.deviceName).c_str());
+                                                         : ("Motor activo: " + st.backend + " - " + deviceLabel(st.deviceName)).c_str());
             if (ImGui::IsItemClicked()) showAudioSettings_ = true;
         }
         ImGui::SameLine();
@@ -454,7 +462,7 @@ void App::drawTopBar() {
         ImGui::SameLine();
         if (!compact) {
             if (iconButton("ai", Icon::Spark, btn, showProducer_, false,
-                           "SURGE PRODUCER: pídelo con palabras (\"produce la cancion\", \"sube la voz 2 dB\"...). "
+                           "SURGE PRODUCER: pídelo con palabras (\"produce la canción\", \"sube la voz 2 dB\"...). "
                            "Ctrl+K: lista de comandos.",
                            kVioletHi)) {
                 showProducer_ = !showProducer_;
@@ -471,7 +479,7 @@ void App::drawTopBar() {
                     drawTempoControls(true);
                     endSubmenu();
                 }
-                if (ImGui::MenuItem("Loop", nullptr, project_.loopEnabled)) toggleLoop();
+                if (ImGui::MenuItem("Bucle", nullptr, project_.loopEnabled)) toggleLoop();
                 if (ImGui::MenuItem("Comandos de SURGE")) showCommandPalette_ = true;
                 ImGui::Separator();
             } else if (hp && !snap && beginSubmenu("Tempo, compás y ajuste")) {
@@ -503,23 +511,24 @@ void App::drawTopBar() {
             if (ImGui::MenuItem("Abrir proyecto...", "Ctrl+O")) requestOpenProject();
             if (ImGui::MenuItem("Guardar", "Ctrl+S", false, hp)) saveProject();
             if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) {
-                const auto r = platform::pickFolder("Carpeta donde crear el proyecto", settings_.projectsDir);
-                if (r.accepted && !r.paths.empty()) {
-                    saveProjectAs(r.paths[0], project_.name);
-                } else if (!r.available) {
-                    // Sin dialogo de carpetas (web, Linux sin zenity): se pide solo el nombre.
-                    pathPromptTitle_ = "La copia se guarda en " + std::string(platform::kIsWeb ? "este navegador" : settings_.projectsDir) + " y la canción de antes se queda como estaba. ¿Cómo se llama?";
-                    pathPromptName_ = true;
-                    std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
-                    pathPromptCallback_ = [this](const std::string& name) {
-                        if (name.empty()) return;
+                // Primero el nombre, que es lo que casi siempre se quiere cambiar, y despues donde.
+                pathPromptTitle_ = platform::kIsWeb ? "La copia se guarda en este navegador y la canción de antes se queda como estaba. ¿Cómo se llama?"
+                                                    : "La canción de antes se queda como estaba. ¿Cómo se llama la nueva? Después eliges la carpeta.";
+                pathPromptName_ = true;
+                std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
+                pathPromptCallback_ = [this](const std::string& name) {
+                    std::string dir = settings_.projectsDir;
+                    const auto r = platform::pickFolder("Carpeta donde guardar «" + name + "»", dir);
+                    if (r.available && (!r.accepted || r.paths.empty())) return;
+                    if (r.available) dir = r.paths[0];
+                    if (name != project_.name) {
                         beginEdit("Renombrar proyecto");
                         project_.name = name;
                         endEdit();
-                        saveProjectAs(settings_.projectsDir, name);
-                    };
-                    showPathPrompt_ = true;
-                }
+                    }
+                    saveProjectAs(dir, name);
+                };
+                showPathPrompt_ = true;
             }
             if (ImGui::MenuItem(platform::kIsWeb ? "Descargar el proyecto (.zip)..." : "Guardar una copia en ZIP...", nullptr, false, hp && !zipping_)) downloadProject();
             if (ImGui::MenuItem("Importar audio...", "Ctrl+I", false, true)) requestImportDialog();
@@ -596,7 +605,7 @@ void App::drawTopBar() {
                     project_.punchEnabled = !project_.punchEnabled;
                     endEdit();
                 }
-                if (ImGui::MenuItem("Región de pinchazo = región de loop", nullptr, false,
+                if (ImGui::MenuItem("Región de pinchazo = zona de bucle", nullptr, false,
                                     project_.loopEnd > project_.loopStart && !rec_.active))
                     setPunchRange(project_.loopStart, project_.loopEnd, true);
                 ImGui::TextDisabled("Alt + arrastrar en la regla marca la región");
@@ -669,7 +678,7 @@ void App::drawStatusBar() {
                 ImGui::TextColored(vec(kYellow), "Sin salida de audio (modo silencioso)");
             else
                 ImGui::TextColored(vec(kText2), "%s  |  %s  |  %.1f kHz  |  búfer %d x %d", st.backend.c_str(),
-                                   st.deviceName.c_str(), st.sampleRate / 1000.0, st.bufferFrames, std::max(1, st.periods));
+                                   deviceLabel(st.deviceName), st.sampleRate / 1000.0, st.bufferFrames, std::max(1, st.periods));
         } else {
             ImGui::TextColored(vec(kRed), "Motor de audio detenido");
         }

@@ -129,7 +129,14 @@ pero las pruebas deben hacerse sobre copias.
 4. Inicio > «Canción desde la letra». Pega una letra tuya, elige estilo y una voz entrenada en ese ordenador. La primera vez descarga la voz guía (148 MB): prueba a cancelar y a seguir.
 5. Mientras canta, cambia un verso y mueve otra cosa de la canción. Al acabar, lo tuyo sigue y ese verso queda pendiente.
 6. **Escúchala**: si se entiende la letra, si suena a esa persona y si hay algo metálico. Prueba «otra toma» en el peor verso.
-7. Desenchufa el micrófono o cierra el programa desde el Administrador de tareas mientras grabas. Al abrirlo debe ofrecer la toma y ponerla en su sitio.
+7. Pon una base tuya (un MP3), borra la instrumental de SURGE y canta encima: la voz debe quedar a la altura de la música, ni enterrada ni gritando.
+
+### Grabar y guardar (1.11)
+1. Desenchufa el micrófono o cierra el programa desde el Administrador de tareas mientras grabas. Al abrirlo debe ofrecer la toma y ponerla en su sitio. Ciérralo sin contestar y ábrelo: tiene que volver a ofrecerla.
+2. Graba un minuto con la ventana minimizada, y otro moviendo la ventana y con el cuadro de «Abrir» en pantalla. No debe faltar nada.
+3. Graba encima una toma más corta: suena la nueva, y con «Ver las tomas» salen las dos.
+4. Abre SURGE dos veces, haz cambios en las dos y cierra una desde el Administrador de tareas. Al abrirlo ofrece lo de esa, y la otra sigue con lo suyo.
+5. Con la canción abierta, cambia el nombre de su carpeta en el Explorador y guarda: avisa y no falta ningún audio al volver a abrirla.
 
 ## 4. Voice Lab en CPU
 
@@ -184,9 +191,9 @@ armonía va en la tonalidad de la canción y que los dobles no suenan a eco. Nun
 ## 7. Instalador (1.9: actualizar y desinstalar)
 
 1. Con la 1.0.0 instalada (o instala `SurgeStudioAI-1.0.0-Setup-x64.exe`), crea un proyecto y guarda.
-2. Ejecuta `SurgeStudioAI-1.10.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
+2. Ejecuta `SurgeStudioAI-1.11.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
    bienvenida debe decir "Se actualizara la version 1.0.0 que ya tienes instalada".
-3. Abre desde Inicio: Acerca de = 1.10.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
+3. Abre desde Inicio: Acerca de = 1.11.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
    siguen ahi. En "Aplicaciones instaladas" aparece una sola entrada, con la version nueva y su tamano.
 4. Prueba tambien con el programa abierto: debe pedir cerrarlo y no romper nada.
 5. Desinstala desde "Aplicaciones instaladas". La pantalla de confirmacion dice que tus datos no se borran.
@@ -199,7 +206,7 @@ se ha podido ejecutar. Wine tampoco sustituye a Windows.
 
 ## 8. Rendimiento (1.9)
 
-1. Descomprime `SurgeStudioAI-1.10.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
+1. Descomprime `SurgeStudioAI-1.11.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
    `surge_bench.exe > medidas.md` (unos minutos, con el resto de programas cerrados). Devuelve `medidas.md`.
 2. En la app, abre la plantilla "Voz sobre un beat" con audio, reproduce con bufer 256 y 128 en WASAPI exclusivo:
    anota si hay cortes y la latencia que muestra Audio y dispositivos.

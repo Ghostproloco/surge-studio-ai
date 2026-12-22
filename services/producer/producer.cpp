@@ -1535,11 +1535,6 @@ std::string producerHelp() {
 // Mezcla automatica
 // ===========================================================================
 
-bool isVocalRole(TrackRole r) {
-    return r == TrackRole::LeadVocal || r == TrackRole::SecondVocal || r == TrackRole::Doubles || r == TrackRole::Harmonies ||
-           r == TrackRole::Adlibs;
-}
-
 TrackRole guessRoleFromName(const std::string& name) {
     const std::string n = " " + producerNormalize(name) + " ";
     auto has = [&](const char* w) { return n.find(w) != std::string::npos; };

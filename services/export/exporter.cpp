@@ -9,59 +9,56 @@
 #include "engine/audio/media_decoder.h"
 #include "engine/rendering/renderer.h"
 #include "services/export/flac_writer.h"
+#include "services/jobs/job_manager.h"
 #include "services/util/sysinfo.h"
 
 namespace surge {
 
-namespace {
+static_assert(OfflineMix::kBlock == Renderer::kMaxBlock);
 
-// La mezcla de [start, end), de principio a fin y por trozos.
-class MixSource {
-public:
-    MixSource(const RenderGraph& g, int64_t start, int64_t end) : g_(g), start_(start), end_(end), pos_(start) {
-        renderer_.setSampleRate(g.sampleRate);
-        rewind();
-    }
-
-    void rewind() {
-        renderer_.reset();
-        pos_ = start_;
-        // Las cadenas con latencia de buses y master las ceba el propio renderizador, igual que en directo. Solo si piden
-        // mas de un bloque (un complemento con mucha latencia en un bus) se renderiza antes lo que falta y se descarta.
-        if (g_.prerollFrames <= Renderer::kMaxBlock) return;
-        std::vector<float> junk[2] = {std::vector<float>(Renderer::kMaxBlock), std::vector<float>(Renderer::kMaxBlock)};
-        for (int64_t p = start_ - g_.prerollFrames; p < start_;) {
-            const int n = int(std::min<int64_t>(Renderer::kMaxBlock, start_ - p));
-            renderer_.render(g_, p, n, junk[0].data(), junk[1].data(), nullptr);
-            p += n;
-        }
-    }
-
-    // Como mucho un bloque. Devuelve los fotogramas que da; 0 = no hay mas.
-    int read(float* l, float* r) {
-        const int n = int(std::min<int64_t>(Renderer::kMaxBlock, end_ - pos_));
-        if (n > 0) renderer_.render(g_, pos_, n, l, r, nullptr);
-        pos_ += std::max(0, n);
-        return std::max(0, n);
-    }
-
-private:
-    const RenderGraph& g_;
-    int64_t start_, end_, pos_;
-    Renderer renderer_;
+struct OfflineMix::State {
+    const RenderGraph& g;
+    int64_t start, end, pos;
+    Renderer renderer;
 };
 
-}  // namespace
+OfflineMix::OfflineMix(const RenderGraph& g, int64_t start, int64_t end) : s_(new State{g, start, end, start, {}}) {
+    s_->renderer.setSampleRate(g.sampleRate);
+    rewind();
+}
+OfflineMix::~OfflineMix() = default;
+
+void OfflineMix::rewind() {
+    s_->renderer.reset();
+    s_->pos = s_->start;
+    // Las cadenas con latencia de buses y master las ceba el propio renderizador, igual que en directo. Solo si piden
+    // mas de un bloque (un complemento con mucha latencia en un bus) se renderiza antes lo que falta y se descarta.
+    if (s_->g.prerollFrames <= kBlock) return;
+    std::vector<float> junk[2] = {std::vector<float>(kBlock), std::vector<float>(kBlock)};
+    for (int64_t p = s_->start - s_->g.prerollFrames; p < s_->start;) {
+        const int n = int(std::min<int64_t>(kBlock, s_->start - p));
+        s_->renderer.render(s_->g, p, n, junk[0].data(), junk[1].data(), nullptr);
+        p += n;
+    }
+}
+
+int OfflineMix::read(float* l, float* r) {
+    const int n = int(std::max<int64_t>(0, std::min<int64_t>(kBlock, s_->end - s_->pos)));
+    if (n > 0) s_->renderer.render(s_->g, s_->pos, n, l, r, nullptr);
+    s_->pos += n;
+    return n;
+}
 
 std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t start, int64_t end, ExportProgress* progress) {
     if (end <= start) return nullptr;
     auto out = std::make_shared<AudioBuffer>();
     out->allocate(2, end - start, graph.sampleRate);
-    const auto mix = std::make_unique<MixSource>(graph, start, end);  // ~20 KB: mejor en el montón
+    OfflineMix mix(graph, start, end);
     for (int64_t done = 0; done < end - start;) {
         if (progress && progress->cancel.load()) return nullptr;
-        done += mix->read(out->channels[0].data() + done, out->channels[1].data() + done);
+        done += mix.read(out->channels[0].data() + done, out->channels[1].data() + done);
         if (progress) progress->fraction.store(0.8 * double(done) / double(end - start));
+        pulse();
     }
     return out;
 }
@@ -91,7 +88,7 @@ struct MixExport::State {
     Phase phase = Phase::Begin;
     ExportResult result;
 
-    std::unique_ptr<MixSource> mix;
+    std::unique_ptr<OfflineMix> mix;
     std::shared_ptr<AudioBuffer> kept;  // la mezcla de la primera pasada, si cabe: asi no se calcula dos veces
     bool keeping = false;
     std::vector<dsp::Resampler> conv;
@@ -107,6 +104,8 @@ struct MixExport::State {
     MediaInfo backInfo;
     std::vector<float> chunk;
     float backPeak = 0;
+    double backSum = 0;  // de cuadrados, y de cuantas muestras
+    int64_t backCount = 0;
 
     bool converts() const { return out != graph.sampleRate; }
 
@@ -122,7 +121,7 @@ struct MixExport::State {
         conv.assign(2, dsp::Resampler(graph.sampleRate, out));
         if (kept && !keeping) return;  // se lee de ahi
         if (mix) mix->rewind();
-        else mix = std::make_unique<MixSource>(graph, req.start, req.end);
+        else mix = std::make_unique<OfflineMix>(graph, req.start, req.end);
     }
 
     // El siguiente trozo de la mezcla, ya a la frecuencia del archivo, en 'wet'. False = no hay mas (y 'wet' trae lo ultimo).
@@ -232,7 +231,9 @@ struct MixExport::State {
     // Vuelve a leer lo escrito, por trozos.
     bool verify() {
         const size_t got = back.read(chunk.data(), kReadBack);
-        for (size_t i = 0; i < got * (backInfo.channels == 1 ? 1 : 2); ++i) backPeak = std::max(backPeak, std::fabs(chunk[i]));
+        const size_t n = got * (backInfo.channels == 1 ? 1 : 2);
+        for (size_t i = 0; i < n; ++i) backPeak = std::max(backPeak, std::fabs(chunk[i])), backSum += double(chunk[i]) * chunk[i];
+        backCount += int64_t(n);
         result.verify.framesRead += int64_t(got);
         return got > 0 || finish();
     }
@@ -247,7 +248,10 @@ struct MixExport::State {
             if (req.mp3) {
                 // Con perdida: como mucho un fotograma de diferencia y 1,5 dB de pico.
                 v.durationOk = std::fabs(v.seconds - double(v.framesRead) / std::max(1, backInfo.sampleRate)) <= 1152.0 / out + 1e-6;
-                v.peakOk = v.notEmpty == (v.peakRenderedDb > -120.0) && std::fabs(v.peakReadDb - v.peakRenderedDb) <= 1.5;
+                // Comprimir mueve los picos (3 dB en unas palmas, 4 en un ruido) sin que se oiga: lo que delata un archivo roto o
+                // mudo es el nivel medio.
+                const double rms = 10 * std::log10(std::max(1e-30, backCount ? backSum / double(backCount) : 0.0));
+                v.peakOk = result.levels.rmsDb < -60 || std::fabs(rms - result.levels.rmsDb) <= 6;
             } else {
                 v.durationOk = v.framesRead == v.framesWritten;
                 // Tolerancia: cuantizacion + dither (16 bits: ~1e-4 lineal).

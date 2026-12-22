@@ -161,7 +161,7 @@ static void clipInspector(App& app, Clip& c) {
             const std::string how = std::string(khz) + ", " + (ch == 1 ? "mono" : ch == 2 ? "estereo" : std::to_string(ch) + " canales");
             infoRow(app, "Formato", how, fmt + ", " + how);
             ImGui::PushTextWrapPos(0);
-            if (media->info.sampleRate != int(sr)) ImGui::TextDisabled("Pasado a %.10g kHz al importar; el archivo no se toca.", sr / 1000.0);
+            if (media->info.sampleRate != int(sr)) dimText("Pasado a %.10g kHz al importar; el archivo no se toca.", sr / 1000.0);
             ImGui::PopTextWrapPos();
         }
         ImGui::PushTextWrapPos(0);
@@ -235,7 +235,7 @@ static void trackInspector(App& app, Track& t) {
     if (editFloat(app, "Altura", &hgt, 0.5f, 40.0f, 400.0f, "%.0f px", "Altura de pista")) t.height = hgt;
     ImGui::TextDisabled("Estado");
     ImGui::SameLine(130 * s);
-    const ImVec2 bs(34 * s, 20 * s);
+    const ImVec2 bs(std::min(34 * s, std::floor((ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3)), 20 * s);
     if (chipButton("M", t.mute, kYellow, bs, "Silenciar")) {
         app.beginEdit("Mute");
         t.mute = !t.mute;
@@ -344,7 +344,7 @@ static void trackInspector(App& app, Track& t) {
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Efectos SURGE");
     ImGui::PopFont();
-    ImGui::TextDisabled("En orden de procesado, antes del fader.");
+    dimText("En orden de procesado, antes del fader.");
     drawFxChain(app, t.inserts, "insp", false, true);
     if (!app.project_.findTrack(t.id)) return;
     ImGui::Spacing();
@@ -387,7 +387,7 @@ void drawInspector(App& app) {
         infoRow(app, "Archivo", app.projectFile_.empty() ? "(sin guardar)" : fitPath(app.projectFile_, 1e6f));
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Selecciona una pista o un clip para ver sus propiedades.");
+        dimText("Selecciona una pista o un clip para ver sus propiedades.");
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         ImGui::TextDisabled("Marcadores");

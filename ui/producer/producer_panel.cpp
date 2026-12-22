@@ -233,7 +233,7 @@ void App::producerExecute() {
 void App::producerTick() {
     if (producer_.queue.empty() && !producer_.grouped) return;
     // Los pasos que dependen de un trabajo en segundo plano esperan a que termine.
-    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || vocal_.running || vocal_.partsRunning || bt_->changing || songui::busy(*sg_); };
+    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || export_.waiting || vocal_.running || vocal_.partsRunning || bt_->changing || songui::busy(*sg_); };
     while (!producer_.queue.empty() && !busy()) {
         const ProducerStep st = producer_.queue.front();
         producer_.queue.erase(producer_.queue.begin());
@@ -298,46 +298,58 @@ bool App::producerAutoStart(const std::string& preset, std::string& error) {
     auto prog = producer_.progress;
     auto cancel = producer_.cancel;
     const std::string projectId = project_.id;
-    jobs_.submit("Mezclando", [this, items, prep, prog, cancel, preset, projectId](Job& job) -> std::function<void()> {
-        auto lufs = std::make_shared<std::map<std::string, double>>();
-        for (size_t i = 0; i < items->size(); ++i) {
-            if (job.cancel.load()) cancel->store(true);
-            if (cancel->load()) break;
-            ExportProgress ep;
-            std::shared_ptr<AudioBuffer> out;
-            {
-                ProgressMirror mirror([&] {
-                    if (job.cancel.load() || cancel->load()) ep.cancel.store(true);
-                    const double f = (double(i) + ep.fraction.load()) / double(items->size());
-                    prog->store(f);
-                    job.progress.store(f);
-                });
-                out = renderOffline(*(*items)[i].graph, 0, (*items)[i].end, &ep);
-            }
-            if (out) (*lufs)[(*items)[i].id] = measureLevels(*out).integratedLufs;
+    auto lufs = std::make_shared<std::map<std::string, double>>();
+    // Se mide mientras se mezcla, sin guardar el audio, y a ratos: en el navegador la pantalla no se para.
+    struct Listen {
+        size_t item = 0;
+        int64_t at = 0;
+        std::unique_ptr<OfflineMix> mix;
+        std::unique_ptr<LevelMeter> meter;
+        std::vector<float> l = std::vector<float>(OfflineMix::kBlock), r = l;
+    };
+    jobs_.submitSteps("Mezclando", [items, lufs, prog, cancel, w = std::make_shared<Listen>()](Job& job) {
+        if (job.cancel.load()) cancel->store(true);
+        if (cancel->load() || w->item >= items->size()) return false;
+        const Item& it = (*items)[w->item];
+        if (!w->mix) {
+            w->mix = std::make_unique<OfflineMix>(*it.graph, 0, it.end);
+            w->meter = std::make_unique<LevelMeter>(it.graph->sampleRate, 2);
+            w->at = 0;
         }
-        return [this, prep, lufs, cancel, preset, projectId]() {
-            producer_.autoRunning = false;
-            if (!hasProject_ || project_.id != projectId || cancel->load()) {
-                producerSay("Mezcla automática cancelada.", kYellow);
-                producer_.queue.clear();
-                return;
-            }
-            finishAutoMix(*prep, *lufs);
-            beginEdit("Mezcla automática");
-            applyAutoMix(project_, prep->planned);
-            endEdit();
-            producerSay("Mezcla automática hecha:", kGreen, prep->notes);
-            if (preset != "none") {
-                std::string err;
-                if (masteringStart(preset, err)) {
-                    producerSay("Masterizando... el resultado aparece también en la ventana Mastering.", kText2);
-                    showMaster_ = true;
-                } else {
-                    producerSay("Mastering: " + err, kRed);
-                }
-            }
-        };
+        const int n = w->mix->read(w->l.data(), w->r.data());
+        if (n > 0) {
+            const float* const both[2] = {w->l.data(), w->r.data()};
+            w->meter->process(both, n);
+            w->at += n;
+        } else {
+            (*lufs)[it.id] = w->meter->finish().integratedLufs;
+            w->mix.reset();
+            ++w->item;
+        }
+        const double f = (double(w->item) + (n > 0 ? double(w->at) / double(std::max<int64_t>(1, it.end)) : 0.0)) / double(items->size());
+        prog->store(f);
+        job.progress.store(f);
+        return true;
+    }, [this, prep, lufs, cancel, preset, projectId] {
+        producer_.autoRunning = false;
+        if (!hasProject_ || project_.id != projectId || cancel->load()) {
+            producerSay("Mezcla automática cancelada.", kYellow);
+            producer_.queue.clear();
+            return;
+        }
+        finishAutoMix(*prep, *lufs);
+        beginEdit("Mezcla automática");
+        applyAutoMix(project_, prep->planned);
+        endEdit();
+        producerSay("Mezcla automática hecha:", kGreen, prep->notes);
+        if (preset == "none") return;
+        std::string err;
+        if (masteringStart(preset, err)) {
+            producerSay("Masterizando... el resultado aparece también en la ventana Mastering.", kText2);
+            showMaster_ = true;
+        } else {
+            producerSay("Mastering: " + err, kRed);
+        }
     }, [this](const std::string&) { producer_.autoRunning = false; });
     return true;
 }
@@ -534,7 +546,7 @@ void drawProducer(App& app) {
         ImGui::SameLine();
         if (ImGui::Button("Cancelar", ImVec2(-1, 0)) && P.cancel) P.cancel->store(true);
     } else if (!P.queue.empty()) {
-        ImGui::TextDisabled("Esperando a que termine el paso anterior (%d pendiente/s)...", int(P.queue.size()));
+        dimText("Esperando a que termine el paso anterior (%d pendiente/s)...", int(P.queue.size()));
     }
 
     // Entrada.

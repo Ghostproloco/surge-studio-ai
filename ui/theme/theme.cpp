@@ -1,5 +1,7 @@
 #include "ui/theme/theme.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 
@@ -48,6 +50,19 @@ const std::vector<Accent>& accents() {
         {"amber", "Ambar", 0xF5B950},
     };
     return a;
+}
+
+// Contraste entre dos colores, de 1 (iguales) a 21 (blanco y negro): la medida de WCAG.
+static float contrastRatio(unsigned a, unsigned b) {
+    const auto light = [](unsigned c) {
+        const auto lin = [](unsigned v) {
+            const float x = float(v & 0xFF) / 255.0f;
+            return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+        };
+        return 0.2126f * lin(c >> 16) + 0.7152f * lin(c >> 8) + 0.0722f * lin(c);
+    };
+    const float x = light(a), y = light(b);
+    return (std::max(x, y) + 0.05f) / (std::min(x, y) + 0.05f);
 }
 
 static const Palette* gCurrent = nullptr;
@@ -183,9 +198,11 @@ void applyStyle(float scale) {
     c[ImGuiCol_CheckMark] = vec(kVioletHi);
     c[ImGuiCol_SliderGrab] = vec(kVioletHi);
     c[ImGuiCol_SliderGrabActive] = vec(kVioletHi);
-    c[ImGuiCol_Button] = vec(mix(kPanelHi, kBorder, 0.7f));
-    c[ImGuiCol_ButtonHovered] = vec(mix(kPanelHi, kBorder, 0.95f));
-    c[ImGuiCol_ButtonActive] = vec(mix(kPanelHi, kBorder, 0.45f));
+    // Con un borde muy claro (alto contraste) el boton salia gris medio y se leia peor que en los demas temas.
+    const float lift = contrastRatio(kText2, mix(kPanelHi, kBorder, 0.7f)) < 5.0f ? 0.3f : 1.0f;
+    c[ImGuiCol_Button] = vec(mix(kPanelHi, kBorder, 0.7f * lift));
+    c[ImGuiCol_ButtonHovered] = vec(mix(kPanelHi, kBorder, 0.95f * lift));
+    c[ImGuiCol_ButtonActive] = vec(mix(kPanelHi, kBorder, 0.45f * lift));
     c[ImGuiCol_Header] = vec(mix(kPanel, kViolet, 0.22f));
     c[ImGuiCol_HeaderHovered] = vec(mix(kPanel, kViolet, 0.32f));
     c[ImGuiCol_HeaderActive] = vec(mix(kPanel, kViolet, 0.45f));

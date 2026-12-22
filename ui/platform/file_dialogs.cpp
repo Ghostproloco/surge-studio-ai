@@ -1,5 +1,7 @@
 #include "ui/platform/file_dialogs.h"
 
+#include "engine/audio/audio_buffer.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -27,6 +29,9 @@ extern char** environ;
 #endif
 
 namespace surge::platform {
+
+std::function<void()> onWait;
+[[maybe_unused]] static const std::thread::id g_mainThread = std::this_thread::get_id();
 
 #ifdef _WIN32
 
@@ -381,6 +386,42 @@ bool webStorageAtRisk() {
     return EM_ASM_INT({ return window.surgeWeb && window.surgeWeb.space ? window.surgeWeb.space(2) : 0; }) != 0;
 }
 
+int workStart(const std::string& kind, const std::string& text, int rate) {
+    return EM_ASM_INT({ const w = window.surgeWeb && window.surgeWeb.work; return w ? w.start(UTF8ToString($0), UTF8ToString($1), $2) : 0; }, kind.c_str(), text.c_str(), rate);
+}
+void workFeed(int id, const float* l, const float* r, int frames) {
+    EM_ASM({
+        const trozo = Array.of($1, $2).filter((p) => p).map((p) => HEAPF32.slice(p >> 2, (p >> 2) + $3));
+        window.surgeWeb.work.feed($0, trozo);
+    }, id, l, r, frames);
+}
+void workGo(int id) { EM_ASM({ window.surgeWeb.work.go($0); }, id); }
+void workStop(int id) { EM_ASM({ window.surgeWeb.work.stop($0); }, id); }
+
+static std::string takeText(char* p) {
+    std::string s = p ? p : "";
+    std::free(p);
+    return s;
+}
+int workState(int id, double& progress, std::string& why) {
+    progress = EM_ASM_DOUBLE({ return window.surgeWeb.work.progress($0); }, id);
+    const int state = EM_ASM_INT({ return window.surgeWeb.work.state($0); }, id);
+    if (state < 0) why = takeText(static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(window.surgeWeb.work.why($0)); }, id)));
+    return state;
+}
+void workTake(int id, std::string& text, std::shared_ptr<const AudioBuffer>& audio) {
+    text = takeText(static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(window.surgeWeb.work.text($0)); }, id)));
+    const int channels = EM_ASM_INT({ return window.surgeWeb.work.audio($0).length; }, id);
+    if (channels > 0) {
+        const int frames = EM_ASM_INT({ return window.surgeWeb.work.audio($0)[0].length; }, id);
+        const auto a = std::make_shared<AudioBuffer>();
+        a->allocate(channels, frames, EM_ASM_INT({ return window.surgeWeb.work.rate($0); }, id));
+        for (int c = 0; c < channels; ++c) EM_ASM({ HEAPF32.set(window.surgeWeb.work.audio($0)[$1], $2 >> 2); }, id, c, a->channels[size_t(c)].data());
+        audio = a;
+    }
+    workStop(id);
+}
+
 static std::string g_clip;
 
 void webSetClipboard(const std::string& text) {
@@ -430,6 +471,7 @@ bool runProcessCapture(const std::vector<std::string>& args, std::string& output
     for (;;) {
         pollfd p{fds[0], POLLIN, 0};
         int pr = poll(&p, 1, 50);
+        if (onWait && std::this_thread::get_id() == g_mainThread) onWait();
         if (pr > 0) {
             ssize_t n = read(fds[0], buf, sizeof buf);
             if (n <= 0) break;
@@ -616,6 +658,12 @@ void webPickMidiFile() {}
 void webPickProject() {}
 void webDownloadFile(const std::string&, const std::string&) {}
 int persistStorage(bool) { return 0; }
+int workStart(const std::string&, const std::string&, int) { return 0; }
+void workFeed(int, const float*, const float*, int) {}
+void workGo(int) {}
+int workState(int, double&, std::string&) { return -2; }
+void workTake(int, std::string&, std::shared_ptr<const AudioBuffer>&) {}
+void workStop(int) {}
 void webStorageSpace(uint64_t& used, uint64_t& quota) { used = quota = 0; }
 bool webStorageAtRisk() { return false; }
 void webShareClipboard() {}

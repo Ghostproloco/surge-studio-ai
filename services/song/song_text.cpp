@@ -100,7 +100,7 @@ bool requestIn(const json& j, SongRequest& r) {
 
 std::string songToText(const Song& s) {
     json j = {{"v", kVersion}, {"request", requestOut(s.request)}, {"beat", beat::requestToText(s.beat)}, {"title", s.title}, {"bpm", s.bpm}, {"meter", json::array({s.num, s.den})},
-              {"key", s.key}, {"scale", int(s.scale)}, {"range", json::array({s.low, s.high})}, {"sungBy", s.sungBy}, {"lufs", json::array({s.musicLufs, s.mixLufs})},
+              {"key", s.key}, {"scale", int(s.scale)}, {"range", json::array({s.low, s.high})}, {"sungBy", s.sungBy},
               {"style", json::array({s.style.glide, s.style.vibrato, s.style.tune, s.style.energy, s.style.breath, s.style.loose})}};
     json chords = json::array(), sections = json::array(), parts = json::array(), notices = json::array();
     for (size_t i = 0; i < s.chords.size(); ++i) chords.push_back(json::array({s.chords[i].root, int(s.chords[i].quality), s.chords[i].bass, s.chordTicks[i]}));
@@ -153,7 +153,6 @@ bool songFromText(const std::string& text, Song& out) {
         s.low = std::clamp(j.at("range").at(0).get<int>(), 0, 127);
         s.high = std::clamp(j.at("range").at(1).get<int>(), 0, 127);
         s.sungBy = j.value("sungBy", "");
-        if (const json lufs = j.value("lufs", json::array()); lufs.size() == 2) s.musicLufs = lufs[0].get<double>(), s.mixLufs = lufs[1].get<double>();
         const json& st = j.at("style");
         float* to[] = {&s.style.glide, &s.style.vibrato, &s.style.tune, &s.style.energy, &s.style.breath, &s.style.loose};
         for (size_t i = 0; i < 6; ++i) *to[i] = std::clamp(st.at(i).get<float>(), 0.0f, 1.0f);

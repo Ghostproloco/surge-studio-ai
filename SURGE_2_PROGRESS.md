@@ -101,6 +101,9 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Web: guardado confirmado, sin sitio, copia automática y rescate de la toma | Probada manualmente | En Chromium (Linux): recargar y matar la pestaña guardando y grabando |
 | Web: exportar por trozos, cancelar y pistas en un ZIP | Probada manualmente | Una hora de audio exportada en Chromium y comprobada con ffprobe |
 | Web: proyectos en ZIP, sitio que ocupan, arrastrar y portapapeles | Probada manualmente | En Chromium (Linux) |
+| Web: los cálculos largos no paran la página | Probada manualmente | En Chromium (Linux, sin tarjeta gráfica), el parón más largo de cada uno: instrumental de 1 min, 0,14 s; canción desde la letra, 0,20 s; y con una voz de 3 minutos, restaurar 0,09 s, estirar 0,13 s, analizar 0,16 s, respiraciones 0,18 s, notas 0,17 s, dobles 0,55 s, mezcla automática 0,16 s. El resultado es idéntico al del escritorio (pruebas `encargo_`) |
+| Grabar encima de otra toma, minimizar grabando, dos ventanas, y no perder lo que se ofrece al arrancar | Probada automáticamente | Pruebas `tomas_`, `recuperacion_` y `candado_`; la toma corta sobre otra larga, también en Chromium. Lo de minimizar, sin probar en Windows |
+| Un verso cantado de nuevo, o cambiado por otro más corto, suena solo él | Probada automáticamente | Prueba `cancion_un_verso_cantado_de_nuevo_suena_solo`: cuatro estilos y más de treinta versos |
 | Proyecto dañado que se abre desde su copia, audios cortados, grabación con huecos en su sitio | Probada automáticamente | Pruebas `proyecto_danado`, `archivo_cortado` y `grabacion_que_desborda` |
 | Todo lo anterior en Windows, con GPU, en Safari o en un teléfono | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md` |
 

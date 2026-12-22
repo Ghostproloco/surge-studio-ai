@@ -265,7 +265,7 @@ static void engineTab(App& app) {
         const std::string dev = vl.install.device == "cuda" ? "GPU NVIDIA (CUDA)" : vl.install.device == "mps" ? "GPU Apple" : "CPU";
         status(true, kYellow, "Instalado y listo: PyTorch " + vl.install.torch + " en " + dev + ", Python " + vl.install.python +
                                   (vl.install.flavor == "cuda" ? " (motor GPU)." : " (motor CPU)."));
-        ImGui::TextDisabled("Todo se hace en este equipo. Tu voz no se envía a ningún sitio.");
+        dimText("Todo se hace en este equipo. Tu voz no se envía a ningún sitio.");
         if (ImGui::SmallButton("Reparar")) {
             if (vl.python.ok)
                 vl.confirmInstall = true;
@@ -372,6 +372,7 @@ static void engineDialogs(App& app) {
 }
 
 void drawVoiceLab(App& app) {
+    if (std::exchange(app.vl_.front, false)) ImGui::SetNextWindowFocus();
     if (!ImGui::Begin("Voice Lab###voicelab", &app.showVoiceLab_)) {
         ImGui::End();
         return;

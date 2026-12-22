@@ -222,13 +222,16 @@ bool WavStreamWriter::patchHeader() {
     put32(h, uint32_t(std::min<int64_t>(frames_, 0xFFFFFFFFll)));
     putTag(h, "data");
     put32(h, dataBytes);
-    const long end = std::ftell(f_);
     if (std::fseek(f_, 0, SEEK_SET) != 0) return false;
     const bool ok = std::fwrite(h.data(), 1, h.size(), f_) == h.size();
-    if (end > long(h.size())) std::fseek(f_, end, SEEK_SET);
-    std::fflush(f_);
+    // Y a seguir por el final. Sin preguntar donde estaba: en Windows, ftell no sabe pasar de 2 GB (hora y media en estereo).
+#ifdef _WIN32
+    const bool back = _fseeki64(f_, 0, SEEK_END) == 0;
+#else
+    const bool back = std::fseek(f_, 0, SEEK_END) == 0;
+#endif
     sinceHeader_ = 0;
-    return ok;
+    return ok && back && std::fflush(f_) == 0;
 }
 
 bool WavStreamWriter::append(const float* x, size_t frames) {
@@ -242,7 +245,10 @@ bool WavStreamWriter::append(const float* x, size_t frames) {
     }
     frames_ += int64_t(frames);
     sinceHeader_ += int64_t(frames);
-    if (sinceHeader_ >= sampleRate_) patchHeader();
+    if (sinceHeader_ >= sampleRate_ && !patchHeader()) {
+        failed_ = true;
+        return false;
+    }
     return true;
 }
 

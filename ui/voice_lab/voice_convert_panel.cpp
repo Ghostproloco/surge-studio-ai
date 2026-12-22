@@ -510,9 +510,9 @@ static void keySection(App& app, voice::VoiceCard* card) {
     int mode = p.key == voice::KeyMode::Octaves ? 0 : p.key == voice::KeyMode::Semitones ? 1 : 2;
     if (segmented("tono", &mode, modes, 3)) p.key = keys[mode];
     if (p.key == voice::KeyMode::Octaves)
-        ImGui::TextDisabled("Mueve la toma de octava en octava: sigues en la tonalidad de la canción.");
+        dimText("Mueve la toma de octava en octava: sigues en la tonalidad de la canción.");
     else if (p.key == voice::KeyMode::Semitones)
-        ImGui::TextDisabled("Semitono a semitono, para voz hablada o a capela: puede cambiar la tonalidad.");
+        dimText("Semitono a semitono, para voz hablada o a capela: puede cambiar la tonalidad.");
     else {
         int st = int(std::lround(p.transpose));
         ImGui::SetNextItemWidth(-1);
@@ -542,7 +542,7 @@ static void keySection(App& app, voice::VoiceCard* card) {
             next.registerName = names[r];
             app.voiceSaveCard(next);
         }
-        if (r == 0) ImGui::TextDisabled("Este modelo no lo dice. Con ese dato el tono automático acierta.");
+        if (r == 0) dimText("Este modelo no lo dice. Con ese dato el tono automático acierta.");
     }
 }
 
@@ -630,7 +630,7 @@ static void settingsColumn(App& app, const std::vector<App::VoiceTake>& takes) {
     else if (takes.size() == 1)
         ImGui::TextDisabled("Un clip, %s de voz.", formatTime(secs).c_str());
     else
-        ImGui::TextDisabled("%d clips, %s de voz. Todos con el mismo tono, en una pista nueva.", int(takes.size()), formatTime(secs).c_str());
+        dimText("%d clips, %s de voz. Todos con el mismo tono, en una pista nueva.", int(takes.size()), formatTime(secs).c_str());
     ImGui::Spacing();
 
     title("Estilo");
@@ -646,7 +646,7 @@ static void settingsColumn(App& app, const std::vector<App::VoiceTake>& takes) {
         if (optionTile(presets[i].id, icons[i], presets[i].label, presets[i].tip, now == &presets[i], tile)) voice::applyPreset(presets[i], vl.params);
     }
     ImGui::PopStyleVar();
-    if (!now) ImGui::TextDisabled("Ajustes a tu medida. Elige un estilo para volver a sus valores.");
+    if (!now) dimText("Ajustes a tu medida. Elige un estilo para volver a sus valores.");
     ImGui::Spacing();
     keySection(app, card);
     ImGui::Spacing();
@@ -696,7 +696,7 @@ static void actionsColumn(App& app, const std::vector<App::VoiceTake>& takes) {
     if (!vl.trials.empty() && vl.trialFor == vl.model && !vl.trying) {
         ImGui::Spacing();
         title("Elige de oído");
-        ImGui::TextDisabled("Toca para cambiar de versión sin que pare la frase.");
+        dimText("Toca para cambiar de versión sin que pare la frase.");
         for (int i = 0; i < int(vl.trials.size()); ++i) trialRow(app, i);
     }
 

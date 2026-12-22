@@ -7,6 +7,7 @@
 #include <cstring>
 #include <new>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -79,9 +80,12 @@ void App::drawDialogs() {
                 if (open) {
                     projectFile_ = copy.project;  // al guardar se escribe en su proyecto
                     dirty_ = true;
+                    // Lo apartado se queda hasta que haya otra copia (o se guarde), y con la toma, hasta que este en su sitio.
+                    fromPending_ = take.lanes.empty();
+                    if (fromPending_) autosaveTick(true);
                     if (take.lanes.empty()) toast("Recuperada. Guárdala para que quede a salvo.", kGreen, 8);
                 } else {
-                    recovery::discard(configDirectory() / "Recovery");  // no se puede leer: se aparta y no se vuelve a ofrecer
+                    recovery::discard(desk_.pending());  // no se puede leer: se aparta y no se vuelve a ofrecer
                     platform::persistStorage();
                 }
             }
@@ -97,7 +101,7 @@ void App::drawDialogs() {
         }
         ImGui::SameLine();
         if (sideButton("No la quiero", 140 * s)) {
-            recovery::discard(configDirectory() / "Recovery");
+            recovery::discard(desk_.pending());
             platform::persistStorage();
             recovery_ = {};
             lostTake_ = {};
@@ -187,13 +191,13 @@ void App::drawAudioSettings() {
             };
             char b[128];
             row("Sistema de audio", st.running ? st.backend : "detenido");
-            row("Dispositivo", st.running ? st.deviceName : "-");
+            row("Dispositivo", st.running ? deviceLabel(st.deviceName) : "-");
             row("Frecuencia", st.running ? std::to_string(st.sampleRate) + " Hz" : "-");
             std::snprintf(b, sizeof b, "%d muestras x %d periodos", st.bufferFrames, std::max(1, st.periods));
             row("Búfer concedido", st.running ? b : "-");
             std::snprintf(b, sizeof b, "%.2f ms (calculada por el búfer, no medida)", st.reportedOutputLatencyMs);
             row("Latencia de salida", st.running ? b : "-");
-            row("Entrada", st.inputRunning ? st.inputDeviceName : (settings_.inputEnabled ? "no disponible" : "desactivada"));
+            row("Entrada", st.inputRunning ? deviceLabel(st.inputDeviceName) : (settings_.inputEnabled ? "no disponible" : "desactivada"));
             row("Latencia de efectos", "0 muestras: los efectos SURGE no añaden retardo");
             std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
             row("Carga del callback", b);
@@ -250,7 +254,7 @@ void App::drawExportDialog() {
         ImGui::RadioButton("Proyecto completo", &export_.range, 0);
         if (hasLoop) {
             ImGui::SameLine();
-            ImGui::RadioButton("Loop", &export_.range, 1);
+            ImGui::RadioButton("Zona de bucle", &export_.range, 1);
         }
         if (hasClip) {
             ImGui::SameLine();
@@ -286,8 +290,9 @@ void App::drawExportDialog() {
         ui::combo("##fmt", &export_.format, fmts, nFmts);
         ImGui::SameLine();
         ImGui::BeginDisabled(export_.format == 2 || isMp3);
-        ImGui::Checkbox("Dither TPDF", &export_.dither);
+        ImGui::Checkbox("Suavizar (dither)", &export_.dither);
         ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Al pasar a 16 o 24 bits, un ruido que no se oye evita que los finales suaves suenen sucios (TPDF). Mejor dejarlo puesto.");
         if (platform::kIsWeb) {
             ImGui::Dummy(ImVec2(1, 0));
             labelGap(160);
@@ -358,7 +363,10 @@ void App::drawExportDialog() {
         }
         ImGui::EndDisabled();
         ImGui::Separator();
-        if (!export_.running) {
+        if (export_.waiting) {
+            dimText("Esperando a que terminen de prepararse los audios. Empieza sola.");
+            if (sideButton("Cancelar", 110 * s)) export_.waiting = false;
+        } else if (!export_.running) {
             if (primaryButton("Exportar", ImVec2(170 * s, 0))) startExport();
         } else {
             ImGui::ProgressBar(float(export_.progress ? export_.progress->fraction.load() : 0.0), ImVec2(-110 * s, 0));
@@ -453,7 +461,7 @@ void App::drawMonitor() {
             };
             char b[128];
             row("Motor", st.running ? (st.backend + (st.nullBackend ? " (sin hardware)" : "")) : "detenido");
-            row("Dispositivo", st.deviceName);
+            row("Dispositivo", deviceLabel(st.deviceName));
             std::snprintf(b, sizeof b, "%d Hz / %d muestras", st.sampleRate, st.bufferFrames);
             row("Formato", b);
             std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
@@ -497,10 +505,23 @@ void App::drawMonitor() {
 // Comandos internos
 // ---------------------------------------------------------------------------
 
-static bool parseFloat(const std::string& s, float& out) {
+// Un numero como lo escribe cualquiera: "97,5", "-3 dB", "120 bpm". Con otra cosa detras no vale: seria hacer algo que no ha pedido.
+static bool parseFloat(const std::string& text, float& out) {
+    std::string s = text;
+    std::replace(s.begin(), s.end(), ',', '.');
     char* end = nullptr;
     out = std::strtof(s.c_str(), &end);
-    return end != s.c_str() && std::isfinite(out);
+    if (end == s.c_str() || !std::isfinite(out)) return false;
+    return !std::any_of(end, end + std::strlen(end), [](unsigned char c) { return std::isdigit(c) != 0; });  // "3 veces" o "-2 dB" si; "97.5.3" no
+}
+static std::string plainNumber(float v) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%.2f", double(v));
+    std::string s = b;
+    while (s.back() == '0') s.pop_back();
+    if (s.back() == '.') s.pop_back();
+    std::replace(s.begin(), s.end(), '.', ',');
+    return s;
 }
 
 void App::registerCommands() {
@@ -571,13 +592,19 @@ void App::registerCommands() {
                  return false;
              }
              setTempo(v);
-             r = "Tempo: " + a + " BPM";
+             r = "Tempo: " + plainNumber(v) + " BPM";
              return true;
          }},
         {"project.set_key", "Declarar tonalidad", "p. ej. C#m", [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
+             int key = 0;
+             pitch::Scale scale = pitch::Scale::Minor;
+             if (!a.empty() && !pitch::parseKey(a, key, scale)) {
+                 r = "No entiendo «" + a + "». Prueba con «la menor», «Do#m» o «Bb»";
+                 return false;
+             }
              beginEdit("Tonalidad");
-             project_.key = a.substr(0, 8);
+             project_.key = a.empty() ? "" : analysis::projectKeyName(key, scale != pitch::Scale::Major);  // el nombre corto de la barra de arriba
              endEdit();
              r = "Tonalidad: " + project_.key;
              return true;
@@ -711,11 +738,22 @@ void App::registerCommands() {
              r = "Pista duplicada";
              return true;
          }},
-        {"track.delete", "Eliminar pista (reversible)", "", [this, needTrack](const std::string&, std::string& r) {
+        {"track.delete", "Quitar la pista elegida, con todo lo que tiene", "", [this, needTrack](const std::string&, std::string& r) {
              if (!needTrack(r)) return false;
              selectedClip_.clear();
              deleteSelection();
-             r = "Pista eliminada (Ctrl+Z la recupera)";
+             r = "Pista eliminada (Ctrl+Z para recuperarla)";
+             return true;
+         }},
+        {"clip.delete", "Borrar los clips elegidos", "", [this, needProject](const std::string&, std::string& r) {
+             if (!needProject(r)) return false;
+             const size_t n = selectedClipIds().size();
+             if (!n) {
+                 r = "Elige primero el clip: un toque encima de él";
+                 return false;
+             }
+             deleteSelection();
+             r = n == 1 ? "Clip borrado (Ctrl+Z lo recupera)" : std::to_string(n) + " clips borrados (Ctrl+Z los recupera)";
              return true;
          }},
         {"clip.split", "Dividir clip en el cursor", "", [this, needProject](const std::string&, std::string& r) {
@@ -844,7 +882,7 @@ void App::registerCommands() {
              r = "Insertados " + std::to_string(int(v)) + " compases";
              return true;
          }},
-        {"time.delete", "Borrar la zona de bucle en todas las pistas y cerrar el hueco", "", [this, needProject](const std::string&, std::string& r) {
+        {"time.delete", "Quitar de la canción la zona de bucle, en todas las pistas, y cerrar el hueco", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              if (project_.loopEnd <= project_.loopStart) {
                  r = "Marca antes la zona: Mayúsculas y arrastrar en la regla";
@@ -874,11 +912,15 @@ void App::registerCommands() {
          [this, needClip](const std::string& a, std::string& r) {
              Clip* c = needClip(r);
              if (!c) return false;
-             float fi = 0, fo = 0;
-             if (std::sscanf(a.c_str(), "%f %f", &fi, &fo) < 1 || fi < 0 || fo < 0) {
+             std::vector<float> ms;
+             std::istringstream in(a);
+             for (std::string w; in >> w;)
+                 if (float v = 0; parseFloat(w, v)) ms.push_back(v);
+             if (ms.empty() || ms.size() > 2 || *std::min_element(ms.begin(), ms.end()) < 0) {
                  r = "Indica milisegundos: entrada [salida]";
                  return false;
              }
+             const float fi = ms[0], fo = ms.size() > 1 ? ms[1] : 0;
              beginEdit("Fundidos");
              c->fadeIn = std::min<int64_t>(c->length, int64_t(fi / 1000.0 * project_.sampleRate));
              c->fadeOut = std::min<int64_t>(c->length - c->fadeIn, int64_t(fo / 1000.0 * project_.sampleRate));
@@ -964,10 +1006,10 @@ void App::registerCommands() {
              r = project_.punchEnabled ? "Pinchazo activado" : "Pinchazo desactivado";
              return true;
          }},
-        {"punch.from_loop", "Región de pinchazo = región de loop", "", [this, needProject](const std::string&, std::string& r) {
+        {"punch.from_loop", "Región de pinchazo = zona de bucle", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              if (project_.loopEnd <= project_.loopStart) {
-                 r = "No hay región de loop";
+                 r = "No hay zona de bucle";
                  return false;
              }
              setPunchRange(project_.loopStart, project_.loopEnd, true);
@@ -1329,7 +1371,7 @@ void App::registerCommands() {
              r = "Bajo creado";
              return true;
          }},
-        {"compose.drums", "Crear un patron de batería en el cursor: reggaetón, trap, boombap, pop, house o rock", "estilo",
+        {"compose.drums", "Crear un patrón de batería en el cursor: reggaetón, trap, boombap, pop, house o rock", "estilo",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
                  r = "Estilo de batería desconocido: " + a;
@@ -1378,7 +1420,7 @@ void App::registerCommands() {
                  return false;
              }
              openSong();
-             if (!a.empty()) songui::changePhrase(*this, a);
+             if (!a.empty()) songui::request(*this, a);
              r = "Canción desde la letra";
              return true;
          }},
@@ -1393,9 +1435,18 @@ void App::registerCommands() {
                  r = "La voz se canta en la app de PC. Aquí puedes hacer la canción y su melodía, y descargarla para cantarla allí";
                  return false;
              }
+             if (songui::busy(*sg_)) {
+                 r = "Todavía está con lo de antes";
+                 return false;
+             }
              songui::sing(*this);
-             r = "Cantando";
-             return true;
+             if (songui::busy(*sg_)) {
+                 r = "Cantando";
+                 return true;
+             }
+             const std::string why = songui::blocked(*this);
+             r = !why.empty() ? why : !songui::singer(*this) ? "Elige una voz que pueda cantar" : "Esta voz ya la ha cantado entera";
+             return false;
          }},
         {"beat.create", "Crear o cambiar una instrumental con una frase: trap oscuro a 140 con campanas, más triste, sin piano...", "petición",
          [this](const std::string& a, std::string& r) {
@@ -1431,14 +1482,13 @@ void App::registerCommands() {
              const bool oldAuto = smart_.silAuto;
              const float oldDb = smart_.silDb;
              if (!a.empty() && a != "auto") {
-                 char* end = nullptr;
-                 const double v = std::strtod(a.c_str(), &end);
-                 if (end == a.c_str() || v > -10 || v < -90) {
+                 float v = 0;
+                 if (!parseFloat(a, v) || v > -10 || v < -90) {
                      r = "Umbral entre -90 y -10 dBFS (o 'auto')";
                      return false;
                  }
                  smart_.silAuto = false;
-                 smart_.silDb = float(v);
+                 smart_.silDb = v;
              }
              smart_.fromCommand = true;
              std::string e, d;
@@ -1454,13 +1504,12 @@ void App::registerCommands() {
              bool remove = a == "quitar" || a == "quita" || a == "borrar";
              float db = -10.0f;
              if (!remove && !a.empty()) {
-                 char* end = nullptr;
-                 const double v = std::strtod(a.c_str(), &end);
-                 if (end == a.c_str() || std::fabs(v) < 1 || std::fabs(v) > 40) {
+                 float v = 0;
+                 if (!parseFloat(a, v) || std::fabs(v) < 1 || std::fabs(v) > 40) {
                      r = "Escribe los dB que bajar (de -1 a -40) o 'quitar'";
                      return false;
                  }
-                 db = -float(std::fabs(v));
+                 db = -std::fabs(v);
              }
              smart_.fromCommand = true;
              const bool queued = smart_.running;
@@ -1800,11 +1849,11 @@ void App::registerCommands() {
              if (!needProject(r)) return false;
              showExport_ = true;
              startExport();
-             if (!export_.running) {
+             if (!export_.running && !export_.waiting) {
                  r = "No se pudo empezar la exportación (mira el aviso)";
                  return false;
              }
-             r = "Exportando y verificando el archivo...";
+             r = export_.waiting ? "La exportación empieza en cuanto estén listos los audios" : "Exportando y verificando el archivo...";
              return true;
          }},
         {"producer.auto", "Mezcla automática y mastering: streaming, apple, loud, podcast o none", "streaming",
@@ -2043,14 +2092,17 @@ void App::drawCommandPalette() {
             producerAsk(r.line);
             ImGui::CloseCurrentPopup();
         } else {
+            const std::string last = toasts_.empty() ? std::string() : toasts_.back().text;
+            const size_t told = toasts_.size();
             const bool ok = runCommand(r.line, paletteResult_);
+            const bool said = toasts_.size() != told || (told && toasts_.back().text != last);  // ya lo ha contado la propia orden
             paletteFailed_ = !ok;
             if (ok) {
                 const std::string name = r.line.substr(0, r.line.find(' '));
                 paletteRecent_.erase(std::remove(paletteRecent_.begin(), paletteRecent_.end(), name), paletteRecent_.end());
                 paletteRecent_.insert(paletteRecent_.begin(), name);
                 if (paletteRecent_.size() > 6) paletteRecent_.resize(6);
-                toast(paletteResult_, kGreen, 4);
+                if (!said) toast(paletteResult_, kGreen, 4);
                 ImGui::CloseCurrentPopup();
             } else {
                 paletteFocus_ = true;
@@ -2176,7 +2228,8 @@ void App::drawQuitConfirm() {
         }
         ImGui::SameLine();
         if (sideButton(quit ? "Salir sin guardar" : "Seguir sin guardar", 170 * s)) {
-            recovery::clear(configDirectory() / "Recovery");  // ha dicho que no lo quiere: que no se le ofrezca luego
+            recovery::clear(desk_.dir());  // ha dicho que no lo quiere: que no se le ofrezca luego
+            pendingSafe();
             go = true;
             ImGui::CloseCurrentPopup();
         }
@@ -2185,6 +2238,27 @@ void App::drawQuitConfirm() {
             leaveThen_ = {};
             if (const auto cancelled = std::exchange(leaveCancelled_, {})) cancelled();
             ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    // Sin cambios que guardar, pero exportando: cerrar ahora la tira.
+    if (std::exchange(askExportQuit_, false)) ImGui::OpenPopup("Todavía no ha acabado");
+    centreNext(460);
+    if (ImGui::BeginPopupModal("Todavía no ha acabado", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextWrapped("%s", zipping_ ? "Se está haciendo el ZIP de la canción. Si sales ahora, no se termina." : export_.running ? "Se está exportando la canción. Si sales ahora, el archivo no se termina."
+                                                    : "Está cantando la canción. Si sales ahora, lo que lleva cantado se pierde y habrá que pedírselo otra vez.");
+        const bool singing = songui::busy(*sg_);
+        double f = export_.running && export_.progress ? export_.progress->fraction.load() : 0;
+        if (!export_.running)
+            for (const auto& j : jobs_.active()) f = std::max(j.progress, 0.0);
+        ImGui::ProgressBar(float(f), ImVec2(-1, 0));
+        ImGui::Spacing();
+        if (primaryButton("Esperar", ImVec2(130 * s, 0)) || (!export_.running && !zipping_ && !singing)) ImGui::CloseCurrentPopup();
+        ImGui::SameLine();
+        if (sideButton("Salir sin esperar", 170 * s)) {
+            exportQuit_ = true;
+            ImGui::CloseCurrentPopup();
+            requestQuit();
         }
         ImGui::EndPopup();
     }

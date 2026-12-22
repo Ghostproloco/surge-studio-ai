@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 
 #include "services/jobs/job_manager.h"
@@ -49,6 +50,22 @@ int JobManager::submitSteps(const std::string& label, Step step, std::function<v
 #endif
 }
 
+#ifdef SURGE_NO_THREADS
+static std::vector<std::function<void()>*> g_mirrors;  // de fuera adentro
+void (*onPulse)() = nullptr;
+
+void pulse() {
+    static int calls = 0;
+    static auto last = std::chrono::steady_clock::time_point();
+    if (++calls & 7) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::milliseconds(80)) return;
+    last = now;
+    for (auto it = g_mirrors.rbegin(); it != g_mirrors.rend(); ++it) (**it)();
+    if (onPulse) onPulse();
+}
+#endif
+
 ProgressMirror::ProgressMirror(std::function<void()> tick) {
 #ifndef SURGE_NO_THREADS
     thread_ = std::thread([this, tick = std::move(tick)] {
@@ -59,7 +76,8 @@ ProgressMirror::ProgressMirror(std::function<void()> tick) {
         tick();
     });
 #else
-    (void)tick;
+    tick_ = std::move(tick);
+    g_mirrors.push_back(&tick_);
 #endif
 }
 
@@ -67,6 +85,9 @@ ProgressMirror::~ProgressMirror() {
 #ifndef SURGE_NO_THREADS
     done_.store(true);
     if (thread_.joinable()) thread_.join();
+#else
+    std::erase(g_mirrors, &tick_);
+    tick_();
 #endif
 }
 
@@ -74,15 +95,28 @@ void JobManager::poll([[maybe_unused]] double slice) {
 #ifdef SURGE_NO_THREADS
     // Como mucho un trabajo entero por fotograma; si no hay ninguno esperando, un rato del que va a pasos.
     {
+        // A los que esperan a otro se les pregunta una vez, y no quitan el turno a nadie.
+        const auto ask = [](Job& j, const auto& go) {
+            bool more = false;
+            j.why = attempt([&] { more = go(); });
+            if (more && j.why.empty()) return;
+            j.step = nullptr;
+            j.progress.store(1.0);
+            j.finished.store(true, std::memory_order_release);
+        };
         Job* next = nullptr;
+        std::vector<Job*> waiting;
         {
             std::lock_guard<std::mutex> lk(mutex_);
-            for (auto& j : jobs_)
-                if (j->pending || (j->step && !next)) {
-                    next = j.get();
-                    if (j->pending) break;
-                }
+            for (auto& j : jobs_) {
+                if (j->step && j->idle) waiting.push_back(j.get());
+                else if ((j->pending && !(next && next->pending)) || (j->step && !next)) next = j.get();
+            }
             if (next && next->framesWaited++ < 1) next = nullptr;
+        }
+        for (Job* j : waiting) {
+            j->idle = false;
+            ask(*j, [&] { return j->step(*j); });
         }
         if (next && next->pending) {
             const Work work = std::move(next->pending);
@@ -91,16 +125,11 @@ void JobManager::poll([[maybe_unused]] double slice) {
         } else if (next) {
             using Clock = std::chrono::steady_clock;
             const auto from = Clock::now();
-            bool more = false;
-            next->why = attempt([&] {
-                do more = next->step(*next);
-                while (more && std::chrono::duration<double>(Clock::now() - from).count() < slice);
+            ask(*next, [&] {
+                bool more = true;
+                while (more && !next->idle && std::chrono::duration<double>(Clock::now() - from).count() < slice) more = next->step(*next);
+                return more;
             });
-            if (!more || !next->why.empty()) {
-                next->step = nullptr;
-                next->progress.store(1.0);
-                next->finished.store(true, std::memory_order_release);
-            }
         }
     }
 #endif
@@ -160,6 +189,11 @@ std::vector<JobManager::View> JobManager::active() const {
 bool JobManager::busy() const {
     std::lock_guard<std::mutex> lk(mutex_);
     return !jobs_.empty();
+}
+
+bool JobManager::working() const {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return std::any_of(jobs_.begin(), jobs_.end(), [](const auto& j) { return !j->idle; });
 }
 
 }  // namespace surge

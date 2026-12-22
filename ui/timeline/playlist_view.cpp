@@ -188,8 +188,8 @@ static void clipMenu(App& app) {
         P.findClip(id)->gainDb = 0;
         app.endEdit();
     }
-    if (ImGui::MenuItem("Usar como región de loop")) {
-        app.beginEdit("Región de loop");
+    if (ImGui::MenuItem("Usar como zona de bucle")) {
+        app.beginEdit("Zona de bucle");
         P.loopStart = c->start;
         P.loopEnd = c->end();
         P.loopEnabled = true;
@@ -296,7 +296,10 @@ void drawPlaylist(App& app) {
     ImGui::SameLine();
     ImGui::Checkbox("Seguir", &app.followPlayhead_);
     ImGui::SameLine();
-    ImGui::TextDisabled("  %.1f muestras/px", app.spp_);
+    if (const double shown = app.spp_ * std::max(1.0f, ImGui::GetWindowWidth() - 190 * s) / sr; shown < 1)
+        ImGui::TextDisabled("  en pantalla: %.0f ms", shown * 1000);
+    else
+        ImGui::TextDisabled("  en pantalla: %d:%02d", int(shown) / 60, int(shown) % 60);
 
     // ---- Lienzo ----
     ImGui::SetCursorPos(ImVec2(base.x, base.y + 6 * s + tb + 6 * s));
@@ -778,7 +781,7 @@ void drawPlaylist(App& app) {
                     dl->AddCircle(ImVec2(x, yOf(a.db)), 4.5f * s, col(kBg), 0, 1.5f);
                 }
                 dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
-                            (ti.label + " (automatizacion)").c_str());
+                            (ti.label + " (automatización)").c_str());
             }
         }
         dl->PopClipRect();
@@ -1194,7 +1197,7 @@ afterClick:
                 int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
                 if (b != g_drag.loopAnchor) {
                     if (!g_drag.moved) {
-                        app.history_.push(g_drag.before, "Región de loop");
+                        app.history_.push(g_drag.before, "Zona de bucle");
                         g_drag.moved = true;
                     }
                     P.loopStart = std::min(b, g_drag.loopAnchor);

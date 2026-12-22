@@ -13,6 +13,7 @@
 #include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
 #include "ui/fx/fx.h"
+#include "ui/heavy.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
@@ -207,35 +208,18 @@ void start(App& app, BeatIdea& d) {
     BuildOptions o;
     o.sampleRate = app.hasProject_ ? app.project_.sampleRate : app.settings_.sampleRate;
     o.listen = true;
-    const int rate = app.engine_.isRunning() ? app.engine_.stats().sampleRate : o.sampleRate, id = d.id;
-    const auto cancel = d.cancel;
-    const auto progress = d.progress;
-    const BeatRequest request = d.request;
-    app.jobs_.submit("Creando «" + d.plan.title + "»", [&app, o, rate, id, cancel, progress, request](Job& job) -> std::function<void()> {
-        const auto b = std::make_shared<BeatBuild>();
-        {
-            const ProgressMirror mirror([&] {
-                job.progress.store(progress->load());
-                if (job.cancel.load()) cancel->store(true);
-            });
-            *b = build(request, o, cancel.get(), progress.get());
+    const int id = d.id;
+    heavy::beat(app, "Creando «" + d.plan.title + "»", d.request, o, kColumns, d.cancel, d.progress, [&app, id](std::shared_ptr<remote::Beat> b) {
+        if (BeatIdea* const x = app.bt_->find(id)) {
+            b->build.plan.title = x->plan.title;
+            x->readyAt = ImGui::GetTime();
+            x->build = std::shared_ptr<BeatBuild>(b, &b->build);
+            x->error = b->build.error;
+            x->heard = b->heard;
+            x->wave = b->wave;
+            x->state = b->build.ok ? State::Ready : State::Failed;
         }
-        const std::vector<float> wave = b->audio ? wavePeaks(*b->audio, kColumns) : std::vector<float>();
-        const AudioBufferPtr heard = atRate(b->audio, rate);
-        b->audio.reset();
-        job.progress.store(1.0);
-        return [&app, id, b, heard, wave] {
-            if (BeatIdea* const x = app.bt_->find(id)) {
-                b->plan.title = x->plan.title;
-                x->readyAt = ImGui::GetTime();
-                x->build = b;
-                x->error = b->error;
-                x->heard = heard;
-                x->wave = wave;
-                x->state = b->ok ? State::Ready : State::Failed;
-            }
-            next(app);
-        };
+        next(app);
     }, [&app, id](const std::string& why) {
         if (BeatIdea* const x = app.bt_->find(id)) x->state = State::Failed, x->error = why;
         next(app);
@@ -261,14 +245,20 @@ BeatIdea ideaOf(BeatUi& bt, const BeatRequest& r, bool toSong) {
     return d;
 }
 
+// Es la que tiene ahora la canción (y no la que se puso: se puede haber deshecho).
+bool inSong(const App& app, const BeatIdea& d) {
+    return app.hasProject_ && d.build && !app.project_.beat.recipe.empty() && app.project_.beat.recipe == d.build->project.beat.recipe;
+}
+
 // Quita las más viejas que sobran. La que suena y las que se están haciendo no se tocan.
 void trim(App& app) {
     auto& ideas = app.bt_->ideas;
     for (size_t k = ideas.size(); k-- > 0 && ideas.size() > kMaxIdeas;) {
         if (ideas[k].state == State::Making || app.previewPath_ == beatui::tagOf(ideas[k])) continue;
         BeatIdea old = ideas[k];
+        const bool keep = old.state == State::Ready && !inSong(app, old);
         ideas.erase(ideas.begin() + long(k));
-        if (old.state != State::Ready || old.used) continue;
+        if (!keep) continue;
         // El sonido ocupa; la receta no. Con ella vuelve a salir igual.
         old.state = State::Waiting;
         old.build.reset();
@@ -363,14 +353,13 @@ void useIdea(App& app, int id) {
     if (!app.hasProject_) app.newUntitledProject();
     if (!app.project_.song.empty()) {   // la canción se queda con su letra y su forma, y cambia de música
         app.openSong();
-        app.toast("Hago esta música con la forma de tu canción.", kGreen, 7);
         return songui::changeMusic(app, d->request);
     }
     ApplyOptions o;
-    o.at = bt.atCursor ? app.engine_.position() : 0;
+    o.at = bt.atCursor && hasOwnMaterial(app.project_) ? app.engine_.position() : 0;  // sin nada grabado, la casilla ni se ve
     o.setTempoAndKey = !(bt.toSong && hasOwnMaterial(app.project_));
     if (!place(app, *d->build, o, "Crear instrumental")) return;
-    for (BeatIdea& x : bt.ideas) x.used = x.id == id;
+    app.backupSoon();
     app.seek(app.project_.beat.start);
     app.fitPending_ = true;
     app.toast("Dentro, con cada instrumento en su pista. Dale a reproducir, graba encima (Ctrl+R) o pídele cambios aquí.", kGreen, 9);
@@ -501,7 +490,8 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     const unsigned c = kGenres[int(d.request.genre)].color;
     fx::gradientV(dl, a, b, mix(kPanelHi, c, playing ? 0.22f : 0.08f), mix(kPanel, c, playing ? 0.10f : 0.02f), r);
     if (playing || d.state == State::Making) fx::rgbBorder(dl, a, b, r, 1.5f * s, 4 * s, 8 * s, playing ? 1.0f : 0.65f);
-    else dl->AddRect(a, b, col(d.used ? kGreen : kBorder, d.used ? 0.7f : 1.0f), r);
+    const bool used = inSong(app, d);
+    if (!playing && d.state != State::Making) dl->AddRect(a, b, col(used ? kGreen : kBorder, used ? 0.7f : 1.0f), r);
 
     // Oír, o cómo va.
     const float d0 = 38 * s;
@@ -535,7 +525,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     if (can) {
         ImGui::SetCursorScreenPos(ImVec2(right - use, a.y + pad + 3 * s));
         // Aquí mismo estaba la ✕ de cancelar: quien iba a pulsarla justo al acabar no quiere esto.
-        if (primaryButton(d.used ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
+        if (primaryButton(used ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
         ImGui::SetItemTooltip("%s", app.hasProject_ && !app.project_.beat.empty() ? "La mete en la canción en lugar de la instrumental que hay. Se puede deshacer."
                                                                                 : "La mete en la canción con cada instrumento en su pista.");
         ImGui::SameLine(0, 0);
@@ -594,7 +584,7 @@ void surprise(BeatUi& bt) {
 void phraseBox(App& app) {
     auto& bt = *app.bt_;
     const float s = app.uiScale();
-    if (ImGui::IsWindowAppearing() && !platform::kIsWeb) ImGui::SetKeyboardFocusHere();  // se abre y se escribe
+    if (ImGui::IsWindowAppearing() && mayFocus()) ImGui::SetKeyboardFocusHere();  // se abre y se escribe
     if (inputPhrase("##frase", &bt.text, ImVec2(-1, 66 * s), "Dime cómo la quieres, con tus palabras")) create(app);
     if (bt.text != bt.readText) {
         bt.readText = bt.text;
@@ -757,7 +747,6 @@ void creating(App& app, float width) {
     const float left = x0 + width - ImGui::GetCursorScreenPos().x;
     std::string when;
     if (!ready) when = "Elige un estilo o escríbelo";
-    else if (platform::kIsWeb) when = "La página se queda quieta mientras";
     else when = "Unos " + std::to_string(std::max(1, int(std::ceil(bt.seconds)))) + " s cada una";
     ImGui::TextDisabled("%s", fitText(when.c_str(), left).c_str());
 }
@@ -969,7 +958,7 @@ void App::createBeat(const std::string& text) {
     if (!hasProject_) newUntitledProject();
     if (!project_.song.empty()) {  // es la música de una canción: el cambio pasa por ella, para que la voz siga casando
         openSong();
-        return songui::changePhrase(*this, text);
+        return songui::request(*this, text);
     }
     BeatRequest now;
     const bool has = currentRequest(project_, now);
@@ -994,30 +983,21 @@ void App::createBeat(const std::string& text) {
     const auto progress = bt.changeProgress;
     const std::string projectId = project_.id;
     const bool tell = producer_.stepping;  // lo pide el asistente: el resultado se cuenta tambien alli
-    jobs_.submit(bt.changingWhat, [this, request, bo, ao, cancel, progress, projectId, has, tell](Job& job) -> std::function<void()> {
-        const auto b = std::make_shared<BeatBuild>();
-        {
-            const ProgressMirror mirror([&] {
-                job.progress.store(progress->load());
-                if (job.cancel.load()) cancel->store(true);
-            });
-            *b = build(request, bo, cancel.get(), progress.get());
+    heavy::beat(*this, bt.changingWhat, request, bo, 0, cancel, progress, [this, ao, cancel, projectId, has, tell](std::shared_ptr<remote::Beat> made) {
+        const BeatBuild& b = made->build;
+        bt_->changing = false;
+        if (cancel->load() || project_.id != projectId) {  // cancelado, o se abrió otro proyecto
+            if (tell) producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow);
+            return;
         }
-        job.progress.store(1.0);
-        return [this, b, ao, cancel, projectId, has, tell] {
-            bt_->changing = false;
-            if (cancel->load() || project_.id != projectId) {  // cancelado, o se abrió otro proyecto
-                if (tell) producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow);
-                return;
-            }
-            const bool playing = engine_.isPlaying();
-            if (!place(*this, *b, ao, has ? "Cambiar instrumental" : "Crear instrumental")) {
-                if (tell) producerSay("No he podido ponerla: " + (b->error.empty() ? std::string("mira el aviso de abajo.") : b->error), kRed);
-                return;
-            }
-            if (!playing && !has) fitPending_ = true;
-            if (tell) producerSay("«" + b->plan.title + "» ya está en tu canción: " + std::to_string(b->plan.parts.size()) + " instrumentos, cada uno en su pista. " + b->plan.describe(), kGreen);
-        };
+        const bool playing = engine_.isPlaying();
+        if (!place(*this, b, ao, has ? "Cambiar instrumental" : "Crear instrumental")) {
+            if (tell) producerSay("No he podido ponerla: " + (b.error.empty() ? std::string("mira el aviso de abajo.") : b.error), kRed);
+            return;
+        }
+        backupSoon();
+        if (!playing && !has) fitPending_ = true;
+        if (tell) producerSay("«" + b.plan.title + "» ya está en tu canción: " + std::to_string(b.plan.parts.size()) + " instrumentos, cada uno en su pista. " + b.plan.describe(), kGreen);
     }, [this, tell](const std::string& why) {
         bt_->changing = false;
         if (tell) producerSay("La instrumental se ha quedado sin hacer. " + why, kRed);

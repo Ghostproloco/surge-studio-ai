@@ -13,6 +13,7 @@
 #include "services/mastering/mastering.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/heavy.h"
 #include "ui/theme/theme.h"
 
 namespace surge {
@@ -103,61 +104,45 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
     master_.cancel = std::make_shared<std::atomic<bool>>(false);
     auto prog = master_.progress;
     auto cancel = master_.cancel;
-    jobs_.submit("Masterizando", [this, graph, end, ms, key, projectId, bpm, prog, cancel](Job& job) -> std::function<void()> {
-        ExportProgress ep;
-        std::shared_ptr<MasterPlan> plan;
-        {
-            ProgressMirror mirror([&] {
-                if (job.cancel.load()) cancel->store(true);
-                if (cancel->load()) ep.cancel.store(true);
-                const double f = 0.3 * ep.fraction.load() / 0.8 + 0.7 * prog->load();
-                job.progress.store(f);
-            });
-            auto mix = renderOffline(*graph, 0, end, &ep);
-            if (mix && !cancel->load()) {
-                plan = std::make_shared<MasterPlan>(planMaster(*mix, ms, bpm, cancel.get(), prog.get()));
-            }
+    heavy::master(*this, "Masterizando", graph, end, ms, bpm, cancel, prog, [this, ms, key, projectId](std::shared_ptr<MasterPlan> plan) {
+        master_.running = false;
+        if (!hasProject_ || project_.id != projectId) return;
+        if (!plan) {
+            master_.error = "Cancelado";
+            return;
         }
-        return [this, plan, ms, key, projectId]() {
-            master_.running = false;
-            if (!hasProject_ || project_.id != projectId) return;
-            if (!plan) {
-                master_.error = "Cancelado";
-                return;
-            }
-            if (!plan->ok) {
-                master_.error = plan->error;
-                toast("Mastering: " + plan->error, kYellow, 6);
-                return;
-            }
-            beginEdit("Masterizar");
-            removeMasteringFx(project_);
-            MasteringInfo info;
-            info.active = true;
-            info.preset = key;
-            info.targetLufs = ms.targetLufs;
-            info.ceilingDb = ms.ceilingDb;
-            info.tonal = ms.tonal;
-            info.glue = ms.glue;
-            for (Effect e : plan->chain) {
-                if (int(project_.masterInserts.size()) >= kMaxInserts) break;
-                e.id = newId();
-                info.fxIds.push_back(e.id);
-                project_.masterInserts.push_back(e);
-            }
-            info.lufsBefore = plan->before.lufs;
-            info.lufsAfter = plan->lufsAfter;
-            info.tpBefore = plan->before.truePeakDb;
-            info.tpAfter = plan->truePeakAfter;
-            info.maxGrDb = plan->maxGrDb;
-            info.notes = plan->notes;
-            project_.mastering = info;
-            project_.masterVolumeDb = 0.0f;
-            endEdit();
-            char b[160];
-            std::snprintf(b, sizeof b, "Masterizado: %.1f LUFS, %.1f dBTP", plan->lufsAfter, plan->truePeakAfter);
-            toast(b, kGreen, 6);
-        };
+        if (!plan->ok) {
+            master_.error = plan->error;
+            toast("Mastering: " + plan->error, kYellow, 6);
+            return;
+        }
+        beginEdit("Masterizar");
+        removeMasteringFx(project_);
+        MasteringInfo info;
+        info.active = true;
+        info.preset = key;
+        info.targetLufs = ms.targetLufs;
+        info.ceilingDb = ms.ceilingDb;
+        info.tonal = ms.tonal;
+        info.glue = ms.glue;
+        for (Effect e : plan->chain) {
+            if (int(project_.masterInserts.size()) >= kMaxInserts) break;
+            e.id = newId();
+            info.fxIds.push_back(e.id);
+            project_.masterInserts.push_back(e);
+        }
+        info.lufsBefore = plan->before.lufs;
+        info.lufsAfter = plan->lufsAfter;
+        info.tpBefore = plan->before.truePeakDb;
+        info.tpAfter = plan->truePeakAfter;
+        info.maxGrDb = plan->maxGrDb;
+        info.notes = plan->notes;
+        project_.mastering = info;
+        project_.masterVolumeDb = 0.0f;
+        endEdit();
+        char b[160];
+        std::snprintf(b, sizeof b, "Masterizado: %.1f LUFS, %.1f dBTP", plan->lufsAfter, plan->truePeakAfter);
+        toast(b, kGreen, 6);
     }, [this](const std::string& why) { master_.running = false, master_.error = why; });
     return true;
 }
@@ -195,7 +180,7 @@ void drawMastering(App& app) {
     ImGui::SetNextItemWidth(200 * s);
     ui::sliderFloat("Techo true peak", &M.ceilingDb, -3.0f, -0.1f, "%.1f dBTP");
     ImGui::SetItemTooltip("-1 dBTP deja margen para que la conversión a MP3/AAC de las plataformas no sature.");
-    ImGui::Checkbox("Correccion tonal suave (como mucho 2 dB)", &M.tonal);
+    ImGui::Checkbox("Corrección tonal suave (como mucho 2 dB)", &M.tonal);
     ImGui::Checkbox("Compresor de pegamento (1,5:1)", &M.glue);
 
     if (M.running) {
@@ -239,7 +224,7 @@ void drawMastering(App& app) {
                 ImGui::TextUnformatted(t);
             };
             row("Sonoridad integrada", I.lufsBefore, I.lufsAfter, "LUFS");
-            row("True peak (4x)", I.tpBefore, I.tpAfter, "dBTP");
+            row("Pico real (4x)", I.tpBefore, I.tpAfter, "dBTP");
             ImGui::EndTable();
         }
         for (const std::string& n : I.notes) ImGui::BulletText("%s", n.c_str());
@@ -253,7 +238,7 @@ void drawMastering(App& app) {
             ImGui::TextColored(ImColor(col(kYellow)),
                                "El fader del master (%.1f dB) va después del mastering: el resultado ya no es el medido.",
                                app.project_.masterVolumeDb);
-        ImGui::TextDisabled("Si cambias la mezcla, vuelve a masterizar para que la sonoridad siga en el objetivo.");
+        dimText("Si cambias la mezcla, vuelve a masterizar para que la sonoridad siga en el objetivo.");
     }
     ImGui::End();
 }

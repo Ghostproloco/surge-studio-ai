@@ -89,6 +89,7 @@ struct SongUi {
     bool tell = false;                   // lo ha pedido el asistente: el resultado se cuenta también allí
     std::string change;                  // "más lenta", "con piano"
     std::string waiting, waitingFor;     // lo pedido mientras trabajaba, y en qué proyecto
+    std::shared_ptr<const beat::BeatRequest> waitingMusic;  // y la instrumental elegida, si era eso
     struct Rewrite {                     // un verso reescrito que aún no está en la canción: se ve ya con sus palabras nuevas
         int source = -1;                 // línea de la letra
         std::string was, now;
@@ -104,6 +105,8 @@ struct SongUi {
     bool whole = false;                  // la letra entera, en una caja
     std::string wholeText;
     std::string heardLine;               // la que suena, para seguirla en la lista
+    std::string seen;                    // proyecto que se miró la última vez: lo de aquí arriba es suyo
+    bool shown = false;                  // la ventana estaba abierta en el fotograma anterior
 };
 
 namespace songui {
@@ -136,7 +139,7 @@ void change(App& app, const song::SongRequest& r, const std::string& label, bool
 void changePhrase(App& app, const std::string& text);
 // Un cambio con palabras, ahora o en cuanto acabe lo que está haciendo.
 void request(App& app, const std::string& text);
-// La misma canción con otra instrumental (una idea elegida en «Crear una instrumental»).
+// La misma canción con otra instrumental (una idea elegida en «Crear una instrumental»), ahora o en cuanto acabe lo que está haciendo.
 void changeMusic(App& app, const beat::BeatRequest& music);
 // Canta esas líneas, o todas las que falten.
 void sing(App& app, std::vector<std::string> lines = {});

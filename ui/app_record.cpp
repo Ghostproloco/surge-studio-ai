@@ -277,32 +277,13 @@ void App::recordTick() {
         animating_ = true;
     }
 
-    // Captura de las tomas: se reparte la entrada intercalada entre las pistas que graban.
+    captureTick();
     if (rec_.active) {
-        engine_.drainCapture(rec_.scratch);
-        const size_t inCh = size_t(std::max(1, rec_.inCh));
-        const size_t frames = rec_.scratch.size() / inCh;
-        if (frames) {
-            for (auto& l : rec_.lanes) {
-                const size_t before = l.data.size(), lc = size_t(l.channels);
-                l.data.resize(before + frames * lc);
-                for (size_t i = 0; i < frames; ++i)
-                    for (size_t c = 0; c < lc; ++c)
-                        l.data[before + i * lc + c] = rec_.scratch[i * inCh + size_t(l.first) + c];
-                if (l.file && !l.writeFailed && !l.file->append(l.data.data() + before, frames)) {
-                    l.writeFailed = true;
-                    toast("No se puede escribir la toma de " + l.trackName +
-                              " en el disco (lleno o sin permiso). La grabación sigue en memoria.",
-                          kRed, 12);
-                }
-            }
-            rec_.scratch.erase(rec_.scratch.begin(), rec_.scratch.begin() + long(frames * inCh));
-        }
         if (!rec_.noted && engine_.recordStartPosition() >= 0) {
             describeTake();
             rec_.noted = true;
             std::string err;
-            recovery::writeTake(configDirectory() / "Recovery", rec_.take, err);
+            recovery::writeTake(desk_.dir(), rec_.take, err);
             rec_.kept = std::chrono::steady_clock::now() - std::chrono::hours(1);  // en el navegador, la nota sale ya: sin ella nadie sabria de quien es el audio
         }
         if (platform::kIsWeb && std::chrono::steady_clock::now() - rec_.kept > std::chrono::seconds(20)) {
@@ -348,6 +329,26 @@ void App::recordTick() {
     }
 }
 
+// Captura de las tomas: se reparte la entrada intercalada entre las pistas que graban.
+void App::captureTick() {
+    if (!rec_.active) return;
+    engine_.drainCapture(rec_.scratch);
+    const size_t inCh = size_t(std::max(1, rec_.inCh));
+    const size_t frames = rec_.scratch.size() / inCh;
+    if (!frames) return;
+    for (auto& l : rec_.lanes) {
+        const size_t before = l.data.size(), lc = size_t(l.channels);
+        l.data.resize(before + frames * lc);
+        for (size_t i = 0; i < frames; ++i)
+            for (size_t c = 0; c < lc; ++c) l.data[before + i * lc + c] = rec_.scratch[i * inCh + size_t(l.first) + c];
+        if (l.file && !l.writeFailed && !l.file->append(l.data.data() + before, frames)) {
+            l.writeFailed = true;
+            toast("No se puede escribir la toma de " + l.trackName + " en el disco (lleno o sin permiso). La grabación sigue en memoria.", kRed, 12);
+        }
+    }
+    rec_.scratch.erase(rec_.scratch.begin(), rec_.scratch.begin() + long(frames * inCh));
+}
+
 void App::describeTake() {
     recovery::Take& t = rec_.take;
     t.start = engine_.recordStartPosition();
@@ -384,7 +385,10 @@ App::Placed App::placeTakes(const recovery::Take& t, const std::vector<std::shar
         if (ids.size() > 1) takeLanes_.insert(track);  // varias vueltas: carriles de tomas abiertos para el comping
         r.takes = std::max(r.takes, ids.size());
         for (auto& id : ids)
-            if (const Clip* c = project_.findClip(id); c && !c->muted) selectedClip_ = id;
+            if (const Clip* c = project_.findClip(id); c && !c->muted) {
+                selectedClip_ = id;
+                if (c->takeNo > 1 && ids.size() == 1) r.over = track;
+            }
         selectedTrack_ = track;
     }
     multiSel_.clear();
@@ -430,9 +434,13 @@ void App::rescueTake(recovery::Take t) {
                 offer(std::string("Toma recuperada: ") + length + ". Guarda la canción para que quede a salvo.", {{"Guardar", [this] { saveProject(); }}}, kGreen, 15);
                 fitPending_ = true;
             } else if (!already) {
-                toast("La toma está en " + t.lanes.front().file + ", pero no se ha podido poner en la canción. " + why, kRed, 20);
+                takeLeft_ = t;
+                offer("La toma está grabada, pero no se ha podido poner en la canción. " + why, {{"Volver a intentarlo", [this] { rescueTake(takeLeft_); }}}, kRed, 3600);
+                return;  // y su nota se queda
             }
-            if (settings_.autosaveMinutes > 0 && autosaveTick(true)) recovery::clearTake(configDirectory() / "Recovery");
+            takeLeft_ = {};
+            fromPending_ = true;  // lo apartado sobra en cuanto haya copia, o se guarde
+            if (settings_.autosaveMinutes > 0 && autosaveTick(true)) recovery::clearTake(desk_.dir());
         };
     });
 }
@@ -458,10 +466,12 @@ void App::finishRecording() {
         rec_.scratch.clear();
     }
     rec_.active = false;
+    republish();  // el bucle vuelve a ser el de la cancion, por si ha cambiado mientras tanto
     const uint64_t dropped = engine_.droppedCaptureFrames();
     const int sr = project_.sampleRate;
+    std::vector<recovery::Take::Lane> left;  // lo que no cabe ahora en la memoria: esta en su WAV
     if (!rec_.noted) describeTake();  // tan corta que no dio tiempo a apuntarla
-    const fs::path notes = configDirectory() / "Recovery";
+    const fs::path& notes = desk_.dir();
 
     std::vector<std::shared_ptr<MediaItem>> items(rec_.lanes.size());
     int64_t frames = 0;
@@ -494,9 +504,15 @@ void App::finishRecording() {
         });
         l.data = {};
         if (!why.empty()) {
-            toast("La toma de " + l.trackName + " está grabada en " + pathToUtf8(filePath) + ", pero ahora no se puede abrir. " + why, kRed, 20);
+            // Al soltar la captura queda justo el sitio que faltaba: se vuelve a leer de su archivo.
             keepSpareMemory();
-            continue;
+            std::string again;
+            const AudioBufferPtr whole = l.writeFailed ? nullptr : decodeMedia(filePath, sr, again);
+            if (!whole) {
+                left.push_back(rec_.take.lanes[i]);
+                continue;
+            }
+            buf = std::make_shared<AudioBuffer>(*whole);
         }
 
         auto item = std::make_shared<MediaItem>();
@@ -510,25 +526,37 @@ void App::finishRecording() {
         item->info.format = "wav";
         item->buffer = buf;
         item->peaks = std::make_shared<PeakCache>(buf);
+        // El disco se lleno a mitad: aqui esta entera y alli, cortada. Se escribe otra vez; si no cabe, lo hara al guardar.
+        if (l.writeFailed) item->pendingWrite = !writeWav(filePath, *buf, WavWriteOptions{WavFormat::Float32, false}, err);
         items[i] = item;
         any = true;
     }
 
+    if (!left.empty()) {
+        takeLeft_ = rec_.take;
+        takeLeft_.lanes = std::move(left);
+        std::string err;
+        recovery::writeTake(notes, takeLeft_, err);
+        offer("La toma de «" + takeLeft_.lanes[0].name + "» está grabada, pero ahora no cabe en la memoria. Cierra algo (otras pestañas o programas) y prueba otra vez.",
+              {{"Volver a intentarlo", [this] { rescueTake(takeLeft_); }}}, kRed, 3600);
+    }
     if (!any) {
-        toast("No se grabó nada (se detuvo antes de empezar)", kText2, 4);
-        recovery::clearTake(notes);
+        if (takeLeft_.lanes.empty()) {
+            toast("No se grabó nada (se detuvo antes de empezar)", kText2, 4);
+            recovery::clearTake(notes);
+        }
         rec_ = RecordState();
         return;
     }
     if (anyEmpty) toast("Alguna pista no recibió audio", kYellow, 6);
     const Placed done = placeTakes(rec_.take, items, items.size() > 1 ? "Grabar tomas (" + std::to_string(items.size()) + " pistas)" : "Grabar toma");
     // En la cancion ya esta, pero solo aqui dentro: hasta que haya copia, la nota de la toma se queda.
-    if (settings_.autosaveMinutes > 0 && autosaveTick(true)) recovery::clearTake(notes);
+    if (settings_.autosaveMinutes > 0 && autosaveTick(true) && takeLeft_.lanes.empty()) recovery::clearTake(notes);
     platform::persistStorage();
 
     const size_t placed = done.tracks, maxTakes = done.takes;
     if (placed == 0) {
-        toast(done.missedPunch ? "La toma no llegó a la región de pinchazo: el archivo se guardo, pero no cambia nada "
+        toast(done.missedPunch ? "La toma no llegó a la región de pinchazo: el archivo se guardó, pero no cambia nada "
                                  "del proyecto"
                                : "La toma era demasiado corta para crear un clip",
               kYellow, 10);
@@ -538,18 +566,23 @@ void App::finishRecording() {
     std::string msg = (placed > 1 ? std::to_string(placed) + " pistas grabadas: " : std::string("Toma grabada: ")) +
                       formatTime(double(frames) / sr);
     if (rec_.take.punch) msg += " (pinchazo " + formatBarsBeats(rec_.take.punchIn) + " - " + formatBarsBeats(rec_.take.punchOut) + ")";
-    if (maxTakes > 1) msg += " - " + std::to_string(maxTakes) + " tomas (una por vuelta del loop)";
-    char b[96];
-    if (rec_.latencyMeasured && settings_.compensateLatency) {
-        std::snprintf(b, sizeof b, ". Latencia compensada: %.1f ms (medida)", 1000.0 * double(rec_.take.latency) / sr);
-        msg += b;
-        toast(msg, kGreen, 6);
-    } else if (rec_.latencyMeasured) {
-        toast(msg + ". Compensacion de latencia desactivada.", kYellow, 8);
-    } else {
-        toast(msg + ". Sin compensar latencia: midela en Audio y dispositivos para que la toma quede en su sitio.",
-              kYellow, 10);
+    if (maxTakes > 1) msg += " - " + std::to_string(maxTakes) + " tomas (una por vuelta del bucle)";
+    std::vector<std::pair<std::string, std::function<void()>>> more;
+    if (!done.over.empty()) {
+        msg += ". Suena esta; la de antes sigue en sus tomas";
+        if (!takeLanes_.count(done.over)) more = {{"Ver las tomas", [this, id = done.over] { takeLanes_.insert(id); }}};
     }
+    unsigned tone = kGreen;
+    if (rec_.latencyMeasured && settings_.compensateLatency) {
+        char b[64];
+        std::snprintf(b, sizeof b, ". Latencia compensada: %.0f ms", 1000.0 * double(rec_.take.latency) / sr);
+        msg += b;
+    } else if (rec_.latencyMeasured) {
+        msg += ". Compensación de latencia desactivada", tone = kYellow;
+    } else if (!std::exchange(latencyTold_, true)) {
+        msg += ". Si suena tarde respecto a la música, mide la latencia una vez en Audio y dispositivos", tone = kYellow;
+    }
+    offer(msg + ".", more, tone, tone == kGreen && more.empty() ? 6 : 10);
     if (dropped > 0) {
         const double secs = double(dropped) / sr;
         char t[64];

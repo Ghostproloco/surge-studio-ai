@@ -118,9 +118,9 @@ def pick_device(pref):
         return "cpu"
     if pref == "cuda":
         if torch.version.cuda is None:
-            raise ValueError("Se pidio la GPU, pero el motor instalado es el de CPU. Instala el motor GPU (NVIDIA) "
+            raise ValueError("Se pidió la GPU, pero el motor instalado es el de CPU. Instala el motor GPU (NVIDIA) "
                              "desde Voice Lab o elige CPU.")
-        raise ValueError("Se pidio la GPU, pero PyTorch no encuentra una GPU NVIDIA utilizable (revisa el driver). "
+        raise ValueError("Se pidió la GPU, pero PyTorch no encuentra una GPU NVIDIA utilizable (revisa el driver). "
                          "Elige CPU o Automático.")
     if pref in ("auto", "mps") and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
         return "mps"
@@ -422,7 +422,6 @@ def cmd_convert(req):
     device = pick_device(req.get("device", "auto"))
     progress("Cargando el modelo de voz", 0.0)
     synth, info, emb_index, man = load_voice_model(req["model"])
-    synth.to(device)
     index = None
     if any(float(r.get("index_rate", 0)) > 0 for r in items):
         if emb_index is not None:
@@ -436,14 +435,38 @@ def cmd_convert(req):
     progress("Cargando el motor de voz", 0.01)
     hub = HubertBase()
     hub.load_state_dict(HubertBase.remap(torch.load(os.path.join(base, HUBERT_TENSORS), map_location="cpu", weights_only=True)))
-    hub.eval().to(device)
-    rm = None
-    if info["f0"]:
-        rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device)
-    apply_gpu_limits(req, device)
+    hub.eval()
+
+    def place(dev):
+        """Los modelos, donde se va a calcular. Devuelve el que escucha la entonación."""
+        apply_gpu_limits(req, dev)
+        synth.to(dev)
+        hub.to(dev)
+        return RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), dev) if info["f0"] else None
+
+    def can_do_without(e):
+        return device == "cuda" and is_oom(e) and req.get("cpu_fallback", True)
+
+    def to_cpu(why):
+        import gc
+
+        gc.collect()
+        torch.cuda.empty_cache()
+        notice(why)
+        return "cpu", place("cpu")
+
+    rm, fits = None, True
+    try:
+        rm = place(device)
+    except Exception as e:  # noqa: BLE001
+        if not can_do_without(e):
+            raise
+        fits = False
+    if not fits:  # fuera del except: dentro, el propio error sujeta la memoria de la gráfica
+        device, rm = to_cpu("La GPU no tiene sitio para la voz; se convierte con la CPU (más lenta).")
     voice = _voice_range(req, man)
     if info["f0"] and not voice and any(r.get("transpose") in ("auto", "auto_free") for r in items):
-        notice("Este modelo no dice en que registro se entreno: no se cambia el tono. Puedes ajustarlo a mano.")
+        notice("Este modelo no dice en qué registro se entrenó: no se cambia el tono. Puedes ajustarlo a mano.")
     done = []
     total = float(sum(_wav_seconds(r["input"]) for r in items)) or 1.0
 
@@ -482,22 +505,16 @@ def cmd_convert(req):
             if len(items) > 1:
                 emit(event="item", index=i, count=len(items), **done[-1])
 
+    fits = True
     try:
         run_on(device)
     except Exception as e:  # noqa: BLE001
         # Sin memoria en la GPU: un unico reintento en la CPU, avisando (nunca en bucle). Lo ya convertido se conserva.
-        if device != "cuda" or not is_oom(e) or not req.get("cpu_fallback", True):
+        if not can_do_without(e):
             raise
-        import gc
-
-        gc.collect()
-        torch.cuda.empty_cache()
-        notice("La GPU se quedó sin memoria; se repite la conversión en la CPU (más lenta).")
-        device = "cpu"
-        synth.to(device)
-        hub.to(device)
-        if rm is not None:
-            rm = RMVPE(torch.load(os.path.join(base, "rmvpe.pt"), map_location="cpu", weights_only=True), device)
+        fits = False
+    if not fits:
+        device, rm = to_cpu("La GPU se quedó sin memoria; se repite la conversión en la CPU (más lenta).")
         run_on(device)
     extra = {"items": done} if req.get("items") else {}
     first = dict(done[0], input_seconds=round(sum(d["input_seconds"] for d in done), 3))

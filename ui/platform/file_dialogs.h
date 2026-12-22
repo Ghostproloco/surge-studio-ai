@@ -7,10 +7,17 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
+namespace surge { struct AudioBuffer; }
+
 namespace surge::platform {
+
+// Un cuadro del sistema abierto tiene parado el programa: esto se llama mientras tanto, en el mismo hilo que lo abrio (el de la
+// interfaz), para no perder lo que se este grabando.
+extern std::function<void()> onWait;
 
 struct DialogResult {
     bool available = true;   // false: no hay dialogo nativo en este sistema
@@ -71,6 +78,14 @@ constexpr const char* kArrivals = "/home/web_user/.llegada/";
 // Guarda en IndexedDB los cambios del sistema de archivos virtual. No espera: devuelve el numero de este guardado, y storage()
 // dice cuando esta hecho. 'again': intentar otra vez tambien lo que no cupo.
 int persistStorage(bool again = false);
+
+// Un trabajador del navegador (web/obrero.js) para un calculo largo. Lo usa ui/heavy.
+int workStart(const std::string& kind, const std::string& text, int rate);  // 0 = este navegador no puede
+void workFeed(int id, const float* l, const float* r, int frames);          // el audio del encargo, por trozos; 'r' nulo = mono
+void workGo(int id);                                                        // ya lo tiene todo
+int workState(int id, double& progress, std::string& why);                  // 0 en marcha, 1 hecho, -1 ha fallado, -2 no ha arrancado
+void workTake(int id, std::string& text, std::shared_ptr<const AudioBuffer>& audio);  // recoge el resultado y lo despide
+void workStop(int id);
 struct Storage {
     int done = 0;      // hasta que guardado ha contestado el navegador
     int code = 0;      // el ultimo: 0 bien, 1 no queda sitio, 2 otro fallo

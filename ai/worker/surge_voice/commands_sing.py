@@ -343,11 +343,33 @@ class Voice:
         self.synth, self.info, index, manifest = self._model()
         self.index = self._index(index)
         self.range = self.worker._voice_range(self.req, manifest)
+        fits = True
+        try:
+            self._load()
+        except Exception as e:  # noqa: BLE001
+            if not self._can_do_without(e):
+                raise
+            fits = False
+        if not fits:  # fuera del except: dentro, el propio error sujeta la memoria de la gráfica
+            self._to_cpu("La GPU no tiene sitio para la voz: se canta con la CPU, más despacio.")
+            self._load()
+        self.converter = Converter(self.hubert, None, self.device)
+        return self
+
+    def _load(self):
         self.worker.apply_gpu_limits(self.req, self.device)
         self.synth.to(self.device)
         self.hubert, _ = self.worker._load_base(self.req["base_dir"], self.device, need_rmvpe=False)
-        self.converter = Converter(self.hubert, None, self.device)
-        return self
+
+    def _can_do_without(self, e):
+        """La gráfica se ha quedado sin memoria y se puede seguir sin ella."""
+        return self.device == "cuda" and self.worker.is_oom(e) and self.req.get("cpu_fallback", True)
+
+    def _to_cpu(self, why):
+        gc.collect()
+        self.torch.cuda.empty_cache()
+        self.say(event="notice", message=why)
+        self.device = "cpu"
 
     def _model(self):
         try:
@@ -386,12 +408,10 @@ class Voice:
         try:
             return self._convert(audio, sr, pitch, act, seed, out_sr)
         except Exception as e:  # noqa: BLE001
-            if self.device != "cuda" or not self.worker.is_oom(e) or not self.req.get("cpu_fallback", True):
+            if not self._can_do_without(e):
                 raise
-        gc.collect()
-        self.torch.cuda.empty_cache()
-        self.say(event="notice", message="La GPU se ha quedado sin memoria: el resto se canta con la CPU, más despacio.")
-        self.device = self.converter.device = "cpu"
+        self._to_cpu("La GPU se ha quedado sin memoria: el resto se canta con la CPU, más despacio.")
+        self.converter.device = "cpu"
         self.synth.to("cpu")
         self.hubert.to("cpu")
         return self._convert(audio, sr, pitch, act, seed, out_sr)
@@ -426,6 +446,11 @@ def cmd_sing(worker, req):
     state = check(req.get("guide_dir"))
     if not state["ready"]:
         raise UserError(state["message"])
+    if req.get("device") == "cuda":  # si no la hay, mejor saberlo ahora que con la canción entera ya cantada por la guía
+        try:
+            worker.pick_device("cuda")
+        except ValueError as e:
+            raise UserError(str(e)) from e
     from .guide import Guide
     from .singer import Singer
 

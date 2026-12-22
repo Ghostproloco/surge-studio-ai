@@ -81,6 +81,19 @@ Project projectWith(const Song& s) {
     return p;
 }
 
+// Da la canción por cantada, con su voz puesta: un clip que la ocupa entera.
+void giveVoice(Project& p, Song s) {
+    for (const char* part : {"principal", "coros"}) {
+        Track& t = edit::addTrack(p, part, TrackRole::LeadVocal);
+        Clip c;
+        c.id = newId(), c.mediaId = "voz", c.start = p.song.start, c.length = int64_t(s.ticks() * p.samplesPerBeat() / 960.0);
+        t.clips.push_back(c);
+        p.song.tracks.emplace_back(part, t.id);
+    }
+    markSung(s, pendingLines(s));
+    store(p, s);
+}
+
 }  // namespace
 
 TEST(cancion_se_puede_cantar) {
@@ -578,11 +591,7 @@ TEST(cancion_cambios_en_el_piano_roll) {
                 best = int(i);
         return best;
     };
-    {
-        Song a = s;
-        markSung(a, pendingLines(a));
-        store(p, a);
-    }
+    giveVoice(p, s);
     // Subir una nota: solo esa línea queda tocada y es la única que hay que volver a cantar.
     Clip& c = clipOf(target);
     const int third = indexAt(c, target.notes[2][0].start);
@@ -644,9 +653,7 @@ TEST(cancion_titulo) {
 TEST(cancion_cambia_el_tempo) {
     const Song s = song::compose(ask(letra("pop")));
     Project p = projectWith(s);
-    Song done = s;
-    markSung(done, pendingLines(done));
-    store(p, done);
+    giveVoice(p, s);
     Song now;
     Project grid = p;
     grid.bpm = s.bpm * 0.8;
@@ -1101,6 +1108,191 @@ TEST(cancion_voces_al_proyecto) {
     CHECK(!placeVoices(p, s, part, {}, {}, r, error) && !error.empty() && p.tracks.size() == keep.tracks.size());
 }
 
+TEST(cancion_un_verso_cantado_de_nuevo_suena_solo) {
+    // Cualquier verso, vuelto a cantar igual o con otras palabras más cortas: en ninguna pista de voz suenan dos a la vez, y del
+    // de antes no queda nada fuera de sitio.
+    const auto put = [](Project& p, Song& s, const std::vector<std::string>& lines, MediaPool& pool, const std::string& voice) {
+        SingOptions o = singTo("/salida");
+        o.lines = lines;
+        SingJob job;
+        std::string error;
+        voice::VoiceCard c = card(165, 233, 392);
+        c.path = voice;
+        CHECK(makeSingJob(s, c, o, job, error));
+        std::vector<SungFile> files;
+        for (const SingOutput& x : job.outputs) {
+            files.push_back({x.part, mediaFrom(sine(1, int64_t(job.seconds * p.sampleRate), p.sampleRate, 220, 0.2f), x.part + ".wav")});
+            pool.add(files.back().media);
+        }
+        PlaceResult r;
+        CHECK(placeVoices(p, s, job, files, {}, r, error));
+    };
+    size_t lines = 0;
+    for (const char* style : {"reggaeton", "balada", "drill", "corrido"}) {
+        Project first = projectWith(song::compose(ask(letra(style))));
+        MediaPool pool;
+        Song sung;
+        CHECK(currentSong(first, sung));
+        put(first, sung, {}, pool, "a.surgevoice");
+        CHECK(currentSong(first, sung) && pendingLines(sung, "a.surgevoice").empty());
+        for (const SungLine& l : sung.parts[0].lines) {
+            if (l.empty() || (style != std::string("reggaeton") && l.id.back() != '1')) continue;
+            for (const char* words : {"", "Corazón"}) {
+                Project p = first;
+                Song s = sung;
+                if (*words) {
+                    SongRequest q = s.request;
+                    q.lyrics = withLyricLine(q.lyrics, l.line.source, words);
+                    Song next = recompose(q, s);
+                    if (!next.ok) continue;
+                    moveSung(p, s, next);
+                    ApplyResult ar;
+                    std::string error;
+                    CHECK(song::apply(p, next, {}, ar, error));
+                    s = next;
+                } else {
+                    CHECK(anotherTake(s, l.id));
+                }
+                const std::vector<std::string> left = pendingLines(s, "a.surgevoice");
+                if (left.empty()) continue;
+                put(p, s, left, pool, "a.surgevoice");
+                ++lines;
+                Song back;
+                CHECK(currentSong(p, back) && pendingLines(back, "a.surgevoice").empty());
+                const double k = p.samplesPerBeat() / 960.0;
+                for (const auto& [part, id] : p.song.tracks) {
+                    std::vector<const Clip*> on;
+                    for (const Clip& c : p.findTrack(id)->clips)
+                        if (!c.muted) on.push_back(&c);
+                    std::sort(on.begin(), on.end(), [](const Clip* a, const Clip* b) { return a->start < b->start; });
+                    for (size_t i = 0; i + 1 < on.size(); ++i) CHECK(on[i]->end() - on[i + 1]->start <= p.sampleRate / 50);   // solo el fundido de la unión
+                    // Lo de la primera vez solo suena donde sigue cantando algo que no se ha vuelto a pedir.
+                    const auto voice = std::find_if(s.parts.begin(), s.parts.end(), [&, name = part](const VoicePart& v) { return v.id == name; });
+                    if (voice == s.parts.end()) continue;
+                    for (const Clip* c : on) {
+                        if (c->takeNo > 1 || c->length < p.sampleRate / 2) continue;
+                        CHECK(std::any_of(voice->lines.begin(), voice->lines.end(), [&](const SungLine& x) {
+                            return !x.empty() && double(c->start) < x.end() * k && double(c->end()) > x.start() * k && std::find(left.begin(), left.end(), x.id) == left.end();
+                        }) || c->start == 0 || c->end() >= int64_t(s.ticks() * k));
+                    }
+                }
+            }
+        }
+    }
+    CHECK(lines > 30);
+}
+
+TEST(cancion_sin_su_voz_vuelve_a_faltar) {
+    Project p = projectWith(song::compose(ask(letra("pop"))));
+    Song s;
+    CHECK(currentSong(p, s));
+    SingJob job;
+    std::string error;
+    CHECK(makeSingJob(s, card(165, 233, 392), singTo("/salida"), job, error));
+    std::vector<SungFile> files;
+    for (const SingOutput& o : job.outputs) files.push_back({o.part, mediaFrom(sine(1, int64_t(job.seconds * p.sampleRate), p.sampleRate, 220, 0.2f), o.part + ".wav")});
+    PlaceResult r;
+    CHECK(placeVoices(p, s, job, files, {}, r, error));
+    const size_t all = pendingLines(song::compose(ask(letra("pop")))).size();
+    CHECK(currentSong(p, s) && pendingLines(s).empty() && s.sungBy == job.voice);
+    // Sin los dobles sigue cantada: los habrá quitado porque no los quiere.
+    Project q = p;
+    for (const auto& [part, id] : p.song.tracks)
+        if (part != "principal" && part != "coros") edit::removeTrack(q, id);
+    CHECK(currentSong(q, s) && pendingLines(s).empty());
+    // Borra el trozo de un verso: falta ese.
+    const std::string lead = p.song.tracks[0].second;
+    q = p;
+    CHECK(currentSong(q, s));
+    const double k = p.samplesPerBeat() / 960.0;
+    const SungLine l = *s.find("v1-2");
+    const std::string whole = q.findTrack(lead)->clips[0].id, middle = edit::splitClip(q, whole, int64_t(l.start() * k) - 4000);
+    edit::splitClip(q, middle, int64_t(l.end() * k) + 4000);
+    CHECK(currentSong(q, s) && pendingLines(s).empty());
+    edit::removeClip(q, middle);
+    CHECK(currentSong(q, s) && pendingLines(s) == std::vector<std::string>{"v1-2"});
+    // Y sin la pista de la voz, falta entera y ya no la canta nadie.
+    q = p;
+    edit::removeTrack(q, lead);
+    CHECK(currentSong(q, s) && pendingLines(s).size() >= all - 2 && s.sungBy.empty());
+    // Se canta otra vez, en una pista nueva: ya no falta nada.
+    CHECK(placeVoices(q, s, job, files, {}, r, error));
+    CHECK(currentSong(q, s) && pendingLines(s).empty() && s.sungBy == job.voice);
+    CHECK(std::count_if(q.song.tracks.begin(), q.song.tracks.end(), [](const auto& x) { return x.first == "principal"; }) == 1);
+}
+
+TEST(cancion_un_verso_con_otra_voz) {
+    Song s = song::compose(ask(letra("trap")));
+    const std::vector<std::string> all = pendingLines(s);
+    markSung(s, all, "a.surgevoice");
+    CHECK(pendingLines(s, "a.surgevoice").empty() && pendingLines(s, "b.surgevoice") == all);
+    CHECK(anotherTake(s, all[2]));
+    markSung(s, {all[2]}, "b.surgevoice");   // probar cómo suena la otra en un verso no es cantarla entera
+    CHECK(pendingLines(s, "a.surgevoice") == std::vector<std::string>{all[2]});
+    CHECK(pendingLines(s, "b.surgevoice").size() == all.size() - 1);
+    Song back;
+    CHECK(songFromText(songToText(s), back) && pendingLines(back, "a.surgevoice") == std::vector<std::string>{all[2]});
+    // Al moverse con su verso, sigue siendo de quien la cantó.
+    markSung(s, {all[2]});
+    CHECK(pendingLines(s, "a.surgevoice") == std::vector<std::string>{all[2]});
+}
+
+TEST(cancion_recien_creada_no_tiene_versos_tocados_a_mano) {
+    int songs = 0;
+    for (const char* style : {"house", "corrido", "reggaeton", "trap", "balada", "pop"})
+        for (uint32_t seed = 1; seed <= 12; ++seed, ++songs) {
+            Project p = projectWith(song::compose(requestFrom(letra(style).text, letra(style).style, seed)));
+            Song s;
+            CHECK(currentSong(p, s));
+            for (const SungLine& l : s.parts[0].lines) CHECK(!l.edited);
+        }
+    CHECK(songs == 72);
+}
+
+TEST(cancion_arreglos_de_la_letra) {
+    // Partir un verso largo no se lleva por delante los coros ni el nombre de la parte.
+    const std::string text = "Verso: La madrugada me encuentra despierto pensando en todo lo que nunca te dije (se me rompe)\nY la ciudad se apaga (ey) poco a poco detrás de los cristales mojados de mi habitación\nNada más";
+    const Song s = song::compose(requestFrom(text, "trap a 150", 3));
+    CHECK(s.ok);
+    int fixed = 0;
+    for (const Notice& n : s.notices) {
+        if (n.fix.empty()) continue;
+        ++fixed;
+        std::string joined = n.fix;
+        CHECK(std::count(joined.begin(), joined.end(), '\n') == 1);
+        std::replace(joined.begin(), joined.end(), '\n', ' ');
+        CHECK(joined == lyricLine(text, n.source));   // las mismas palabras, en dos renglones
+    }
+    CHECK(fixed == 2);
+
+    // Marcar las partes solo añade sus nombres.
+    const std::string plain = "Título: La puerta\n\nLam  Fa  Do\nTe quiero (mucho) de verdad\nY no sé si volverás\n(guitarra)\n\nVuelve conmigo esta noche\nQue la luna está sola\n\nTe quiero (mucho) de verdad\nY ya no me importa más";
+    const Lyrics l = readLyrics(plain);
+    CHECK(l.ok() && !l.marked);
+    const std::string marked = withMarks(plain, l);
+    std::string without;
+    std::istringstream in(marked);
+    for (std::string row; std::getline(in, row);)
+        if (row.empty() || row[0] != '[') without += row + "\n";
+    CHECK(without == plain + "\n");
+    const Lyrics again = readLyrics(marked);
+    CHECK(again.marked && again.title == l.title && again.sections.size() == l.sections.size());
+    for (size_t i = 0; i < std::min(again.sections.size(), l.sections.size()); ++i) {
+        const LyricSection &a = again.sections[i], &b = l.sections[i];
+        CHECK(a.kind == b.kind && a.lines.size() == b.lines.size());
+        for (size_t k = 0; k < std::min(a.lines.size(), b.lines.size()); ++k) CHECK(a.lines[k].text == b.lines[k].text && a.lines[k].asides == b.lines[k].asides);
+    }
+    CHECK(l.toText().find("Te quiero (mucho) de verdad") != std::string::npos);
+
+    // «[Estribillo 1]» a secas es el primero, aunque haya otro después.
+    const Lyrics two = readLyrics("[Estribillo 1]\nVuelve conmigo\n[Verso]\nNo sé qué hacer\n[Estribillo 2]\nVete de aquí\n[Estribillo 1]\n[Estribillo]\n[Estribillo 3]");
+    CHECK(two.sections.size() == 6);
+    if (two.sections.size() == 6) CHECK(two.sections[3].lines[0].text == "Vuelve conmigo" && two.sections[4].lines[0].text == "Vete de aquí" && two.sections[5].lines[0].text == "Vete de aquí");
+    // Y también si el primero se escribió sin número.
+    const Lyrics first = readLyrics("[Estribillo]\nVuelve conmigo\n[Verso]\nNo sé qué hacer\n[Estribillo 2]\nVete de aquí\n[Estribillo 1]");
+    CHECK(first.sections.size() == 4 && first.sections[3].lines[0].text == "Vuelve conmigo");
+}
+
 TEST(cancion_otra_voz_vuelve_a_mezclar) {
     Project p = projectWith(song::compose(ask(letra("reggaeton"))));
     Song s;
@@ -1290,7 +1482,10 @@ TEST(cancion_la_musica_cede_y_master_con_voz) {
     const std::vector<SungFile> files = {{"principal", mediaFrom(tone, "principal.wav")}};
     pool.add(files[0].media);
     PlaceResult r;
-    CHECK(placeVoices(p, s, job, files, planVoices(s, files, musicLoudness(p)), r, error));
+    const double alone = musicLoudness(p, pool);
+    CHECK(alone < 0 && alone > -40);
+    CHECK(placeVoices(p, s, job, files, planVoices(s, files, alone), r, error));
+    CHECK_NEAR(musicLoudness(p, pool), alone, 0.05);   // con la voz puesta mide lo mismo: volver a cantarla no la sube
     // El compresor de la música escucha a la voz.
     Effect* duck = nullptr;
     for (Bus& b : p.buses)
@@ -1329,7 +1524,7 @@ TEST(cancion_la_musica_cede_y_master_con_voz) {
     };
     const size_t had = comps();
     edit::removeTrack(p, r.trackIds[0]);
-    CHECK(placeVoices(p, s, job, files, planVoices(s, files, musicLoudness(p)), r, error) && comps() == had);
+    CHECK(placeVoices(p, s, job, files, planVoices(s, files, musicLoudness(p, pool)), r, error) && comps() == had);
 
     // El máster de la canción entera: queda en su sonoridad y sin pasarse de pico, y recuerda lo que medía la música sola.
     p.mastering.active = true, p.mastering.lufsBefore = -19.5, p.mastering.targetLufs = -14, p.mastering.ceilingDb = -1;
@@ -1338,7 +1533,6 @@ TEST(cancion_la_musica_cede_y_master_con_voz) {
     CHECK(plan.ok);
     CHECK(setSongMaster(p, plan));
     CHECK(p.masterInserts.size() == plan.chain.size() && p.mastering.fxIds.size() == plan.chain.size());
-    CHECK_NEAR(musicLoudness(p), -19.5, 0.001);
     CHECK_NEAR(p.mastering.lufsBefore, plan.before.lufs, 0.001);
     TrackSlots slots;
     const auto graph = buildRenderGraph(p, pool, slots);

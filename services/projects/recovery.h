@@ -7,9 +7,25 @@
 #include <string>
 #include <vector>
 
+#include "services/util/file_lock.h"
 #include "services/util/paths.h"
 
 namespace surge::recovery {
+
+// Donde escribe esta ventana del programa: "Recovery" o, si ya la usa otra, "Recovery-2"... Lo que dejo la que no se cerro bien se
+// aparta nada mas empezar en 'pending', y de ahi no se mueve hasta que la persona conteste: ni la copia automatica de otra cancion
+// ni cerrar el programa lo pueden pisar.
+class Desk {
+public:
+    void open(const fs::path& config);
+    const fs::path& dir() const { return dir_; }
+    fs::path pending() const { return dir_ / "pendiente"; }
+
+private:
+    fs::path dir_;
+    FileLock lock_;
+};
+void setAside(const fs::path& from, const fs::path& to);
 
 struct Copy {
     bool ok = false;

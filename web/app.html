@@ -336,7 +336,7 @@
       r.onsuccess = () => { if (!r.result) aparta(ruta, 'vacío'); fin(null, r.result || null); };
       r.onerror = (e) => { e.preventDefault(); e.stopPropagation(); aparta(ruta, r.error); fin(null, null); };
     };
-    IDBFS.storeLocalEntry = (ruta, e, fin) => { if (!e) return fin(null); pone(ruta, e, (err) => { if (err) aparta(ruta, err); fin(null); }); };
+    IDBFS.storeLocalEntry = (ruta, e, fin) => { if (!e) return fin(null); carpeta(ruta.slice(0, ruta.lastIndexOf('/'))); pone(ruta, e, (err) => { if (err) aparta(ruta, err); fin(null); }); };
     FS.syncfs(true, (err) => {
       if (err) {
         console.warn('No se ha podido leer el almacén del navegador:', err);
@@ -365,6 +365,39 @@
     if (Date.now() - medido > 3000) mideSitio();
     return cual === 2 ? (SAFARI && !instalada() && !fijo ? 1 : 0) : (cual ? sitio.quota : sitio.usage) || 0;
   }
+
+  // ================================================================ Trabajos largos, aparte
+  // Crear una instrumental o un master son muchos segundos de calculo. Los hace un trabajador con su propia copia del estudio (obrero.js): la
+  // pagina sigue viva, cancelar es inmediato y, al despedirlo, el navegador recupera toda la memoria que ha gastado.
+  let modulo = null, ultimoObrero = 0;  // 'modulo': el programa ya compilado, para no volver a bajarlo
+  const obreros = new Map();
+  const work = {
+    start(clase, texto, frecuencia) {
+      if (!modulo || !window.Worker) return 0;
+      const o = { w: null, estado: 0, va: 0, porque: '', texto: '', audio: [], frecuencia: 0 };
+      try { o.w = new Worker('obrero.js?v=' + V); o.w.postMessage({ modulo, v: V, clase, texto, frecuencia }); }
+      catch (e) { console.warn('Sin trabajador:', e); if (o.w) o.w.terminate(); return 0; }
+      const acaba = (estado, datos) => { if (o.estado) return; Object.assign(o, datos); o.estado = estado; o.w.terminate(); o.w = null; estudio('wake'); };
+      o.w.onmessage = (e) => {
+        const d = e.data;
+        if ('va' in d) o.va = d.va;
+        else if (d.hecho) acaba(1, { texto: d.texto, audio: d.audio, frecuencia: d.frecuencia });
+        else acaba(d.arrancado ? -1 : -2, { porque: d.fallo || 'fallo' });
+      };
+      o.w.onerror = (e) => { if (e.preventDefault) e.preventDefault(); console.warn('El trabajador falla:', e.message); acaba(-2, { porque: e.message || 'no arranca' }); };
+      obreros.set(++ultimoObrero, o);
+      return ultimoObrero;
+    },
+    feed(id, trozo) { const o = obreros.get(id); if (o && o.w) o.w.postMessage({ trozo }, trozo.map((x) => x.buffer)); },
+    go(id) { const o = obreros.get(id); if (o && o.w) o.w.postMessage({ ya: true }); },
+    stop(id) { const o = obreros.get(id); if (o && o.w) o.w.terminate(); obreros.delete(id); },
+    state: (id) => (obreros.has(id) ? obreros.get(id).estado : -1),
+    progress: (id) => (obreros.has(id) ? obreros.get(id).va : 0),
+    why: (id) => (obreros.has(id) ? obreros.get(id).porque : 'se ha perdido'),
+    text: (id) => obreros.get(id).texto,
+    audio: (id) => obreros.get(id).audio,
+    rate: (id) => obreros.get(id).frecuencia
+  };
 
   // ================================================================ Si el estudio se para
   let sucio = 0;  // habia algo sin guardar la ultima vez que se pregunto
@@ -804,7 +837,7 @@
 
   // ================================================================ Salir, esconderse y seguir
   window.addEventListener('beforeunload', (e) => {
-    if (!parado && estudio('is_dirty')) { e.preventDefault(); e.returnValue = ''; }
+    if (!parado && (estudio('is_dirty') || estudio('exporting'))) { e.preventDefault(); e.returnValue = ''; }
   });
   // Al cambiar de app en el movil puede que la pagina no vuelva: se hace la copia y se guarda ya.
   // Al esconderse, el movil puede cerrar la pagina sin avisar: se guarda todo ya, tambien lo que se este grabando.
@@ -814,7 +847,18 @@
     if (!abierto || parado) return;
     if (document.hidden) estudio('tick');
     sucio = estudio('is_dirty');
+    despierto();
   }, 1000);
+  // Mientras trabaja o graba, la pantalla no se apaga: con el movil dormido se para todo.
+  let vela = null, pidiendo = false;
+  async function despierto() {
+    const falta = !document.hidden && (estudio('jobs') > 0 || estudio('recording'));
+    if (!falta && vela) { vela.release().catch(() => {}); vela = null; }
+    if (!falta || vela || pidiendo || !navigator.wakeLock) return;
+    pidiendo = true;
+    try { vela = await navigator.wakeLock.request('screen'); vela.addEventListener('release', () => { vela = null; }); } catch (e) {}
+    pidiendo = false;
+  }
   document.addEventListener('visibilitychange', () => { if (document.hidden) seVa(); });
   window.addEventListener('pagehide', seVa);
 
@@ -823,7 +867,7 @@
     pickLyrics: () => $('lyricsfile').click(),
     pickMidi: () => $('midifile').click(),
     pickProject: () => $('projectfile').click(),
-    download, persist, space, copied,
+    download, persist, space, copied, work,
     stopped: (texto, copiado) => parada(texto, !!copiado),
     ready: () => {
       trasSdl();
@@ -900,7 +944,7 @@
       getPreloadedPackage: () => datos,
       instantiateWasm: (imports, listo) => {
         const lento = () => wasm.then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, imports));
-        (WebAssembly.instantiateStreaming ? WebAssembly.instantiateStreaming(wasm, imports) : lento()).then((x) => listo(x.instance, x.module), sinRed);
+        (WebAssembly.instantiateStreaming ? WebAssembly.instantiateStreaming(wasm, imports) : lento()).then((x) => { modulo = x.module; listo(x.instance, x.module); }, sinRed);
         return {};
       },
       locateFile: (p) => p + '?v=' + V,

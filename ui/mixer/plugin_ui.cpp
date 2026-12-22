@@ -104,7 +104,7 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
     if (!ImGui::BeginMenu("Plugin VST3")) return;
     if (!app.vst3Scanned_) rescan(app);
     const std::string owner = chainOwner(app, &chain);
-    ImGui::TextDisabled("Cargar un plugin ejecuta su código dentro de SURGE.");
+    dimText("Cargar un plugin ejecuta su código dentro de SURGE.");
     ImGui::TextDisabled("Usa solo plugins de fuentes de confianza.");
     ImGui::Separator();
     if (app.vst3Bundles_.empty()) ImGui::TextDisabled("No hay plugins VST3 en las carpetas conocidas.");

@@ -88,6 +88,7 @@ fs::path defaultDocumentsDirectory();
 // modelos base, varios GB.
 fs::path voiceEngineDirectory();
 bool loadSettings(Settings& s, std::string& error);
+std::string settingsText(const Settings& s);  // lo que se guarda, para saber si algo ha cambiado
 bool saveSettings(const Settings& s, std::string& error);
 
 }  // namespace surge

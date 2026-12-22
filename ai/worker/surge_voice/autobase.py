@@ -34,9 +34,10 @@ class Need(Exception):
 
 def no_memory(e):
     """El ordenador se ha quedado sin memoria. PyTorch no usa MemoryError: lo dice en el texto, y en Windows con otras
-    palabras."""
+    palabras. LiteRT (la voz guía), con las suyas."""
     t = str(e).lower()
-    return isinstance(e, MemoryError) or "can't allocate memory" in t or "not enough memory" in t
+    return isinstance(e, MemoryError) or any(x in t for x in (
+        "can't allocate memory", "not enough memory", "failed with error '12'", "xnnpack"))
 
 
 # ------------------------------------------------------------------- textos

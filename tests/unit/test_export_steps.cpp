@@ -5,6 +5,7 @@
 #include "dsp/analysis/loudness.h"
 #include "engine/rendering/render_graph.h"
 #include "services/export/exporter.h"
+#include "services/export/ready.h"
 #include "services/export/flac_writer.h"
 #include "test_framework.h"
 #include "test_helpers.h"
@@ -195,4 +196,46 @@ TEST(wav_con_menos_audio_del_prometido) {
     MediaInfo info = probeMedia(f);
     CHECK((info.frames) == (int64_t(3000)));
     CHECK(!openFlac(f, {2, 48000, 5}, {WavFormat::Float32, false, 1}, err) && !err.empty());
+}
+
+TEST(exportar_sabe_que_audio_falta) {
+    Project p;
+    p.sampleRate = 48000;
+    MediaPool pool;
+    const auto media = [&](const char* id, bool here, bool missing) {
+        auto m = std::make_shared<MediaItem>();
+        m->id = id, m->missing = missing;
+        if (here) {
+            auto b = std::make_shared<AudioBuffer>();
+            b->allocate(1, 48000, 48000);
+            m->buffer = b;
+        }
+        pool.add(m);
+    };
+    media("lista", true, false), media("cargando", false, false), media("perdida", false, true);
+    const auto clip = [&](const char* name, const char* id, int64_t at) {
+        Track t;
+        t.id = name, t.name = name;
+        Clip c;
+        c.id = c.name = name, c.mediaId = id, c.start = at, c.length = 48000;
+        t.clips.push_back(c);
+        p.tracks.push_back(t);
+    };
+    clip("base", "lista", 0), clip("voz", "cargando", 0), clip("coro", "perdida", 48000), clip("nada", "no existe", 96000);
+    Unready r = unready(p, pool, 0, 200000);
+    CHECK(r.coming == std::vector<std::string>{"voz"} && r.gone == (std::vector<std::string>{"coro", "nada"}));
+    CHECK(unready(p, pool, 50000, 90000).coming.empty() && unready(p, pool, 50000, 90000).gone.size() == 1);  // solo lo que suena ahí
+    p.tracks[1].mute = true;
+    p.tracks[2].clips[0].muted = true;
+    CHECK(unready(p, pool, 0, 90000).empty());
+    p.tracks[1].mute = false, p.tracks[1].solo = true;
+    CHECK(unready(p, pool, 0, 200000).gone.empty() && unready(p, pool, 0, 200000).coming.size() == 1);
+    p.tracks[1].solo = false;
+    // Un clip estirado que aún se está calculando: no está perdido si está su original.
+    Clip& c = p.tracks[0].clips[0];
+    c.mediaId = c.stretch.stretchedMediaId = "estirado", c.stretch.sourceMediaId = "lista", c.stretch.ratio = 1.5;
+    r = unready(p, pool, 0, 40000);
+    CHECK((r.coming == std::vector<std::string>{"base", "voz"}) && r.gone.empty());
+    c.stretch.sourceMediaId = "perdida";
+    CHECK(unready(p, pool, 0, 40000).gone == std::vector<std::string>{"base"});
 }

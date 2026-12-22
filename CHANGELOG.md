@@ -28,8 +28,25 @@ Instrumentales a petición, canciones cantadas desde tu letra con una voz entren
 - **Arrastrar** archivos, carpetas y ZIP a su sitio exacto, y copiar y pegar texto con otros programas.
 - **Sigue grabando con la pestaña escondida**. Si falla algo por dentro, lo explica, guarda y deja seguir.
 - La grabación empieza sola al dar permiso al micrófono.
+- **No se queda clavada**: crear una instrumental, masterizar, mezclar, restaurar, estirar, afinar o analizar una voz van por detrás. La barra avanza, se cancela al momento y se puede seguir
+  oyendo música. En el móvil, la pantalla no se apaga mientras trabaja o graba.
+- Los ajustes, el tema y las luces se recuerdan. El teclado del móvil, el dictado, las eñes y los emojis entran bien en la letra.
+
+### Grabar y guardar
+- **Grabar encima de otra toma**: suena solo la nueva, aunque sea más corta, y las de antes siguen en sus carriles para elegir.
+- **Minimizar la ventana, moverla o abrir un cuadro de archivos ya no corta la grabación.** Si el disco se llena, la toma sigue en la memoria y se escribe al guardar o al hacer el ZIP.
+- **Si no contestas a «Quedó algo sin guardar», lo vuelve a ofrecer** la próxima vez. Con dos ventanas abiertas, cada una tiene su copia.
+- «Guardar como» pide el nombre y la carpeta; si allí no se puede, la canción se queda donde estaba. Si un audio ya no está en su sitio, se guarda otra vez con la canción.
+- Copiar clips en una canción y pegarlos en otra se lleva sus audios.
+- Al salir con una exportación, un ZIP o una canción a medio cantar, pregunta.
 
 ### También
+- **El buscador (Ctrl+K) entiende las palabras de siempre**: «borrar», «cortar», «afinar», «reverb», «marcador». Admite decimales con coma y tonos como «si bemol menor».
+- La barra espaciadora solo reproduce o para: ya no repite el último botón pulsado. Los botones de arriba no se mueven y el menú se ve en cualquier ancho.
+- En el mezclador, «+ Envío» está a la vista. Más contraste en el tema de alto contraste y textos que ya no se cortan.
+- Arreglado: Restaurar audio podía meter un golpe muy fuerte en una voz limpia.
+- Arreglado: en Windows, una grabación o exportación en WAV de más de 2 GB se estropeaba.
+- Exportar espera a que terminen de cargarse los audios, y si falta alguno lo dice por su nombre.
 - Un proyecto dañado se abre desde su última copia de seguridad, sin tocar el archivo estropeado.
 - Un audio cortado (una descarga a medias) entra con lo que hay y dice cuánto le falta.
 - Si el ordenador va tan cargado que se pierde un trozo de grabación, lo demás sigue en su sitio y te avisa.

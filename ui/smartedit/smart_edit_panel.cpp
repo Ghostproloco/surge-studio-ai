@@ -16,6 +16,7 @@
 #include "services/util/paths.h"
 #include "services/vocal/vocal_analysis.h"
 #include "ui/app.h"
+#include "ui/heavy.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
@@ -146,15 +147,11 @@ void App::smartPreview(const std::string& clipId) {
     S.sound = smartedit::soundRegions(x.data(), int64_t(x.size()), sr, silenceOptions(S), &S.usedThr);
     S.hits = smartedit::transients(x.data(), int64_t(x.size()), sr, transientOptions(S));
     // Respiraciones: analisis de voz completo, en segundo plano.
-    auto data = std::make_shared<std::vector<float>>(std::move(x));
     const std::string pid = project_.id;
-    jobs_.submit("Buscando respiraciones", [this, data, sr, clipId, pid](Job& job) -> std::function<void()> {
-        auto br = std::make_shared<std::vector<Range>>(smartedit::breaths(data->data(), int64_t(data->size()), sr, &job.cancel));
-        return [this, br, clipId, pid]() {
-            if (!hasProject_ || project_.id != pid || smart_.previewClip != clipId) return;
-            smart_.breaths = *br;
-            smart_.breathsReady = true;
-        };
+    heavy::breaths(*this, "Buscando respiraciones", {std::move(x)}, sr, nullptr, nullptr, [this, clipId, pid](const remote::Breaths& found) {
+        if (!hasProject_ || project_.id != pid || smart_.previewClip != clipId || found.empty()) return;
+        smart_.breaths = found[0];
+        smart_.breathsReady = true;
     });
 }
 
@@ -241,49 +238,39 @@ bool App::smartBreaths(float db, bool remove, std::string& error, const std::vec
     auto cancel = S.cancel;
     const std::string pid = project_.id;
     const bool fromCmd = S.fromCommand;
-    jobs_.submit("Respiraciones", [=, this](Job& job) -> std::function<void()> {
-        auto found = std::make_shared<std::vector<std::vector<Range>>>();
-        for (size_t i = 0; i < items->size(); ++i) {
-            if (job.cancel.load()) cancel->store(true);
-            if (cancel->load()) break;
-            auto& it = (*items)[i];
-            found->push_back(smartedit::breaths(it.x.data(), int64_t(it.x.size()), it.sr, cancel.get()));
-            prog->store(double(i + 1) / double(items->size()));
-            job.progress.store(prog->load());
-        }
-        return [this, items, found, cancel, pid, db, remove, fromCmd]() {
-            smart_.running = false;
-            struct Next {
-                App* a;
-                ~Next() { a->smartNext(); }
-            } next{this};
-            auto fail = [&](const std::string& e) {
-                say(*this, e, kYellow);
-                if (fromCmd) producerSay("No pude tocar las respiraciones: " + e, kRed);
-            };
-            if (!hasProject_ || project_.id != pid || cancel->load()) return fail("Cancelado");
-            size_t total = 0, changed = 0;
-            beginEdit(remove ? "Quitar respiraciones" : "Bajar respiraciones");
-            for (size_t i = 0; i < found->size() && i < items->size(); ++i) {
-                const auto& it = (*items)[i];
-                const Clip* c = project_.findClip(it.id);
-                // Si el clip ha cambiado mientras se buscaba, no se toca.
-                if (!c || c->start != it.start || c->offset != it.offset || c->length != it.length) continue;
-                total += (*found)[i].size();
-                changed += size_t(smartedit::attenuateRanges(project_, it.id, (*found)[i], db, remove,
-                                                             int64_t(0.01 * it.sr)));
-            }
-            endEdit();
-            if (changed == 0) return fail(total ? "Los clips han cambiado mientras se buscaba" : "No se han encontrado respiraciones");
-            char b[160];
-            if (remove)
-                std::snprintf(b, sizeof b, "%s quitadas", plural(changed, "respiracion", "respiraciones").c_str());
-            else
-                std::snprintf(b, sizeof b, "%s bajadas %.0f dB", plural(changed, "respiracion", "respiraciones").c_str(), -db);
-            say(*this, b, kGreen);
-            if (fromCmd) producerSay(b, kGreen);
-            if (!smart_.previewClip.empty()) smartPreview(smart_.previewClip);
+    std::vector<std::vector<float>> voices;
+    for (Item& it : *items) voices.push_back(std::move(it.x));
+    heavy::breaths(*this, "Respiraciones", std::move(voices), items->empty() ? project_.sampleRate : items->front().sr, cancel, prog, [=, this](const remote::Breaths& found) {
+        smart_.running = false;
+        struct Next {
+            App* a;
+            ~Next() { a->smartNext(); }
+        } next{this};
+        auto fail = [&](const std::string& e) {
+            say(*this, e, kYellow);
+            if (fromCmd) producerSay("No pude tocar las respiraciones: " + e, kRed);
         };
+        if (!hasProject_ || project_.id != pid || cancel->load()) return fail("Cancelado");
+        size_t total = 0, changed = 0;
+        beginEdit(remove ? "Quitar respiraciones" : "Bajar respiraciones");
+        for (size_t i = 0; i < found.size() && i < items->size(); ++i) {
+            const auto& it = (*items)[i];
+            const Clip* c = project_.findClip(it.id);
+            // Si el clip ha cambiado mientras se buscaba, no se toca.
+            if (!c || c->start != it.start || c->offset != it.offset || c->length != it.length) continue;
+            total += found[i].size();
+            changed += size_t(smartedit::attenuateRanges(project_, it.id, found[i], db, remove, int64_t(0.01 * it.sr)));
+        }
+        endEdit();
+        if (changed == 0) return fail(total ? "Los clips han cambiado mientras se buscaba" : "No se han encontrado respiraciones");
+        char b[160];
+        if (remove)
+            std::snprintf(b, sizeof b, "%s quitadas", plural(changed, "respiración", "respiraciones").c_str());
+        else
+            std::snprintf(b, sizeof b, "%s bajadas %.0f dB", plural(changed, "respiración", "respiraciones").c_str(), -db);
+        say(*this, b, kGreen);
+        if (fromCmd) producerSay(b, kGreen);
+        if (!smart_.previewClip.empty()) smartPreview(smart_.previewClip);
     }, [this](const std::string&) { smart_.running = false; });
     return true;
 }
@@ -570,7 +557,7 @@ void drawSmartEdit(App& app) {
         }
         for (int64_t t : S.hits) dl->AddLine(ImVec2(xAt(t), p0.y), ImVec2(xAt(t), p0.y + h), col(kYellow, 0.9f), 1.0f);
         ImGui::Dummy(ImVec2(w, h));
-        ImGui::TextDisabled("Oscuro = silencio que se quitaría (umbral %.0f dBFS) · Azul = respiraciones%s · Líneas = golpes (%zu)",
+        dimText("Oscuro = silencio que se quitaría (umbral %.0f dBFS) · Azul = respiraciones%s · Líneas = golpes (%zu)",
                             S.usedThr, S.breathsReady ? (" (" + std::to_string(S.breaths.size()) + ")").c_str() : " (buscando...)",
                             S.hits.size());
     }

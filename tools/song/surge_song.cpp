@@ -140,7 +140,7 @@ bool addVoices(Project& p, MediaPool& pool, const song::SingJob& job, std::strin
         files.push_back({o.part, item});
     }
     song::PlaceResult r;
-    if (!song::placeVoices(p, s, job, files, song::planVoices(s, files, song::musicLoudness(p)), r, error)) return false;
+    if (!song::placeVoices(p, s, job, files, song::planVoices(s, files, song::musicLoudness(p, pool)), r, error)) return false;
     for (const std::string& n : r.notes) std::printf("  %s\n", n.c_str());
     // La canción entera, a su nivel final.
     const MasterPlan plan = song::planSongMaster(p, pool);

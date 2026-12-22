@@ -774,9 +774,9 @@ static void trainBlock(App& app) {
     if (rep.is_object()) {
         const int pieces = rep.value("train_pieces", 0);
         const int steps = (pieces + std::max(1, vt.params.batchSize) - 1) / std::max(1, vt.params.batchSize);
-        ImGui::TextDisabled("%d pasos por época. La primera vez se descargan los modelos preentrenados (unos 215 MB).", steps);
+        dimText("%d pasos por época. La primera vez se descargan los modelos preentrenados (unos 215 MB).", steps);
     }
-    ImGui::TextDisabled("En CPU es lento (horas); con una GPU NVIDIA es mucho más rápido. Puedes pausar y seguir otro día.");
+    dimText("En CPU es lento (horas); con una GPU NVIDIA es mucho más rápido. Puedes pausar y seguir otro día.");
     if (training) {
         auto prog = vt.prog;
         voice::TrainStep st;
@@ -843,7 +843,7 @@ static void trainBlock(App& app) {
             ImGui::TextDisabled("En pausa en la época %d (paso %d de %d).", ls.value("epoch", 0), ls.value("step", 0),
                                 ls.value("steps", 0));
         if (ck && doneEpochs >= vt.params.epochs && !why)
-            ImGui::TextDisabled("Terminado. Para seguir entrenando, sube el número de épocas.");
+            dimText("Terminado. Para seguir entrenando, sube el número de épocas.");
         if (why) ImGui::TextDisabled("%s", why);
     }
     if (hist.size() >= 1) {
@@ -878,7 +878,7 @@ static void exportBlock(App& app) {
     ImGui::EndDisabled();
     if (!ck) {
         ImGui::SameLine();
-        ImGui::TextDisabled("Entrena al menos una época (o pausa) para tener algo que exportar.");
+        dimText("Entrena al menos una época (o pausa) para tener algo que exportar.");
     } else if (vt.busy == "train") {
         ImGui::SameLine();
         ImGui::TextDisabled("Pausa el entrenamiento para exportar.");

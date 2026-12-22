@@ -211,21 +211,18 @@ void notices(App& app, float maxHeight) {
     }
     ImGui::EndChild();
     if (every) {
-        // Cada arreglo cambia una línea entera: se hacen de uno en uno, volviendo a leer.
-        std::string t = sg.lyrics;
-        for (int k = 0; k < 200; ++k) {
-            const song::Lyrics l = song::readLyrics(t, sg.asked.accent);
-            const auto it = std::find_if(l.notices.begin(), l.notices.end(), [&](const song::Notice& n) { return !n.fix.empty() && n.fix != song::lyricLine(t, n.source); });
-            if (it == l.notices.end()) break;
-            t = song::withLyricLine(t, it->source, it->fix);
-        }
-        next = t;
+        // De abajo arriba: cada arreglo parte una línea en dos y mueve las que tiene debajo.
+        std::map<int, const song::Notice*, std::greater<>> fixes;
+        for (const song::Notice& n : all)
+            if (!n.fix.empty()) fixes.emplace(n.source, &n);
+        next = sg.lyrics;
+        for (const auto& [row, n] : fixes) next = song::withLyricLine(next, row, n->fix);
     }
     if (!next.empty()) sg.lyrics = next;
 }
 
 void openLyrics(App& app) {
-    if (platform::kIsWeb) return platform::webPickLyricsFile();  // llega por App::onDropFiles
+    if (platform::kIsWeb) return app.lyr_.pickedAt = -1000, platform::webPickLyricsFile();  // llega por App::onDropFiles
     const auto r = platform::openLyricsFile();
     if (!r.available) {
         app.pathPromptTitle_ = "Escribe la ruta completa del archivo con la letra (.txt o .lrc)";
@@ -252,7 +249,10 @@ void lyricsColumn(App& app, float height) {
         ImGui::SameLine(0, 6 * s);
     }
     if (mark) {
-        if (ImGui::SmallButton("Marcar las partes")) sg.lyrics = sg.letter.toText();
+        if (ImGui::SmallButton("Marcar las partes")) {
+            const std::string before = std::exchange(sg.lyrics, song::withMarks(sg.lyrics, sg.letter));
+            app.offer("Ya se ve qué es cada parte. Cambia los nombres si quieres otra cosa.", {{"Quitar los nombres", [&app, before] { app.sg_->lyrics = before; }}}, kGreen, 12);
+        }
         ImGui::SetItemTooltip("Escribe en la letra cuál es cada estrofa y cuál el estribillo, para que lo puedas cambiar");
         ImGui::SameLine(0, 6 * s);
     }
@@ -260,7 +260,7 @@ void lyricsColumn(App& app, float height) {
     const size_t warn = (sg.draft.ok ? sg.draft.notices : sg.letter.notices).size();
     const float notes = blank(sg.lyrics) || warn == 0 ? 0 : std::min(118.0f, 24.0f + 40.0f * float(warn)) * s;
     const float used = ImGui::GetCursorPosY() - top, below = 56 * s + (notes > 0 ? notes + 30 * s : 0);
-    if (ImGui::IsWindowAppearing() && !platform::kIsWeb && blank(sg.lyrics)) ImGui::SetKeyboardFocusHere();
+    if (ImGui::IsWindowAppearing() && mayFocus() && blank(sg.lyrics)) ImGui::SetKeyboardFocusHere();
     inputMultiline("##letra", &sg.lyrics, ImVec2(-1, std::max(90 * s, height - used - below)),
                    "Escribe o pega aquí la letra, una línea por verso.\n\nSi quieres, marca las partes:\n[Verso]\n[Estribillo]\n[Puente]\n\nLo que pongas entre (paréntesis) lo cantan los coros.");
     form(app, sg.draft, 22 * s);
@@ -367,7 +367,7 @@ void createFooter(App& app) {
     else if (!sg.draft.ok) t = sg.draft.error;
     else if (!sg.mine) t = "Falta marcar la casilla";
     else if (sg.now.has) t = "Cambia la canción que hay por esta";
-    else if (platform::kIsWeb) t = "La página se queda quieta mientras";
+    else if (!app.project_.beat.empty()) t = "Cambia la instrumental que hay por la suya";
     else if (!voice) t = "Unos " + std::to_string(std::max(1, int(std::ceil(sg.musicSeconds)))) + " s";
     const float bw = 170 * s, left = ImGui::GetContentRegionAvail().x;
     // Si no caben los dos en la misma línea, el botón baja.

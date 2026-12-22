@@ -117,7 +117,8 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   1.11: `services/beat/` y `ui/beat/` (instrumentales), `services/song/` y `ui/song/` (canciones desde la letra), `services/voice/voice_sing.*` y, en el trabajador, `guide.py`, `expression.py`,
   `singer.py` y `commands_sing.py` (cantar); `services/projects/{recovery,project_zip,project_shelf}.*` (copia automática y toma a medias, proyecto en un ZIP, lo que ocupa cada uno),
   `services/export/audio_sink.*` y `MixExport` (exportar por pasos), `services/util/failure.*` (un fallo contado en una frase) y la página `web/app.html`. Normas: un trabajo que pueda durar más de un
-  segundo en la web va con `JobManager::submitSteps`; todo `submit` que marque algo como «en marcha» lleva su función de fallo; los mensajes de error son frases enteras, sin jerga.
+  segundo en la web va por `ui/heavy.*` (un trabajador aparte; el encargo y su respuesta, en `services/jobs/remote_*`) o a pasos con `JobManager::submitSteps`; lo que tenga que seguir con la ventana minimizada
+  o escondida va en `App::backstage`, sin dibujar; lo que se esté tecleando se apunta con `App::typing` para que entre en la canción al guardar; todo `submit` que marque algo como «en marcha» lleva su función de fallo; los mensajes de error son frases enteras, sin jerga.
   Ver `docs/SONGS.md` y `docs/WEB.md`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 

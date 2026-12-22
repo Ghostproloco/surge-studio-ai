@@ -60,6 +60,20 @@ struct ExportProgress {
     std::atomic<bool> cancel{false};
 };
 
+// La mezcla de [start, end), de principio a fin y por trozos.
+class OfflineMix {
+public:
+    static constexpr int kBlock = 2048;
+    OfflineMix(const RenderGraph& graph, int64_t start, int64_t end);  // 'graph' tiene que seguir vivo
+    ~OfflineMix();
+    void rewind();
+    int read(float* l, float* r);  // como mucho un bloque. Devuelve los fotogramas que da; 0 = no hay mas
+
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
+
 // Renderiza [start, end) a un bufer estereo (sin escribir).
 std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t start, int64_t end,
                                            ExportProgress* progress = nullptr);

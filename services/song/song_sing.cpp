@@ -58,6 +58,16 @@ std::string printOf(const Song& s, const std::string& id) {
 }
 
 constexpr size_t kPrint = 16;   // letras de la huella
+// Detrás de la huella va quién la cantó: "@" y ocho cifras que salen del archivo de su voz. En las canciones de antes no está.
+std::string tagOf(const std::string& voice) {
+    if (voice.empty()) return {};
+    uint32_t h = 2166136261u;
+    for (char c : voice) h = (h ^ uint32_t((unsigned char)c)) * 16777619u;
+    char t[12];
+    std::snprintf(t, sizeof t, "@%08x", h);
+    return t;
+}
+std::string tagIn(const std::string& sung) { return sung.size() > kPrint && sung[kPrint] == '@' ? sung.substr(kPrint, 9) : std::string(); }
 
 // La voz, un poco por encima o por debajo de la música según lo que se lleva en cada género (LU).
 float aboveMusic(Genre g) {
@@ -175,11 +185,15 @@ bool sungAlike(const Song& a, const std::string& lineA, const Song& b, const std
 std::vector<std::string> pendingLines(const Song& s, const std::string& voice) {
     std::vector<std::string> out;
     if (!s.ok || s.parts.empty()) return out;
-    const bool all = !voice.empty() && !s.sungBy.empty() && voice != s.sungBy;
+    const std::string tag = tagOf(voice);
+    const auto others = [&](const SungLine& l) {   // la cantó otra voz: puede ser solo un verso
+        const std::string had = tagIn(l.sung);
+        return !voice.empty() && (had.empty() ? !s.sungBy.empty() && s.sungBy != voice : had != tag);
+    };
     std::set<std::string> seen;
     const auto look = [&](const VoicePart& p) {
         for (const SungLine& l : p.lines)
-            if (!l.empty() && seen.insert(l.id).second && (all || l.sung.compare(0, kPrint, printOf(s, l.id)) != 0)) out.push_back(l.id);
+            if (!l.empty() && seen.insert(l.id).second && (l.sung.compare(0, kPrint, printOf(s, l.id)) != 0 || others(l))) out.push_back(l.id);
     };
     look(s.parts[0]);
     // Líneas que solo cantan los coros (las que van entre paréntesis en la letra).
@@ -191,14 +205,15 @@ std::vector<std::string> pendingLines(const Song& s, const std::string& voice) {
 void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice) {
     if (!voice.empty()) s.sungBy = voice;
     for (const std::string& id : lines) {
-        // Detrás de la huella, las voces que la cantaron: si luego sobra una, se sabe cuál hay que callar.
-        std::string print = printOf(s, id) + ",";
+        // Detrás de la huella, las pistas que la cantaron: si luego sobra una, se sabe cuál hay que callar.
+        const std::string print = printOf(s, id);
+        std::string tracks = ",";
         for (const VoicePart& p : s.parts)
-            if (std::any_of(p.lines.begin(), p.lines.end(), [&](const SungLine& l) { return l.id == id && !l.empty(); })) print += p.id + ",";
+            if (std::any_of(p.lines.begin(), p.lines.end(), [&](const SungLine& l) { return l.id == id && !l.empty(); })) tracks += p.id + ",";
         for (VoicePart& p : s.parts)
             if (p.id == "principal" || p.id == "coros")
                 for (SungLine& l : p.lines)
-                    if (l.id == id) l.sung = print;
+                    if (l.id == id) l.sung = print + (voice.empty() ? tagIn(l.sung) : tagOf(voice)) + tracks;
     }
 }
 
@@ -336,13 +351,6 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
          {"parts", std::move(parts)}};
     if (const voice::VoiceRange range = voice.range(); range.known()) j["voice_range"] = voice::rangeToJson(range);
     return true;
-}
-
-double musicLoudness(const Project& p) {
-    const double now = p.mastering.active && p.mastering.lufsBefore > -60 ? p.mastering.lufsBefore : -20.0;
-    Song s;
-    // Si el máster de ahora ya es el de la canción con su voz, cuenta lo que medía la música sola.
-    return songFromText(p.song.recipe, s) && s.musicLufs < 0 && std::fabs(s.mixLufs - now) < 0.01 ? s.musicLufs : now;
 }
 
 voice::SungRange fitTo(const Song& s, const voice::VoiceRange& v) {

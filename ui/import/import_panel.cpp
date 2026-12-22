@@ -27,6 +27,7 @@
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/fx/fx.h"
+#include "ui/heavy.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/timeline/clip_tools.h"
@@ -316,32 +317,17 @@ void discard(Box& b) {
 // ---------------------------------------------------------------- Tempo y tono
 
 // Solo el principio: ni el tempo ni el tono miran mas alla de los tres primeros minutos.
-std::vector<float> monoOf(const AudioBuffer& b) {
-    std::vector<float> m(size_t(std::min<int64_t>(b.frames, int64_t(b.sampleRate) * 181)), 0.0f);
+std::shared_ptr<AudioBuffer> monoOf(const AudioBuffer& b) {
+    const auto out = std::make_shared<AudioBuffer>();
+    out->allocate(1, std::min<int64_t>(b.frames, int64_t(b.sampleRate) * 181), b.sampleRate);
+    std::vector<float>& m = out->channels[0];
     const float k = 1.0f / float(std::max(1, b.numChannels()));
     for (const auto& ch : b.channels)
         for (size_t i = 0; i < m.size(); ++i) m[i] += ch[i] * k;
-    return m;
+    return out;
 }
 
-struct Measured {
-    analysis::TempoResult tempo;
-    analysis::MixKey key;
-};
-
-Measured measure(const AudioBuffer& b, bool wantKey, Job& job) {
-    Measured m;
-    const auto mono = monoOf(b);
-    auto part = [&](double from, double size) {
-        return [&job, from, size](float p) {
-            job.progress.store(from + size * p);
-            return !job.cancel.load();
-        };
-    };
-    m.tempo = analysis::detectTempo(mono.data(), int64_t(mono.size()), b.sampleRate, part(0, 0.6));
-    if (wantKey) m.key = analysis::detectMixKey(mono.data(), int64_t(mono.size()), b.sampleRate, m.tempo.ok ? &m.tempo : nullptr, part(0.6, 0.4));
-    return m;
-}
+using Measured = remote::Heard;
 
 void note(Row& r, const Measured& m) {
     r.measured = true;
@@ -436,44 +422,41 @@ void lookAtTempo(App& app, const std::string& clipId, const Row& r, bool first) 
     const bool voice = r.role == TrackRole::LeadVocal || r.role == TrackRole::SecondVocal || r.role == TrackRole::Doubles || r.role == TrackRole::Harmonies || r.role == TrackRole::Adlibs;
     if (voice && import::tempoInName(r.file.name) <= 0) return;  // a una voz sola no se le oye un tempo de fiar
     const std::string session = app.project_.id;
-    app.jobs_.submit("Midiendo el tempo de " + r.file.name, [&app, item, row = r, clipId, first, session](Job& job) mutable -> std::function<void()> {
-        Measured m;  // si no se puede medir, el clip se queda como esta: ya ha entrado
-        if (!attempt([&] { m = measure(*item->buffer, row.role != TrackRole::Drums, job); }).empty() || job.cancel.load()) return {};
+    // Si no se puede medir, el clip se queda como esta: ya ha entrado.
+    heavy::tempo(app, "Midiendo el tempo de " + r.file.name, monoOf(*item->buffer), r.role != TrackRole::Drums, [&app, row = r, clipId, first, session](const Measured& m) mutable {
         note(row, m);
-        return [&app, row, clipId, first, session] {
-            if (app.project_.id != session || !row.tempo.ok) return;
-            remember(row);
-            const Clip* c = app.project_.findClip(clipId);
-            if (!c || !c->stretch.empty() || c->mediaId != row.item->id) return;  // ya se ha ido o se ha cambiado a mano
-            size_t others = 0;
-            for (const Track& t : app.project_.tracks) others += t.clips.size();
-            const Project& P = app.project_;
-            const bool same = std::fabs(edit::tempoRatio(row.tempo.bpm, P.bpm) - 1) < 0.0005;
-            if (!import::sure(row.tempo)) {
-                // Se oye algo, pero no claro. En una cancion nueva se pregunta; en una empezada no se molesta.
-                if (first && others == 1 && !same)
-                    app.offer("«" + row.file.name + "» parece ir a " + bpmText(row.tempo.bpm) + ", pero no se oye claro.",
-                              {{"Poner la canción a " + bpmText(row.tempo.bpm), [&app, row, clipId] {
-                                    analysis::TempoResult yes = row.tempo;
-                                    yes.confidence = 1;  // lo ha dicho la persona
-                                    clips::rememberTempo(row.item->id, yes);
-                                    clips::adoptTempo(app, clipId);
-                                }}},
-                              kYellow);
-                return;
-            }
-            if (first && others == 1) {
-                const std::string key = P.key.empty() && row.keyKnown ? analysis::projectKeyName(row.key, row.minor) : std::string();
-                if (!same || !key.empty()) clips::adoptTempo(app, clipId, key, true);
-                return;
-            }
-            if (same) return;
-            app.offer("«" + row.file.name + "» va a " + bpmText(row.tempo.bpm) + " y la canción, a " + bpmText(P.bpm) + ".",
-                      {{"Ajustar el audio a " + bpmText(P.bpm), [&app, clipId] { clips::fitTempo(app, std::vector<std::string>{clipId}); }},
-                       {"Poner la canción a " + bpmText(row.tempo.bpm), [&app, clipId] { clips::adoptTempo(app, clipId); }}},
-                      kVioletHi);
-        };
-    });
+        if (app.project_.id != session || !row.tempo.ok) return;
+        remember(row);
+        const Clip* c = app.project_.findClip(clipId);
+        if (!c || !c->stretch.empty() || c->mediaId != row.item->id) return;  // ya se ha ido o se ha cambiado a mano
+        size_t others = 0;
+        for (const Track& t : app.project_.tracks) others += t.clips.size();
+        const Project& P = app.project_;
+        const bool same = std::fabs(edit::tempoRatio(row.tempo.bpm, P.bpm) - 1) < 0.0005;
+        if (!import::sure(row.tempo)) {
+            // Se oye algo, pero no claro. En una cancion nueva se pregunta; en una empezada no se molesta.
+            if (first && others == 1 && !same)
+                app.offer("«" + row.file.name + "» parece ir a " + bpmText(row.tempo.bpm) + ", pero no se oye claro.",
+                          {{"Poner la canción a " + bpmText(row.tempo.bpm), [&app, row, clipId] {
+                                analysis::TempoResult yes = row.tempo;
+                                yes.confidence = 1;  // lo ha dicho la persona
+                                clips::rememberTempo(row.item->id, yes);
+                                clips::adoptTempo(app, clipId);
+                            }}},
+                          kYellow);
+            return;
+        }
+        if (first && others == 1) {
+            const std::string key = P.key.empty() && row.keyKnown ? analysis::projectKeyName(row.key, row.minor) : std::string();
+            if (!same || !key.empty()) clips::adoptTempo(app, clipId, key, true);
+            return;
+        }
+        if (same) return;
+        app.offer("«" + row.file.name + "» va a " + bpmText(row.tempo.bpm) + " y la canción, a " + bpmText(P.bpm) + ".",
+                  {{"Ajustar el audio a " + bpmText(P.bpm), [&app, clipId] { clips::fitTempo(app, std::vector<std::string>{clipId}); }},
+                   {"Poner la canción a " + bpmText(row.tempo.bpm), [&app, clipId] { clips::adoptTempo(app, clipId); }}},
+                  kVioletHi);
+    }, [](const std::string&) {});
 }
 
 void placeOne(App& app, Box& b) {
@@ -650,16 +633,13 @@ void measureNext(App& app, const BoxPtr& b) {
     b->measuring = true;
     ++b->running;
     const Row& r = b->rows[size_t(i)];
-    app.jobs_.submit("Midiendo el tempo de " + r.file.name, [b, i, item = r.item, key = r.role != TrackRole::Drums](Job& job) -> std::function<void()> {
-        Measured m;
-        attempt([&] { m = measure(*item->buffer, key, job); });  // sin medida se importa igual
-        return [b, i, m] {
-            --b->running;
-            b->measuring = false;
-            note(b->rows[size_t(i)], m);
-            remember(b->rows[size_t(i)]);
-        };
-    });
+    const auto done = [b, i](const Measured& m) {
+        --b->running;
+        b->measuring = false;
+        note(b->rows[size_t(i)], m);
+        remember(b->rows[size_t(i)]);
+    };
+    heavy::tempo(app, "Midiendo el tempo de " + r.file.name, monoOf(*r.item->buffer), r.role != TrackRole::Drums, done, [done](const std::string&) { done({}); });  // sin medida se importa igual
 }
 
 // Propuesta segun lo que hay; lo que la persona ha tocado no se cambia.
@@ -765,6 +745,11 @@ void take(App& app, import::Scan scan, const std::string& trackId, int64_t at, b
     if (!scan.project.empty()) {
         std::vector<std::string> all{scan.project};
         for (const Found& f : scan.files) all.push_back(f.path);
+        // Uno danado que ha traido la pagina: a su sitio antes de ofrecer su copia, que si no se perderia al salir.
+        Project damaged;
+        std::vector<MediaRef> refs;
+        std::string why;
+        if (import::kindOf(scan.project) != Kind::Zip && !loadProjectFile(pathFromUtf8(scan.project), damaged, refs, why)) scan.project = adopt(app, scan.project);
         if (import::kindOf(scan.project) == Kind::Zip) app.openProjectZip(scan.project);
         else if (app.readableProject(scan.project))
             app.leaveProject([&app, all, file = scan.project, files = std::move(scan.files)]() mutable {
@@ -846,6 +831,7 @@ void listen(App& app, const Row& r) {
     // El hilo de audio puede seguir un instante con el anterior: los ultimos no se sueltan todavia.
     static std::vector<AudioBufferPtr> heard;
     heard.push_back(r.item->buffer);
+    app.engine_.setPreviewLoop(false);  // lo ultimo que se oyo pudo ser un bucle
     app.engine_.setPreview(r.item->buffer.get());
     if (heard.size() > 3) heard.erase(heard.begin());
 }

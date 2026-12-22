@@ -14,6 +14,7 @@
 #include "services/restore/clip_restore.h"
 #include "services/util/paths.h"
 #include "ui/app.h"
+#include "ui/media/derived_request.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
 
@@ -84,12 +85,8 @@ void App::restoreEnsureRendered() {
             if (c.restore.empty()) continue;
             const std::string want = restore::restoreMediaId(c.restore);
             // Sin guardar versiones sin uso: cada una es el archivo entero en memoria.
-            DerivedRequest q{want, c.restore.sourceMediaId, "Restaurando", "_restaurado", "Restauración: no se pudo calcular", 0, {}, {}};
-            auto report = std::make_shared<restore::Report>();
-            q.render = [r = c.restore, report](const AudioBuffer& b, const std::function<bool(float)>& progress) {
-                return restore::renderRestored(b, r, report.get(), progress);
-            };
-            q.done = [this, want, report] { restore_.reports[want] = *report; };
+            DerivedRequest q{want, c.restore.sourceMediaId, "Restaurando", "_restaurado", "Restauración: no se pudo calcular", 0, {remote::Recipe::Restore, c, nullptr}, {}};
+            q.done = [this, want](const restore::Report& r) { restore_.reports[want] = r; };
             if (!derivedReady(restore_.audio, std::move(q))) continue;
             if (c.restore.restoredMediaId != want && c.tune.empty()) {
                 c.restore.restoredMediaId = want;
@@ -126,7 +123,7 @@ void drawRestore(App& app) {
         ImGui::TextWrapped(
             "Limpia una grabación: ruido de fondo, clics y chasquidos, zumbido de la red eléctrica (50/60 Hz) "
             "y picos recortados por saturación. Elige un clip en la Playlist (o clic derecho en el clip > Restaurar audio).");
-        ImGui::TextDisabled("El archivo original nunca se modifica: se crea una versión nueva y puedes comparar (A/B).");
+        dimText("El archivo original nunca se modifica: se crea una versión nueva y puedes comparar (A/B).");
         ImGui::End();
         return;
     }
@@ -303,7 +300,7 @@ void drawRestore(App& app) {
         }
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Se procesa el archivo entero del clip. El original no se toca.");
+    dimText("Se procesa el archivo entero del clip. El original no se toca.");
     ImGui::End();
 }
 

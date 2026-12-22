@@ -14,6 +14,8 @@
 #include "services/projects/project_io.h"
 #include "services/tune/clip_tune.h"
 #include "ui/app.h"
+#include "ui/heavy.h"
+#include "ui/media/derived_request.h"
 #include "ui/components/widgets.h"
 #include "services/util/paths.h"
 #include "ui/theme/theme.h"
@@ -106,50 +108,42 @@ void App::tuneAnalyze() {
     auto prog = std::make_shared<std::atomic<float>>(0.0f);
     tune_.anProgress = prog;
     const int session = tune_.session;
-    AudioBufferPtr buf = src->buffer;
-    jobs_.submit("SURGE TUNE: analizando " + src->name,
-                 [this, buf, media, off, len, session, prog](Job& job) -> std::function<void()> {
-                     auto an = std::make_shared<tune::Analysis>();
-                     const bool ok = tune::analyzeRegion(*buf, off, len, *an, [&](float f) {
-                         prog->store(f);
-                         job.progress.store(f);
-                         return !job.cancel.load();
-                     });
-                     return [this, an, ok, media, off, len, session]() {
-                         if (session != tune_.session) return;
-                         tune_.analyzing = false;
-                         tune_.anMedia = media;
-                         tune_.anOffset = off;
-                         tune_.anLength = len;
-                         tune_.track = std::make_shared<const pitch::Track>(std::move(an->track));
-                         tune_.detected = an->notes;
-                         tune_.keyGuess = an->key;
-                         tune_.fitPending = true;
-                         tune_.sel.clear();
-                         if (!ok) {
-                             tune_.error = "Análisis cancelado";
-                             return;
-                         }
-                         ClipTune d;
-                         d.sourceMediaId = media;
-                         d.sourceOffset = off;
-                         d.length = len;
-                         int key = 0;
-                         pitch::Scale sc = pitch::Scale::Major;
-                         if (pitch::parseKey(project_.key, key, sc)) {
-                             d.key = key;
-                             d.scale = int(sc);
-                         } else if (an->key.ok) {
-                             d.key = an->key.key;
-                             d.scale = int(an->key.scale);
-                         }
-                         d.notes = tune::toTuneNotes(an->notes);
-                         tune_.draft = d;
-                         if (an->notes.empty()) tune_.error = "No se han encontrado notas con tono en este clip.";
-                     };
-                 }, [this, session](const std::string& why) {
-                     if (session == tune_.session) tune_.analyzing = false, tune_.error = why;
-                 });
+    heavy::notes(*this, "SURGE TUNE: analizando " + src->name, src->buffer, off, len, prog, [this, media, off, len, session](std::shared_ptr<tune::Analysis> an) {
+        if (session != tune_.session) return;
+        const bool ok = an != nullptr;
+        if (!ok) an = std::make_shared<tune::Analysis>();
+        tune_.analyzing = false;
+        tune_.anMedia = media;
+        tune_.anOffset = off;
+        tune_.anLength = len;
+        tune_.track = std::make_shared<const pitch::Track>(std::move(an->track));
+        tune_.detected = an->notes;
+        tune_.keyGuess = an->key;
+        tune_.fitPending = true;
+        tune_.sel.clear();
+        if (!ok) {
+            tune_.error = "Análisis cancelado";
+            return;
+        }
+        ClipTune d;
+        d.sourceMediaId = media;
+        d.sourceOffset = off;
+        d.length = len;
+        int key = 0;
+        pitch::Scale sc = pitch::Scale::Major;
+        if (pitch::parseKey(project_.key, key, sc)) {
+            d.key = key;
+            d.scale = int(sc);
+        } else if (an->key.ok) {
+            d.key = an->key.key;
+            d.scale = int(an->key.scale);
+        }
+        d.notes = tune::toTuneNotes(an->notes);
+        tune_.draft = d;
+        if (an->notes.empty()) tune_.error = "No se han encontrado notas con tono en este clip.";
+    }, [this, session](const std::string& why) {
+        if (session == tune_.session) tune_.analyzing = false, tune_.error = why;
+    });
 }
 
 void App::tuneCommit(const ClipTune& next, const std::string& label) {
@@ -192,13 +186,9 @@ void App::tuneEnsureRendered() {
             if (c.tune.empty()) continue;
             const std::string want = tune::tuneMediaId(c.tune);
             DerivedRequest q{want, c.tune.sourceMediaId, "SURGE TUNE: calculando", "_afinado",
-                             "SURGE TUNE: no se pudo calcular la afinación de", 6, {}, {}};
+                             "SURGE TUNE: no se pudo calcular la afinación de", 6, {remote::Recipe::Tune, c, nullptr}, {}};
             // El analisis del editor solo vale si es de este mismo tramo.
-            q.render = [tu = c.tune, track = regionMatches(tune_, c.tune.sourceMediaId, c.tune.sourceOffset, c.tune.length)
-                                                 ? tune_.track
-                                                 : nullptr](const AudioBuffer& b, const std::function<bool(float)>& progress) {
-                return tune::renderTuned(b, tu, track.get(), progress);
-            };
+            if (regionMatches(tune_, c.tune.sourceMediaId, c.tune.sourceOffset, c.tune.length)) q.how.track = tune_.track;
             if (!derivedReady(tune_.audio, std::move(q))) continue;
             if (c.tune.tunedMediaId != want) {
                 c.tune.tunedMediaId = want;
@@ -242,7 +232,7 @@ void drawTune(App& app) {
         ImGui::TextWrapped(
             "Afinación nota a nota de una voz grabada. Elige un clip de voz en la Playlist "
             "(o clic derecho en el clip > Afinar con SURGE TUNE).");
-        ImGui::TextDisabled("Funciona con voces solas (monofónicas). Un acorde o una mezcla no se afinan bien.");
+        dimText("Funciona con voces solas (monofónicas). Un acorde o una mezcla no se afinan bien.");
         ImGui::End();
         return;
     }
@@ -403,7 +393,7 @@ void drawTune(App& app) {
         "Doble clic en una nota: a la nota de la escala más cercana.\n"
         "Flechas arriba/abajo: +-1 semitono (Alt: +-10 cents). Ctrl/Mayus + clic: elegir varias.\n"
         "Rueda: subir/bajar. Mayus + rueda: desplazar. Ctrl + rueda: zoom. Clic en la regla: mover el cursor.\n"
-        "Línea gris: altura cantada. Línea violeta: altura tras la correccion.\n"
+        "Línea gris: altura cantada. Línea violeta: altura tras la corrección.\n"
         "El cálculo se hace en segundo plano; mientras tanto suena la versión anterior.");
     if (!T.error.empty()) ImGui::TextColored(ImColor(col(kYellow)), "%s", T.error.c_str());
 

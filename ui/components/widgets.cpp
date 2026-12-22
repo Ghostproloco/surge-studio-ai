@@ -495,6 +495,8 @@ MenuStyle::MenuStyle() {
 }
 MenuStyle::~MenuStyle() { ImGui::PopStyleVar(2); }
 
+bool mayFocus() { return ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen; }
+
 void dimText(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -579,7 +581,7 @@ bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindow
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 12 * s));
     ImGui::PushFont(fonts().semibold);
-    const bool vis = ImGui::Begin(name, open, flags);
+    const bool vis = ImGui::Begin(name, open, flags | ImGuiWindowFlags_NoCollapse);  // plegada no hay nada que diga como abrirla
     ImGui::PopFont();
     ImGui::PopStyleVar(4);
     if (!vis || ImGui::IsWindowDocked()) return vis;
@@ -664,7 +666,7 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
                                           kLines | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_CallbackAlways |
                                               ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_NoHorizontalScroll,
                                           keep, &d);
-    if (enter && space && !platform::kIsWeb) ImGui::SetKeyboardFocusHere(-1);   // en un movil taparia media pantalla con el teclado
+    if (enter && space && mayFocus()) ImGui::SetKeyboardFocusHere(-1);
     std::replace(d.text.begin(), d.text.end(), '\n', ' ');
     *text = d.text;
     return enter;

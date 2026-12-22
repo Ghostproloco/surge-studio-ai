@@ -20,6 +20,7 @@
 #include "services/util/paths.h"
 #include "services/vocal/vocal_analysis.h"
 #include "ui/app.h"
+#include "ui/heavy.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
@@ -108,78 +109,55 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
     opt.autotune = vocal_.autotune;
     opt.gate = vocal_.gate;
     const std::string projectId = project_.id;
-    const double bpm = project_.bpm;
-    jobs_.submit("Analizando la voz", [this, graph, a, b, withPlan, opt, prog, cancel, projectId, trackId,
-                                       bpm](Job& job) -> std::function<void()> {
-        ExportProgress ep;
-        std::shared_ptr<AudioBuffer> raw;
-        auto report = std::make_shared<vocal::Report>();
-        std::shared_ptr<vocal::ChainPlan> plan;
-        {
-            ProgressMirror mirror([&] {
-                if (job.cancel.load()) cancel->store(true);
-                if (cancel->load()) ep.cancel.store(true);
-                const double f = 0.25 * ep.fraction.load() + 0.55 * prog->load();
-                job.progress.store(f);
-            });
-            raw = renderOffline(*graph, a, b, &ep);
-            if (raw && !cancel->load()) *report = vocal::analyze(*raw, cancel.get(), prog.get());
-            if (withPlan && report->ok && !cancel->load()) {
-                plan = std::make_shared<vocal::ChainPlan>(vocal::planChain(*report, opt));
-                vocal::simulate(*raw, *report, bpm, *plan, cancel.get());
-            }
+    remote::VoiceAsk ask;
+    ask.plan = withPlan, ask.options = opt, ask.bpm = project_.bpm;
+    heavy::voice(*this, "Analizando la voz", graph, a, b, nullptr, ask, cancel, prog, [this, cancel, projectId, trackId, a](std::shared_ptr<AudioBuffer> raw, std::shared_ptr<remote::VoiceHeard> heard) {
+        vocal_.running = false;
+        const bool fromCmd = vocal_.fromCommand;
+        vocal_.fromCommand = false;
+        if (!hasProject_ || project_.id != projectId || cancel->load() || !raw || !heard) {
+            vocal_.error = "Cancelado";
+            if (fromCmd) producerSay("Análisis de voz cancelado.", kYellow);
+            return;
         }
-        return [this, raw, report, plan, cancel, projectId, trackId, a]() {
-            vocal_.running = false;
-            const bool fromCmd = vocal_.fromCommand;
-            vocal_.fromCommand = false;
-            if (!hasProject_ || project_.id != projectId || cancel->load() || !raw) {
-                vocal_.error = "Cancelado";
-                if (fromCmd) producerSay("Análisis de voz cancelado.", kYellow);
-                return;
-            }
-            // Los tiempos del informe pasan a la linea temporal del proyecto.
-            const double off = double(a) / double(project_.sampleRate);
-            auto shift = [&](std::vector<vocal::TimeRange>& v) {
-                for (auto& r : v) {
-                    r.start += off;
-                    r.end += off;
-                }
-            };
-            shift(report->breathRanges);
-            shift(report->plosiveTimes);
-            shift(report->clipTimes);
-            shift(report->sibilantRanges);
-            for (auto& i : report->issues) shift(i.where);
-            vocal_.report = report;
-            vocal_.raw = raw;
-            vocal_.analyzedTrack = trackId;
-            vocal_.plan = plan;
-            const Track* t = project_.findTrack(trackId);
-            const std::string name = t ? t->name : "la pista";
-            if (!report->ok) {
-                vocal_.error = report->error;
-                if (fromCmd) producerSay("No pude analizar '" + name + "': " + report->error, kRed);
-                return;
-            }
-            if (fromCmd) producerSay("Análisis de la voz de '" + name + "':", kGreen, vocal::describe(*report));
-            if (vocal_.applyWhenReady) {
-                vocal_.applyWhenReady = false;
-                std::string err;
-                if (!vocalApply(err)) {
-                    vocal_.error = err;
-                    if (fromCmd) producerSay("No pude poner la cadena: " + err, kRed);
-                } else if (fromCmd && vocal_.plan) {
-                    std::vector<std::string> lines = vocal_.plan->notes;
-                    if (vocal_.plan->simulated)
-                        lines.push_back("Comprobado: " + num("%.1f LUFS", report->lufs) + " -> " +
-                                        num("%.1f LUFS", vocal_.plan->lufsAfter) + ", dinámica " +
-                                        num("%.0f dB", report->dynamicsDb) + " -> " +
-                                        num("%.0f dB.", vocal_.plan->dynamicsAfter));
-                    producerSay("Cadena puesta en '" + name + "':", kGreen, lines);
-                }
+        const auto report = std::make_shared<vocal::Report>(std::move(heard->report));
+        // Los tiempos del informe pasan a la linea temporal del proyecto.
+        const double off = double(a) / double(project_.sampleRate);
+        auto shift = [&](std::vector<vocal::TimeRange>& v) {
+            for (auto& r : v) {
+                r.start += off;
+                r.end += off;
             }
         };
+        shift(report->breathRanges);
+        shift(report->plosiveTimes);
+        shift(report->clipTimes);
+        shift(report->sibilantRanges);
+        for (auto& i : report->issues) shift(i.where);
+        vocal_.report = report;
+        vocal_.raw = raw;
+        vocal_.analyzedTrack = trackId;
+        vocal_.plan = heard->planned ? std::make_shared<vocal::ChainPlan>(std::move(heard->plan)) : nullptr;
+        const Track* t = project_.findTrack(trackId);
+        const std::string name = t ? t->name : "la pista";
+        if (!report->ok) {
+            vocal_.error = report->error;
+            if (fromCmd) producerSay("No pude analizar '" + name + "': " + report->error, kRed);
+            return;
+        }
+        if (fromCmd) producerSay("Análisis de la voz de '" + name + "':", kGreen, vocal::describe(*report));
+        if (!std::exchange(vocal_.applyWhenReady, false)) return;
+        std::string err;
+        if (!vocalApply(err)) {
+            vocal_.error = err;
+            if (fromCmd) producerSay("No pude poner la cadena: " + err, kRed);
+        } else if (fromCmd && vocal_.plan) {
+            std::vector<std::string> lines = vocal_.plan->notes;
+            if (vocal_.plan->simulated)
+                lines.push_back("Comprobado: " + num("%.1f LUFS", report->lufs) + " -> " + num("%.1f LUFS", vocal_.plan->lufsAfter) + ", dinámica " + num("%.0f dB", report->dynamicsDb) + " -> " +
+                                num("%.0f dB.", vocal_.plan->dynamicsAfter));
+            producerSay("Cadena puesta en '" + name + "':", kGreen, lines);
+        }
     }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why; });
     return true;
 }
@@ -243,89 +221,68 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
     auto cancel = vocal_.partsCancel;
     const std::string projectId = project_.id, baseName = sanitizeFileName(t->name.empty() ? "Voz" : t->name),
                       stamp = timestampForFilename();
-    jobs_.submit("Creando dobles y armonías", [=, this](Job& job) -> std::function<void()> {
-        ExportProgress ep;
-        auto res = std::make_shared<vocal::PartsResult>();
-        std::vector<std::string> paths;
-        {
-            ProgressMirror mirror([&] {
-                if (job.cancel.load()) cancel->store(true);
-                if (cancel->load()) ep.cancel.store(true);
-                job.progress.store(0.2 * ep.fraction.load() + 0.75 * prog->load());
-            });
-            auto raw = renderOffline(*graph, a, b, &ep);
-            if (raw && !cancel->load()) {
-                auto mono = vocal::consolidateMono(*raw, monoSource);
-                *res = vocal::makeParts(*mono, kinds, opt, cancel.get(), prog.get());
+    const auto paths = std::make_shared<std::vector<std::string>>();
+    const auto save = [=](vocal::PartsResult& res) {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        for (auto& p : res.parts) {
+            const fs::path f = dir / pathFromUtf8(sanitizeFileName(baseName + " - " + vocal::partName(p.kind) + "_" + stamp) + ".wav");
+            std::string err;
+            if (!writeWav(f, *p.audio, WavWriteOptions{WavFormat::Float32, false}, err)) {
+                res.ok = false;
+                res.error = "No se pudo guardar " + pathToUtf8(f) + ": " + err;
+                return;
             }
-            if (res->ok && !cancel->load()) {
-                std::error_code ec;
-                fs::create_directories(dir, ec);
-                for (auto& p : res->parts) {
-                    fs::path f = dir / pathFromUtf8(sanitizeFileName(baseName + " - " + vocal::partName(p.kind) + "_" + stamp) +
-                                                    ".wav");
-                    std::string err;
-                    if (!writeWav(f, *p.audio, WavWriteOptions{WavFormat::Float32, false}, err)) {
-                        res->ok = false;
-                        res->error = "No se pudo guardar " + pathToUtf8(f) + ": " + err;
-                        break;
-                    }
-                    paths.push_back(pathToUtf8(f));
-                }
-            }
+            paths->push_back(pathToUtf8(f));
         }
-        return [this, res, paths, cancel, projectId, trackId, a]() {
-            vocal_.partsRunning = false;
-            const bool fromCmd = vocal_.partsFromCommand;
-            vocal_.partsFromCommand = false;
-            auto fail = [&](const std::string& e) {
-                vocal_.partsError = e;
-                if (fromCmd) producerSay("No pude crear las voces: " + e, kRed);
-            };
-            if (!hasProject_ || project_.id != projectId || cancel->load()) return fail("Cancelado");
-            if (!res->ok) return fail(res->error.empty() ? "Cancelado" : res->error);
-            const Track* src = project_.findTrack(trackId);
-            if (!src) return fail("La pista de la voz ya no existe");
-            const std::string srcName = src->name;
-            beginEdit("Dobles y armonías");
-            // Debajo de la voz y de las voces que ya se hayan creado de ella.
-            std::string after = trackId;
-            for (size_t i = 0; i + 1 < project_.tracks.size(); ++i)
-                if (project_.tracks[i].id == after &&
-                    project_.tracks[i + 1].name.rfind(srcName + " - ", 0) == 0)
-                    after = project_.tracks[i + 1].id;
-            vocal_.partsTracks.clear();
-            for (size_t i = 0; i < res->parts.size() && i < paths.size(); ++i) {
-                const auto& p = res->parts[i];
-                auto m = std::make_shared<MediaItem>();
-                m->id = newId();
-                m->path = paths[i];
-                m->name = pathToUtf8(pathFromUtf8(paths[i]).filename());
-                m->info.ok = true;
-                m->info.sampleRate = p.audio->sampleRate;
-                m->info.channels = 1;
-                m->info.frames = p.audio->frames;
-                m->info.format = "wav";
-                m->buffer = p.audio;
-                m->peaks = std::make_shared<PeakCache>(m->buffer);
-                pool_.add(m);
-                auto pl = edit::addVocalPart(project_, trackId, after, *m, a, srcName + " - " + vocal::partName(p.kind),
-                                             p.role, p.volumeDb, p.pan);
-                if (pl.trackId.empty()) continue;
-                after = pl.trackId;
-                vocal_.partsTracks.push_back(pl.trackId);
-            }
-            endEdit();
-            platform::persistStorage();
-            vocal_.partsNotes.clear();
-            for (auto& p : res->parts) vocal_.partsNotes.push_back(p.note);
-            if (!res->keyText.empty()) vocal_.partsNotes.push_back("Tonalidad usada: " + res->keyText + ".");
-            const size_t nNew = vocal_.partsTracks.size();
-            const std::string msg = (nNew == 1 ? std::string("1 voz nueva") : std::to_string(nNew) + " voces nuevas") +
-                                    " debajo de '" + srcName + "'";
-            toast(msg, kGreen, 6);
-            if (fromCmd) producerSay(msg + ":", kGreen, vocal_.partsNotes);
+    };
+    heavy::parts(*this, "Creando dobles y armonías", graph, a, b, monoSource, kinds, opt, cancel, prog, save, [this, paths, cancel, projectId, trackId, a](std::shared_ptr<vocal::PartsResult> res) {
+        vocal_.partsRunning = false;
+        const bool fromCmd = vocal_.partsFromCommand;
+        vocal_.partsFromCommand = false;
+        auto fail = [&](const std::string& e) {
+            vocal_.partsError = e;
+            if (fromCmd) producerSay("No pude crear las voces: " + e, kRed);
         };
+        if (!hasProject_ || project_.id != projectId || cancel->load()) return fail("Cancelado");
+        if (!res->ok) return fail(res->error.empty() ? "Cancelado" : res->error);
+        const Track* src = project_.findTrack(trackId);
+        if (!src) return fail("La pista de la voz ya no existe");
+        const std::string srcName = src->name;
+        beginEdit("Dobles y armonías");
+        // Debajo de la voz y de las voces que ya se hayan creado de ella.
+        std::string after = trackId;
+        for (size_t i = 0; i + 1 < project_.tracks.size(); ++i)
+            if (project_.tracks[i].id == after && project_.tracks[i + 1].name.rfind(srcName + " - ", 0) == 0) after = project_.tracks[i + 1].id;
+        vocal_.partsTracks.clear();
+        for (size_t i = 0; i < res->parts.size() && i < paths->size(); ++i) {
+            const auto& p = res->parts[i];
+            auto m = std::make_shared<MediaItem>();
+            m->id = newId();
+            m->path = (*paths)[i];
+            m->name = pathToUtf8(pathFromUtf8(m->path).filename());
+            m->info.ok = true;
+            m->info.sampleRate = p.audio->sampleRate;
+            m->info.channels = 1;
+            m->info.frames = p.audio->frames;
+            m->info.format = "wav";
+            m->buffer = p.audio;
+            m->peaks = std::make_shared<PeakCache>(m->buffer);
+            pool_.add(m);
+            auto pl = edit::addVocalPart(project_, trackId, after, *m, a, srcName + " - " + vocal::partName(p.kind), p.role, p.volumeDb, p.pan);
+            if (pl.trackId.empty()) continue;
+            after = pl.trackId;
+            vocal_.partsTracks.push_back(pl.trackId);
+        }
+        endEdit();
+        platform::persistStorage();
+        vocal_.partsNotes.clear();
+        for (auto& p : res->parts) vocal_.partsNotes.push_back(p.note);
+        if (!res->keyText.empty()) vocal_.partsNotes.push_back("Tonalidad usada: " + res->keyText + ".");
+        const size_t nNew = vocal_.partsTracks.size();
+        const std::string msg = (nNew == 1 ? std::string("1 voz nueva") : std::to_string(nNew) + " voces nuevas") + " debajo de '" + srcName + "'";
+        toast(msg, kGreen, 6);
+        if (fromCmd) producerSay(msg + ":", kGreen, vocal_.partsNotes);
     }, [this](const std::string& why) { vocal_.partsRunning = false, vocal_.partsError = why; });
     return true;
 }
@@ -348,15 +305,11 @@ bool App::vocalReplan(std::string& error) {
     auto cancel = vocal_.cancel = std::make_shared<std::atomic<bool>>(false);
     vocal_.progress = std::make_shared<std::atomic<double>>(0.5);
     vocal_.running = true;
-    const double bpm = project_.bpm;
-    jobs_.submit("Proponiendo la cadena de voz", [this, report, raw, opt, cancel, bpm](Job& job) -> std::function<void()> {
-        auto plan = std::make_shared<vocal::ChainPlan>(vocal::planChain(*report, opt));
-        job.progress.store(0.3);
-        vocal::simulate(*raw, *report, bpm, *plan, cancel.get());
-        return [this, plan, cancel]() {
-            vocal_.running = false;
-            if (!cancel->load()) vocal_.plan = plan;
-        };
+    remote::VoiceAsk ask;
+    ask.plan = true, ask.options = opt, ask.bpm = project_.bpm, ask.known = report;
+    heavy::voice(*this, "Proponiendo la cadena de voz", nullptr, 0, 0, raw, ask, cancel, vocal_.progress, [this, cancel](std::shared_ptr<AudioBuffer>, std::shared_ptr<remote::VoiceHeard> heard) {
+        vocal_.running = false;
+        if (!cancel->load() && heard && heard->planned) vocal_.plan = std::make_shared<vocal::ChainPlan>(std::move(heard->plan));
     }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why; });
     return true;
 }
@@ -487,7 +440,7 @@ void drawVocal(App& app) {
                     ImGui::TextUnformatted(v.c_str());
             };
             cell("Sonoridad", num("%.1f LUFS", R->lufs));
-            cell("True peak", num("%.1f dBTP", R->truePeakDb), R->truePeakDb > -1.0 ? kYellow : 0);
+            cell("Pico real", num("%.1f dBTP", R->truePeakDb), R->truePeakDb > -1.0 ? kYellow : 0);
             cell("Voz", num("%.0f dBFS", R->activeDb), R->activeDb < -40 ? kYellow : 0);
             cell("Ruido de fondo", num("%.0f dBFS", R->floorDb), R->snrDb < 30 ? kYellow : 0);
             cell("Dinámica", num("%.0f dB", R->dynamicsDb));
@@ -506,7 +459,7 @@ void drawVocal(App& app) {
             ImGui::EndTable();
         }
         // Balance tonal
-        ImGui::TextDisabled("Balance de las partes cantadas (energía de cada banda respecto al total)");
+        dimText("Balance de las partes cantadas (energía de cada banda respecto al total)");
         for (int b = 0; b < vocal::kBands; ++b) {
             const double db = std::max(-60.0, R->bandDb[b]);
             char lbl[64];
@@ -581,7 +534,7 @@ void drawVocal(App& app) {
                 if (R->sibilantEvents > 0)
                     ImGui::BulletText("Eses %s -> %s (respecto a la voz)", num("%.1f dB", R->sibilanceDb).c_str(),
                                       num("%.1f dB", P->sibilanceAfter).c_str());
-                ImGui::BulletText("True peak %s", num("%.1f dBTP", P->truePeakAfter).c_str());
+                ImGui::BulletText("Pico real %s", num("%.1f dBTP", P->truePeakAfter).c_str());
             }
             ImGui::Checkbox("Sustituir los efectos de la pista (los plugins VST3 se quedan)", &V.replace);
             if (!V.running && ImGui::Button("Poner la cadena en la pista")) {
@@ -595,7 +548,7 @@ void drawVocal(App& app) {
             bool by = app.vocalBypassed();
             if (ImGui::Checkbox("Escuchar sin la cadena (A/B)", &by)) app.vocalSetBypass(by);
         }
-        ImGui::TextDisabled("Son reglas propias sobre medidas reales, no un modelo entrenado: escucha y ajusta.");
+        dimText("Son reglas propias sobre medidas reales, no un modelo entrenado: escucha y ajusta.");
     } else if (R && !R->ok && V.analyzedTrack == V.trackId) {
         ImGui::TextColored(vec(kYellow), "%s", R->error.c_str());
     }
@@ -644,7 +597,7 @@ void drawVocal(App& app) {
             for (const std::string& n : V.partsNotes) ImGui::TextWrapped("%s", n.c_str());
             ImGui::PopStyleColor();
         }
-        ImGui::TextDisabled("Los dobles imitan un segundo intento (retardo que cambia); no son otra persona cantando.");
+        dimText("Los dobles imitan un segundo intento (retardo que cambia); no son otra persona cantando.");
     }
     ImGui::End();
 }

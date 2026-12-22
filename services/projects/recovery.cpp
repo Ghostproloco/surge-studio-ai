@@ -22,6 +22,38 @@ std::time_t dateOf(const fs::path& p) {
     return std::time(nullptr) + std::chrono::duration_cast<std::chrono::seconds>(t - fs::file_time_type::clock::now()).count();
 }
 
+static bool has(const fs::path& dir) {
+    std::error_code ec;
+    return fs::exists(dir / "autosave.surge", ec) || fs::exists(dir / "toma.json", ec);
+}
+
+void setAside(const fs::path& from, const fs::path& to) {
+    if (!has(from)) return;
+    std::error_code ec;
+    fs::create_directories(to, ec);
+    // Quedaba otra sin contestar: la nueva es la que importa, y aquella no se tira.
+    if (fs::exists(from / "autosave.surge", ec) && fs::exists(to / "autosave.surge", ec)) discard(to);
+    for (const char* name : {"autosave.surge", "recovery.json", "toma.json"})
+        if (fs::exists(from / name, ec)) fs::rename(from / name, to / name, ec);
+}
+
+void Desk::open(const fs::path& config) {
+    std::error_code ec;
+    for (int k = 1; k <= 8; ++k) {
+        const fs::path d = config / (k == 1 ? "Recovery" : "Recovery-" + std::to_string(k));
+        if (!dir_.empty() && !has(d) && !has(d / "pendiente")) continue;
+        fs::create_directories(d, ec);
+        if (dir_.empty()) {
+            if (!lock_.take(d / "abierto")) continue;  // la tiene otra ventana
+            dir_ = d;
+            setAside(d, pending());
+        } else if (FileLock other; other.take(d / "abierto")) {  // de una ventana que ya no esta
+            if (!has(pending())) setAside(has(d) ? d : d / "pendiente", pending());
+        }
+    }
+    if (dir_.empty()) dir_ = config / ("Recovery-" + timestampForFilename());  // ni se puede escribir ni hay sitio: cada una a lo suyo
+}
+
 bool write(const fs::path& dir, const std::string& surge, const std::string& project, const std::string& name, std::string& error) {
     std::error_code ec;
     fs::create_directories(dir, ec);

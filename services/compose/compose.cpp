@@ -576,7 +576,7 @@ int drumStyleBpm(DrumStyle s) {
 bool drumStyleFromKey(const std::string& k, DrumStyle& out) {
     std::string l = lower(k);
     l.erase(std::remove(l.begin(), l.end(), ' '), l.end());
-    if (l == "dembow" || l == "regueton" || l == "reguetón") l = "reggaeton";
+    if (l == "dembow" || l == "regueton" || l == "reguetón" || l == "reggaetón") l = "reggaeton";
     if (l == "boom-bap") l = "boombap";
     for (int i = 0; i < int(DrumStyle::Count); ++i)
         if (l == drumStyleKey(DrumStyle(i))) {

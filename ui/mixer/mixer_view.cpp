@@ -36,7 +36,7 @@ void drawMixer(App& app) {
         return;
     }
     Project& P = app.project_;
-    const float stripW = 86 * s;
+    const float stripW = 94 * s;  // caben «+ FX» y «+ Envío» en la misma fila
     const float availH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
     const float stripH = std::max(220 * s, availH);
     const bool split = ImGui::GetContentRegionAvail().x > 640 * s;
@@ -178,7 +178,7 @@ void drawMixer(App& app) {
             ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 5 * s);
             ImGui::BeginChild("fx", ImVec2(stripW - 8 * s, areaH), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs);
             ImGui::PopStyleVar(2);  // los menus que se abren dentro, con su margen de siempre
-            drawFxChain(app, *chain, "ins", true, track != nullptr);
+            drawFxChain(app, *chain, "ins", true, track != nullptr, track);
             if (track) {
                 ImGui::Dummy(ImVec2(1, 2 * s));
                 drawTrackRouting(app, *track, true);
@@ -330,7 +330,7 @@ void drawMixer(App& app) {
         ImGui::SetItemTooltip("Medida en directo del master según ITU-R BS.1770 (ponderación K):\n"
                               "Momentánea = últimos 400 ms. Corto plazo = últimos 3 s.\n"
                               "Integrada = desde Reiniciar, con las compuertas de -70 LUFS y -10 LU.\n"
-                              "True peak = sobremuestreo 4x, el mismo filtro que el limitador y la exportación.");
+                              "Pico real (true peak) = sobremuestreo 4x, el mismo filtro que el limitador y la exportación.");
         ImGui::PushFont(fonts().mono);
         auto row = [&](const char* k, float v, const char* unit, unsigned c) {
             ImGui::TextColored(vec(kText2), "%-12s", k);
@@ -357,7 +357,7 @@ void drawMixer(App& app) {
             ImGui::Dummy(ImVec2(bw, bh + 4 * s));
             ImGui::SetItemTooltip("Barra: corto plazo. Línea blanca: momentánea. Línea violeta: objetivo.");
         }
-        row("True peak", L.tp, "dBTP", L.tp > 0.0f ? kRed : (L.tp > T.tp ? kYellow : kText));
+        row("Pico real", L.tp, "dBTP", L.tp > 0.0f ? kRed : (L.tp > T.tp ? kYellow : kText));
         row("Pico muestra", L.sp, "dBFS", L.sp > 0.0f ? kRed : kText);
         ImGui::TextColored(vec(kText2), "%-12s", "RMS");
         ImGui::SameLine(0, 4 * s);
@@ -381,7 +381,7 @@ void drawMixer(App& app) {
         if (L.i > -199.0f && L.i > T.lufs + 1.0f)
             ImGui::TextColored(vec(kYellow), "%.1f LU por encima:\nla plataforma lo bajará", L.i - T.lufs);
         else if (L.tp > T.tp && L.tp > -199.0f)
-            ImGui::TextColored(vec(kYellow), "True peak por encima de %.0f dBTP", T.tp);
+            ImGui::TextColored(vec(kYellow), "Pico real por encima de %.0f dBTP", T.tp);
     }
     ImGui::EndGroup();
     if (split) ImGui::EndChild();

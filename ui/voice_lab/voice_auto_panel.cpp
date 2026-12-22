@@ -276,7 +276,7 @@ struct Prepare {
 
     bool clip(const AudioBufferPtr& b, int64_t from, int64_t len, const fs::path& out, std::string& err) const {
         AudioBuffer r;
-        r.allocate(int(b->channels.size()), len, rate);
+        r.allocate(int(b->channels.size()), len, b->sampleRate);  // la de su cancion, que puede no ser la que hay abierta ahora
         for (size_t c = 0; c < b->channels.size(); ++c)
             std::copy(b->channels[c].begin() + from, b->channels[c].begin() + from + len, r.channels[c].begin());
         WavWriteOptions o;

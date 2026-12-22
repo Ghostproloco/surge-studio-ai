@@ -30,7 +30,7 @@ WORKER = os.path.dirname(HERE)
 sys.path.insert(0, WORKER)
 
 from surge_voice import commands_sing as cs, guide, pipeline, singer, surgevoice, synth  # noqa: E402
-from surge_voice.autobase import UserError  # noqa: E402
+from surge_voice.autobase import UserError, no_memory  # noqa: E402
 from surge_voice.wavstream import WavReader  # noqa: E402
 from tests.test_singer import line  # noqa: E402
 from tests.test_voice import CFG_SMALL, FakeHubert, make_rvc_ckpt  # noqa: E402
@@ -462,6 +462,23 @@ class OrderTest(Here):
         with self.assertRaisesRegex(UserError, "No se encuentra la voz entrenada. Elígela otra vez"):
             self.sing(path + ".no-existe")
 
+    def test_la_gpu_que_no_esta_se_dice_antes_de_cantar(self):
+        path = os.path.join(self.dir, "voz.pth")
+        with open(path, "wb") as f:
+            f.write(b"formato de antes")
+
+        def none(pref):
+            raise ValueError("PyTorch no encuentra una GPU")
+
+        self.worker.__dict__.update(base_status=lambda b: {"ready": True}, pick_device=none)
+        with mock.patch.object(cs, "check", return_value={"ready": True}), self.assertRaisesRegex(UserError, "no encuentra una GPU"):
+            cs.cmd_sing(self.worker, {"model": path, "guide_dir": self.guide, "device": "cuda", "parts": []})
+
+    def test_sin_memoria_se_reconoce_tambien_en_la_voz_guia(self):
+        for text in ("Mmap of '5' at offset '0' failed with error '12'.", "failed to create XNNPACK runtime", "XNNPack delegate failed to reshape runtime", "[enforce fail] DefaultCPUAllocator: can't allocate memory"):
+            self.assertTrue(no_memory(RuntimeError(text)), text)
+        self.assertFalse(no_memory(RuntimeError("Mmap of '5' failed with error '2'")))
+
     def test_un_pth_antiguo_no_es_un_zip_y_vale(self):
         path = os.path.join(self.dir, "voz.pth")
         with open(path, "wb") as f:
@@ -545,6 +562,24 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual((turns, voice.device), (["cuda", "cpu"], "cpu"))
         self.hubert.to.assert_called_once_with("cpu")  # si se queda en la gráfica, la CPU no puede usarlo
         self.assertRegex(self.said[0]["message"], "sin memoria.*CPU")
+
+    def test_sin_sitio_en_la_grafica_al_abrirla_sigue_en_la_cpu(self):
+        where = []
+
+        def to(device):
+            where.append(device)
+            if device == "cuda":
+                raise RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB")
+
+        worker = types.SimpleNamespace(pick_device=lambda p: "cuda", apply_gpu_limits=self.limits, _voice_range=lambda r, m: None, is_oom=lambda e: "out of memory" in str(e),
+                                       load_voice_model=lambda p: (types.SimpleNamespace(to=to), self.info, None, None), _load_base=self.base)
+        req = {"model": "", "base_dir": "", "threads": 1}
+        voice = cs.Voice(worker, dict(req), lambda **e: self.said.append(e)).open()
+        self.assertEqual((where, voice.device), (["cuda", "cpu"], "cpu"))
+        self.assertEqual(self.base.call_args.args[1], "cpu")
+        self.assertRegex(self.said[0]["message"], "no tiene sitio.*CPU")
+        with self.assertRaises(RuntimeError):  # ha dicho que no se cambie
+            cs.Voice(worker, dict(req, cpu_fallback=False), lambda **e: None).open()
 
     def test_lo_que_viene_mal_se_dice_y_sin_esperar_a_hubert(self):
         self.info = dict(self.info, f0=0)

@@ -35,7 +35,7 @@ bool numericHint(const std::string& hint) {
 }
 
 // Puntos de una palabra buscada en las palabras de la orden; 0 = no esta.
-int wordScore(const std::string& q, const std::vector<std::string>& label, const std::vector<std::string>& id) {
+int wordScore(const std::string& q, const std::vector<std::string>& label, const std::vector<std::string>& id, const std::vector<std::string>& also) {
     int best = 0;
     for (size_t i = 0; i < label.size(); ++i) {
         const std::string& w = label[i];
@@ -51,6 +51,12 @@ int wordScore(const std::string& q, const std::vector<std::string>& label, const
             best = std::max(best, 6);
         else if (w.compare(0, q.size(), q) == 0)
             best = std::max(best, 4);
+    }
+    for (const std::string& w : also) {
+        if (w == q)
+            best = std::max(best, 11);
+        else if (q.size() >= 3 && w.compare(0, q.size(), q) == 0)
+            best = std::max(best, 7);
     }
     return best;
 }
@@ -90,7 +96,7 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
             if (c.name.compare(0, head.size(), head) == 0) out.push_back({int(i), "", 5000 - int(c.name.size())});
             continue;
         }
-        const std::vector<std::string> label = foldedWords(c.label), id = foldedWords(c.name);
+        const std::vector<std::string> label = foldedWords(c.label), id = foldedWords(c.name), also = foldedWords(commandAlso(c.name));
         // Se quita lo minimo del final para que sea el valor: primero nada, luego una palabra, luego dos...
         const size_t most = c.argHint.empty() ? 0 : raw.size() - 1;
         for (size_t k = 0; k <= most; ++k) {
@@ -99,7 +105,7 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
             for (size_t j = 0; j + k < raw.size() && ok; ++j)
                 for (const std::string& q : foldedWords(raw[j])) {
                     if (filler(q) && raw.size() > 1) continue;
-                    const int p = wordScore(q, label, id);
+                    const int p = wordScore(q, label, id, also);
                     ok = ok && p > 0;
                     sum += p;
                     ++used;
@@ -137,12 +143,69 @@ std::vector<std::string> commandOptions(const std::string& argHint) {
     return out;
 }
 
+const char* commandAlso(const std::string& name) {
+    static const struct { const char *name, *words; } k[] = {
+        {"clip.delete", "eliminar quitar suprimir"},
+        {"track.delete", "eliminar borrar"},
+        {"time.delete", "borrar eliminar trozo compases"},
+        {"time.insert", "hueco silencio espacio"},
+        {"clip.split", "cortar partir tijera trocear"},
+        {"clip.fade", "desvanecer fade difuminar"},
+        {"clip.set_gain", "volumen subir bajar"},
+        {"clip.normalize", "volumen subir"},
+        {"clip.stretch", "acelerar ralentizar estirar rapido lento"},
+        {"clip.pitch", "agudo grave transponer afinar subir bajar"},
+        {"clip.reverse", "invertir reves"},
+        {"clip.import", "anadir subir cargar meter archivo mp3 wav cancion"},
+        {"clip.duplicate", "copiar"},
+        {"clip.repeat", "copiar loop bucle"},
+        {"clip.consolidate", "juntar pegar"},
+        {"section.create", "marcador marca marcar seccion"},
+        {"view.tune", "afinar autotune desafinado corregir"},
+        {"view.restore", "limpiar ruido quitar arreglar"},
+        {"view.stems", "acapella karaoke quitar extraer instrumental"},
+        {"master.auto", "fuerte volumen mastering sonoridad"},
+        {"producer.auto", "mezclar equilibrar"},
+        {"view.lyrics", "letra"},
+        {"view.prompter", "karaoke teleprompter"},
+        {"render.export", "descargar guardar compartir terminar mp3 wav archivo"},
+        {"record.toggle", "microfono cantar"},
+        {"record.metronome", "claqueta clic"},
+        {"record.measure_latency", "retraso"},
+        {"audio.devices", "altavoz auriculares cascos latencia sonido ajustes"},
+        {"view.appearance", "tema claro oscuro ajustes"},
+        {"view.lights", "leds"},
+        {"beat.create", "beat base trap reggaeton drill hacer"},
+        {"song.open", "generar crear hacer letra"},
+        {"voice.train", "clonar entrenamiento rvc"},
+        {"voice.convert", "cambiar"},
+        {"media.links", "video url enlace descargar"},
+        {"track.send_reverb", "eco sala"},
+        {"track.create_vocal", "voz microfono"},
+        {"track.mute", "callar"},
+        {"fx.add", "reverb eco delay compresor ecualizador filtro distorsion"},
+        {"view.producer", "ayuda ia"},
+        {"takes.lanes", "versiones"},
+        {"transport.play", "escuchar sonar play"},
+        {"transport.stop", "parar"},
+        {"transport.loop", "loop repetir"},
+        {"punch.from_loop", "loop"},
+        {"history.undo", "atras"},
+        {"project.set_tempo", "bpm velocidad"},
+        {"project.set_key", "tono"},
+        {"project.download", "copia"},
+    };
+    for (const auto& x : k)
+        if (name == x.name) return x.words;
+    return "";
+}
+
 const char* commandShortcut(const std::string& name) {
     // Los mismos que App::handleShortcuts.
     static const struct { const char *name, *keys; } k[] = {
         {"project.save", "Ctrl+S"},  {"transport.play", "Espacio"}, {"transport.loop", "L"},  {"clip.split", "S"},
         {"clip.duplicate", "Ctrl+D"}, {"clip.import", "Ctrl+I"},    {"render.export", "Ctrl+E"}, {"record.toggle", "Ctrl+R"},
-        {"history.undo", "Ctrl+Z"},  {"history.redo", "Ctrl+Y"},    {"track.mute", "M"},
+        {"history.undo", "Ctrl+Z"},  {"history.redo", "Ctrl+Y"},    {"track.mute", "M"},      {"clip.delete", "Supr"},
     };
     for (const auto& x : k)
         if (name == x.name) return x.keys;

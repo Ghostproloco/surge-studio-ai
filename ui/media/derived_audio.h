@@ -11,8 +11,6 @@
 #include <set>
 #include <string>
 
-#include "engine/audio/audio_buffer.h"
-
 namespace surge {
 
 struct DerivedAudio {
@@ -30,17 +28,6 @@ struct DerivedAudio {
         const auto it = progress.find(id);
         return it != progress.end() ? it->second->load() : 0.0f;
     }
-};
-
-struct DerivedRequest {
-    std::string id, sourceId;
-    std::string label;      // tarea en curso; detras va el nombre del audio
-    std::string suffix;     // "_afinado": nombre del archivo nuevo
-    std::string failed;     // aviso si no se puede; detras va el nombre
-    size_t keepUnused = 0;  // versiones sin uso que se guardan en memoria para deshacer sin esperar
-    // En el hilo de trabajo. El progreso devuelve false si se ha cancelado.
-    std::function<std::shared_ptr<AudioBuffer>(const AudioBuffer&, const std::function<bool(float)>&)> render;
-    std::function<void()> done;  // en el hilo de interfaz, con el audio ya puesto (opcional)
 };
 
 }  // namespace surge

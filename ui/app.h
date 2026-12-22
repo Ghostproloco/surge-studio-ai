@@ -121,6 +121,14 @@ public:
     bool typing() const { return typing_ && ImGui::GetFrameCount() - typingFrame_ <= 1; }
     void takeTyped();
     void settle();  // eso, y la toma que se este grabando
+    // Lo que no se ve y no puede pararse: los trabajos, lo que se graba, las descargas y la copia automatica. Con la ventana
+    // minimizada no hay fotogramas, y esto tiene que seguir.
+    void backstage();
+    void settingsTick(bool now = false);  // en el navegador no hay cierre: los ajustes se guardan al cambiar
+    std::chrono::steady_clock::time_point settingsAt_{};
+    std::string settingsSaved_, windowsWere_;
+    void windowsNeedSong();
+    std::vector<bool*> wanted_;  // ventanas pedidas desde el inicio: la distribucion del proyecto nuevo no las esconde
     // Pantallas estrechas (movil): los dialogos ocupan el ancho y las etiquetas van encima del campo.
     bool narrowScreen() const { return ImGui::GetMainViewport()->WorkSize.x < 600 * uiScale(); }
     void labelGap(float x) const {
@@ -161,6 +169,8 @@ public:
     std::string revealTrack_;   // la que tiene que quedar a la vista
     std::vector<std::string> multiSel_;
     edit::ClipClipboard clipboard_;
+    std::vector<std::shared_ptr<MediaItem>> clipMedia_;  // sus audios: se pueden pegar en otra cancion
+    int clipRate_ = 0;
     // Submenu que funciona con el dedo: en pantallas estrechas o al usar tactil se
     // despliega dentro del mismo menu (los submenus flotantes no se abren bien al tocar).
     bool beginSubmenu(const char* label, bool enabled = true);
@@ -279,6 +289,7 @@ public:
     void togglePlay();
     void seek(int64_t pos);
     void toggleLoop();
+    bool holdForRecording();  // se esta grabando: no se mueve el cursor ni el bucle (y lo dice)
 
     void deleteSelection();
     void splitAtPlayhead();
@@ -328,6 +339,7 @@ public:
         bool latencyMeasured = false;
         std::vector<float> scratch;  // captura intercalada (inCh canales) aun sin repartir
     } rec_;
+    recovery::Take takeLeft_;  // lo grabado que esta en el disco pero no ha cabido en la memoria: su nota no se borra
     bool isRecordingTrack(const std::string& id) const {
         if (!rec_.active) return false;
         for (auto& l : rec_.lanes)
@@ -352,15 +364,18 @@ public:
     void toggleRecord();
     bool startRecording();
     void recordTick();               // cada fotograma: vacia la captura, medidores, fin de toma
+    void captureTick();              // solo lo primero: tambien mientras un cuadro del sistema tiene parado el programa
     void finishRecording();
     void describeTake();             // apunta en rec_.take el proyecto y las pistas de ahora
     // Pone en la cancion lo grabado: una pista de 'items' por cada una de 't.lanes' (nullptr = no hay).
     struct Placed {
         size_t tracks = 0, takes = 0;  // pistas con audio nuevo y tomas de la que mas tiene
+        std::string over;              // pista en la que ha sustituido a otra toma
         bool missedPunch = false;
     };
     Placed placeTakes(const recovery::Take& t, const std::vector<std::shared_ptr<MediaItem>>& items, const std::string& label);
     void rescueTake(recovery::Take t);  // una que se quedo a medias al cerrarse el programa
+    bool latencyTold_ = false;       // lo de medir la latencia se dice una vez, no en cada toma
     double micWait_ = 0;             // web: hasta cuando se espera el permiso del microfono para empezar a grabar
     bool ensureInput();              // abre la entrada si hace falta; false si no hay
     std::string latencyKey() const;  // configuracion actual (la latencia medida solo vale para ella)
@@ -377,7 +392,10 @@ public:
                engine_.inCountIn() || animating_;
     }
     bool animating_ = false;  // algo se ha movido en este fotograma y pide otro enseguida
-    double jobSlice_ = 0.03;  // sin hilos: segundos por fotograma para un trabajo largo que va a pasos
+    // Sin hilos: segundos por fotograma para un trabajo largo que va a pasos. Se estira hasta llenar lo que sobra entre fotograma y
+    // fotograma, sin que la pantalla baje de unos diez por segundo.
+    double jobSlice_ = 0.03, frameAt_ = 0, frameWork_ = 0;
+    void sizeJobs();
 
     // Comandos internos (paleta Ctrl+K y futura API del asistente).
     std::vector<Command> commands_;
@@ -395,9 +413,12 @@ public:
         bool stems = false;
         char fileName[256] = "";
         bool running = false;
+        bool waiting = false;            // falta audio por cargar o calcular: empieza sola en cuanto este
+        std::vector<std::string> lacks;  // lo que no se encuentra y va en silencio
         std::shared_ptr<ExportProgress> progress;
         std::vector<ExportResult> results;
     } export_;
+    bool askExportQuit_ = false, exportQuit_ = false;  // cerrar con una exportacion en marcha: preguntar; y ya ha dicho que si
     void startExport();
 
     // Preescucha del navegador.
@@ -424,8 +445,11 @@ public:
     int songNo_ = 1;  // cambia con cada cancion que se abre, se crea o se cierra
 
     // De la vez anterior, si quedo algo sin guardar: la copia automatica y la toma que se estaba grabando.
+    recovery::Desk desk_;
     recovery::Copy recovery_;
     recovery::Take lostTake_;
+    bool fromPending_ = false;  // la cancion abierta es la recuperada: lo apartado se borra cuando este a salvo
+    void pendingSafe();
     std::string pendingIni_;
     std::string iniPath_;
 
@@ -470,6 +494,7 @@ public:
         voice::Paths paths;
         bool pathsReady = false;
         voice::InstallState install;
+        bool front = false;        // ponerse delante: puede estar escondido detras de la pestaña de la Playlist
         bool installRead = false;
         bool pythonChecked = false, pythonChecking = false;
         voice::PythonFound python;
@@ -734,8 +759,11 @@ public:
     // Audio calculado (afinado, restaurado, estirado): ver ui/media/derived_audio.h.
     DerivedAudio stretch_;
     // true si el audio pedido ya esta; si no, lo pone a calcular (una vez) y devuelve false.
-    bool derivedReady(DerivedAudio& d, DerivedRequest q);
-    void derivedFlushPending(const std::string& projectDir);  // escribe en disco los que se usan, al guardar
+    bool derivedReady(DerivedAudio& d, struct DerivedRequest q);  // ui/media/derived_request.h
+    // Al guardar: escribe en disco lo que aun esta solo en memoria (lo calculado que se usa y las tomas que no cupieron). Devuelve
+    // las tomas que siguen sin caber.
+    std::vector<std::string> derivedFlushPending(const std::string& projectDir);
+    void bringMediaBack(const std::string& projectDir);  // lo que ya no esta en su archivo pero sigue en la memoria
     void stretchEnsureRendered();                             // cada fotograma
 
     // Letras (fase 8): editor, sincronizacion y apuntador.
@@ -744,11 +772,12 @@ public:
         std::string put;           // lo ultimo de 'buf' que ya esta en la cancion
         bool editing = false;
         int markIdx = 0;           // siguiente verso a marcar
+        double pickedAt = -1000;   // web: el archivo que llegue ahora lo ha pedido este panel
         float promptScale = 1.6f;
     } lyr_;
     bool showLyrics_ = false, showPrompter_ = false;
     void lyricsImport();
-    void lyricsImportFile(const std::string& pathUtf8);
+    void lyricsImportFile(const std::string& pathUtf8, bool here = false);  // 'here': pedido desde el panel Letras
     void lyricsExport(bool lrc);
     // Separacion de pistas (fase 8): Demucs local en el motor de Voice Lab.
     struct StemsUi {
@@ -1009,6 +1038,7 @@ private:
     void drawProjectList();
     void drawSaveWorkspace();
     void handleShortcuts();
+    void claimKeys();
     void updateMeters();
     void buildDefaultLayout(unsigned dockId, const std::string& workspace);
     std::vector<std::string> listWorkspaces() const;
@@ -1066,7 +1096,12 @@ bool addPluginToChain(App& app, const std::string& owner, const std::string& pat
 // Copia al proyecto el estado actual de los plugins cargados (antes de guardar o exportar).
 void syncPluginStates(App& app);
 // Lista de efectos de una cadena (mezclador e inspector).
-void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal);
+// Los nombres que miniaudio pone en ingles, en cristiano.
+inline const char* deviceLabel(const std::string& name) {
+    return name == "Default Playback Device" ? "salida del sistema" : name == "Default Capture Device" ? "micrófono del sistema" : name.c_str();
+}
+// 'sendsOf': en el mezclador, el boton de añadir un envío va al lado del de efectos (debajo quedaria escondido).
+void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal, Track* sendsOf = nullptr);
 // Salida y envios de una pista.
 void drawTrackRouting(App& app, Track& t, bool compact);
 void drawBusRouting(App& app, Bus& b, bool compact);

@@ -35,6 +35,8 @@ struct MenuStyle {
 void dimText(const char* fmt, ...) IM_FMTARGS(1);  // en gris y bajando de linea si no cabe
 void menuTooltip(const char* text);  // lo que hace una opcion de un menu, al lado: encima taparia las demas
 // Sigue en la misma linea si cabe algo de ese ancho; si no, en la siguiente.
+// Se puede poner el cursor en un campo sin que lo pidan: con el dedo saldria el teclado y taparia media pantalla.
+bool mayFocus();
 void sameLineIfFits(float width);
 float buttonWidth(const char* label);
 

@@ -38,6 +38,7 @@ const char* trackRoleName(TrackRole r);
 uint32_t trackRoleColor(TrackRole r);  // 0xRRGGBB
 TrackRole trackRoleFromString(const std::string& s);
 const char* trackRoleKey(TrackRole r);
+bool isVocalRole(TrackRole r);
 
 // SURGE TUNE: afinacion de un clip. El audio afinado es un derivado: se puede volver a
 // calcular a partir del original ('sourceMediaId') y de estos datos.

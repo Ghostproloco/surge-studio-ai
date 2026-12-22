@@ -165,7 +165,9 @@ static void effectPresetPopup(App& app, const std::string& eid) {
     }
 }
 
-void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal) {
+static void addSendButton(App& app, Track& t, bool compact, ImVec2 size);
+
+void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal, Track* sendsOf) {
     const float s = app.uiScale();
     const float width = ImGui::GetContentRegionAvail().x;
     const float rowH = (compact ? 17.0f : 22.0f) * s;
@@ -271,7 +273,8 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
     if (int(chain.size()) < kMaxInserts) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));  // en 17 px el relleno normal corta el texto
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-        if (ImGui::Button(compact ? "+ FX" : "+ Añadir efecto", ImVec2(width, rowH))) {
+        const bool share = sendsOf && int(sendsOf->sends.size()) < kMaxSends;
+        if (ImGui::Button(compact ? "+ FX" : "+ Añadir efecto", ImVec2(share ? std::floor(width * 0.4f) : width, rowH))) {
             refreshPresets();
             ImGui::OpenPopup("add");
         }
@@ -307,8 +310,13 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
             }
             ImGui::EndPopup();
         }
+        if (share) {
+            ImGui::SameLine(0, 2 * s);
+            addSendButton(app, *sendsOf, true, ImVec2(ImGui::GetContentRegionAvail().x, rowH));
+        }
     } else {
         ImGui::TextDisabled("Cadena llena (%d)", kMaxInserts);
+        if (sendsOf) addSendButton(app, *sendsOf, true, ImVec2(width, rowH));
     }
     ImGui::PopID();
 }
@@ -349,6 +357,44 @@ void drawBusRouting(App& app, Bus& b, bool compact) {
     ImGui::PopStyleVar();
     ImGui::SetItemTooltip("Salida del bus: el master u otro bus (por ejemplo, Voces y Coros a un bus de Grupo vocal)");
     ImGui::PopID();
+}
+
+static void addSendButton(App& app, Track& t, bool compact, ImVec2 size) {
+    if (int(t.sends.size()) >= kMaxSends) return;
+    Project& P = app.project_;
+    const float s = app.uiScale();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * s, 1));  // en 17 px el relleno normal corta el texto
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+    if (ImGui::Button(compact ? "+ Envío" : "+ Añadir envío", size)) ImGui::OpenPopup("addsend");
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::SetItemTooltip("Enviar una parte de la pista a un bus (reverb, delay...)");
+    const MenuStyle roomy;
+    if (!ImGui::BeginPopup("addsend")) return;
+    bool any = false;
+    for (const Bus& b : P.buses) {
+        const bool already = std::any_of(t.sends.begin(), t.sends.end(), [&](const Send& x) { return x.busId == b.id; });
+        if (already || b.id == t.outputBus) continue;
+        any = true;
+        ImGui::PushID(b.id.c_str());
+        if (ImGui::MenuItem(b.name.c_str())) {
+            app.beginEdit("Añadir envío");
+            edit::setSend(P, t.id, b.id, -12.0f, false);
+            app.endEdit();
+        }
+        ImGui::PopID();
+    }
+    if (any) ImGui::Separator();
+    const char* kinds[] = {"Nuevo bus vacío", "Nuevo bus con reverb", "Nuevo bus con delay"};
+    for (int k = 0; k < 3; ++k) {
+        if (ImGui::MenuItem(kinds[k], nullptr, false, int(P.buses.size()) < kMaxBuses)) {
+            app.beginEdit("Añadir envío a bus nuevo");
+            const std::string bid = createFxBus(app, k);
+            if (!bid.empty()) edit::setSend(P, t.id, bid, -12.0f, false);
+            app.endEdit();
+        }
+    }
+    ImGui::EndPopup();
 }
 
 void drawTrackRouting(App& app, Track& t, bool compact) {
@@ -408,7 +454,7 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         const MenuStyle roomy;
         if (ImGui::BeginPopupContextItem("sendctx")) {
             if (ImGui::MenuItem("Antes del fader", nullptr, sd.preFader)) {
-                app.beginEdit("Envío antes/despues del fader");
+                app.beginEdit("Envío antes/después del fader");
                 sd.preFader = !sd.preFader;
                 app.endEdit();
             }
@@ -430,42 +476,7 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         ImGui::PopID();
         return;
     }
-    if (int(t.sends.size()) < kMaxSends) {
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));  // en 17 px el relleno normal corta el texto
-        ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-        if (ImGui::Button(compact ? "+ Envío" : "+ Añadir envío", ImVec2(width, rowH))) ImGui::OpenPopup("addsend");
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
-        ImGui::SetItemTooltip("Enviar una parte de la pista a un bus (reverb, delay...)");
-        const MenuStyle roomy;
-        if (ImGui::BeginPopup("addsend")) {
-            bool any = false;
-            for (const Bus& b : P.buses) {
-                const bool already = std::any_of(t.sends.begin(), t.sends.end(),
-                                                  [&](const Send& x) { return x.busId == b.id; });
-                if (already || b.id == t.outputBus) continue;
-                any = true;
-                ImGui::PushID(b.id.c_str());
-                if (ImGui::MenuItem(b.name.c_str())) {
-                    app.beginEdit("Añadir envío");
-                    edit::setSend(P, t.id, b.id, -12.0f, false);
-                    app.endEdit();
-                }
-                ImGui::PopID();
-            }
-            if (any) ImGui::Separator();
-            const char* kinds[] = {"Nuevo bus vacío", "Nuevo bus con reverb", "Nuevo bus con delay"};
-            for (int k = 0; k < 3; ++k) {
-                if (ImGui::MenuItem(kinds[k], nullptr, false, int(P.buses.size()) < kMaxBuses)) {
-                    app.beginEdit("Añadir envío a bus nuevo");
-                    const std::string bid = createFxBus(app, k);
-                    if (!bid.empty()) edit::setSend(P, t.id, bid, -12.0f, false);
-                    app.endEdit();
-                }
-            }
-            ImGui::EndPopup();
-        }
-    }
+    if (!compact) addSendButton(app, t, false, ImVec2(width, rowH));
     ImGui::PopID();
 }
 
@@ -741,9 +752,9 @@ void drawFxEditor(App& app) {
         ImGui::PopID();
     }
     if (e->type == FxType::Limiter)
-        ImGui::TextDisabled("Techo de pico de muestra; no es una medida de true peak.");
+        dimText("Techo de pico de muestra; no es una medida de true peak.");
     if (e->type == FxType::Saturation)
-        ImGui::TextDisabled("Sin sobremuestreo: con mucha saturación puede haber aliasing.");
+        dimText("Sin sobremuestreo: con mucha saturación puede haber aliasing.");
     if (e->type == FxType::Tune) {
         ImGui::Separator();
         float det = 0.0f, tgt = 0.0f;

@@ -9,6 +9,7 @@
 #include "dsp/analysis/loudness.h"
 #include "dsp/effects/fx_processor.h"
 #include "dsp/restore/restore.h"
+#include "services/jobs/job_manager.h"
 
 namespace surge {
 
@@ -168,6 +169,7 @@ std::shared_ptr<AudioBuffer> applyChain(const AudioBuffer& in, const std::vector
     const float* srcR = in.numChannels() > 1 ? in.channel(1) : in.channel(0);
     for (int64_t pos = 0; pos < total; pos += kBlk) {
         if (cancel && cancel->load()) return nullptr;
+        pulse();
         const int n = int(std::min<int64_t>(kBlk, total - pos));
         for (int i = 0; i < n; ++i) {
             const int64_t s = pos + i;
@@ -318,10 +320,10 @@ MasterPlan planMaster(const AudioBuffer& mix, const MasterSettings& s, double bp
     plan.notes.push_back("EQ: corte de subgraves por debajo de 25 Hz.");
     if (s.tonal) {
         if (plan.lowShelfDb == 0.0 && plan.highShelfDb == 0.0)
-            plan.notes.push_back(fmt1("Equilibrio tonal dentro de lo normal (pendiente %.1f dB/octava): sin correccion.",
+            plan.notes.push_back(fmt1("Equilibrio tonal dentro de lo normal (pendiente %.1f dB/octava): sin corrección.",
                                       plan.before.slope));
         else
-            plan.notes.push_back(fmt2("Correccion tonal suave: graves %+.1f dB, agudos %+.1f dB", plan.lowShelfDb,
+            plan.notes.push_back(fmt2("Corrección tonal suave: graves %+.1f dB, agudos %+.1f dB", plan.lowShelfDb,
                                       plan.highShelfDb) +
                                  fmt1(" (la mezcla tenía una pendiente de %.1f dB/octava).", plan.before.slope));
     }

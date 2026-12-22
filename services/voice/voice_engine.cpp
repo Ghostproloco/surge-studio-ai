@@ -192,12 +192,23 @@ bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<st
     int code = -1;
     std::vector<std::string> cmd = {pathToUtf8(envPython(p))};
     cmd.insert(cmd.end(), args.begin(), args.end());
+    // Lo que dice pip esta en ingles y es para programadores. La causa sale antes que la ultima linea, que dice lo mismo sin internet
+    // que cuando de verdad no hay version para ese ordenador.
+    bool offline = false, full = false, denied = false;
     const bool ran = run(cmd, [&](const std::string& line) {
+        const auto has = [&](const char* w) { return line.find(w) != std::string::npos; };
+        offline = offline || has("connection broken by") || has("Retrying (Retry(") || has("ProxyError") || has("CERTIFICATE_VERIFY_FAILED");
+        full = full || has("No space left") || has("Errno 28") || has("WinError 112");
+        denied = denied || has("Errno 13") || has("WinError 5]") || has("WinError 32]");
         if (!line.empty()) last = line;
         if (onLine) onLine(last);
     }, cancel, code, 0);
     if (ran && code == 0) return true;
-    error = (cancel && cancel->load()) ? "Cancelado" : last;
+    error = (cancel && cancel->load()) ? "Cancelado"
+            : full    ? "No queda sitio en el disco. Libera espacio y vuelve a intentarlo."
+            : offline ? "No se ha podido conectar con pypi.org. Comprueba internet y vuelve a intentarlo."
+            : denied  ? "El sistema no deja escribir en la carpeta del motor de voz. Cierra otras ventanas de SURGE y vuelve a intentarlo."
+                      : last;
     return false;
 }
 
@@ -236,7 +247,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
         if (!runEnvPython(p, run, {"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
                                    "--only-binary=:all:", "-r", pathToUtf8(reqFile)},
                           keepLast(2, t, 0.05), cancel, error)) {
-            if (error != "Cancelado") error = "La instalación de paquetes fallo. " + error;
+            if (error != "Cancelado") error = "No se han podido instalar los paquetes. " + error;
             return false;
         }
     }
