@@ -63,6 +63,10 @@ struct Settings {
     // Privacidad: nunca se envia nada fuera del equipo en esta version. El proveedor externo no existe todavia.
     bool allowExternalAi = false;
     bool telemetry = false;
+    // Aviso de versiones nuevas (1.9): desactivado por defecto; nunca descarga ni instala.
+    bool updateCheck = false;
+    bool updateIncludeBeta = false;
+    int64_t updateLastCheck = 0;  // segundos Unix de la ultima consulta
 
     void addRecent(const std::string& path);
 };

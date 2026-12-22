@@ -595,37 +595,46 @@ constexpr float kHb2[27] = {
 constexpr int kSatLatency = 46;  // muestras: 4x = (39 + 1 + 13 + 39) / 2 a 96 kHz; 2x = 39 + 7; sin sobremuestreo = 46
 
 // Filtro de media banda para doblar o dividir la frecuencia (historial en espejo: lectura contigua).
+// Los coeficientes de media banda son cero en los indices impares salvo el central y son simetricos: cada
+// salida usa solo los pares (sumados por parejas simetricas) y el central. 21 productos en vez de 79
+// (1.9: el sobremuestreo 4x costaba 15 veces la saturacion sin el; la salida es la misma salvo redondeo).
 template <int N>
 struct HalfbandUp {
+    static_assert(N % 4 == 3, "media banda: N = 4k + 3 (central impar)");
+    static constexpr int C = (N - 1) / 2;
     const float* h;
     float hist[2 * N] = {};
     int pos = 0;
     void reset() { std::fill(hist, hist + 2 * N, 0.0f); pos = 0; }
     // x[n] -> (y[2n], y[2n+1]), ganancia 2 por los ceros intercalados.
     inline void push(float x, float& y0, float& y1) {
-        pos = (pos + N - 1) % N;
+        pos = pos == 0 ? N - 1 : pos - 1;
         hist[pos] = hist[pos + N] = x;  // hist[pos + k] = x[n - k]
-        float a = 0.0f, b = 0.0f;
-        for (int j = 0; j < N; j += 2) a += h[j] * hist[pos + j / 2];
-        for (int j = 1; j < N; j += 2) b += h[j] * hist[pos + (j - 1) / 2];
+        // Rama par: h[j] * x[n - j/2] con j par; h[j] = h[N-1-j], y (N-1-j)/2 = C - j/2.
+        const float* x0 = hist + pos;
+        float a = 0.0f;
+        for (int j = 0; j < C; j += 2) a += h[j] * (x0[j / 2] + x0[C - j / 2]);
         y0 = 2.0f * a;
-        y1 = 2.0f * b;
+        y1 = 2.0f * h[C] * x0[(C - 1) / 2];
     }
 };
 
 template <int N>
 struct HalfbandDown {
+    static_assert(N % 4 == 3, "media banda: N = 4k + 3 (central impar)");
+    static constexpr int C = (N - 1) / 2;
     const float* h;
     float hist[2 * N] = {};
     int pos = 0;
     void reset() { std::fill(hist, hist + 2 * N, 0.0f); pos = 0; }
     inline void put(float u) {
-        pos = (pos + N - 1) % N;
+        pos = pos == 0 ? N - 1 : pos - 1;
         hist[pos] = hist[pos + N] = u;  // hist[pos + j] = u[m - j]
     }
     inline float out() const {
-        float y = 0.0f;
-        for (int j = 0; j < N; ++j) y += h[j] * hist[pos + j];
+        const float* u = hist + pos;
+        float y = h[C] * u[C];
+        for (int j = 0; j < C; j += 2) y += h[j] * (u[j] + u[N - 1 - j]);
         return y;
     }
     // (u[2n], u[2n+1]) -> y[n], decimando en el indice par (retardo entero).

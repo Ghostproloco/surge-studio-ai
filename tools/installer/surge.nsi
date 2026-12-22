@@ -6,9 +6,15 @@
 ; - Desinstalador en "Aplicaciones instaladas". Al desinstalar se borra solo la carpeta del programa:
 ;   los proyectos, grabaciones, modelos de voz y ajustes de la persona NO se tocan.
 ; - Sin firma digital (requiere un certificado de pago: decision del propietario).
+; - 1.9: instalador de 64 bits (el programa solo existe para x64). Actualizar una version anterior (1.0 o
+;   posterior) sustituye solo los archivos del programa: antes de copiar los nuevos se quitan sus carpetas
+;   (assets, ai_worker, licenses) y sus .exe/.dll, para que no quede codigo viejo mezclado. Los datos de la
+;   persona estan fuera de la carpeta del programa y no se tocan nunca. Se prueba con tools/test_installer.sh.
 
-Unicode true
+Target amd64-unicode
 !include "MUI2.nsh"
+!include "x64.nsh"
+!include "FileFunc.nsh"
 
 !ifndef VERSION
   !error "Falta -DVERSION=x.y.z"
@@ -47,12 +53,33 @@ VIAddVersionKey /LANG=3082 "ProductVersion" "${VERSION}"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalar ${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Estudio de grabacion, mezcla y mastering para voces, con Voice Lab, SURGE TUNE y el asistente SURGE PRODUCER.$\r$\n$\r$\nSe instala solo para tu usuario y no necesita permisos de administrador.$\r$\n$\r$\nNo envia nada a internet. Tus proyectos y grabaciones se quedan en tu ordenador."
+!define MUI_WELCOMEPAGE_TEXT "Estudio de grabacion, mezcla y mastering para voces, con Voice Lab, SURGE TUNE y el asistente SURGE PRODUCER.$\r$\n$\r$\nSe instala solo para tu usuario y no necesita permisos de administrador.$\r$\n$\r$\nNo envia nada a internet. Tus proyectos y grabaciones se quedan en tu ordenador.$PrevText"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Se quitara el programa. Tus proyectos y grabaciones (Documentos\SURGE STUDIO AI), tus ajustes, tus modelos de voz y el motor de Voice Lab NO se borran."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\SurgeStudio.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir ${APPNAME}"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\LEEME.txt"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Ver el LEEME"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+
+Var PrevVersion
+Var PrevText
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "${APPNAME} necesita Windows de 64 bits." /SD IDOK
+    Abort
+  ${EndIf}
+  SetRegView 64
+  ReadRegStr $PrevVersion HKCU "${UNINSTKEY}" "DisplayVersion"
+  StrCpy $PrevText ""
+  ${If} $PrevVersion != ""
+    StrCpy $PrevText "$\r$\n$\r$\nSe actualizara la version $PrevVersion que ya tienes instalada. Tus proyectos, grabaciones, ajustes y modelos de voz se conservan."
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+FunctionEnd
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SRCDIR}\licenses\TERCEROS.txt"
@@ -72,10 +99,18 @@ Section "${APPNAME} (obligatorio)" SecMain
   ClearErrors
   FileOpen $0 "$INSTDIR\SurgeStudio.exe" a
   IfErrors 0 closed
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Cierra ${APPNAME} para continuar." IDRETRY check
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Cierra ${APPNAME} para continuar." /SD IDCANCEL IDRETRY check
   Abort
   closed:
   FileClose $0
+  ; Actualizacion: fuera el programa anterior (solo si de verdad es nuestra carpeta), nunca los datos.
+  IfFileExists "$INSTDIR\SurgeStudio.exe" 0 install
+  DetailPrint "Quitando los archivos del programa anterior ($PrevVersion)"
+  RMDir /r "$INSTDIR\assets"
+  RMDir /r "$INSTDIR\ai_worker"
+  RMDir /r "$INSTDIR\licenses"
+  Delete "$INSTDIR\*.dll"
+  Delete "$INSTDIR\SurgeStudio.exe"
   install:
   SetOutPath "$INSTDIR"
   File /r "${SRCDIR}\*.*"
@@ -89,6 +124,10 @@ Section "${APPNAME} (obligatorio)" SecMain
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  WriteRegStr HKCU "${UNINSTKEY}" "URLInfoAbout" "https://legendcourt.com/surge"
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  IntFmt $0 "0x%08X" $0
+  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\SurgeStudio.exe"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\Desinstalar ${APPNAME}.lnk" "$INSTDIR\Desinstalar.exe"
@@ -112,8 +151,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\ai_worker"
   RMDir /r "$INSTDIR\licenses"
   Delete "$INSTDIR\SurgeStudio.exe"
-  Delete "$INSTDIR\SDL2.dll"
-  Delete "$INSTDIR\libmp3lame-0.dll"
+  Delete "$INSTDIR\*.dll"
   Delete "$INSTDIR\LEEME.txt"
   Delete "$INSTDIR\Desinstalar.exe"
   RMDir "$INSTDIR"

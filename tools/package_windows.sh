@@ -54,4 +54,23 @@ Las funciones marcadas como PENDIENTE llegaran en proximas versiones.
 TXT
 ( cd "$ROOT/dist" && rm -f "$NAME.zip" && zip -qr "$NAME.zip" "$NAME" )
 ( cd "$ROOT/dist" && sha256sum "$NAME.zip" > "$NAME.zip.sha256" )
+# Herramienta de medida (1.9), en un zip aparte: NO va en el portable ni en el instalador.
+if [ -f "$BUILD/surge_bench.exe" ]; then
+    BENCH="SurgeStudioAI-${VERSION}-Medidas-x64"
+    rm -rf "$ROOT/dist/$BENCH" "$ROOT/dist/$BENCH.zip"
+    mkdir -p "$ROOT/dist/$BENCH"
+    cp "$BUILD/surge_bench.exe" "$ROOT/dist/$BENCH/"
+    x86_64-w64-mingw32-strip "$ROOT/dist/$BENCH/surge_bench.exe"
+    cat > "$ROOT/dist/$BENCH/LEEME.txt" <<'TXT'
+surge_bench: mide el rendimiento del motor de SURGE STUDIO AI en este ordenador.
+Usa solo audio sintetico generado por el propio programa: no lee ni envia nada tuyo.
+
+  surge_bench.exe > medidas.md          (completo, unos minutos)
+  surge_bench.exe --quick > medidas.md  (rapido)
+
+El resultado es una tabla en Markdown (carga del motor, bloques que llegan tarde,
+exportacion, guardar/abrir proyectos...). Ver docs/PERFORMANCE.md.
+TXT
+    ( cd "$ROOT/dist" && zip -qr "$BENCH.zip" "$BENCH" && sha256sum "$BENCH.zip" > "$BENCH.zip.sha256" )
+fi
 ls -la "$ROOT/dist"

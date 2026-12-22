@@ -553,6 +553,13 @@ public:
     // Pantalla de inicio (1.4): proyecto nuevo sin titulo con una plantilla (services/projects/templates.h).
     // 'k' es templates::Kind. En un proyecto que ya tiene pistas no hace nada y devuelve false.
     bool startFromTemplate(int k, std::string& error);
+    // Aviso de versiones nuevas (1.9): opcional, desactivado por defecto; nunca descarga ni instala.
+    struct UpdateUi {
+        bool running = false, newer = false, bootChecked = false;
+        std::string status, page, version;
+    } upd_;
+    void checkUpdates(bool manual);
+    void drawUpdateMenu();
     std::string newMidiClip(const std::string& trackId, int64_t pos);
     void importMidiDialog();
     void importMidiFile(const std::string& path);

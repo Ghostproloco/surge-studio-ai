@@ -528,6 +528,7 @@ void App::drawTopBar() {
             ImGui::Separator();
             if (!platform::kIsWeb && ImGui::MenuItem("Diagnostico del sistema...", nullptr, false, !diagRunning_))
                 exportDiagnostics();
+            drawUpdateMenu();
             if (ImGui::MenuItem("Acerca de SURGE STUDIO AI")) showAbout_ = true;
             if (platform::kIsWeb) {
                 if (ImGui::MenuItem("Descargar version completa para Windows")) platform::openUrl(kWindowsDownloadUrl);

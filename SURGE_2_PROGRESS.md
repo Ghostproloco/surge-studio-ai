@@ -75,6 +75,17 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | ASIO | Bloqueada por dependencia | Licencia del SDK de Steinberg (decisión del propietario). En Windows se usa WASAPI |
 | En Windows | Implementada sin probar | Compila con MinGW sin avisos; sin Windows real |
 
+## 1.9 · Optimización y distribución
+
+| Función | Estado | Cómo se comprobó |
+|---|---|---|
+| `surge_bench`: medidas del motor bloque a bloque (búfer 256 y 1024), coste por efecto, exportación, proyecto, forma de onda, sonoridad, alinear | Probada automáticamente | Ejecutado en el contenedor Linux; tablas en `docs/PERFORMANCE.md`. Sin medir en Windows ni en el PC del propietario |
+| Saturación 2x/4x más rápida (filtros de media banda con simetría y sin coeficientes cero) | Probada automáticamente | Salida comparada con la versión anterior en 3 modos × 4 curvas: diferencia máx. 3,7·10⁻⁶ (−108,6 dB); coste 2x 1,02 → 0,60 %, 4x 1,52 → 1,11 % de un hilo; las 290 pruebas siguen bien |
+| Aviso de versiones nuevas (opcional, desactivado por defecto, nunca descarga ni instala, solo https://legendcourt.com) | Probada automáticamente; red sin probar | Pruebas `actualizaciones_*` (versiones, URLs rechazadas, manifiesto, decisión, por defecto desactivado). En la app (Linux): menú y "Comprobar ahora" → "solo disponible en Windows". La petición real por WinHTTP no se ha probado (sin Windows; version.json no publicado) |
+| Instalador 64 bits: actualizar desde la 1.0 sin perder datos, desinstalar conservando datos | Implementada sin probar | Compilado con NSIS; su contenido = portable + desinstalador (extraído con 7z y comparado). `tools/test_installer.sh` (Wine) escrito, pero Wine no arranca en este contenedor |
+| Zip de medidas para Windows (`surge_bench.exe` estático) | Compilada | Solo depende de DLL del sistema; no está en el instalador ni en el portable |
+| Recientes sin el autoguardado de recuperación | Probada automáticamente | Prueba `recientes_sin_el_autoguardado_de_recuperacion` |
+
 ## 1.8 · Edición inteligente
 
 | Función | Estado | Comprobación real |
@@ -154,16 +165,16 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.7 Composición (acordes, bajo, batería, melodía por reglas; SURGE Drums) | En desarrollo (1.7.0-alpha.1: ver arriba) |
 | 1.8 Edición inteligente (silencios, respiraciones, golpes, alinear dobles) | En desarrollo (1.8.0-alpha.1: ver arriba) |
 | 1.4 resto: inicio, playlist y mezclador 2.0 | En desarrollo (1.8.0-alpha.2: ver 1.4) |
-| 1.9 Optimización y distribución | Pendiente |
+| 1.9 Optimización y distribución | En desarrollo (1.9.0-alpha.1: ver 1.9) |
 | 2.0 Beta / RC / Estable | Pendiente |
 
 ## Pruebas al día
 
 | Suite | Resultado |
 |---|---|
-| C++ `surge_tests` (Linux) | 285 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
+| C++ `surge_tests` (Linux) | 290 pruebas, 0 fallos (más `llm_real_opcional`, que solo hace algo con `SURGE_LLM_URL`) |
 | Python `DeviceTest` tras el aviso de GPU antigua | 5/5 OK |
-| Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 283 s, ejecutadas en la 1.6; no se repiten en la 1.7 porque no cambia nada de Python |
+| Python completas (59) | OK, 7 omitidas (modelos base, GPU real), 314 s, ejecutadas de nuevo en la 1.9.0-alpha.1 |
 | Compilación cruzada Windows (MinGW) | 0 avisos; no ejecutada en Windows |
 
 ## Decisiones del propietario pendientes

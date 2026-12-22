@@ -15,6 +15,16 @@ namespace surge {
 using nlohmann::json;
 
 void Settings::addRecent(const std::string& path) {
+    // El autoguardado de recuperacion no es un proyecto de la persona: no va a recientes (1.9).
+    {
+        std::error_code ec;
+        const fs::path rec = configDirectory() / "Recovery";
+        const fs::path p = pathFromUtf8(path).parent_path();
+        if (!path.empty() && fs::equivalent(p, rec, ec)) return;
+        if (pathFromUtf8(path).parent_path().filename() == "Recovery" &&
+            pathFromUtf8(path).filename() == "autosave.surge")
+            return;
+    }
     recentProjects.erase(std::remove(recentProjects.begin(), recentProjects.end(), path), recentProjects.end());
     recentProjects.insert(recentProjects.begin(), path);
     if (recentProjects.size() > 12) recentProjects.resize(12);
@@ -95,6 +105,14 @@ bool loadSettings(Settings& s, std::string& error) {
         s.measuredLatencyKey = j.value("measuredLatencyKey", s.measuredLatencyKey);
         s.compensateLatency = j.value("compensateLatency", s.compensateLatency);
         s.recentProjects = j.value("recentProjects", s.recentProjects);
+        // Listas de versiones anteriores: sin el autoguardado de recuperacion.
+        s.recentProjects.erase(std::remove_if(s.recentProjects.begin(), s.recentProjects.end(),
+                                              [](const std::string& r) {
+                                                  const fs::path p = pathFromUtf8(r);
+                                                  return p.filename() == "autosave.surge" &&
+                                                         p.parent_path().filename() == "Recovery";
+                                              }),
+                               s.recentProjects.end());
         s.lastBrowseDir = j.value("lastBrowseDir", s.lastBrowseDir);
         s.libraryFolders = j.value("libraryFolders", s.libraryFolders);
         s.vst3Folders = j.value("vst3Folders", s.vst3Folders);
@@ -115,6 +133,9 @@ bool loadSettings(Settings& s, std::string& error) {
         s.llmUrl = j.value("llmUrl", s.llmUrl).substr(0, 200);
         s.llmModel = j.value("llmModel", s.llmModel).substr(0, 120);
         s.telemetry = false;  // desactivada en esta version
+        s.updateCheck = j.value("updateCheck", false);
+        s.updateIncludeBeta = j.value("updateIncludeBeta", false);
+        s.updateLastCheck = j.value("updateLastCheck", int64_t(0));
     } catch (const std::exception& e) {
         error = std::string("Preferencias danadas, se usan valores por defecto: ") + e.what();
         return false;
@@ -162,6 +183,9 @@ bool saveSettings(const Settings& s, std::string& error) {
     j["producerEngine"] = s.producerEngine;
     j["llmUrl"] = s.llmUrl;
     j["llmModel"] = s.llmModel;
+    j["updateCheck"] = s.updateCheck;
+    j["updateIncludeBeta"] = s.updateIncludeBeta;
+    j["updateLastCheck"] = s.updateLastCheck;
     j["telemetry"] = false;
     return writeFileAtomic(dir / "settings.json", j.dump(2), error);
 }

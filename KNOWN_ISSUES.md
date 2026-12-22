@@ -181,3 +181,10 @@
 137. La integrada en directo decide la compuerta relativa con una resolución de 0,05 LU (histograma sin memoria dinámica en el hilo de audio): puede diferir de la exportación en centésimas.
 138. Las plantillas no traen audio ni muestras, solo la estructura. En un proyecto con pistas no se aplican (hay que crear uno nuevo).
 139. En la pantalla de inicio, "hace cuánto" es la fecha de modificación del archivo .surge (guardar sin cambios también la actualiza).
+
+## Optimización y distribución (1.9.0-alpha.1)
+140. Las medidas de rendimiento (docs/PERFORMANCE.md) son de un contenedor Linux con CPU virtual, no de Windows ni del PC del propietario. `surge_bench.exe` está en un zip aparte para medir allí.
+141. La saturación con sobremuestreo sigue siendo el efecto más caro (la `tanh` por muestra); no se ha cambiado la curva para no cambiar el sonido.
+142. El instalador nuevo no se ha podido ejecutar: no hay Windows y Wine no arranca en el contenedor. Se ha comprobado que contiene exactamente lo mismo que el portable más el desinstalador, y la lógica de actualizar/desinstalar está en `tools/installer/surge.nsi` y `tools/test_installer.sh`, sin ejecutar.
+143. El aviso de versiones nuevas solo funciona en Windows y solo consulta legendcourt.com. Mientras el propietario no publique `surge/version.json`, "Comprobar ahora" dirá que la web respondió 404.
+144. El instalador sigue sin firma digital: SmartScreen avisará al descargarlo.

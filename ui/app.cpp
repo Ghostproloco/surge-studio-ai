@@ -1,9 +1,11 @@
 #include "ui/app.h"
+#include "services/update/update_check.h"
 #include "ui/shortcut_policy.h"
 
 #include <SDL.h>
 
 #include <algorithm>
+#include <ctime>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -1299,6 +1301,64 @@ void App::handleShortcuts() {
     }
 }
 
+void App::checkUpdates(bool manual) {
+    if (platform::kIsWeb || upd_.running) return;
+    upd_.running = true;
+    upd_.status = "Comprobando...";
+    const std::string current = SURGE_VERSION_STRING;
+    const bool beta = settings_.updateIncludeBeta;
+    jobs_.submit("Comprobar actualizaciones", [this, current, beta, manual](Job&) -> std::function<void()> {
+        std::string body, err;
+        update::Manifest m;
+        update::Decision d;
+        bool ok = update::fetch(update::kManifestUrl, body, err) && update::parseManifest(body, m, err);
+        if (ok) d = update::decide(current, m, beta);
+        return [this, ok, err, d, manual]() {
+            upd_.running = false;
+            settings_.updateLastCheck = int64_t(std::time(nullptr));
+            std::string e;
+            saveSettings(settings_, e);
+            if (!ok) {
+                upd_.status = "No se pudo comprobar: " + err;
+                if (manual) toast(upd_.status, kYellow, 8);
+                return;
+            }
+            upd_.newer = d.newer;
+            upd_.page = d.page;
+            upd_.version = d.version;
+            upd_.status = d.message;
+            if (d.newer || manual) toast(d.message, d.newer ? kViolet : kGreen, 10);
+        };
+    });
+}
+
+void App::drawUpdateMenu() {
+    if (platform::kIsWeb) return;
+    if (!beginSubmenu("Actualizaciones")) return;
+    if (ImGui::MenuItem("Avisar de versiones nuevas", nullptr, &settings_.updateCheck)) {
+        std::string e;
+        saveSettings(settings_, e);
+    }
+    ImGui::SetItemTooltip("Desactivado por defecto. Si lo activas, una vez al dia se consulta un archivo pequeno en\n"
+                          "legendcourt.com (sin enviar datos tuyos) y se avisa si hay una version nueva.\n"
+                          "Nunca se descarga ni se instala nada solo: tu decides.");
+    if (ImGui::MenuItem("Incluir versiones de prueba (beta)", nullptr, &settings_.updateIncludeBeta)) {
+        std::string e;
+        saveSettings(settings_, e);
+    }
+    if (ImGui::MenuItem("Comprobar ahora", nullptr, false, !upd_.running)) checkUpdates(true);
+    if (upd_.newer && ImGui::MenuItem(("Abrir la pagina de descarga (" + upd_.version + ")").c_str()) &&
+        update::trustedUrl(upd_.page))
+        platform::openUrl(upd_.page);
+    if (!upd_.status.empty()) {
+        ImGui::Separator();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 320 * uiScale());
+        ImGui::TextDisabled("%s", upd_.status.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    endSubmenu();
+}
+
 void App::frame() {
     jobs_.poll();
     if (styleRebuild_) {
@@ -1318,6 +1378,13 @@ void App::frame() {
     engine_.collectGarbage();
     updateMeters();
     recordTick();
+    if (!upd_.bootChecked) {
+        upd_.bootChecked = true;
+        // Solo si la persona lo activo, y como mucho una vez al dia.
+        if (!platform::kIsWeb && settings_.updateCheck &&
+            update::dueForCheck(settings_.updateLastCheck, int64_t(std::time(nullptr))))
+            checkUpdates(false);
+    }
     restoreEnsureRendered();  // antes: la afinacion puede partir del audio restaurado
     tuneEnsureRendered();
     autosaveTick();

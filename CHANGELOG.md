@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.9.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+Optimización medida, instalador final y aviso de versiones nuevas.
+- **Medidas de rendimiento** con `surge_bench` (audio sintético): carga del motor bloque a bloque con búfer 256 y 1024 en tres proyectos (16 pistas, 48 pistas con saturaciones 4x, audio + instrumentos), coste de cada efecto, velocidad de exportación, guardar/abrir un proyecto de 48 pistas, forma de onda, sonoridad y alinear. Resultados en `docs/PERFORMANCE.md`. Para Windows, `surge_bench.exe` va en un zip aparte (`...-Medidas-x64.zip`), no en el instalador.
+- **Saturación con sobremuestreo más rápida**: los filtros de media banda solo calculan los coeficientes que no son cero y aprovechan la simetría. 2x: −41 % de CPU; 4x: −27 %. El sonido es el mismo (diferencia máxima 3,7·10⁻⁶, −108 dB).
+- **Aviso de versiones nuevas** (menú principal > Actualizaciones): desactivado por defecto. Si lo activas, una vez al día consulta un archivo pequeño en legendcourt.com (sin enviar datos tuyos) y te avisa; nunca descarga ni instala nada solo. "Comprobar ahora" e "Incluir versiones de prueba". Solo en Windows. Ver `docs/UPDATES.md`.
+- **Instalador**: de 64 bits; al actualizar una versión anterior (desde la 1.0) quita los archivos del programa viejo antes de copiar los nuevos, dice qué versión va a actualizar y conserva siempre proyectos, ajustes, modelos de voz y motor de Voice Lab; la desinstalación lo dice antes de empezar. Tamaño y página en "Aplicaciones instaladas".
+- Los proyectos recientes ya no muestran el autoguardado de recuperación.
+- Captura: `docs/screenshots/actualizaciones-menu.png`.
+
 ## 1.8.0-alpha.2 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Pantalla de inicio, playlist y mezclador 2.0 (resto de la fase 1.4).
 - **Pantalla de inicio**: tarjeta "Continuar con ..." para el último proyecto, cuatro **plantillas** (Voz sobre un beat, Beat desde cero, Mezclar stems, Podcast o locución) con pistas, cadena vocal, buses de reverb/delay y envíos ya preparados, y recientes con "hace cuánto" y "Quitar de la lista" (clic derecho; no borra nada).

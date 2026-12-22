@@ -78,7 +78,12 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   1.4 (resto, 1.8.0-alpha.2): `dsp/analysis/live_loudness.*` (sonoridad y true peak en el hilo de audio; lo usa
   `Renderer` solo con `Meters`, la exportación mide aparte), `services/projects/templates.*` (plantillas y "hace
   cuánto"). El filtro K está en `loudness.h` (`KBiquad`, `kWeighting`): úsalo, no lo copies.
-  Instalador: `tools/installer/surge.nsi` + `tools/build_installer.sh`.
+  1.9: `tools/bench/surge_bench.cpp` (medidas, ver `docs/PERFORMANCE.md`; antes de optimizar, mide; tras
+  optimizar DSP, compara la salida con la anterior), `services/update/update_check.*` (aviso de versiones:
+  desactivado por defecto, solo https://legendcourt.com, nunca descarga ni instala; ver `docs/UPDATES.md`).
+  Instalador: `tools/installer/surge.nsi` (64 bits; al actualizar quita solo archivos del programa) +
+  `tools/build_installer.sh`; `tools/test_installer.sh` lo prueba con Wine si Wine funciona. `surge_bench.exe`
+  va en el zip de Medidas, nunca en el instalador.
 - Desarrollo 2.0 (rama `development/surge-2.0`): `ui/shortcut_policy.h` (atajos frente a campos de texto),
   `services/diagnostics/` (informe sin datos privados y autopruebas), `services/util/gpu_detect.*` (DXGI/Linux),
   `services/voice/voice_compute.*` (dispositivo, precisión, VRAM, sabor CPU/CUDA del motor),

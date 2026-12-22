@@ -144,9 +144,37 @@ que no se le escapan muchos. Elige el estilo Urbano con afinación, "Poner la ca
 Anota el antes/después que enseña la ventana y si suena mejor o peor. Crea los dobles y la tercera arriba: comprueba que la
 armonía va en la tonalidad de la canción y que los dobles no suenan a eco. Nunca la subas al repositorio ni la incluyas en el instalador.
 
-## 7. Instalador
+## 7. Instalador (1.9: actualizar y desinstalar)
 
-Instalar, abrir desde Inicio, desinstalar: tus proyectos, grabaciones, modelos y ajustes deben quedarse.
+1. Con la 1.0.0 instalada (o instala `SurgeStudioAI-1.0.0-Setup-x64.exe`), crea un proyecto y guarda.
+2. Ejecuta `SurgeStudioAI-1.9.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
+   bienvenida debe decir "Se actualizara la version 1.0.0 que ya tienes instalada".
+3. Abre desde Inicio: Acerca de = 1.9.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
+   siguen ahi. En "Aplicaciones instaladas" aparece una sola entrada, con la version nueva y su tamano.
+4. Prueba tambien con el programa abierto: debe pedir cerrarlo y no romper nada.
+5. Desinstala desde "Aplicaciones instaladas". La pantalla de confirmacion dice que tus datos no se borran.
+   Comprueba que `Documentos\SURGE STUDIO AI`, `%APPDATA%\SURGERAPS\SurgeStudioAI` (ajustes y modelos) y
+   `%LOCALAPPDATA%\SURGERAPS\SurgeStudioAI\VoiceEngine` siguen; la carpeta del programa ya no.
+6. Vuelve a instalar: abre con tus ajustes de antes.
+
+`tools/test_installer.sh` hace los pasos 1-5 con Wine; en el contenedor de desarrollo Wine no arranca, asi que no
+se ha podido ejecutar. Wine tampoco sustituye a Windows.
+
+## 8. Rendimiento (1.9)
+
+1. Descomprime `SurgeStudioAI-1.9.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
+   `surge_bench.exe > medidas.md` (unos minutos, con el resto de programas cerrados). Devuelve `medidas.md`.
+2. En la app, abre la plantilla "Voz sobre un beat" con audio, reproduce con bufer 256 y 128 en WASAPI exclusivo:
+   anota si hay cortes y la latencia que muestra Audio y dispositivos.
+
+## 9. Aviso de versiones nuevas (1.9)
+
+1. Menu principal > Actualizaciones: las dos opciones salen **desmarcadas** en una instalacion nueva.
+2. "Comprobar ahora": mientras el propietario no publique `https://legendcourt.com/surge/version.json`, debe decir
+   "No se pudo comprobar: La web respondio 404" (o sin conexion) y nada mas.
+3. Si se publica un version.json de prueba con una version mayor: debe avisar y "Abrir la pagina de descarga" abre el
+   navegador en legendcourt.com. No descarga ni instala nada. Con un firewall que bloquee el programa: mensaje claro,
+   sin cuelgues.
 
 ## Qué devolver
 

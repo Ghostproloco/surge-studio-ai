@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.8.0
+    VERSION 1.9.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -82,6 +82,7 @@ add_library(surge_core STATIC
     services/compose/compose.cpp
     services/smartedit/smart_edit.cpp
     services/projects/templates.cpp
+    services/update/update_check.cpp
     services/jobs/job_manager.cpp
     services/settings/settings.cpp
     services/library/file_index.cpp
@@ -114,7 +115,7 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
 # Etiqueta de desarrollo (alpha/beta/rc). Vacia solo en las versiones estables publicadas.
-set(SURGE_VERSION_LABEL "alpha.2")
+set(SURGE_VERSION_LABEL "alpha.1")
 if(SURGE_VERSION_LABEL)
     set(SURGE_VERSION_FULL "${PROJECT_VERSION}-${SURGE_VERSION_LABEL}")
 else()
@@ -124,7 +125,7 @@ target_compile_definitions(surge_core PUBLIC
     SURGE_VERSION_STRING="${SURGE_VERSION_FULL}")
 if(WIN32)
     target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(surge_core PUBLIC psapi ws2_32)
+    target_link_libraries(surge_core PUBLIC psapi ws2_32 winhttp)
 endif()
 if(EMSCRIPTEN)
     # Los trabajos (importar, exportar) se ejecutan por partes en el hilo principal.
@@ -238,6 +239,17 @@ if(SURGE_BUILD_APP)
 endif()
 
 # ---------------------------------------------------------------------------
+# Medidas de rendimiento (1.9): no se distribuye
+# ---------------------------------------------------------------------------
+if(NOT EMSCRIPTEN)
+    add_executable(surge_bench tools/bench/surge_bench.cpp)
+    target_link_libraries(surge_bench PRIVATE surge_core)
+    if(WIN32 AND MINGW)
+        target_link_options(surge_bench PRIVATE -static-libgcc -static-libstdc++ -static)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # Pruebas
 # ---------------------------------------------------------------------------
 if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
@@ -258,7 +270,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_local_llm.cpp
         tests/unit/test_compose.cpp
         tests/unit/test_smartedit.cpp
-    tests/unit/test_studio.cpp
+        tests/unit/test_studio.cpp
+        tests/unit/test_update.cpp
         tests/unit/test_voice.cpp
         tests/unit/test_pitch.cpp
         tests/unit/test_tune.cpp
