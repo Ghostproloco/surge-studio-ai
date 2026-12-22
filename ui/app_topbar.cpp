@@ -214,6 +214,28 @@ void App::drawTopBar() {
         const bool compact = vp->Size.x < 1100 * s;
         const bool medium = !compact && vp->Size.x < 1640 * s;  // sin estadisticas ni botones pendientes
         const bool tiny = vp->Size.x < 520 * s;
+        // Lo de la derecha (guardar, exportar y el menu) tiene que verse siempre. Lo que no quepa a la izquierda se encoge por este
+        // orden: el nombre, el estado y el ajuste, que tambien esta en el menu.
+        const float sp = ImGui::GetStyle().ItemSpacing.x;
+        const float rightW = compact  ? (btn + sp) * (tiny ? 3 : 4)
+                             : medium ? 12 * s + sp + (btn + sp) * 5
+                                      : 395 * s;
+        static float rest = 0, snapW = 0;  // lo que ocuparon los demas en el fotograma anterior
+        const char* const state = !hasProject_ ? "" : isDirty() ? (projectFile_.empty() ? "sin guardar" : "cambios sin guardar") : saveTicket_ ? "guardando..." : projectFile_.empty() ? "sin guardar" : "guardado";
+        const unsigned stateCol = isDirty() ? kYellow : saveTicket_ || projectFile_.empty() ? kText2 : kGreen;
+        float nameMax = (medium ? 200 : 320) * s;
+        bool dot = false, snap = true;
+        if (hasProject_ && !compact) {
+            const float most = nameMax, enough = std::min(130 * s, ImGui::CalcTextSize(project_.name.c_str()).x);
+            const float room = vp->Size.x - 2 * ImGui::GetStyle().WindowPadding.x - rightW - 14 * s - rest;
+            for (int k = 0; k < 3; ++k) {
+                dot = k > 0, snap = k < 2;
+                const float left = room - (dot ? 10 * s : ImGui::CalcTextSize(state).x) - (snap ? snapW : 0);
+                nameMax = std::clamp(left, 80 * s, most);
+                if (left >= enough) break;
+            }
+        }
+        float nameW = 0, stateW = 0, snapNow = 0;
         ImGui::SetCursorPosY((h - btn) * 0.5f);
         if (drawLogo(s, !tiny)) showAppearance_ = !showAppearance_;
         vsep();
@@ -225,22 +247,25 @@ void App::drawTopBar() {
             ImVec2 p = ImGui::GetCursorScreenPos();
             float hh = ImGui::GetFrameHeight();
             ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * s, p.y + hh / 2), 4 * s,
-                                                        col(!hasProject_ || saveTicket_ || (!dirty_ && projectFile_.empty()) ? kText2 : dirty_ ? kYellow : kGreen));
+                                                        col(!hasProject_ || saveTicket_ || (!isDirty() && projectFile_.empty()) ? kText2 : isDirty() ? kYellow : kGreen));
             ImGui::Dummy(ImVec2(10 * s, hh));
-            ImGui::SetItemTooltip("%s", !hasProject_ ? "Sin proyecto" : dirty_ || projectFile_.empty() ? "Cambios sin guardar" : saveTicket_ ? "Guardando..." : "Guardado");
+            ImGui::SetItemTooltip("%s", !hasProject_ ? "Sin proyecto" : isDirty() || projectFile_.empty() ? "Cambios sin guardar" : saveTicket_ ? "Guardando..." : "Guardado");
         } else if (hasProject_) {
-            const std::string name = fitText(project_.name.c_str(), (medium ? 200 : 320) * s);
+            const std::string name = fitText(project_.name.c_str(), nameMax);
             ImGui::TextUnformatted(name.c_str());
+            nameW = ImGui::GetItemRectSize().x;
             if (name != project_.name) ImGui::SetItemTooltip("%s", project_.name.c_str());
             ImGui::SameLine();
-            if (dirty_)
-                ImGui::TextColored(vec(kYellow), projectFile_.empty() ? "sin guardar" : "cambios sin guardar");
-            else if (saveTicket_)
-                ImGui::TextColored(vec(kText2), "guardando...");
-            else if (projectFile_.empty())
-                ImGui::TextColored(vec(kText2), "sin guardar");
-            else
-                ImGui::TextColored(vec(kGreen), "guardado");
+            if (dot) {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float hh = ImGui::GetFrameHeight();
+                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * s, p.y + ImGui::GetTextLineHeight() * 0.5f), 4 * s, col(stateCol));
+                ImGui::Dummy(ImVec2(10 * s, hh - 6 * s));
+                ImGui::SetItemTooltip("%s", state);
+            } else {
+                ImGui::TextColored(vec(stateCol), "%s", state);
+            }
+            stateW = ImGui::GetItemRectSize().x;
         } else {
             ImGui::TextDisabled("Sin proyecto");
         }
@@ -360,19 +385,19 @@ void App::drawTopBar() {
             ImGui::PopFont();
             ImGui::InvisibleButton("##pos", ImVec2(bw, bh));
             ImGui::SetItemTooltip("Posición: tiempo (min:seg.ms) y musical (compas.tiempo.milesimas)");
-            vsep();
-
-            drawSnapControl();
+            if (snap) {
+                const float before = ImGui::GetItemRectMax().x;
+                vsep();
+                drawSnapControl();
+                snapW = snapNow = ImGui::GetItemRectMax().x - before;
+            }
         }
 
         // Lado derecho: estado y acciones.
-        const float sp = ImGui::GetStyle().ItemSpacing.x;
-        const float rightW = compact  ? (btn + sp) * (tiny ? 3 : 4)
-                             : medium ? 12 * s + sp + (btn + sp) * 5
-                                      : 395 * s;
         float avail = (ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x);
         // Tras el ultimo elemento (no GetCursorPosX, que ya apunta a la linea siguiente).
         const float afterLast = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+        rest = afterLast - ImGui::GetStyle().WindowPadding.x - nameW - stateW - snapNow;
         ImGui::SameLine(std::max(afterLast + 14 * s, avail - rightW));
         auto st = engine_.stats();
         if (!compact) {
@@ -449,6 +474,9 @@ void App::drawTopBar() {
                 if (ImGui::MenuItem("Loop", nullptr, project_.loopEnabled)) toggleLoop();
                 if (ImGui::MenuItem("Comandos de SURGE")) showCommandPalette_ = true;
                 ImGui::Separator();
+            } else if (hp && !snap && beginSubmenu("Tempo, compás y ajuste")) {
+                drawTempoControls(true);
+                endSubmenu();
             }
             if (hp && beginSubmenu("Edición de clips")) {
                 const bool sel = !selectedClipIds().empty();
@@ -480,8 +508,7 @@ void App::drawTopBar() {
                     saveProjectAs(r.paths[0], project_.name);
                 } else if (!r.available) {
                     // Sin dialogo de carpetas (web, Linux sin zenity): se pide solo el nombre.
-                    pathPromptTitle_ = "Guardar como: nombre del proyecto (se guarda en " +
-                                       std::string(platform::kIsWeb ? "este navegador" : settings_.projectsDir) + ")";
+                    pathPromptTitle_ = "La copia se guarda en " + std::string(platform::kIsWeb ? "este navegador" : settings_.projectsDir) + " y la canción de antes se queda como estaba. ¿Cómo se llama?";
                     pathPromptName_ = true;
                     std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
                     pathPromptCallback_ = [this](const std::string& name) {

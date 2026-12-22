@@ -78,7 +78,8 @@ static bool heroCard(const char* id, Icon icon, const char* title, const char* t
     dl->AddRect(i0, i1, col(0xFFFFFF, 0.22f), 11 * u);
     drawIcon(dl, icon, ImVec2((i0.x + i1.x) * 0.5f, (i0.y + i1.y) * 0.5f), ic * (0.54f + 0.04f * hv), col(0xFFFFFF));
     ImFont* const tf = fonts().title;
-    const float ts = size.x < 640 * u ? std::floor(tf->FontSize * 0.68f) : tf->FontSize;  // a media pantalla, sitio para el dibujo
+    const float full = tf->FontSize * ImGui::GetIO().FontGlobalScale;  // en alta densidad, las letras se preparan al doble de grandes
+    const float ts = size.x < 640 * u ? std::floor(full * 0.68f) : full;  // a media pantalla, sitio para el dibujo
     const float x = i1.x + 15 * u, ty = a.y + (size.y - ts - ImGui::GetTextLineHeight() - 5 * u) * 0.5f;
     dl->PushClipRect(a, ImVec2(b.x - 10 * u, b.y), true);
     dl->AddText(tf, ts, ImVec2(x, ty), col(kText), title);
@@ -100,7 +101,7 @@ struct ProjectGlimpse {
         unsigned color;
     };
     std::vector<Bar> bars;
-    int rows = 0;
+    int rows = 0, tracks = 0;  // las dibujadas y las que tiene
     double seconds = 0, bpm = 0;
 };
 static const ProjectGlimpse& glimpseOf(const fs::path& file) {
@@ -118,8 +119,9 @@ static const ProjectGlimpse& glimpseOf(const fs::path& file) {
     const double end = double(std::max<int64_t>(1, p.contentEnd()));
     g.seconds = double(p.contentEnd()) / p.sampleRate;
     g.bpm = p.bpm;
+    g.tracks = int(p.tracks.size());
     for (const Track& t : p.tracks) {
-        if (g.rows >= 12) break;
+        if (g.rows >= 12) break;  // en el dibujo no caben mas
         for (const Clip& c : t.clips)
             if (!c.muted && g.bars.size() < 400) g.bars.push_back({g.rows, float(double(c.start) / end), float(double(c.end()) / end), t.color});
         ++g.rows;
@@ -264,7 +266,7 @@ void App::drawHome() {
                     dl->AddRectFilled(ImVec2(a.x + (b.x - a.x) * r.x0, a.y + rh * float(r.row) + 0.5f),
                                       ImVec2(std::max(a.x + (b.x - a.x) * r.x0 + 1.5f, a.x + (b.x - a.x) * r.x1 - 1), a.y + rh * float(r.row + 1) - 0.5f * s), col(r.color, 0.9f), std::min(2.0f * s, rh * 0.4f));
                 char info[96];
-                std::snprintf(info, sizeof info, "%d %s   %d:%02d   %.0f BPM", gl.rows, gl.rows == 1 ? "pista" : "pistas", int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
+                std::snprintf(info, sizeof info, "%d %s   %d:%02d   %.0f BPM", gl.tracks, gl.tracks == 1 ? "pista" : "pistas", int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
                 dl->AddText(ImVec2(b.x - ImGui::CalcTextSize(info).x, b.y + 7 * s), col(kText2), info);
             }
             ImGui::Dummy(ImVec2(0, 2 * s));
@@ -274,7 +276,7 @@ void App::drawHome() {
     const bool side = contentW > 820 * s;
     const ImVec2 hero(side ? (contentW - 12 * s) * 0.5f : contentW, 92 * s);
     ImGui::SetCursorPosX(x0);
-    if (heroCard("##cancion", Icon::Mic, "Canción desde la letra", "Tu letra, tu estilo y tu voz entrenada", hero, kPink, kViolet,
+    if (heroCard("##cancion", Icon::Mic, "Canción desde la letra", platform::kIsWeb ? "Tu letra y tu estilo, con su melodía" : "Tu letra, tu estilo y tu voz entrenada", hero, kPink, kViolet,
                  [&](ImDrawList* d, ImVec2 a, ImVec2 b, float hv) {
                      // Un verso: cada sílaba en su nota, y la luz que las va cantando.
                      constexpr float pitch[] = {3, 4, 5, 4, 2, 3, 6, 5, 4, 2, 1, 0}, length[] = {1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 3};
@@ -417,9 +419,11 @@ void App::drawHome() {
             const auto inf = templates::info(templates::Kind(i));
             ImGui::SetCursorPos(ImVec2(x0 + float(i % tc) * (tw + gap), ty + float(i / tc) * (54 * s + gap)));
             if (actionCard(inf.key, looks[i].icon, inf.name, looks[i].sub, ImVec2(tw, 54 * s), looks[i].c)) {
-                if (hasProject_ && !project_.tracks.empty()) newUntitledProject();
-                std::string err;
-                if (!startFromTemplate(i, err)) toast(err, kRed, 8);
+                leaveProject([this, i] {
+                    if (hasProject_ && !project_.tracks.empty()) newUntitledProject();
+                    std::string err;
+                    if (!startFromTemplate(i, err)) toast(err, kRed, 8);
+                });
             }
             ImGui::SetItemTooltip("%s", inf.description);
         }
@@ -633,13 +637,13 @@ void App::drawNewProjectDialog() {
         if (!ok) ImGui::BeginDisabled();
         if (primaryButton("Crear proyecto", ImVec2(180 * s, 0)) ||
             (ok && ImGui::IsKeyPressed(ImGuiKey_Enter) && !ImGui::IsItemActive())) {
-            if (dirty_ && hasProject_ && !saveProject()) {
-                toast("No se pudo guardar el proyecto actual; no se crea el nuevo", kRed);
-            } else {
-                newProject(newProjName_, newProjDir_, newProjRate_ == 0 ? 44100 : 48000, newProjBpm_, newProjTs_[0],
-                           newProjTs_[1]);
-                settings_.projectsDir = newProjDir_;
-            }
+            const auto create = [this, name = std::string(newProjName_), dir = std::string(newProjDir_), rate = newProjRate_ == 0 ? 44100 : 48000, bpm = newProjBpm_, num = newProjTs_[0], den = newProjTs_[1]] {
+                newProject(name, dir, rate, bpm, num, den);
+                settings_.projectsDir = dir;
+            };
+            settle();
+            if (dirty_ && hasProject_) saveThen(create);  // lo que no se pueda guardar se dice, y la cancion sigue abierta
+            else create();
             ImGui::CloseCurrentPopup();
         }
         if (!ok) ImGui::EndDisabled();

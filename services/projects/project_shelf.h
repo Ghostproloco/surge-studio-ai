@@ -3,6 +3,7 @@
 // lo importado esta en una carpeta comun). Para ensenarlos y para hacer sitio sin llevarse por delante el audio de otra cancion.
 
 #include <ctime>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -14,10 +15,10 @@ namespace surge {
 class ProjectShelf {
 public:
     struct Item {
-        std::string name, file;     // UTF-8
+        std::string name, file;      // UTF-8
         std::time_t saved = 0;
-        uint64_t bytes = 0;         // su carpeta y los audios comunes que usa
-        std::set<std::string> uses;  // de las carpetas comunes
+        uint64_t bytes = 0;          // su carpeta y los audios de fuera que usa
+        std::set<std::string> uses;  // todos los audios que nombra, tambien en sus revisiones y copias de seguridad
         bool measured = false;
     };
 
@@ -32,20 +33,18 @@ public:
     uint64_t frees(size_t i, const std::set<std::string>& keep) const;
     bool remove(size_t i, const std::set<std::string>& keep, std::string& error);
 
-    // Audios importados que no usa ninguna cancion.
+    // Audios que no usa ninguna cancion: lo importado y luego quitado, y las tomas que no se quisieron.
     uint64_t looseBytes(const std::set<std::string>& keep, size_t* count = nullptr) const;
     void removeLoose(const std::set<std::string>& keep);
 
 private:
-    std::set<std::string> onlyIn(size_t i, const std::set<std::string>& keep) const;
+    fs::path dirOf(size_t i) const { return pathFromUtf8(items_[i].file).parent_path(); }
+    bool shares(size_t i) const;  // hay otro proyecto en su misma carpeta
+    std::set<std::string> wanted(int without, const std::set<std::string>& keep) const;  // lo que usan los demas
 
     std::vector<Item> items_;
     size_t next_ = 0;
-    struct Audio {
-        std::string path;
-        uint64_t bytes = 0;
-    };
-    std::vector<Audio> audios_;  // lo que hay en las carpetas comunes
+    std::map<std::string, uint64_t> audios_;  // todos los que hay, en las carpetas comunes y en las de los proyectos
 };
 
 }  // namespace surge

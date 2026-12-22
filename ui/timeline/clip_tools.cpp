@@ -324,6 +324,7 @@ void adoptTempo(App& app, const std::string& id, const std::string& key, bool al
         app.offer(text, {{"Deshacer", [&app, label] {
             if (app.history_.undoLabel() == label) app.undo();
         }}}, kGreen, 9);
+        app.toasts_.back().tag = "deshacer";  // se quita solo en cuanto se haga otra cosa
     });
 }
 

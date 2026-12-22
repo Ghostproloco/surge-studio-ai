@@ -731,7 +731,14 @@ std::string fitText(const char* text, float width) {
     return t + "...";
 }
 
-std::string fitPath(const std::string& path, float width) {
+std::string fitPath(const std::string& full, float width) {
+#ifdef __EMSCRIPTEN__
+    // En el navegador no hay carpetas de verdad: el principio no le dice nada a nadie.
+    static const std::string kHome = "/home/web_user/";
+    const std::string path = full.rfind(kHome, 0) == 0 ? full.substr(kHome.size()) : full;
+#else
+    const std::string& path = full;
+#endif
     if (ImGui::CalcTextSize(path.c_str()).x <= width) return path;
     for (size_t at = path.find_first_of("/\\", 1); at != std::string::npos; at = path.find_first_of("/\\", at + 1)) {
         const std::string t = "..." + path.substr(at);
@@ -777,17 +784,29 @@ bool combo(const char* label, int* value, const char* const items[], int count) 
 bool segmented(const char* id, int* value, const char* const items[], int count, float width) {
     const float s = ImGui::GetFontSize() / 15.0f;
     if (width <= 0) width = ImGui::GetContentRegionAvail().x + width;
-    const float h = 30 * s, r = 8 * s;
+    const float h = 30 * s, r = 8 * s, air = 12 * s;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), col(kText, 0.06f), r);
+    // Partes iguales si caben los textos; si no, a cada uno lo suyo; y si tampoco, en varias filas. Cortados no se sabe que se elige.
+    std::vector<float> need(static_cast<size_t>(count));
+    ImGui::PushFont(fonts().semibold);
+    float sum = 0, most = 0;
+    for (int i = 0; i < count; ++i) sum += need[size_t(i)] = ImGui::CalcTextSize(items[i]).x + air, most = std::max(most, need[size_t(i)]);
+    ImGui::PopFont();
+    const int cols = most <= width / float(count) || sum <= width ? count : std::clamp(int(width / most), 1, count);
+    const bool even = cols < count || most <= width / float(count);
+    const int rows = (count + cols - 1) / cols;
+    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h * float(rows)), col(kText, 0.06f), r);
     bool changed = false;
     ImGui::PushID(id);
-    const float w = width / float(count);
     const bool off = (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    float x = p.x;
     for (int i = 0; i < count; ++i) {
         ImGui::PushID(i);
-        const ImVec2 a(p.x + w * float(i), p.y), b(a.x + w, p.y + h);
+        if (i % cols == 0) x = p.x;
+        const float w = even ? width / float(cols) : need[size_t(i)] + (width - sum) / float(count);
+        const ImVec2 a(x, p.y + h * float(i / cols)), b(a.x + w, a.y + h);
+        x += w;
         ImGui::SetCursorScreenPos(a);
         if (ImGui::InvisibleButton("##s", ImVec2(w, h)) && *value != i) {
             *value = i;
@@ -810,7 +829,7 @@ bool segmented(const char* id, int* value, const char* const items[], int count,
     }
     ImGui::PopID();
     ImGui::SetCursorScreenPos(p);
-    ImGui::Dummy(ImVec2(width, h));
+    ImGui::Dummy(ImVec2(width, h * float(rows)));
     return changed;
 }
 

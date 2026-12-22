@@ -100,6 +100,7 @@ void loadFonts(const std::string& assetsDir, float scale) {
         0x0020, 0x00FF,  // Latin basico + Latin-1 (n, tildes, O con barra)
         0x0100, 0x017F,  // Latin extendido A
         0x2010, 0x2027,  // guiones, comillas, punto medio, puntos suspensivos
+        0x20AC, 0x20AC,  // euro
         0x2190, 0x2193,  // flechas
         0x2212, 0x2212,  // signo menos
         0x221E, 0x221E,  // infinito

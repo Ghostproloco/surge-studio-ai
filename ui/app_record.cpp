@@ -303,6 +303,7 @@ void App::recordTick() {
             rec_.noted = true;
             std::string err;
             recovery::writeTake(configDirectory() / "Recovery", rec_.take, err);
+            rec_.kept = std::chrono::steady_clock::now() - std::chrono::hours(1);  // en el navegador, la nota sale ya: sin ella nadie sabria de quien es el audio
         }
         if (platform::kIsWeb && std::chrono::steady_clock::now() - rec_.kept > std::chrono::seconds(20)) {
             rec_.kept = std::chrono::steady_clock::now();

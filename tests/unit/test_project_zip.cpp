@@ -174,7 +174,7 @@ TEST(borrar_un_proyecto_no_toca_el_audio_de_otro) {
     size_t one = shelf.items()[0].name == "Uno" ? 0 : 1, count = 0;
     CHECK((shelf.looseBytes(keep, &count)) == (uint64_t(1000)));  // «suelto»
     CHECK((count) == (size_t(1)));
-    CHECK((shelf.items()[one].uses.size()) == (size_t(2)));
+    CHECK((shelf.items()[one].uses.size()) == (size_t(3)));
     // Al borrar «Uno» se recupera lo suyo y «solo»; «compartido» se queda.
     const uint64_t all = shelf.items()[one].bytes;
     CHECK((all - shelf.frees(one, keep)) == (uint64_t(1000)));
@@ -184,4 +184,65 @@ TEST(borrar_un_proyecto_no_toca_el_audio_de_otro) {
     CHECK((shelf.items().size()) == (size_t(1)));
     shelf.removeLoose(keep);
     CHECK(!fs::exists(common / "suelto.wav") && fs::exists(common / "abierto.wav") && fs::exists(common / "compartido.wav") && fs::exists(common / "solo2.wav"));
+}
+
+TEST(proyectos_borrar_uno_no_deja_mudo_a_otro) {
+    const fs::path root = fs::temp_directory_path() / "surge_estante", projects = root / "Proyectos", common = root / "Importados";
+    fs::remove_all(root);
+    const auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    const auto song = [&](const fs::path& file, const std::vector<fs::path>& audio) {
+        nlohmann::json j;
+        j["media"] = nlohmann::json::array();
+        for (const fs::path& a : audio) j["media"].push_back({{"path", relativeGeneric(a, file.parent_path())}, {"absolutePath", pathToUtf8(a)}});
+        put(file, j.dump());
+    };
+    const auto open = [&](ProjectShelf& s) { s.read(projects, {common}); while (s.measureNext()) {} };
+    const auto at = [](const ProjectShelf& s, const char* name) { for (size_t i = 0; i < s.items().size(); ++i) if (s.items()[i].name == name) return i; return size_t(99); };
+    std::string err;
+    const fs::path voice = projects / "Maqueta" / "Audio" / "Recordings" / "voz.wav", other = projects / "Maqueta" / "Audio" / "Recordings" / "otra.wav";
+    put(voice, std::string(3000, 'v'));
+    put(other, std::string(1000, 'v'));
+
+    // «Guardar como…»: la copia sigue usando la voz que está en la carpeta de la primera.
+    song(projects / "Maqueta" / "Maqueta.surge", {voice, other});
+    song(projects / "Maqueta final" / "Maqueta final.surge", {voice});
+    ProjectShelf shelf;
+    open(shelf);
+    size_t k = at(shelf, "Maqueta");
+    CHECK(shelf.items()[k].bytes - shelf.frees(k, {}) == 3000);
+    CHECK(shelf.remove(k, {}, err));
+    CHECK(fs::exists(voice) && !fs::exists(other) && !fs::exists(projects / "Maqueta" / "Maqueta.surge"));
+    CHECK(shelf.looseBytes({}) == 0);
+    // Y cuando ya no la usa nadie, se puede quitar.
+    k = at(shelf, "Maqueta final");
+    CHECK(shelf.remove(k, {}, err) && !fs::exists(voice));
+
+    // La canción abierta, sin guardar todavía, también cuenta.
+    song(projects / "Uno" / "Uno.surge", {});
+    put(projects / "Uno" / "Audio" / "a.wav", std::string(500, 'a'));
+    open(shelf);
+    const std::set<std::string> keep = {pathToUtf8(projects / "Uno" / "Audio" / "a.wav")};
+    CHECK(shelf.looseBytes(keep) == 0 && shelf.looseBytes({}) == 500);
+    CHECK(shelf.remove(at(shelf, "Uno"), keep, err) && fs::exists(projects / "Uno" / "Audio" / "a.wav"));
+
+    // La recuperada vive en la carpeta de la dañada: borrar la dañada no se la lleva.
+    const fs::path rota = projects / "Rota" / "Rota.surge", buena = projects / "Rota" / "Rota (recuperada).surge", audio = projects / "Rota" / "Audio" / "bajo.wav", take = projects / "Rota" / "Audio" / "toma.wav";
+    put(rota, "{basura");
+    put(audio, std::string(700, 'b'));
+    put(take, std::string(900, 't'));
+    song(buena, {audio});
+    open(shelf);
+    CHECK(shelf.looseBytes(keep) == 0);  // con una canción que no se puede leer no se sabe qué sobra
+    CHECK(shelf.remove(at(shelf, "Rota"), keep, err));
+    CHECK(!fs::exists(rota) && fs::exists(buena) && fs::exists(audio) && fs::exists(take));
+    // Las tomas que no se quisieron salen como audios sin usar.
+    open(shelf);
+    size_t n = 0;
+    CHECK(shelf.looseBytes(keep, &n) == 900 && n == 1);
+    shelf.removeLoose(keep);
+    CHECK(!fs::exists(take) && fs::exists(audio) && fs::exists(projects / "Uno" / "Audio" / "a.wav"));
+    fs::remove_all(root);
 }

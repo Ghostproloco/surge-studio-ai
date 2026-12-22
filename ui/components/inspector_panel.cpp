@@ -150,7 +150,7 @@ static void clipInspector(App& app, Clip& c) {
     ImGui::TextDisabled("Archivo original (nunca se modifica)");
     if (media) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted(media->path.c_str());
+        ImGui::TextUnformatted(fitPath(media->path, 1e6f).c_str());
         ImGui::PopTextWrapPos();
         if (media->info.ok) {
             std::string fmt = media->info.format;
@@ -193,14 +193,19 @@ static void trackInspector(App& app, Track& t) {
     ImGui::TextDisabled("Nombre");
     ImGui::SameLine(130 * s);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##tn", nameBuf, sizeof nameBuf, ImGuiInputTextFlags_EnterReturnsTrue) ||
-        (ImGui::IsItemDeactivatedAfterEdit())) {
-        if (nameBuf[0] && t.name != nameBuf) {
-            app.beginEdit("Renombrar pista");
-            t.name = nameBuf;
-            app.endEdit();
-        }
-    }
+    ImGui::PushID(t.id.c_str());
+    const bool enter = ImGui::InputText("##tn", nameBuf, sizeof nameBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopID();
+    const auto rename = [&app, id = t.id, text = std::string(nameBuf)] {  // puede llegar con otra pista ya elegida
+        Track* const x = app.project_.findTrack(id);
+        if (!x || text.empty() || x->name == text) return;
+        app.beginEdit("Renombrar pista");
+        x->name = text;
+        app.endEdit();
+    };
+    if (ImGui::IsItemDeactivated()) app.typing({});
+    if (enter || ImGui::IsItemDeactivatedAfterEdit()) rename();
+    else if (ImGui::IsItemActive() && t.name != nameBuf) app.typing(rename);
     ImGui::TextDisabled("Tipo");
     ImGui::SameLine(130 * s);
     ImGui::SetNextItemWidth(-1);
@@ -379,7 +384,7 @@ void drawInspector(App& app) {
         infoRow(app, "Tempo", b);
         infoRow(app, "Tonalidad", app.project_.key.empty() ? "-" : app.project_.key);
         infoRow(app, "Duración", formatTime(double(app.project_.contentEnd()) / sr));
-        infoRow(app, "Archivo", app.projectFile_.empty() ? "(sin guardar)" : app.projectFile_);
+        infoRow(app, "Archivo", app.projectFile_.empty() ? "(sin guardar)" : fitPath(app.projectFile_, 1e6f));
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("Selecciona una pista o un clip para ver sus propiedades.");

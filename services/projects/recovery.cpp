@@ -65,11 +65,11 @@ Copy find(const fs::path& dir) {
     return c;
 }
 
-void clear(const fs::path& dir) {
+void clear(const fs::path& dir, bool recording) {
     std::error_code ec;
     fs::remove(dir / "autosave.surge", ec);
     fs::remove(dir / "recovery.json", ec);
-    clearTake(dir);
+    if (!recording) clearTake(dir);
 }
 
 bool writeTake(const fs::path& dir, const Take& t, std::string& error) {
@@ -94,6 +94,7 @@ Take findTake(const fs::path& dir) {
         t.punch = j.at("punch"), t.punchIn = j.at("punchIn"), t.punchOut = j.at("punchOut");
         for (const json& l : j.at("lanes")) {
             Take::Lane lane{l.at("track"), l.at("name"), l.at("file"), 0};
+            if (const fs::path file = pathFromUtf8(lane.file); file.is_relative()) lane.file = pathToUtf8(dir / file);
             const MediaInfo info = probeMedia(pathFromUtf8(lane.file));
             if (!info.ok || info.frames < info.sampleRate / 10) continue;  // no llego a grabar nada
             lane.seconds = info.durationSeconds();

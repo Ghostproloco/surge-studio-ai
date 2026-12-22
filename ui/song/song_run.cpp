@@ -862,7 +862,9 @@ void saveDraft(App& app) {
     const std::string text = json{{"lyrics", sg.lyrics}, {"style", sg.style}, {"sing", sg.sing}, {"accent", sg.pick.accent}}.dump(-1, ' ', false, json::error_handler_t::replace);
     if (text == sg.saved) return;
     std::string error;
-    if (writeFileAtomic(configDirectory() / "cancion.json", text, error)) sg.saved = text;
+    if (!writeFileAtomic(configDirectory() / "cancion.json", text, error)) return;
+    sg.saved = text;
+    platform::persistStorage();
 }
 
 void loadDraft(App& app) {

@@ -146,6 +146,37 @@ TEST(importar_la_carpeta_de_un_proyecto_lo_abre) {
     const std::string p = f.put("Mi tema/Mi tema.surge");
     CHECK(im::scan({pathToUtf8(f.dir / "Mi tema")}).project == p);
     CHECK(im::scan({p}).project == p);
+    // El .surge y sus audios, elegidos a la vez: se abre y los audios van con él.
+    const std::string voz = f.put("suelto/Voz.wav"), bajo = f.put("suelto/Bajo.mp3"), song = f.put("suelto/Tema.surge");
+    const auto s = im::scan({voz, song, bajo});
+    CHECK(s.project == song && all(s) == "Voz.wav;Bajo.mp3;");
+}
+
+TEST(importar_reconoce_un_audio_sin_extension) {
+    Folder f;
+    const char wav[] = "RIFF\x24\x00\x00\x00WAVEfmt ", mid[] = "MThd\0\0\0\6\0\1\0\2", nada[] = "hola, esto no es un audio";
+    const auto s = im::scan({f.put("Toma buena", wav, sizeof wav), f.put("melodia", mid, sizeof mid), f.put("notas sueltas", nada, sizeof nada)});
+    CHECK(s.files.size() == 2 && s.problems.size() == 1);
+    if (s.files.size() == 2) CHECK(s.files[0].kind == im::Kind::Audio && s.files[1].kind == im::Kind::Midi);
+}
+
+TEST(importar_los_nombres_de_un_mac_son_los_mismos) {
+    const std::string mac = "Cancio\xCC\x81" "n n\xCC\x83" "andu\xCC\x81.wav", pc = "Canción ñandú.wav";
+    CHECK(im::composed(mac) == pc && im::composed(pc) == pc);
+    CHECK(im::composed("U\xCC\x88" "ber fran\xC3\xA7" "ais") == "Über français");
+    CHECK(im::sameName(mac, "C:\\Música\\canción ñandú.WAV") && im::sameName("/a/b/Voz.wav", "Voz.wav"));
+    CHECK(!im::sameName("Voz.wav", "Voz 2.wav"));
+}
+
+TEST(importar_una_licencia_no_es_una_letra) {
+    CHECK(im::looksLikeLyrics("Letra final.txt", "Te vi llegar\ncon la luna detrás\n\ny no supe qué hablar"));
+    CHECK(im::looksLikeLyrics("tema.LRC", "[00:12.00]http://"));
+    CHECK(!im::looksLikeLyrics("LEEME.txt", "Hola\nGracias por comprar"));
+    CHECK(!im::looksLikeLyrics("Read Me First.txt", "Hola"));
+    CHECK(!im::looksLikeLyrics("pack.txt", "LICENCIA DE USO\nEste pack es libre de regalías"));
+    CHECK(!im::looksLikeLyrics("pack.txt", "Más en https://ejemplo.com"));
+    CHECK(!im::looksLikeLyrics("carta.txt", std::string(600, 'a')));
+    CHECK(!im::looksLikeLyrics("vacia.txt", "\n\n"));
 }
 
 TEST(importar_nombres_de_pista_limpios) {

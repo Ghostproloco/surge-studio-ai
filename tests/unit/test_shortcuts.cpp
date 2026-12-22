@@ -53,6 +53,8 @@ const std::vector<CommandText> kOrders = {
     {"fx.add", "Anadir un efecto SURGE a la pista seleccionada", "eq|compressor|reverb"},
     {"view.stems", "Mostrar Separar pistas (voz, bateria, bajo y otros con IA local) con el clip seleccionado", ""},
     {"history.undo", "Deshacer", ""},
+    {"bus.create", "Crear un bus", "nombre"},
+    {"track.create_vocal", "Crear pista vocal", ""},
 };
 std::string first(const std::string& q) {
     const auto r = searchCommands(q, kOrders);
@@ -63,9 +65,11 @@ std::string first(const std::string& q) {
 TEST(buscador_encuentra_por_palabras_sin_tildes_ni_orden) {
     CHECK((first("deshac")) == (std::string("history.undo=")));
     CHECK((first("a\xC3\xB1" "adir efecto")) == (std::string("fx.add=")));  // con enye
-    CHECK((first("pista crear")) == (std::string("track.create=")));
+    CHECK((first("pista audio crear")) == (std::string("track.create=")));
     CHECK((first("separar")) == (std::string("view.stems=")));
     CHECK((first("master volumen")) == (std::string("mixer.master_volume=")));
+    CHECK((first("Crear pista vocal")) == (std::string("track.create_vocal=")));  // y no un bus que se llame "pista vocal"
+    CHECK((first("crear bus Coros")) == (std::string("bus.create=Coros")));
     CHECK(searchCommands("xilofono", kOrders).empty());
 }
 

@@ -195,9 +195,10 @@ string rewriteList(const string& t, const std::vector<PhrasePart>& parts, const 
 // Donde acaba lo que dice que es: "un trap oscuro y triste". Ahi detras van el tempo y la tonalidad.
 size_t endOfWhat(const string& t, const std::vector<PhrasePart>& parts) {
     size_t e = 0;
-    if (const Noun n = nounOf(t); n.end != string::npos) e = n.end;
     for (const PhrasePart& p : parts)
         if (p.on && (p.facet == Facet::Genre || p.facet == Facet::Mood || p.facet == Facet::Era || p.facet == Facet::Artist)) e = std::max(e, p.at + p.length);
+    // "pop con campanas, bucle de 8 compases": lo que es ya estaba dicho antes de la coma.
+    if (const Noun n = nounOf(t); n.end != string::npos && n.end > e && (e == 0 || t.find(',', e) >= n.end)) e = n.end;
     return e;
 }
 bool feminineIn(const string& t, const std::vector<PhrasePart>& parts) {

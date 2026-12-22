@@ -18,6 +18,7 @@ void start(App& app, const std::vector<std::string>& paths, const std::string& t
 void tick(App& app);    // cada fotograma: abre los que esperan y mide
 void window(App& app);  // cada fotograma, con proyecto o sin el
 void reset();           // se cierra el proyecto: lo que este a medias se descarta
+void dropArrivals(const std::vector<std::string>& paths);  // lo ha traido la pagina y ya no lo quiere nadie
 
 }  // namespace importui
 }  // namespace surge

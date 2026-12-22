@@ -120,6 +120,9 @@ TEST(beat_frase_tempo_tono_y_duracion_desde_los_botones) {
     same(withTempo("tempo de 92, reggaetón", 95), "a 95, reggaetón");
     same(withKey("trap oscuro a 140 con campanas", 5, 2), "trap oscuro a 140 en fa menor con campanas");
     same(withKey("trap en la menor", 10, 2), "trap en sib menor");
+    same(withTempo("pop tranquilo con campanas, bucle de 8 compases", 97), "pop tranquilo a 97 con campanas, bucle de 8 compases");
+    same(withKey("pop con campanas, bucle de 8 compases", 9, 2), "pop en la menor con campanas, bucle de 8 compases");
+    same(withTempo("un bucle de 8 compases con piano", 90), "un bucle a 90 de 8 compases con piano");
     same(withKey("trap en la menor a 140", -1, 0), "trap a 140");
     same(withLength("trap con campanas", 120), "trap con campanas, 2 minutos");
     same(withLength("trap con campanas, 2 minutos", 90), "trap con campanas, 1:30");

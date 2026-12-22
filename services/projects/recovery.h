@@ -25,7 +25,7 @@ bool write(const fs::path& dir, const std::string& surge, const std::string& pro
 // La copia que hay que ofrecer. Si el proyecto se guardo despues, ya no pinta nada: se quita.
 Copy find(const fs::path& dir);
 
-void clear(const fs::path& dir);    // la copia y la nota de la toma
+void clear(const fs::path& dir, bool recording = false);  // la copia y la nota de la toma; grabando, la nota se queda
 void discard(const fs::path& dir);  // no la quiere: se aparta con su fecha (se quedan las 10 ultimas)
 
 // Donde va una toma. Se apunta al empezar a grabarla, por si el programa o el navegador se cierran antes de acabar: el audio ya
@@ -45,7 +45,7 @@ struct Take {
     std::time_t made = 0;       // al leerla: la ultima vez que se escribio
 };
 bool writeTake(const fs::path& dir, const Take& t, std::string& error);
-Take findTake(const fs::path& dir);  // sin pistas si no hay nada que recuperar
+Take findTake(const fs::path& dir);  // sin pistas si no hay nada que recuperar; los WAV pueden ir con la ruta desde 'dir'
 void clearTake(const fs::path& dir);
 
 std::time_t dateOf(const fs::path& file);  // cuando se escribio; 0 si no esta

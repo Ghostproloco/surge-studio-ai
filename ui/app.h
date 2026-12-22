@@ -104,13 +104,23 @@ public:
     void drawLateToasts();  // los avisos, si el fotograma se corto antes de dibujarlos
 
     // Archivos soltados. aimDrop() dice donde y puede llegar mucho antes (el navegador copia los archivos primero).
-    void aimDrop(float x, float y);
-    void onDropFiles(const std::vector<std::string>& utf8Paths);
+    void aimDrop(float x, float y, int drop = 0);
+    void onDropFiles(const std::vector<std::string>& utf8Paths, int drop = 0);
     void onPickedFiles(const std::vector<std::string>& utf8Paths);  // elegidos en el selector del navegador
+    void onArrived(const std::vector<std::string>& utf8Paths, int drop, int song);  // los ha leido el navegador
     // Pide cerrar; devuelve true si se puede cerrar ya (sin cambios pendientes).
     bool requestQuit();
     bool quitConfirmed() const { return quitConfirmed_; }
-    bool isDirty() const { return hasProject_ && dirty_; }
+    bool isDirty() const { return hasProject_ && (dirty_ || typing()); }
+    // Lo que se escribe en un cuadro que solo pasa a la cancion al salir de el. El panel lo dice en cada fotograma mientras haya
+    // algo a medias, y guardar, copiar o dejar la cancion lo meten antes: si no, "Guardado" seria mentira.
+    void typing(std::function<void()> put) {
+        typing_ = std::move(put);
+        typingFrame_ = ImGui::GetFrameCount();
+    }
+    bool typing() const { return typing_ && ImGui::GetFrameCount() - typingFrame_ <= 1; }
+    void takeTyped();
+    void settle();  // eso, y la toma que se este grabando
     // Pantallas estrechas (movil): los dialogos ocupan el ancho y las etiquetas van encima del campo.
     bool narrowScreen() const { return ImGui::GetMainViewport()->WorkSize.x < 600 * uiScale(); }
     void labelGap(float x) const {
@@ -145,7 +155,10 @@ public:
     bool hasProject_ = false;
     std::string projectFile_;   // vacio si nunca se ha guardado
     bool dirty_ = false;
+    std::function<void()> typing_;
+    int typingFrame_ = -10;
     std::string selectedTrack_, selectedClip_;
+    std::string revealTrack_;   // la que tiene que quedar a la vista
     std::vector<std::string> multiSel_;
     edit::ClipClipboard clipboard_;
     // Submenu que funciona con el dedo: en pantallas estrechas o al usar tactil se
@@ -225,15 +238,22 @@ public:
     void newUntitledProject();
     // Voice Lab por la pestaña que toca ("" = la que estuviera). Desde el inicio abre antes una canción nueva.
     void openVoiceLab(const char* tab);
+    void resetLoudness();
     bool openProject(std::string file);  // por copia: suele venir de la lista de recientes, que cambia al abrir
     // Cambia a otro proyecto, preguntando si hay cambios. Si no se puede leer, lo dice y no se toca el que hay abierto.
-    void switchProject(const std::string& file);
+    void switchProject(const std::string& file, std::function<void()> cancelled = {});
     bool readableProject(const std::string& file);  // si no lo es, avisa y ofrece su ultima copia de seguridad
     bool saveProject();
     bool saveProjectAs(const std::string& parentDir, const std::string& name);
     void closeProject();
     // Hace 'then' (cerrar, abrir otra cancion). Con cambios sin guardar pregunta antes.
-    void leaveProject(std::function<void()> then);
+    // Deja la cancion abierta: mete en ella lo que falte, pregunta si hay cambios y sigue. 'cancelled': ha dicho que no.
+    void leaveProject(std::function<void()> then, std::function<void()> cancelled = {});
+    // Guarda y, cuando esta guardada de verdad, sigue. En el navegador eso se sabe un momento despues: si no ha cabido, la cancion
+    // sigue abierta, que es donde se puede hacer algo.
+    void saveThen(std::function<void()> then, std::function<void()> failed = {});
+    void loadMedia(const std::shared_ptr<MediaItem>& item);  // lee ese audio aparte y, cuando esta, suena
+    void backupSoon();  // lo que acaba de entrar costaria repetirlo: la copia automatica, ya
     // La copia automatica, si toca. 'force': ahora mismo. Falso si no se ha podido hacer.
     bool autosaveTick(bool force = false);
     // La cancion con sus audios en un ZIP: en la web se descarga; en el PC, donde se elija.
@@ -243,6 +263,7 @@ public:
     void storageTick();
     bool storagePending() const { return saveTicket_ != 0 || storageBad_; }
     int saveTicket_ = 0, storageSeen_ = 0;
+    std::function<void()> afterSave_, afterSaveFailed_;
     bool storageBad_ = false, zipping_ = false;
 
     // Importa archivos en segundo plano (ui/import). Uno solo va directo a la pista 'trackId' (vacia = una nueva), en la
@@ -390,14 +411,17 @@ public:
     std::string dropTrack_;
     int64_t dropPos_ = -1;
     double dropTime_ = -10;
-    // Donde se ha soltado algo: se mira que hay debajo dos fotogramas despues, con el raton ya en su sitio.
+    // Donde se ha soltado algo: se mira que hay debajo dos fotogramas despues, con el raton ya en su sitio. Uno por cada vez que se
+    // suelta: en el navegador los archivos pueden llegar despues de haber soltado otros.
     struct DropAim {
-        int frames = 0;
+        int drop = 0, frames = 0;
         bool known = false, voice = false;
         std::string track;
         int64_t at = -1;
         std::vector<std::string> files;  // los que esperan
-    } aim_;
+    };
+    std::vector<DropAim> aims_;
+    int songNo_ = 1;  // cambia con cada cancion que se abre, se crea o se cierra
 
     // De la vez anterior, si quedo algo sin guardar: la copia automatica y la toma que se estaba grabando.
     recovery::Copy recovery_;
@@ -717,6 +741,7 @@ public:
     // Letras (fase 8): editor, sincronizacion y apuntador.
     struct LyricsUi {
         std::string buf, bufFrom;  // texto del editor y de que version del proyecto salio
+        std::string put;           // lo ultimo de 'buf' que ya esta en la cancion
         bool editing = false;
         int markIdx = 0;           // siguiente verso a marcar
         float promptScale = 1.6f;
@@ -990,6 +1015,7 @@ private:
 
     bool quitRequested_ = false, quitConfirmed_ = false;
     std::function<void()> leaveThen_;   // lo que espera a la respuesta de «Cambios sin guardar» (vacio: cerrar el programa)
+    std::function<void()> leaveCancelled_;
     void drawFrame();
     void closeWindows();
     bool toastsDrawn_ = false;

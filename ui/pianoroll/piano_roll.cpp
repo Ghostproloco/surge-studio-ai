@@ -456,7 +456,6 @@ void drawPianoRoll(App& app) {
         ImGui::End();
         return;
     }
-    app.pianoFocused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     // Sigue al clip MIDI elegido en la Playlist.
     if (app.hasProject_ && g.kind == Drag::None && !app.selectedClip_.empty() && app.selectedClip_ != U.clipId) {
         const Clip* sc = P.findClip(app.selectedClip_);
@@ -469,6 +468,8 @@ void drawPianoRoll(App& app) {
             clip = P.findClip(U.clipId, &owner);
         }
     }
+    // Sin notas que tocar, las teclas siguen siendo de la cancion.
+    app.pianoFocused_ = clip && clip->midi && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (!clip || !clip->midi || !owner) {
         g = DragState();
         ImGui::TextDisabled("No hay ningún clip de notas abierto.");

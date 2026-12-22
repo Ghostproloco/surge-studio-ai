@@ -71,7 +71,7 @@ bool read(const std::vector<uint8_t>& data, File& out, std::string& error) {
         return false;
     };
     if (data.size() < 14 || std::string(reinterpret_cast<const char*>(data.data()), 4) != "MThd")
-        return fail("No es un archivo MIDI (falta la cabecera MThd)");
+        return fail("No es un archivo MIDI, o está dañado");
     r.skip(4);
     const uint32_t hlen = r.be(4);
     if (hlen < 6) return fail("Cabecera MIDI no válida");

@@ -22,6 +22,14 @@ enum class Kind {
     Unknown
 };
 Kind kindOf(const std::string& fileName);
+Kind kindInside(const std::string& utf8Path);  // por como empieza el archivo: para los que vienen sin extension
+
+// Un Mac escribe «Canción» como una o y un acento sueltos. Junto, que es como se ve bien y como se compara.
+std::string composed(const std::string& utf8);
+bool sameName(const std::string& a, const std::string& b);  // el mismo archivo, sin mirar mayusculas, tildes ni carpetas
+
+// Un .txt que venia con los audios: ¿es una letra o un LEEME, una licencia, unos creditos?
+bool looksLikeLyrics(const std::string& fileName, const std::string& text);
 
 struct Found {
     std::string path;  // en disco, UTF-8; si viene de un ZIP, la del ZIP
@@ -35,7 +43,7 @@ struct Found {
 
 struct Scan {
     std::vector<Found> files;           // en orden natural dentro de cada carpeta ("2" antes que "10"), sin repetir
-    std::string project;                // se ha soltado un proyecto de SURGE (o su carpeta, o su ZIP): se abre y nada mas
+    std::string project;                // un proyecto de SURGE (o su carpeta, o su ZIP): se abre, y 'files' son los audios que venian con el
     int skipped = 0;                    // archivos de otro tipo
     std::vector<std::string> problems;  // lo que no se ha podido leer, en frases
 };

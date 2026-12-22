@@ -227,6 +227,7 @@ void start(App& app, BeatIdea& d) {
         return [&app, id, b, heard, wave] {
             if (BeatIdea* const x = app.bt_->find(id)) {
                 b->plan.title = x->plan.title;
+                x->readyAt = ImGui::GetTime();
                 x->build = b;
                 x->error = b->error;
                 x->heard = heard;
@@ -263,8 +264,29 @@ BeatIdea ideaOf(BeatUi& bt, const BeatRequest& r, bool toSong) {
 // Quita las más viejas que sobran. La que suena y las que se están haciendo no se tocan.
 void trim(App& app) {
     auto& ideas = app.bt_->ideas;
-    for (size_t k = ideas.size(); k-- > 0 && ideas.size() > kMaxIdeas;)
-        if (ideas[k].state != State::Making && app.previewPath_ != beatui::tagOf(ideas[k])) ideas.erase(ideas.begin() + long(k));
+    for (size_t k = ideas.size(); k-- > 0 && ideas.size() > kMaxIdeas;) {
+        if (ideas[k].state == State::Making || app.previewPath_ == beatui::tagOf(ideas[k])) continue;
+        BeatIdea old = ideas[k];
+        ideas.erase(ideas.begin() + long(k));
+        if (old.state != State::Ready || old.used) continue;
+        // El sonido ocupa; la receta no. Con ella vuelve a salir igual.
+        old.state = State::Waiting;
+        old.build.reset();
+        old.heard.reset();
+        old.wave.clear();
+        old.lookAt = 0;
+        old.progress = std::make_shared<std::atomic<double>>(0.0);
+        old.cancel = std::make_shared<std::atomic<bool>>(false);
+        app.dropToasts("idea");
+        app.offer("Para hacer sitio se ha quitado la idea más antigua, «" + old.plan.title + "».", {{"Recuperarla", [&app, old] {
+            auto& now = app.bt_->ideas;
+            if (app.bt_->find(old.id)) return;
+            now.insert(now.begin(), old);
+            trim(app);
+            next(app);
+        }}}, kViolet, 14);
+        app.toasts_.back().tag = "idea";
+    }
 }
 
 void create(App& app) {
@@ -282,8 +304,10 @@ void create(App& app) {
     }
     std::vector<BeatIdea> fresh;
     for (const BeatRequest& x : proposals(r, std::clamp(q.count > 1 ? q.count : bt.count, 1, 3))) fresh.push_back(ideaOf(bt, x, toSong));
+    // Los barridos y el ambiente no son una instrumental.
+    const auto sounds = [](const BeatPlan& p) { return std::any_of(p.parts.begin(), p.parts.end(), [](const PartPlan& x) { return x.part != Part::Fx && x.part != Part::Ambience; }); };
     for (const BeatIdea& d : fresh)
-        if (d.plan.parts.empty()) return app.toast("Con todo lo que has quitado no queda nada que suene. Deja al menos la batería, el bajo o la melodía.", kYellow, 8);
+        if (!sounds(d.plan)) return app.toast("Con todo lo que has quitado no queda nada que suene. Deja al menos la batería, el bajo o la melodía.", kYellow, 8);
     // Lo que estaba en cola y no se había empezado ya no hace falta.
     std::erase_if(bt.ideas, [](const BeatIdea& d) { return d.state == State::Waiting || d.state == State::Failed; });
     bt.ideas.insert(bt.ideas.begin(), fresh.begin(), fresh.end());
@@ -510,7 +534,8 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     float right = b.x - pad;
     if (can) {
         ImGui::SetCursorScreenPos(ImVec2(right - use, a.y + pad + 3 * s));
-        if (primaryButton(d.used ? "Puesta" : "Usar esta", ImVec2(use, bh))) act = Act::Use;
+        // Aquí mismo estaba la ✕ de cancelar: quien iba a pulsarla justo al acabar no quiere esto.
+        if (primaryButton(d.used ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
         ImGui::SetItemTooltip("%s", app.hasProject_ && !app.project_.beat.empty() ? "La mete en la canción en lugar de la instrumental que hay. Se puede deshacer."
                                                                                 : "La mete en la canción con cada instrumento en su pista.");
         ImGui::SameLine(0, 0);
@@ -544,7 +569,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
         if (playing) app.engine_.seekPreview(at);
         else listen(at);
     }
-    if (playing) d.lookAt = app.engine_.previewProgress();
+    if (playing && app.previewPath_ == beatui::tagOf(d)) d.lookAt = app.engine_.previewProgress();  // recién pausada, se queda donde estaba
     ImGui::SetCursorScreenPos(a);
     ImGui::Dummy(ImVec2(w, h));
     ImGui::PopID();
@@ -554,7 +579,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
 
 // ---- Las dos pestañas ----
 
-const char* const kExamples[] = {"trap oscuro a 140 en fa menor con campanas", "reggaetón romántico con guitarra, dos minutos", "drill agresivo sin melodía", "bucle de 8 compases de R&B tranquilo con piano"};
+const char* const kExamples[] = {"trap a 140 en fa menor", "reggaetón romántico con guitarra", "drill agresivo sin melodía", "bucle de 8 compases de R&B"};
 
 void surprise(BeatUi& bt) {
     const auto pick = [&](size_t n) { return size_t(nextSeed(bt) >> 5) % n; };
@@ -580,19 +605,25 @@ void phraseBox(App& app) {
     }
     const ImVec2 at = ImGui::GetCursorScreenPos();
     if (bt.text.empty()) {
-        heading("Por ejemplo");
-        bool first = true;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Por ejemplo");
         for (const char* e : kExamples) {
-            if (!first) flow(chipWidth(e, s), 6 * s);
-            first = false;
+            flow(chipWidth(e, s), 6 * s);
             if (chip(e, false, kViolet, s)) bt.text = e;
         }
     } else {
-        understood(bt.read, s);
+        // Con una canción empezada manda su tempo, aunque se haya escrito otro.
+        const bool song = bt.toSong && app.hasProject_ && hasOwnMaterial(app.project_);
+        ParsedRequest q = bt.read;
+        if (song)
+            for (std::string& u : q.understood)
+                if (u.rfind("Tempo", 0) == 0) u = "Tempo: " + bpmText(app.project_.bpm) + " BPM, el de tu canción";
+        understood(q, s);
     }
-    // Siempre dos líneas de hueco: si no, al pulsar un botón los demás se moverían de sitio.
-    const float used = ImGui::GetCursorScreenPos().y - at.y, room = 54 * s;
-    if (used < room) ImGui::Dummy(ImVec2(0, room - used - ImGui::GetStyle().ItemSpacing.y));
+    // El mismo hueco con ejemplos y sin ellos: si no, al pulsar un botón los demás se moverían de sitio.
+    const float used = ImGui::GetCursorScreenPos().y - at.y;
+    if (bt.text.empty()) bt.headRoom = used;
+    else if (used < bt.headRoom) ImGui::Dummy(ImVec2(0, bt.headRoom - used - ImGui::GetStyle().ItemSpacing.y));
     for (const std::string& t : bt.read.warnings)
         if (!bt.text.empty()) voiceui::note(kText2, t);
 }
@@ -688,7 +719,7 @@ void creating(App& app, float width) {
     int shown = fixed ? int(app.project_.bpm + 0.5) : bpm > 0 ? bpm : mid;
     if (ImGui::DragInt("##tempo", &shown, 0.35f, 50, 200, bpm > 0 || fixed ? "%d BPM" : "%d BPM (auto)")) bt.text = withTempo(bt.text, std::clamp(shown, 50, 200));
     if (bpm > 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) bt.text = withTempo(bt.text, 0);
-    ImGui::SetItemTooltip("%s", fixed ? "El tempo de tu canción" : bpm > 0 ? "Arrastra para cambiarlo. Botón derecho: el del estilo." : "Arrastra para elegir el tempo. Si no, el del estilo.");
+    ImGui::SetItemTooltip("%s", fixed ? "El tempo de tu canción" : bpm > 0 ? "Arrastra para cambiarlo, o haz doble clic y escríbelo. Botón derecho: el del estilo." : "Arrastra para elegir el tempo, o haz doble clic y escríbelo. Si no, el del estilo.");
     ImGui::EndDisabled();
     flow(118 * s, 6 * s);
     ImGui::SetNextItemWidth(118 * s);

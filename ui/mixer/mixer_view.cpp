@@ -365,7 +365,7 @@ void drawMixer(App& app) {
                            fmt(app.masterRmsDb_ <= -119 ? -200.0f : float(app.masterRmsDb_), "dBFS").c_str());
         ImGui::PopFont();
         if (ImGui::SmallButton("Reiniciar")) {
-            app.engine_.meters().loudnessReset.store(true);
+            app.resetLoudness();
             app.masterClip_ = false;
             app.masterMeter_.peakMax = -120;
         }

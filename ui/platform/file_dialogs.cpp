@@ -1,5 +1,6 @@
 #include "ui/platform/file_dialogs.h"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -382,7 +383,10 @@ bool webStorageAtRisk() {
 
 static std::string g_clip;
 
-void webSetClipboard(const std::string& text) { g_clip = text; }
+void webSetClipboard(const std::string& text) {
+    g_clip = text;
+    std::replace(g_clip.begin(), g_clip.end(), '\t', ' ');  // los cuadros de texto los quitarian y juntarian las palabras
+}
 
 void webShareClipboard() {
     ImGuiPlatformIO& io = ImGui::GetPlatformIO();

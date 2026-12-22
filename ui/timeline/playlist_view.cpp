@@ -363,6 +363,15 @@ void drawPlaylist(App& app) {
         totalH += t.height * s;
         if (app.takeLanes_.count(t.id)) totalH += float(edit::trackTakeNumbers(t).size()) * takeLaneH;
     }
+    if (!app.revealTrack_.empty()) {  // lo que acaba de entrar, a la vista
+        float top = 0;
+        for (const auto& t : P.tracks) {
+            const float h = t.height * s + (app.takeLanes_.count(t.id) ? float(edit::trackTakeNumbers(t).size()) * takeLaneH : 0);
+            if (t.id == app.revealTrack_) app.scrollY_ = std::min(std::max(app.scrollY_, top + h + 8 * s - (tracksY1 - tracksY0)), top);
+            top += h;
+        }
+        app.revealTrack_.clear();
+    }
     app.scrollY_ = std::clamp(app.scrollY_, 0.0f, std::max(0.0f, totalH - (tracksY1 - tracksY0) + 40 * s));
 
     // Fondo.
@@ -1123,7 +1132,9 @@ afterClick:
     if (g_drag.kind != DragKind::None && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx = mouse.x - g_drag.mouseX0;
         const int64_t dSmp = int64_t(std::llround(smpAt(mouse.x) - g_drag.smp0));  // cuenta tambien lo que se ha desplazado la vista
-        const bool movedEnough = std::fabs(dx) > 2 || std::fabs(mouse.y - g_drag.mouseY0) > 3;
+        // Un dedo resbala al tocar: hasta 11 píxeles es un toque (y antes de eso aún puede ser una pulsación larga).
+        const bool finger = io.MouseSource == ImGuiMouseSource_TouchScreen;
+        const bool movedEnough = std::fabs(dx) > (finger ? 11 : 2) || std::fabs(mouse.y - g_drag.mouseY0) > (finger ? 11 : 3);
         switch (g_drag.kind) {
             case DragKind::HScroll:
                 app.viewStart_ = std::max(0.0, g_drag.viewStart0 + double(dx) / laneW * total);

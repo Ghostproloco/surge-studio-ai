@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <map>
 #include <set>
 #include <utility>
@@ -25,9 +27,10 @@ std::string stemOf(const std::string& fileName) {
 }
 
 // Quita las tildes para comparar palabras ("batería" = "bateria"). Solo las letras latinas de dos bytes.
-std::string plain(const std::string& s) {
+std::string plain(const std::string& text) {
     static const std::map<std::string, char> kFlat = {{"á", 'a'}, {"é", 'e'}, {"í", 'i'}, {"ó", 'o'}, {"ú", 'u'}, {"ü", 'u'}, {"ñ", 'n'}, {"Á", 'a'}, {"É", 'e'},
                                                       {"Í", 'i'}, {"Ó", 'o'}, {"Ú", 'u'}, {"Ñ", 'n'}, {"ã", 'a'}, {"õ", 'o'}, {"ç", 'c'}, {"â", 'a'}, {"ê", 'e'}};
+    const std::string s = composed(text);
     std::string out;
     for (size_t i = 0; i < s.size(); ++i) {
         if (static_cast<unsigned char>(s[i]) >= 0xC3 && i + 1 < s.size())
@@ -78,6 +81,76 @@ double bpmAt(const std::vector<std::string>& w, size_t i, int& used) {
 bool ignored(const std::string& name) { return name.empty() || name[0] == '.' || name == "__MACOSX" || name == "Thumbs.db" || name == "desktop.ini"; }
 
 }  // namespace
+
+std::string composed(const std::string& s) {
+    // Letra + acento combinado (U+0300..U+0327) -> la letra de Latin-1, que en UTF-8 es C3 y un byte.
+    static const std::map<std::pair<char, int>, char> kPairs = [] {
+        std::map<std::pair<char, int>, char> m;
+        const auto put = [&](int mark, const char* letters, std::initializer_list<int> codes) {
+            const char* c = letters;
+            for (int code : codes) m[{*c++, mark}] = char(code - 0x40);
+        };
+        put(0x300, "AEIOUaeiou", {0xC0, 0xC8, 0xCC, 0xD2, 0xD9, 0xE0, 0xE8, 0xEC, 0xF2, 0xF9});
+        put(0x301, "AEIOUYaeiouy", {0xC1, 0xC9, 0xCD, 0xD3, 0xDA, 0xDD, 0xE1, 0xE9, 0xED, 0xF3, 0xFA, 0xFD});
+        put(0x302, "AEIOUaeiou", {0xC2, 0xCA, 0xCE, 0xD4, 0xDB, 0xE2, 0xEA, 0xEE, 0xF4, 0xFB});
+        put(0x303, "ANOano", {0xC3, 0xD1, 0xD5, 0xE3, 0xF1, 0xF5});
+        put(0x308, "AEIOUaeiouy", {0xC4, 0xCB, 0xCF, 0xD6, 0xDC, 0xE4, 0xEB, 0xEF, 0xF6, 0xFC, 0xFF});
+        put(0x327, "Cc", {0xC7, 0xE7});
+        return m;
+    }();
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i + 1 < s.size() && static_cast<unsigned char>(s[i]) == 0xCC && !out.empty())
+            if (const auto it = kPairs.find({out.back(), 0x300 + (static_cast<unsigned char>(s[i + 1]) & 0x3F)}); it != kPairs.end()) {
+                out.back() = char(0xC3);
+                out += it->second;
+                ++i;
+                continue;
+            }
+        out += s[i];
+    }
+    return out;
+}
+
+bool sameName(const std::string& a, const std::string& b) {
+    const auto file = [](const std::string& p) { return plain(p.substr(p.find_last_of("/\\") + 1)); };  // npos + 1 = 0
+    return file(a) == file(b);
+}
+
+bool looksLikeLyrics(const std::string& fileName, const std::string& text) {
+    if (lower(fileName).ends_with(".lrc")) return true;
+    static const std::set<std::string> kOther = {"leeme", "readme", "read", "license", "licence", "licencia", "licenses", "info", "informacion", "creditos", "credits", "terms", "terminos",
+                                                 "copyright", "changelog", "instrucciones", "instructions", "notas", "notes", "presets", "tracklist", "contrato", "eula", "about"};
+    for (const std::string& w : words(plain(stemOf(fileName))))
+        if (kOther.count(w)) return false;
+    const std::string t = plain(text);
+    for (const char* x : {"http://", "https://", "www.", "royalty", "all rights reserved", "todos los derechos", "licencia de uso", "license agreement"})
+        if (t.find(x) != std::string::npos) return false;
+    // Un verso es corto. Los textos corridos, no.
+    size_t lines = 0, chars = 0, longest = 0, run = 0;
+    for (char c : t + "\n") {
+        if (c != '\n') { ++run; continue; }
+        if (run > 1) ++lines, chars += run;
+        longest = std::max(longest, run);
+        run = 0;
+    }
+    return lines > 0 && chars / lines < 90 && longest < 400;
+}
+
+Kind kindInside(const std::string& utf8Path) {
+    std::ifstream f(pathFromUtf8(utf8Path), std::ios::binary);
+    char b[16] = {};
+    f.read(b, sizeof b);
+    const std::string t(b, size_t(f.gcount()));
+    const auto at = [&](size_t i, const char* what) { return t.compare(i, std::strlen(what), what) == 0; };
+    if (t.size() < 12) return Kind::Unknown;
+    if ((at(0, "RIFF") || at(0, "RF64")) && at(8, "WAVE")) return Kind::Audio;
+    if (at(0, "FORM") && at(8, "AIF")) return Kind::Audio;
+    if (at(0, "fLaC") || at(0, "ID3") || (static_cast<unsigned char>(t[0]) == 0xFF && (static_cast<unsigned char>(t[1]) & 0xE6) == 0xE2)) return Kind::Audio;
+    if (at(0, "MThd")) return Kind::Midi;
+    if (at(0, "OggS") || at(4, "ftyp")) return Kind::Convert;
+    return Kind::Unknown;
+}
 
 Kind kindOf(const std::string& fileName) {
     const size_t dot = fileName.rfind('.');
@@ -185,16 +258,18 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
             continue;
         }
         if (!fs::is_directory(st)) {
-            const Kind k = kindOf(name);
+            Kind k = kindOf(name);
             if (k == Kind::Project) {
-                out.project = u;
-                return out;
-            }
-            if (k == Kind::Zip) {
-                addZip(p, true);
-                if (!out.project.empty()) return out;
+                if (out.project.empty()) out.project = u;  // lo demas que venga pueden ser sus audios
                 continue;
             }
+            if (k == Kind::Zip) {
+                const bool had = !out.project.empty();
+                addZip(p, !had);
+                if (!had && !out.project.empty()) return out;
+                continue;
+            }
+            if (k == Kind::Unknown) k = kindInside(u);
             if (k == Kind::Unknown) {
                 const std::string e = lower(pathToUtf8(p.extension()));
                 out.problems.push_back(e == ".rar" || e == ".7z" ? name + ": descomprímelo y arrastra la carpeta" : name + ": no es un audio, un MIDI ni una letra que se pueda leer");

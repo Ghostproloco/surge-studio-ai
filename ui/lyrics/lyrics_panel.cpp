@@ -41,6 +41,17 @@ bool inputMultiline(const char* id, std::string& s, ImVec2 size) {
                                      resizeCallback, &s);
 }
 
+// Lo escrito pasa a la cancion.
+void putLyrics(App& app) {
+    auto& L = app.lyr_;
+    L.put = L.buf;
+    auto lines = lyrics::parse(L.buf, app.project_.sampleRate);
+    if (lines == app.project_.lyrics) return;
+    app.beginEdit("Editar letra");
+    app.project_.lyrics = std::move(lines);
+    app.endEdit();
+}
+
 std::string lyricsName(const App& app) {
     std::string n = app.project_.name.empty() ? "letra" : app.project_.name;
     return sanitizeFileName(n);
@@ -67,6 +78,7 @@ void App::lyricsImportFile(const std::string& pathUtf8) {
         toast("El archivo no tiene texto", kYellow, 6);
         return;
     }
+    const auto before = project_.lyrics;
     beginEdit("Importar letra");
     project_.lyrics = std::move(lines);
     endEdit();
@@ -74,9 +86,14 @@ void App::lyricsImportFile(const std::string& pathUtf8) {
     showLyrics_ = true;
     int timed = 0;
     for (auto& l : project_.lyrics) timed += l.time >= 0;
-    toast("Letra importada: " + std::to_string(project_.lyrics.size()) + " lineas" +
-              (timed ? ", " + std::to_string(timed) + " con tiempo" : " (sin tiempos: sincronízala)"),
-          kCyan, 6);
+    const std::string what = std::to_string(project_.lyrics.size()) + " líneas" + (timed ? ", " + std::to_string(timed) + " con tiempo" : " (sin tiempos: sincronízala)");
+    if (before.empty() || before == project_.lyrics) return toast("Letra importada: " + what, kCyan, 6);
+    offer("La letra es ahora la de «" + pathToUtf8(pathFromUtf8(pathUtf8).filename()) + "»: " + what + ".", {{"Volver a la que tenía", [this, before, no = songNo_] {
+        if (no != songNo_) return;
+        beginEdit("Volver a la letra de antes");
+        project_.lyrics = before;
+        endEdit();
+    }}}, kYellow, 25);
 }
 
 void App::lyricsImport() {
@@ -170,6 +187,7 @@ void drawLyrics(App& app) {
             if (!L.editing && L.bufFrom != fromProject) {
                 L.buf = fromProject;
                 L.bufFrom = fromProject;
+                L.put = fromProject;
             }
             ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
             ImGui::TextWrapped("Una línea por verso. Si quieres tiempos, van delante: [m:ss.cc]");
@@ -177,13 +195,10 @@ void drawLyrics(App& app) {
             const float h = std::max(120 * s, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing());
             inputMultiline("##lytext", L.buf, ImVec2(-1, h));
             L.editing = ImGui::IsItemActive();
+            if (ImGui::IsItemDeactivated()) app.typing({});
+            if (L.editing && L.buf != L.put) app.typing([&app] { putLyrics(app); });
             if (ImGui::IsItemDeactivatedAfterEdit() || (!L.editing && L.buf != L.bufFrom)) {
-                auto lines = lyrics::parse(L.buf, sr);
-                if (!(lines == P.lyrics)) {
-                    app.beginEdit("Editar letra");
-                    P.lyrics = std::move(lines);
-                    app.endEdit();
-                }
+                putLyrics(app);
                 L.bufFrom.clear();  // vuelve a leerse (normalizado) del proyecto
             }
             if (P.lyrics.empty()) ImGui::TextDisabled("Escribe o pega aquí la letra.");

@@ -112,8 +112,11 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
                 number = number && hasDigit(raw[j]);
             }
             if (k > 0 && numericHint(c.argHint) && !number) break;  // "volumen hola": no es un valor
-            // A igualdad, antes la frase corta y el que no necesita inventar un valor.
-            out.push_back({int(i), value, 100 * sum / used + 20 * used - 15 * int(k) - int(std::min<size_t>(label.size(), 14))});
+            // A igualdad, antes la frase corta. Una palabra tomada como valor cuenta en contra: si otra orden las explica todas
+            // ("crear pista vocal"), es esa y no un bus llamado "pista vocal".
+            int score = 100 * sum / used + 20 * used - (number ? 15 : 400) * int(k) - int(std::min<size_t>(label.size(), 14));
+            if (k == 0 && foldedWords(query) == label) score += 5000;  // su nombre, entero
+            out.push_back({int(i), value, score});
             break;
         }
     }

@@ -201,6 +201,23 @@ void editForm(std::vector<Slot>& f, const BeatRequest& r) {
     if (f.empty()) f.push_back({SectionKind::Chorus, usualBars(SectionKind::Chorus, r.genre)});
 }
 
+// Para las largas: otra vuelta de verso y estribillo despues del ultimo.
+bool addRound(std::vector<Slot>& f) {
+    std::vector<Slot> round;
+    for (SectionKind k : {SectionKind::Verse, SectionKind::PreChorus, SectionKind::Chorus})
+        for (const Slot& s : f)
+            if (s.kind == k) {
+                round.push_back(s);
+                break;
+            }
+    if (round.empty()) return false;
+    size_t at = 0;
+    for (size_t i = 0; i < f.size(); ++i)
+        if (f[i].kind == round.back().kind) at = i + 1;
+    f.insert(f.begin() + long(at), round.begin(), round.end());
+    return true;
+}
+
 }  // namespace
 
 std::vector<SectionPlan> planForm(const BeatRequest& r, const GenreDef& g, double bpm) {
@@ -222,10 +239,15 @@ std::vector<SectionPlan> planForm(const BeatRequest& r, const GenreDef& g, doubl
         };
         std::vector<Cand> c;
         for (const char* s : formsOf(g.genre)) {
-            Cand x{parseForm(s), 0};
-            editForm(x.f, r);
-            x.cost = fit(x.f, target, wide);
-            c.push_back(std::move(x));
+            std::vector<Slot> f = parseForm(s);
+            editForm(f, r);
+            // Alargar cada parte tiene un tope: a partir de ahi hacen falta mas partes.
+            for (int extra = 0; extra < 8; ++extra) {
+                Cand x{f, 0};
+                x.cost = fit(x.f, target, wide) + 0.4 * extra;
+                c.push_back(std::move(x));
+                if (target <= 128 || !addRound(f)) break;
+            }
         }
         std::stable_sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.cost < b.cost; });
         size_t n = 1;

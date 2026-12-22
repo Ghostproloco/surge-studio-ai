@@ -339,14 +339,19 @@ void App::drawExportDialog() {
         ui::sliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
         ImGui::EndDisabled();
         label("Pistas por separado");
-        ImGui::Checkbox("Exportar cada pista como archivo (stems)", &export_.stems);
+        const bool oneClip = export_.range == 2;
+        bool stems = export_.stems && !oneClip;
+        ImGui::BeginDisabled(oneClip);
+        if (ImGui::Checkbox("Exportar cada pista como archivo (stems)", &stems)) export_.stems = stems;
+        ImGui::EndDisabled();
+        if (oneClip) dimText("Sale solo ese clip, con los efectos de su pista y los del master.");
         label("Nombre");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
         typing = ImGui::IsItemActive();
         std::string dir = projectFile_.empty() ? settings_.projectsDir + "/Exports" : projectDir() + "/Exports";
         if (platform::kIsWeb)
-            dimText(export_.stems ? "Se descargan juntas en un ZIP, en la carpeta de descargas del navegador." : "Se descarga en la carpeta de descargas del navegador.");
+            dimText(stems ? "Se descargan juntas en un ZIP, en la carpeta de descargas del navegador." : "Se descarga en la carpeta de descargas del navegador.");
         else {
             ImGui::TextDisabled("Destino: %s", fitPath(dir, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Destino: ").x).c_str());
             ImGui::SetItemTooltip("%s", dir.c_str());
@@ -933,8 +938,9 @@ void App::registerCommands() {
         {"record.toggle", "Grabar / detener grabación", "", [this](const std::string&, std::string& r) {
              const bool was = rec_.active;
              toggleRecord();
-             r = was ? "Grabación detenida" : (rec_.active ? "Grabando" : "No se pudo empezar a grabar");
-             return was || rec_.active;
+             const bool asking = micWait_ > 0;  // el navegador esta preguntando si puede usar el microfono
+             r = was ? "Grabación detenida" : rec_.active ? "Grabando" : asking ? "Permite el micrófono y empieza a grabar solo" : "No se pudo empezar a grabar";
+             return was || rec_.active || asking;
          }},
         {"record.arm", "Armar la pista seleccionada para grabar", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
@@ -1383,6 +1389,10 @@ void App::registerCommands() {
                  return false;
              }
              openSong();
+             if (platform::kIsWeb) {
+                 r = "La voz se canta en la app de PC. Aquí puedes hacer la canción y su melodía, y descargarla para cantarla allí";
+                 return false;
+             }
              songui::sing(*this);
              r = "Cantando";
              return true;
@@ -2160,7 +2170,8 @@ void App::drawQuitConfirm() {
         ImGui::Separator();
         ImGui::Spacing();
         if (primaryButton(quit ? "Guardar y salir" : "Guardar y seguir", ImVec2(170 * s, 0))) {
-            go = saveProject();
+            if (quit) go = saveProject();
+            else saveThen(std::exchange(leaveThen_, {}), std::exchange(leaveCancelled_, {}));
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -2172,11 +2183,13 @@ void App::drawQuitConfirm() {
         ImGui::SameLine();
         if (sideButton("Cancelar", 110 * s)) {
             leaveThen_ = {};
+            if (const auto cancelled = std::exchange(leaveCancelled_, {})) cancelled();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
     if (!go) return;
+    leaveCancelled_ = {};
     if (const auto then = std::exchange(leaveThen_, {})) {
         dirty_ = false;
         then();
@@ -2186,24 +2199,31 @@ void App::drawQuitConfirm() {
 }
 
 void App::drawPathPrompt() {
+    const float s = uiScale();
+    const char* const title = pathPromptName_ ? "Guardar como###ruta" : "Escribe la ruta###ruta";
     if (showPathPrompt_) {
-        ImGui::OpenPopup("Ruta");
+        ImGui::OpenPopup(title);
         showPathPrompt_ = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(dialogWidth(640), 0));
-    if (ImGui::BeginPopupModal("Ruta", nullptr, ImGuiWindowFlags_NoResize)) {
+    centreNext(pathPromptName_ ? 440 : 640);
+    if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextWrapped("%s", pathPromptTitle_.c_str());
-        if (!pathPromptName_) ImGui::TextDisabled("No hay diálogo de archivos del sistema disponible. También puedes usar el Navegador.");
+        if (!pathPromptName_) dimText("No hay diálogo de archivos del sistema disponible. También puedes usar el Navegador.");
+        ImGui::Spacing();
         ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        bool enter = ImGui::InputText("##p", pathPromptBuf_, sizeof pathPromptBuf_, ImGuiInputTextFlags_EnterReturnsTrue);
-        if (ImGui::Button("Aceptar") || enter) {
-            if (pathPromptCallback_) pathPromptCallback_(pathPromptBuf_);
-            ImGui::CloseCurrentPopup();
-        }
+        const bool enter = ImGui::InputText("##p", pathPromptBuf_, sizeof pathPromptBuf_, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!pathPromptBuf_[0]);
+        const bool yes = primaryButton(pathPromptName_ ? "Guardar" : "Aceptar", ImVec2(130 * s, 0)) || (enter && pathPromptBuf_[0]);
+        ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
-        if (!ImGui::IsPopupOpen("Ruta")) pathPromptName_ = false;
+        const bool no = sideButton("Cancelar", 110 * s);
+        if (yes || no) {
+            ImGui::CloseCurrentPopup();
+            pathPromptName_ = false;
+            if (yes && pathPromptCallback_) pathPromptCallback_(pathPromptBuf_);
+        }
         ImGui::EndPopup();
     }
 }
@@ -2277,6 +2297,8 @@ void App::drawProjectList() {
     // Los audios de la cancion abierta no se tocan, aunque ya no se vean: puede haber pasos que deshacer.
     std::set<std::string> keep;
     for (const auto& [id, m] : pool_.items()) keep.insert(m->path);
+    for (const RecordLane& l : rec_.lanes)
+        if (l.file) keep.insert(pathToUtf8(l.file->path()));  // y lo que se esta grabando
 
     std::string open;
     const auto& list = shelf.items();
@@ -2335,12 +2357,14 @@ void App::drawProjectList() {
     }
     ImGui::Dummy(ImVec2(0, 0));
     ImGui::EndChild();
+    if (storageBad_ && list.size() == 1 && hasProject_ && list[0].file == projectFile_)
+        dimText("Solo tienes la canción abierta. Para hacer sitio, descárgala desde el menú y ciérrala antes de borrarla, o borra los datos de otras páginas en los ajustes del navegador.");
 
     size_t n = 0;
     const uint64_t bytes = platform::kIsWeb ? shelf.looseBytes(keep, &n) : 0;
     if (n > 0) {
         ImGui::Spacing();
-        const std::string what = n == 1 ? "un audio importado que no está en ningún proyecto (" : std::to_string(n) + " audios importados que no están en ningún proyecto (";
+        const std::string what = n == 1 ? "un audio que no usa ninguna canción (" : std::to_string(n) + " audios que no usa ninguna canción (";
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         ImGui::TextWrapped("%s", ((loose ? "Se borrarán " : "Hay ") + what + formatBytes(bytes) + ")." + (loose ? " No se puede deshacer." : "")).c_str());
         ImGui::PopStyleColor();

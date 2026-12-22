@@ -243,7 +243,8 @@ if(SURGE_BUILD_APP)
     target_include_directories(surge_imgui PUBLIC ${SURGE_TP}/imgui ${SURGE_TP}/imgui/backends PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(surge_imgui PUBLIC SDL2::SDL2 OpenGL::GL)
     # IMGUI_ENABLE_TEST_ENGINE: ImGui avisa de cada control (lo usa ui/fx). No hace falta el motor de pruebas.
-    target_compile_definitions(surge_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_ENABLE_TEST_ENGINE
+    # Con letras de 16 bits, un emoji pegado en la letra de una cancion se perderia al guardarla.
+    target_compile_definitions(surge_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_ENABLE_TEST_ENGINE IMGUI_USE_WCHAR32
         $<$<BOOL:${EMSCRIPTEN}>:ImDrawIdx=ImU32>)  # WebGL2 no tiene BaseVertex: con 16 bits, 65535 vertices por ventana
 
     set(SURGE_APP_SOURCES

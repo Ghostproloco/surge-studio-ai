@@ -70,6 +70,8 @@ struct TouchGestures {
     // Mantener un dedo quieto = clic derecho (menu contextual).
     Uint32 downTicks = 0;
     bool moved = false;
+    // Un dedo levantado no esta en ningun sitio: sin esto, lo ultimo que se toco sigue encendido y con su globo de ayuda encima.
+    int gone = 0;  // fotogramas que faltan para retirar el raton
     static constexpr Uint32 kLongPressMs = 550;
 
     // Devuelve true si se ha disparado una pulsacion larga (hay que redibujar ya).
@@ -89,6 +91,7 @@ struct TouchGestures {
         }
         if (posPending) io.AddMousePosEvent(posX, posY);
         posPending = false;
+        if (gone > 0 && fingers.empty() && --gone == 0) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         if (accWheelX != 0 || accWheelY != 0) io.AddMouseWheelEvent(accWheelX, accWheelY);
         accWheelX = accWheelY = 0;
         if (accZoom != 1.0f) {
@@ -155,6 +158,7 @@ struct TouchGestures {
             if (fingers.empty()) {
                 oneScroll = false;
                 suppress = false;
+                gone = 4;  // primero, que acabe de atenderse el toque
             }
             return false;
         }
@@ -190,11 +194,13 @@ struct TouchGestures {
                 const float mdx = x - startX, mdy = y - startY;
                 if (std::fabs(mdy) > 14 && std::fabs(mdy) > 2 * std::fabs(mdx) && !isPlaylistOrMixer(g.HoveredWindow) &&
                     !io.WantTextInput) {
-                    // Deslizar en vertical: se cancela el clic y se desplaza.
+                    // Deslizar en vertical: se cancela el clic y se desplaza. Los menus actuan al soltar, asi que se suelta fuera.
                     oneScroll = true;
                     suppress = true;
                     ImGui::ClearActiveID();
+                    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
                     io.AddMouseButtonEvent(0, false);
+                    io.AddMousePosEvent(x, y);
                     lastCy = y;
                 }
             }
@@ -219,7 +225,6 @@ struct MainLoop {
     bool running = true;
     bool broken = false;   // ha fallado tantas veces que no se puede seguir: ya se ha guardado y se ha dicho
     bool glLost = false;   // el navegador ha retirado la tarjeta grafica (le pasa a los moviles al cambiar de app)
-    const char* glsl = "";
 
     // Un fallo a mitad de cualquier cosa (sin memoria, un archivo imposible) no cierra ni congela el programa: se dice y se
     // sigue. Si falla una y otra vez, se guarda lo que haya y se para con una explicacion.
@@ -330,13 +335,13 @@ struct MainLoop {
 
     void render() {
         if (touch.flush(*app)) busyFrames = 10;
-        if (app->needsFontRebuild()) {
+        if (app->needsFontRebuild() && !glLost) {
             ImGui_ImplOpenGL3_DestroyFontsTexture();
             app->rebuildFonts();
             ImGui_ImplOpenGL3_CreateFontsTexture();
         }
         app->beforeNewFrame();
-        ImGui_ImplOpenGL3_NewFrame();
+        if (!glLost) ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
         if (const std::string why = surge::attempt([this] { app->frame(); }); !why.empty()) {
@@ -346,6 +351,7 @@ struct MainLoop {
             surge::attempt([this] { app->drawLateToasts(); });
         }
         ImGui::Render();
+        if (glLost) return;  // sin grafica no se dibuja, pero lo que se graba, los trabajos y la copia automatica siguen
         surge::fx::decorate(ImGui::GetDrawData());
         int dw, dh;
         SDL_GL_GetDrawableSize(window, &dw, &dh);
@@ -367,7 +373,6 @@ struct MainLoop {
     int lastW = 0, lastH = 0;
     void webStep() {
         // La pagina cambia de tamano (girar el movil, redimensionar): se ajusta la ventana.
-        if (glLost) return;
         double cw = 0, ch = 0;
         emscripten_get_element_css_size("#canvas", &cw, &ch);
         if (int(cw) != lastW || int(ch) != lastH) {
@@ -399,8 +404,8 @@ struct MainLoop {
 static MainLoop* g_loop = nullptr;
 extern "C" {
 // Funciones que llama la pagina (window.surgeWeb).
-// 'dropped': soltados en la pantalla (y no elegidos en el selector).
-EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8, int dropped) {
+// 'drop': el numero que se le dio a surge_web_drop_at; 0 si se han elegido en el selector. 'song': la cancion que habia al pedirlo.
+EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8, int drop, int song) {
     if (!g_loop || !listUtf8) return;
     std::vector<std::string> files;
     std::string cur;
@@ -414,15 +419,16 @@ EMSCRIPTEN_KEEPALIVE void surge_web_import(const char* listUtf8, int dropped) {
         }
     }
     if (files.empty()) return;
-    g_loop->guard([&] { dropped ? g_loop->app->onDropFiles(files) : g_loop->app->onPickedFiles(files); });
+    g_loop->guard([&] { g_loop->app->onArrived(files, drop, song); });
     g_loop->busyFrames = 10;
 }
 // Donde se han soltado. Los archivos llegan despues, con surge_web_import: el navegador los copia antes.
-EMSCRIPTEN_KEEPALIVE void surge_web_drop_at(float x, float y) {
+EMSCRIPTEN_KEEPALIVE void surge_web_drop_at(float x, float y, int drop) {
     if (!g_loop) return;
-    g_loop->guard([&] { g_loop->app->aimDrop(x, y); });
+    g_loop->guard([&] { g_loop->app->aimDrop(x, y, drop); });
     g_loop->busyFrames = 10;
 }
+EMSCRIPTEN_KEEPALIVE int surge_web_song() { return g_loop && !g_loop->broken ? g_loop->app->songNo_ : 0; }
 // Avisos de la pagina ("x.docx no es un audio..."): nivel 0 normal, 1 amarillo, 2 rojo.
 EMSCRIPTEN_KEEPALIVE void surge_web_notice(const char* textUtf8, int level) {
     if (!g_loop || !textUtf8) return;
@@ -460,9 +466,10 @@ EMSCRIPTEN_KEEPALIVE void surge_web_gl(int back) {
     if (!g_loop || g_loop->broken) return;
     g_loop->glLost = !back;
     if (!back) return;
+    // Solo lo que vivia en la grafica. Con Shutdown() ImGui olvida ademas cual es su ventana, y ya no atiende ni al raton ni a las teclas.
     g_loop->guard([] {
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui_ImplOpenGL3_Init(g_loop->glsl);
+        ImGui_ImplOpenGL3_DestroyDeviceObjects();
+        ImGui_ImplOpenGL3_CreateDeviceObjects();
     });
     g_loop->busyFrames = 10;
 }
@@ -574,7 +581,18 @@ int main(int argc, char** argv) {
 
     ImGui_ImplSDL2_InitForOpenGL(window, loop.gl);
     ImGui_ImplOpenGL3_Init(glslVersion);
-    loop.glsl = glslVersion;
+#ifndef __EMSCRIPTEN__
+    // Los cuadros de texto quitan los tabuladores de lo que se pega y juntan las palabras: que lleguen como espacios.
+    static const auto fromSystem = ImGui::GetPlatformIO().Platform_GetClipboardTextFn;
+    ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext* c) -> const char* {
+        static std::string clean;
+        const char* const text = fromSystem ? fromSystem(c) : nullptr;
+        if (!text) return nullptr;
+        clean = text;
+        std::replace(clean.begin(), clean.end(), '\t', ' ');
+        return clean.c_str();
+    };
+#endif
 
     const std::string base = baseDirectory();
     static surge::App app(window, base + "assets", base);

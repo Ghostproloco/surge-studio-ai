@@ -136,7 +136,8 @@
   const visto = new Map();     // ruta -> sello de lo que tiene el navegador
   const fallidos = new Map();  // ruta -> {sello, sitio}: no ha entrado, y no se repite hasta que haya sitio o se pida
   let leido = false, conocida = null;
-  let pedido = 0, agendado = false, guardando = null, otraVez = false, entera = false;
+  let pedido = 0, agendado = false, guardando = null, otraVez = false;
+  let prisa = false;  // la pagina se va: puede que no haya tiempo para mas de una transaccion
 
   // Lo que hay ahora en la carpeta del usuario.
   function mira() {
@@ -220,10 +221,11 @@
   const sinSitio = (e) => /quota|disk|space|full/i.test(e.name + ' ' + e.message);
 
   async function guardaTodo() {
-    const hechos = new Set(), grabando = !parado && !entera && estudio('recording');
-    entera = false;
+    const hechos = new Set();
+    let grabando = !parado && estudio('recording'), junto = false;
     let deUna = false, otra = false, repetido = 0, papelMal = null, que = null;
     for (;;) {
+      if (prisa) { prisa = false; junto = true; grabando = 0; }  // y lo que se este grabando, entero
       let db;
       try { db = await almacen(); }
       catch (e) {
@@ -247,6 +249,14 @@
       for (const ruta of visto.keys()) if (!hay.has(ruta)) fuera.push(ruta);
       for (const ruta of fallidos.keys()) if (!hay.has(ruta)) fallidos.delete(ruta);
 
+      // Al irse, todo de una vez. Si pesa demasiado, primero los proyectos y las notas, que son un suspiro.
+      if (junto) {
+        junto = false;
+        const van = audio.reduce((n, r) => n + hay.get(r).tam, 0) <= 64 << 20 ? audio : [];
+        try { await apunta(db, [...van, ...papel], fuera.filter((r) => !AUDIO.test(r)), true); van.forEach((r) => hechos.add(r)); }
+        catch (e) { console.warn('De una vez no ha podido ser:', e); }
+        continue;
+      }
       if (audio.length) {
         const tanda = [];
         let suma = 0;
@@ -318,9 +328,14 @@
 
   // Leer lo guardado. Un archivo que no se pueda abrir no estropea el resto ni se pierde: se deja como esta en el navegador y no se vuelve a tocar.
   function leer(listo) {
-    const malos = new Set(), trae = IDBFS.loadRemoteEntry, pone = IDBFS.storeLocalEntry;
+    const malos = new Set(), pone = IDBFS.storeLocalEntry;
     const aparta = (ruta, e) => { malos.add(ruta); console.warn('No se ha podido abrir ' + ruta + ':', e); };
-    IDBFS.loadRemoteEntry = (caja, ruta, fin) => trae(caja, ruta, (err, e) => { if (err || !e) aparta(ruta, err); fin(null, err ? null : e); });
+    // Con la peticion propia: el fallo de un archivo no puede subir hasta la transaccion, que es de todos.
+    IDBFS.loadRemoteEntry = (caja, ruta, fin) => {
+      const r = caja.get(ruta);
+      r.onsuccess = () => { if (!r.result) aparta(ruta, 'vacío'); fin(null, r.result || null); };
+      r.onerror = (e) => { e.preventDefault(); e.stopPropagation(); aparta(ruta, r.error); fin(null, null); };
+    };
     IDBFS.storeLocalEntry = (ruta, e, fin) => { if (!e) return fin(null); pone(ruta, e, (err) => { if (err) aparta(ruta, err); fin(null); }); };
     FS.syncfs(true, (err) => {
       if (err) {
@@ -369,18 +384,21 @@
       dicho = true;
       let copia = 0;
       try { copia = FS.stat(CONFIG + '/Recovery/autosave.surge').mtime.getTime(); } catch (e) {}
-      const hace = Math.round((Date.now() - copia) / 1000);
+      const hace = Math.round((Date.now() - copia) / 1000), toma = !!leeToma();
       let t = inicio;
       if (r.codigo) t += 'Y no se ha podido guardar en el navegador' + (r.codigo === 1 ? ': no queda sitio' : '') + '. Antes de recargar, descarga una copia.';
       else if (!sucio) t += 'Todo lo que tenías estaba guardado.';
-      else if (copia && (copiado || hace < 5)) t += 'Lo que tenías sin guardar está a salvo: al recargar te lo ofrecerá.';
-      else if (copia) t += 'Al recargar te ofrecerá la copia automática de hace ' + (hace < 90 ? hace + ' segundos' : Math.round(hace / 60) + ' minutos') + '. Lo que hiciste después se ha perdido.';
+      else if (copia && (copiado || hace < 5)) t += 'Lo que tenías sin guardar está a salvo' + (toma ? ', también lo que estabas grabando' : '') + ': al recargar te lo ofrecerá.';
+      else if (copia) t += 'Al recargar te ofrecerá ' + (toma ? 'lo que estabas grabando y ' : '') + 'la copia automática de hace ' + (hace < 90 ? hace + ' segundos' : Math.round(hace / 60) + ' minutos') + '. Los cambios que hiciste después se han perdido.';
+      else if (toma) t += 'Lo que estabas grabando está a salvo: al recargar te lo ofrecerá.';
       else t += 'Lo que no habías guardado se ha perdido.';
       if (memoria) t += ' Para que quepa: menos pistas o más cortas, cierra otras pestañas, o trabájala en la app de PC.';
       $('paTexto').textContent = t;
+      const antes = r.codigo ? $('paBaja') : $('paRecarga');  // lo que hay que pulsar primero
       $('paBaja').hidden = !r.codigo;
       $('paRecarga').hidden = false;
-      (r.codigo ? $('paBaja') : $('paRecarga')).focus();
+      for (const b of [$('paBaja'), $('paRecarga')]) { b.classList.toggle('flojo', b !== antes); b.style.order = b === antes ? 0 : 1; }
+      antes.focus();
     };
     // Lo ultimo que se guarda es lo que hay en la carpeta: los audios importados, las tomas y la copia automatica.
     const ya = guardando || Promise.resolve();
@@ -393,27 +411,48 @@
     catch (e) { console.warn(e); $('paTexto').textContent = 'No se ha podido hacer la copia: ' + (e.message || e); }
   };
 
-  // La ultima cancion con sus audios, en un ZIP como los de «Descargar el proyecto»: el estudio lo vuelve a abrir.
+  const esta = (r) => { try { return FS.isFile(FS.stat(r).mode); } catch (e) { return false; } };
+  // La toma que se estaba grabando: sus WAV y donde iban.
+  function leeToma() {
+    try {
+      const t = JSON.parse(FS.readFile(CONFIG + '/Recovery/toma.json', { encoding: 'utf8' }));
+      t.lanes = t.lanes.filter((l) => esta(l.file) && FS.stat(l.file).size > 10000);
+      return t.lanes.length ? t : null;
+    } catch (e) { return null; }
+  }
+  // La ultima cancion con sus audios y lo que se estuviera grabando, en un ZIP como los de «Descargar el proyecto»: el estudio lo vuelve a abrir.
   function rescate() {
-    const esta = (r) => { try { return FS.isFile(FS.stat(r).mode); } catch (e) { return false; } };
+    const toma = leeToma(), partes = [], usados = new Set();
+    const mete = (ruta, carpeta, como) => {
+      let n = como;
+      for (let i = 2; usados.has(n); i++) n = i + ' ' + como;
+      usados.add(n);
+      const nodo = FS.lookupPath(ruta).node;
+      partes.push([carpeta + n, nodo.contents.subarray(0, nodo.usedBytes)]);
+      return n;
+    };
     let de = CONFIG + '/Recovery/autosave.surge';
-    if (!esta(de)) {
+    if (!esta(de) && toma) de = toma.project || '';  // y no la ultima que se guardo, que puede ser otra
+    else if (!esta(de)) {
       let nueva = 0;
       de = '';
       for (const [ruta, f] of mira()) if (/\/Proyectos\/[^/]+\/[^/]+\.surge$/.test(ruta) && parseInt(f.sello, 10) > nueva) { nueva = parseInt(f.sello, 10); de = ruta; }
-      if (!de) return null;
     }
-    const cancion = JSON.parse(FS.readFile(de, { encoding: 'utf8' })), nombre = limpio(cancion.name || 'Cancion'), partes = [], usados = new Set();
+    if (!de || !esta(de)) {  // una cancion sin guardar nunca: al menos, la voz
+      if (!toma) return null;
+      for (const l of toma.lanes) mete(l.file, '', limpio(l.name || 'Voz') + '.wav');
+      return { blob: enZip(partes), nombre: limpio(toma.song || 'Toma') + '.zip' };
+    }
+    const cancion = JSON.parse(FS.readFile(de, { encoding: 'utf8' })), nombre = limpio(cancion.name || 'Cancion');
     for (const m of cancion.media || []) {
       const ruta = [m.absolutePath, de.slice(0, de.lastIndexOf('/') + 1) + m.path].find((r) => r && esta(r));
       m.absolutePath = '';
-      if (!ruta) { m.path = ''; continue; }
-      let n = base(ruta);
-      for (let i = 2; usados.has(n); i++) n = i + ' ' + base(ruta);
-      usados.add(n);
-      m.path = 'Audio/Originals/' + n;
-      const nodo = FS.lookupPath(ruta).node;
-      partes.push([nombre + '/' + m.path, nodo.contents.subarray(0, nodo.usedBytes)]);
+      m.path = ruta ? 'Audio/Originals/' + mete(ruta, nombre + '/Audio/Originals/', base(ruta)) : '';
+    }
+    if (toma) {
+      for (const l of toma.lanes) l.file = 'Audio/Recordings/' + mete(l.file, nombre + '/Audio/Recordings/', base(l.file));
+      toma.project = '';
+      partes.push([nombre + '/toma.json', new TextEncoder().encode(JSON.stringify(toma))]);
     }
     partes.unshift([nombre + '/' + nombre + '.surge', new TextEncoder().encode(JSON.stringify(cancion))]);
     return { blob: enZip(partes), nombre: nombre + '.zip' };
@@ -444,7 +483,20 @@
   const PROPIO = /\.(wav|wave|aif|aiff|aifc|flac|mp3|mid|midi|lrc|txt|surge|zip)$/i;                      // los abre el estudio
   const AJENO = /\.(m4a|aac|m4b|ogg|oga|opus|mp4|m4v|mov|webm|3gp|caf|mka|mkv|wma|amr|weba)$/i;           // los abre el navegador y llegan en WAV
   const deAudio = (f) => AJENO.test(f.name) || (!PROPIO.test(f.name) && /^(audio|video)\//.test(f.type));
+  const OCULTO = /^\.|^(__MACOSX|Thumbs\.db|desktop\.ini)$/i;  // entre otros, los «._Voz.wav» que deja un Mac en los discos USB
   let llegadas = 0;
+  // Sin extension, o con una que no dice nada: se mira como empieza.
+  async function extension(f) {
+    if (PROPIO.test(f.name) || deAudio(f)) return '';
+    const b = new Uint8Array(await f.slice(0, 16).arrayBuffer()), t = String.fromCharCode(...b);
+    if (/^R(IFF|F64)[^]{4}WAVE/.test(t)) return '.wav';
+    if (/^FORM[^]{4}AIF/.test(t)) return '.aif';
+    if (t.startsWith('fLaC')) return '.flac';
+    if (t.startsWith('ID3') || (b[0] === 255 && (b[1] & 0xe6) === 0xe2)) return '.mp3';
+    if (t.startsWith('MThd')) return '.mid';
+    if (t.startsWith('OggS')) return '.ogg';
+    return t.slice(4, 8) === 'ftyp' ? '.m4a' : '';
+  }
   function limpio(n) {
     n = n.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '_').trim();
     const punto = n.lastIndexOf('.'), cola = punto > 0 && n.length - punto <= 8 ? n.slice(punto) : '';
@@ -452,13 +504,16 @@
   }
 
   // 'lista': [{ruta: ['Carpeta', 'Voz.wav'], f: File}]. De una carpeta soltada se pasa la carpeta entera, como en el ordenador.
+  // 'soltado': con que numero se le ha dicho al estudio donde han caido; 0 si se han elegido en el selector.
   let cola = Promise.resolve();
   function importa(lista, soltado) {
     if (!lista.length || !abierto) return;
-    cola = cola.then(() => importaYa(lista, soltado)).catch((e) => { console.warn(e); avisa('No se han podido leer los archivos: ' + (e.message || e), 2); });
+    const buenos = lista.filter(({ ruta }) => !ruta.some((p) => OCULTO.test(p))), cancion = estudio('song');  // leerlos tarda: para entonces puede haber otra
+    if (!buenos.length) return avisa('Ahí no hay nada que se pueda abrir.', 1);
+    cola = cola.then(() => importaYa(buenos, soltado, cancion)).catch((e) => { console.warn(e); avisa('No se han podido leer los archivos: ' + (e.message || e), 2); });
   }
-  async function importaYa(lista, soltado) {
-    const raices = new Map(), mal = [];
+  async function importaYa(lista, soltado, cancion) {
+    const raices = new Map(), mal = [], puestos = new Set();
     let hechos = 0;
     const reloj = setInterval(() => avisa('Leyendo ' + (lista.length === 1 ? '«' + base(lista[0].f.name) + '»' : 'los archivos (' + hechos + ' de ' + lista.length + ')') + '...', 0), 6000);
     const pronto = setTimeout(() => avisa(lista.length === 1 ? 'Leyendo «' + lista[0].f.name + '»...' : 'Leyendo ' + lista.length + ' archivos...', 0), 700);
@@ -470,12 +525,18 @@
         let nombre = limpio(ruta[ruta.length - 1]), datos = new Uint8Array(0);
         const dentro = ruta.length > 1 ? r.dir + '/' + ruta.slice(0, -1).map(limpio).join('/') : r.dir;
         try {
-          if (deAudio(f)) {
+          const falta = await extension(f);
+          nombre += falta;
+          if (deAudio(f) || AJENO.test(falta)) {
             const wav = await enWav(f);
             if (wav) { datos = wav; nombre = nombre.replace(/\.[^.]*$/, '') + '.wav'; }
-          } else if (PROPIO.test(f.name)) {
+          } else if (falta || PROPIO.test(f.name)) {
             datos = new Uint8Array(await f.arrayBuffer());
           }  // lo demas llega vacio: el estudio dice que eso no lo abre
+          // «Voz.m4a» y «Voz.ogg» llegan los dos como «Voz.wav», y los nombres largos se recortan: que ninguno pise a otro.
+          const punto = nombre.lastIndexOf('.'), pelado = punto > 0 ? nombre.slice(0, punto) : nombre, tipo = punto > 0 ? nombre.slice(punto) : '';
+          for (let k = 2; puestos.has((dentro + '/' + nombre).toLowerCase()); k++) nombre = pelado + ' (' + k + ')' + tipo;
+          puestos.add((dentro + '/' + nombre).toLowerCase());
           if (r.suelto) r.nombre = nombre;
           carpeta(dentro);
           FS.writeFile(dentro + '/' + nombre, datos, { canOwn: true });
@@ -490,7 +551,7 @@
     mal.slice(0, 3).forEach((t) => avisa(t + '.', 1));
     if (mal.length > 3) avisa('Y ' + (mal.length - 3) + ' archivos más que no se han podido leer.', 1);
     const rutas = [...raices.values()].map((r) => r.dir + '/' + r.nombre).filter((r) => { try { FS.stat(r); return true; } catch (e) { return false; } });
-    if (rutas.length) estudio('import', rutas.join('\n'), soltado ? 1 : 0);
+    if (rutas.length) estudio('import', rutas.join('\n'), soltado, cancion);
   }
   function carpeta(ruta) {
     let d = '';
@@ -519,6 +580,7 @@
       b = await new Promise((ok, no) => { const r = new Ctx(2, 1, 48000).decodeAudioData(datos, ok, no); if (r && r.catch) r.catch(no); });
     } catch (e) {
       console.warn('El navegador no abre', f.name, e);
+      if (segundos && /^video\//.test(f.type)) throw falla('no tiene sonido que este navegador sepa leer');
       return null;
     }
     const canales = Math.min(2, b.numberOfChannels), n = b.length, x = [];
@@ -554,13 +616,13 @@
       const lista = [...$(id).files].map((f) => ({ ruta: [f.name], f }));
       $(id).value = '';
       canvas.focus();
-      importa(lista, false);
+      importa(lista, 0);
     });
   }
 
   // Soltar archivos y carpetas (ordenador). El estudio mira donde han caido; los archivos llegan despues, cuando el navegador los lee.
   const conArchivos = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-  let quita = 0;
+  let quita = 0, soltados = 0;
   window.addEventListener('dragover', (e) => {
     e.preventDefault();
     if (!e.dataTransfer) return;
@@ -578,12 +640,13 @@
     const cosas = [...(e.dataTransfer.items || [])].map((it) => (it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
     const sueltos = [...e.dataTransfer.files].map((f) => ({ ruta: [f.name], f }));
     if (!cosas.length && !sueltos.length) return;
-    estudio('drop_at', e.clientX, e.clientY);
+    const vez = ++soltados;
+    estudio('drop_at', e.clientX, e.clientY, vez);
     canvas.focus();
-    if (!cosas.some((x) => x.isDirectory)) return importa(sueltos, true);
+    if (!cosas.some((x) => x.isDirectory)) return importa(sueltos, vez);
     Promise.all(cosas.map((x) => recorre(x, []))).then((r) => {
       const lista = r.flat();
-      if (lista.length) importa(lista, true);
+      if (lista.length) importa(lista, vez);
       else avisa('Esa carpeta está vacía.', 1);
     });
   });
@@ -696,28 +759,45 @@
   function teclado() {
     if (!abierto || !TACTIL || parado) return;
     const quiere = !!estudio('wants_text');
-    if (quiere && !conTeclado) { kbd.value = ''; kbd.focus(); conTeclado = true; }
+    if (quiere && !conTeclado) { campoLimpio(); kbd.focus(); conTeclado = true; }
     else if (!quiere && conTeclado) { kbd.blur(); canvas.focus(); conTeclado = false; }
   }
   // El foco debe darse dentro del gesto del usuario (iOS): se comprueba al levantar el dedo.
   canvas.addEventListener('touchend', () => { setTimeout(teclado, 0); teclado(); }, { passive: true });
   setInterval(() => { if (conTeclado) teclado(); }, 400);
-  // Lo escrito en el teclado del movil llega al estudio letra a letra; un texto largo de golpe, pegado.
-  kbd.addEventListener('input', () => {
-    const t = kbd.value;
-    kbd.value = '';
-    if (!t || !abierto) return;
-    if (t.length > 24) return pega(t);
-    for (const c of t) canvas.dispatchEvent(new KeyboardEvent('keypress', { key: c, charCode: c.codePointAt(0), bubbles: true }));
+  // Los teclados del movil corrigen y completan palabras, y el dictado las va cambiando: en cada paso se compara lo que hay en el campo con
+  // lo que ya se ha escrito en el estudio, y se borra y se pone solo la diferencia. Delante va una letra invisible: si desaparece, es que se
+  // ha borrado con el campo vacio.
+  const GUARDA = '\u200b';
+  let puesto = '';
+  function campoLimpio() { kbd.value = GUARDA; puesto = ''; try { kbd.setSelectionRange(1, 1); } catch (e) {} }
+  kbd.addEventListener('input', (e) => {
+    const t = kbd.value.replace(/\u200b/g, ''), falta = !kbd.value.includes(GUARDA);
+    if (!abierto) return campoLimpio();
+    const antes = [...puesto], ahora = [...t];
+    let igual = 0;
+    while (igual < antes.length && igual < ahora.length && antes[igual] === ahora[igual]) ++igual;
+    for (let n = antes.length - igual + (falta && !antes.length ? 1 : 0); n > 0; --n) for (const tipo of ['keydown', 'keyup']) tecla(tipo, 'Backspace', 'Backspace', { n: 8 });
+    const nuevo = ahora.slice(igual);
+    puesto = t;
+    if (nuevo.length > 24) pega(nuevo.join(''));  // un texto largo de golpe, pegado
+    else for (const c of nuevo) {
+      if (c === '\n') { for (const tipo of ['keydown', 'keyup']) tecla(tipo, 'Enter', 'Enter', { n: 13 }); continue; }
+      canvas.dispatchEvent(new KeyboardEvent('keypress', { key: c, charCode: c.codePointAt(0), bubbles: true }));
+    }
+    if (!e.isComposing && (falta || t.length > 300)) campoLimpio();
     estudio('wake');
   });
+  // Al tocar el estudio, el cursor puede haber cambiado de sitio: lo de antes ya no se corrige.
+  canvas.addEventListener('touchstart', () => { if (conTeclado && puesto) campoLimpio(); }, { passive: true });
   // Las teclas reales del campo oculto no llegan al estudio directamente (se duplicarian):
   // el texto entra por 'input' y las teclas especiales se reenvian abajo.
   for (const tipo of ['keypress', 'keyup']) kbd.addEventListener(tipo, (e) => e.stopPropagation());
   kbd.addEventListener('keydown', (e) => {
     e.stopPropagation();
     const n = { Backspace: 8, Enter: 13, Tab: 9, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[e.key];
-    if (!n) return;
+    if (!n || e.isComposing || (e.key === 'Backspace' && puesto)) return;  // lo del campo se borra en el campo, y se compara
+    if (e.key !== 'Backspace') campoLimpio();
     for (const tipo of ['keydown', 'keyup']) tecla(tipo, e.code || e.key, e.key, { n });
     e.preventDefault();
   });
@@ -727,8 +807,8 @@
     if (!parado && estudio('is_dirty')) { e.preventDefault(); e.returnValue = ''; }
   });
   // Al cambiar de app en el movil puede que la pagina no vuelva: se hace la copia y se guarda ya.
-  // Al esconderse, el movil puede cerrar la pagina sin avisar: lo que se este grabando se guarda entero ya.
-  function seVa() { estudio('autosave'); entera = true; if (abierto) persist(); }
+  // Al esconderse, el movil puede cerrar la pagina sin avisar: se guarda todo ya, tambien lo que se este grabando.
+  function seVa() { estudio('autosave'); if (abierto) { prisa = true; persist(); } }
   // Escondida no hay fotogramas, pero lo que se graba, los trabajos y la copia automatica tienen que seguir.
   let latido = setInterval(() => {
     if (!abierto || parado) return;
@@ -765,10 +845,32 @@
 
   // Los dos archivos grandes se piden a la vez y el aro cuenta lo que va llegando.
   const llega = { wasm: 0, data: 0 };
+  let ultimo = 0, quieto = false;  // cuando llego algo por ultima vez, y si ya se ha dicho que no llega nada
+  function sigue() {
+    ultimo = Date.now();
+    if (quieto) { quieto = false; $('err').style.display = 'none'; $('sigue').hidden = true; }
+  }
+  setInterval(() => {
+    if (abierto || quieto || !ultimo || Date.now() - ultimo < 20000 || (llega.wasm >= (PESO.wasm || 1) && llega.data >= (PESO.data || 1))) return;
+    quieto = true;
+    noArranca('La descarga se ha quedado parada. Mira tu conexión.', true);
+  }, 1000);
+  // Una recarga cada medio minuto como mucho: si el servidor sigue contestando otra cosa, recargar no lo arregla.
+  function puedeRecargar() {
+    try {
+      if (Date.now() - sessionStorage.getItem('surge-recarga') < 30000) return false;
+      sessionStorage.setItem('surge-recarga', Date.now());
+      return true;
+    } catch (e) { return false; }
+  }
   async function pide(cual, tipo) {
     const r = await fetch('surge.' + cual + '?v=' + V);
+    sigue();
     // Se ha cerrado la sesion: el servidor contesta con la pagina de entrada. Al recargar se llega a ella.
-    if (r.redirected || /text\/html/.test(r.headers.get('content-type') || '')) { location.reload(); return new Promise(() => {}); }
+    if (r.redirected || /text\/html/.test(r.headers.get('content-type') || '')) {
+      if (puedeRecargar()) { location.reload(); return new Promise(() => {}); }
+      throw new Error('el servidor contesta otra cosa');
+    }
     if (!r.ok) throw new Error('el servidor contesta ' + r.status);
     const total = PESO[cual] || 1;
     if (!r.body || !window.ReadableStream) { llega[cual] = total; return r; }
@@ -776,6 +878,7 @@
     return new Response(new ReadableStream({
       async pull(c) {
         const { done, value } = await lee.read();
+        sigue();
         if (done) { llega[cual] = total; c.close(); } else { llega[cual] += value.length; c.enqueue(value); }
         const p = Math.min(100, 100 * (llega.wasm + llega.data) / ((PESO.wasm || 1) + (PESO.data || 1)));
         $('aro').style.setProperty('--p', p.toFixed(1));
@@ -783,9 +886,10 @@
       }
     }), { headers: { 'Content-Type': tipo } });
   }
-  const sinRed = (e) => { console.warn(e); noArranca('No se ha podido descargar el estudio (' + (e.message || e) + '). Mira tu conexión.', true); };
+  const sinRed = (e) => { console.warn(e); ultimo = 0; noArranca('No se ha podido descargar el estudio (' + (e.message || e) + '). Mira tu conexión.', true); };
 
   async function arrancar() {
+    ultimo = Date.now();
     const wasm = pide('wasm', 'application/wasm');
     wasm.catch(() => {});
     let datos;

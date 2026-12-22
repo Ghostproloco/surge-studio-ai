@@ -26,6 +26,7 @@ struct BeatIdea {
     std::vector<float> shape, wave;      // la forma que se saca de sus notas, y su onda de verdad
     float grown = 0;                     // 0..1: el paso de una a otra
     double lookAt = 0;                   // dónde se dejó de oír (0..1)
+    double readyAt = -10;                // cuándo acabó de hacerse
     std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
     std::string error;
@@ -41,6 +42,7 @@ struct BeatUi {
     int count = 2;                       // cuántas ideas
     std::vector<BeatIdea> ideas;         // las más nuevas, primero
     int nextId = 1;
+    float headRoom = 0;                  // lo que ocupan los ejemplos bajo la frase
     std::map<std::string, int> named;    // cuántas ideas han salido con cada nombre
     bool toSong = true;                  // al tempo de la canción, cuando ya hay algo grabado
     bool atCursor = false;

@@ -103,7 +103,7 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     const bool roomy = ImGui::GetContentRegionAvail().x > 300 * s;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Altura");
-    ImGui::SetItemTooltip("La canción entera más aguda o más grave, sin cambiar la instrumental de tono: la melodía busca otras notas");
+    ImGui::SetItemTooltip("La canción entera más aguda o más grave, voz y música. La melodía es la misma.");
     ImGui::SameLine(ImGui::GetCursorStartPos().x + (roomy ? 84 * s : 60 * s));
     if (iconButton("##baja", Icon::Back, 27 * s, false, r.transpose <= -SongRequest::kMaxTranspose, "Un semitono más grave")) --r.transpose;
     ImGui::SameLine(0, 6 * s);
@@ -832,7 +832,7 @@ void songHeader(App& app, Act& act) {
     const bool voice = !platform::kIsWeb, wide = wd > 640 * s;
     const float vw = voice && wide ? 330 * s : 0, x = c.x + r + 14 * s, room = a.x + wd - vw - 14 * s - x;
     ImFont* const tf = fonts().title;
-    const float ts = std::floor(tf->FontSize * 0.70f), lh = ImGui::GetTextLineHeight(), ty = a.y + (h - ts - lh - 4 * s) * 0.5f;
+    const float ts = std::floor(tf->FontSize * ImGui::GetIO().FontGlobalScale * 0.70f), lh = ImGui::GetTextLineHeight(), ty = a.y + (h - ts - lh - 4 * s) * 0.5f;
     ImGui::PushFont(tf);
     const std::string title = fitText(d.title.empty() ? "Canción" : d.title.c_str(), room / 0.70f);
     ImGui::PopFont();
