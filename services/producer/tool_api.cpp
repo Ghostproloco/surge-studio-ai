@@ -1,54 +1,52 @@
-// SURGE PRODUCER · API de herramientas (1.6). Ver tool_api.h.
+// SURGE PRODUCER · API de herramientas. Ver tool_api.h.
 #include "services/producer/tool_api.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <map>
 
 #include "json.hpp"
 #include "services/compose/compose.h"
+#include "services/producer/language_internal.h"
 
 namespace surge {
 
 using nlohmann::json;
+using lang::decibels, lang::inQuotes, lang::number, lang::spoken;
+using Strs = std::vector<std::string>;
 
 namespace {
 
-std::string num(double v) {
-    char b[32];
-    if (std::fabs(v - std::round(v)) < 1e-6)
-        std::snprintf(b, sizeof b, "%.0f", v);
-    else
-        std::snprintf(b, sizeof b, "%.1f", v);
-    return b;
-}
-
-std::string dbText(double v) {
-    std::string s = (v > 0 ? "+" : "") + num(v);
-    for (char& c : s)
-        if (c == '.') c = ',';
-    return s + " dB";
-}
-
-// Valores ya validados de una llamada.
+// Los valores de una llamada, ya comprobados.
 struct Args {
     std::map<std::string, double> n;
     std::map<std::string, std::string> s;
     std::map<std::string, bool> b;
-    std::map<std::string, const ProducerTrack*> t;
+    std::map<std::string, ProducerTrack*> t;
     bool has(const std::string& k) const { return n.count(k) || s.count(k) || b.count(k) || t.count(k); }
+    double num(const std::string& k, double def = 0) const { return n.count(k) ? n.at(k) : def; }
+    std::string text(const std::string& k) const { return s.count(k) ? s.at(k) : std::string(); }
+    bool yes(const std::string& k) const { return b.count(k) && b.at(k); }
+    std::string who(const char* k = "track") const { return inQuotes(t.at(k)->name); }
 };
 
-using Builder = std::function<bool(const Args&, const ProducerContext&, std::vector<ProducerStep>&, std::string&)>;
+// Lo que sale de una llamada: sus pasos (ninguno: ya está así), o por qué no se puede.
+struct Made {
+    std::vector<ProducerStep> steps;
+    std::string error;
+};
+Made one(const std::string& command, const std::string& arg, const std::string& text) { return {{{command, arg, text}}, {}}; }
+Made no(const std::string& why) { return {{}, why}; }
+using Build = std::function<Made(const Args&, const ProducerContext&)>;
 
 struct Entry {
     ToolSpec spec;
-    Builder build;
+    Build build;
 };
 
+using T = ToolParamType;
 ToolParam P(const std::string& name, ToolParamType type, const std::string& desc, double mn = 0, double mx = 0) {
     ToolParam p;
     p.name = name;
@@ -58,401 +56,244 @@ ToolParam P(const std::string& name, ToolParamType type, const std::string& desc
     p.max = mx;
     return p;
 }
-ToolParam C(const std::string& name, const std::string& desc, std::vector<std::string> choices) {
-    ToolParam p = P(name, ToolParamType::Choice, desc);
+ToolParam C(const std::string& name, const std::string& desc, Strs choices) {
+    ToolParam p = P(name, T::Choice, desc);
     p.choices = std::move(choices);
+    return p;
+}
+ToolParam text(const std::string& name, const std::string& desc, size_t most, bool lines = false) {
+    ToolParam p = P(name, T::Text, desc);
+    p.maxLength = most;
+    p.lines = lines;
     return p;
 }
 ToolParam optional(ToolParam p) {
     p.required = false;
     return p;
 }
-ToolParam trackP() { return P("track", ToolParamType::Track, "Nombre exacto de la pista (o \"@ultima\" = la ultima creada)"); }
+ToolParam trackP(const char* name = "track", const char* desc = "Nombre exacto de la pista (o \"@ultima\", la última creada)") { return P(name, T::Track, desc); }
 
-void step(std::vector<ProducerStep>& out, const std::string& cmd, const std::string& arg, const std::string& text) {
-    out.push_back(ProducerStep{cmd, arg, text});
+const Strs kFx = {"eq", "compressor", "deesser", "gate", "reverb", "delay", "saturation", "limiter", "tune"};
+const Strs kTone = {"brillo", "agudos", "presencia", "dureza", "medios", "caja", "barro", "cuerpo", "graves", "pegada"};
+
+Strs with(Strs v, const char* x) {
+    v.push_back(x);
+    return v;
 }
-
-// Selecciona la pista de la llamada (los comandos de pista actuan sobre la seleccionada).
-void select(const Args& a, std::vector<ProducerStep>& out) {
-    const ProducerTrack* t = a.t.at("track");
-    if (t->id == "@ultima")
-        step(out, "track.select", "@ultima", "Seleccionar la ultima pista creada");
-    else
-        step(out, "track.select", t->id, "Seleccionar la pista '" + t->name + "'");
+// El nombre de una parte de la canción tal como está en ella. Vacío si no hay ninguna así.
+std::string sectionNamed(const ProducerContext& c, const std::string& asked) {
+    for (const ProducerSection& s : c.sections)
+        if (producerNormalize(s.name) == producerNormalize(asked)) return s.name;
+    return {};
 }
-
-const std::string& tname(const Args& a) { return a.t.at("track")->name; }
+Made noSection(const ProducerContext& c, const std::string& asked) {
+    std::string all;
+    for (const ProducerSection& s : c.sections) all += (all.empty() ? "" : ", ") + s.name;
+    return no("No hay ninguna parte " + inQuotes(asked) + (all.empty() ? ": la canción no tiene partes marcadas" : ". Están: " + all));
+}
 
 std::vector<Entry> buildCatalog() {
-    using T = ToolParamType;
     std::vector<Entry> c;
-    auto add = [&](std::string name, std::string desc, std::vector<ToolParam> params, Builder b, bool changes = true,
-                   bool destructive = false) {
-        Entry e;
-        e.spec.name = std::move(name);
-        e.spec.description = std::move(desc);
-        e.spec.params = std::move(params);
-        e.spec.changesProject = changes;
-        e.spec.destructive = destructive;
-        e.build = std::move(b);
-        c.push_back(std::move(e));
+    // Con un parámetro "track", la pista se elige sola antes de los pasos.
+    const auto add = [&](std::string name, std::string desc, std::vector<ToolParam> params, Build b, bool changes = true, bool destructive = false) {
+        c.push_back({{std::move(name), std::move(desc), std::move(params), changes, destructive}, std::move(b)});
     };
 
     // ---- Pistas ----
-    add("track_set_volume", "Pone el volumen (fader) de una pista en dB", {trackP(), P("db", T::Number, "dB", -60, 12)},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "track.set_volume", num(a.n.at("db")), "Volumen de '" + tname(a) + "' a " + dbText(a.n.at("db")));
-            return true;
-        });
-    add("track_adjust_volume", "Sube (positivo) o baja (negativo) el volumen de una pista tantos dB",
-        {trackP(), P("delta_db", T::Number, "dB a sumar", -24, 24)},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string& err) {
-            const ProducerTrack* t = a.t.at("track");
-            if (t->id == "@ultima") {
-                err = "track_adjust_volume: usa track_set_volume para una pista nueva";
-                return false;
-            }
-            const double d = a.n.at("delta_db");
-            const double v = std::clamp(t->volumeDb + d, -60.0, 12.0);
-            const_cast<ProducerTrack*>(t)->volumeDb = v;  // los pasos siguientes parten de aqui
-            select(a, o);
-            step(o, "track.set_volume", num(v),
-                 std::string(d >= 0 ? "Subir '" : "Bajar '") + t->name + "' " + num(std::fabs(d)) + " dB (queda en " + dbText(v) + ")");
-            return true;
-        });
-    add("track_set_pan", "Panorama de una pista: -100 izquierda, 0 centro, 100 derecha",
-        {trackP(), P("pan", T::Number, "-100..100", -100, 100)},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const double v = a.n.at("pan");
-            select(a, o);
-            step(o, "track.set_pan", num(v),
-                 "Panorama de '" + tname(a) + "' " +
-                     (v == 0 ? std::string("al centro") : num(std::fabs(v)) + (v < 0 ? " a la izquierda" : " a la derecha")));
-            return true;
-        });
-    add("track_mute", "Silencia (on=true) o vuelve a activar (on=false) una pista",
-        {trackP(), P("on", T::Boolean, "true = silenciada")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const ProducerTrack* t = a.t.at("track");
-            if (t->id != "@ultima" && t->mute == a.b.at("on")) return true;  // ya esta asi
-            // El plan trabaja sobre su propia copia del contexto: los pasos siguientes ven el cambio.
-            const_cast<ProducerTrack*>(t)->mute = a.b.at("on");
-            select(a, o);
-            step(o, "track.mute", "", (a.b.at("on") ? "Silenciar '" : "Volver a activar '") + t->name + "'");
-            return true;
-        });
-    add("track_solo", "Pone o quita el solo de una pista", {trackP(), P("on", T::Boolean, "true = en solo")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const ProducerTrack* t = a.t.at("track");
-            if (t->id != "@ultima" && t->solo == a.b.at("on")) return true;
-            const_cast<ProducerTrack*>(t)->solo = a.b.at("on");
-            select(a, o);
-            step(o, "track.solo", "", (a.b.at("on") ? "Solo en '" : "Quitar el solo de '") + t->name + "'");
-            return true;
-        });
-    add("track_rename", "Cambia el nombre de una pista", {trackP(), P("name", T::Text, "Nombre nuevo")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "track.rename", a.s.at("name"), "Renombrar '" + tname(a) + "' como '" + a.s.at("name") + "'");
-            return true;
-        });
-    add("track_duplicate", "Duplica una pista con sus clips y efectos", {trackP()},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "track.duplicate", "", "Duplicar la pista '" + tname(a) + "'");
-            return true;
-        });
-    add("track_delete", "Elimina una pista (se puede deshacer)", {trackP()},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "track.delete", "", "ELIMINAR la pista '" + tname(a) + "' (se puede deshacer)");
-            return true;
-        },
-        true, true);
-    add("track_output", "Envia la salida de una pista a un bus o al master",
-        {trackP(), P("bus", T::Bus, "Nombre del bus o \"master\"")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "track.output", a.s.at("bus"), "Salida de '" + tname(a) + "' a " + a.s.at("bus"));
-            return true;
-        });
-    add("track_send_reverb", "Envia una pista al bus de reverb (lo crea si no hay)",
-        {trackP(), optional(P("db", T::Number, "Nivel del envio en dB (por defecto -14)", -40, 0))},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const double db = a.n.count("db") ? a.n.at("db") : -14.0;
-            select(a, o);
-            step(o, "track.send_reverb", num(db), "Enviar '" + tname(a) + "' a la reverb (" + dbText(db) + ")");
-            return true;
-        });
-    add("track_create", "Crea una pista de audio vacia", {P("name", T::Text, "Nombre")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "track.create", a.s.at("name"), "Crear la pista '" + a.s.at("name") + "'");
-            return true;
-        });
-    add("track_create_vocal", "Crea una pista de voz (lista para grabar)", {P("name", T::Text, "Nombre")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "track.create_vocal", a.s.at("name"), "Crear la pista de voz '" + a.s.at("name") + "'");
-            return true;
-        });
-    add("track_create_instrument", "Crea una pista de instrumento vacia (synth, sampler o drums = bateria SURGE Drums)",
-        {C("kind", "Instrumento", {"synth", "sampler", "drums"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const std::string& k = a.s.at("kind");
-            if (k == "synth") step(o, "track.create_synth", "", "Crear una pista de SURGE Synth");
-            else if (k == "drums") step(o, "track.create_drums", "", "Crear una pista de bateria SURGE Drums");
-            else step(o, "track.create_sampler", "", "Crear una pista de Sampler");
-            return true;
-        });
+    add("track_set_volume", "Pone el volumen de una pista en dB", {trackP(), P("db", T::Number, "dB", -60, 6)}, [](const Args& a, auto&) {
+        a.t.at("track")->volumeDb = float(a.num("db"));   // los pasos siguientes parten de aquí
+        return one("track.set_volume", number(a.num("db")), "Volumen de " + a.who() + " a " + decibels(a.num("db")));
+    });
+    add("track_adjust_volume", "Sube (positivo) o baja (negativo) una pista tantos dB", {trackP(), P("delta_db", T::Number, "dB que se suman", -24, 24)}, [](const Args& a, auto&) {
+        ProducerTrack* t = a.t.at("track");
+        if (t->id == "@ultima") return no("track_adjust_volume: usa track_set_volume para una pista nueva");
+        const double d = a.num("delta_db"), v = std::clamp(double(t->volumeDb) + d, -60.0, 6.0);
+        t->volumeDb = float(v);
+        return one("track.set_volume", number(v), (d >= 0 ? "Subir " : "Bajar ") + a.who() + " " + spoken(std::fabs(d)) + " dB (queda en " + decibels(v) + ")");
+    });
+    add("track_set_pan", "Panorama de una pista: -100 izquierda, 0 centro, 100 derecha", {trackP(), P("pan", T::Number, "-100..100", -100, 100)}, [](const Args& a, auto&) {
+        return one("track.set_pan", number(a.num("pan")), a.who() + lang::panText(a.num("pan")));
+    });
+    add("track_mute", "Silencia (on=true) o vuelve a oír (on=false) una pista", {trackP(), P("on", T::Boolean, "true = en silencio")}, [](const Args& a, auto&) {
+        ProducerTrack* t = a.t.at("track");
+        if (t->id != "@ultima" && t->mute == a.yes("on")) return Made{};
+        t->mute = a.yes("on");
+        return one("track.mute", t->mute ? "on" : "off", (t->mute ? "Silenciar " : "Volver a oír ") + a.who());
+    });
+    add("track_solo", "Pone o quita el solo de una pista", {trackP(), P("on", T::Boolean, "true = en solo")}, [](const Args& a, auto&) {
+        ProducerTrack* t = a.t.at("track");
+        if (t->id != "@ultima" && t->solo == a.yes("on")) return Made{};
+        t->solo = a.yes("on");
+        return one("track.solo", t->solo ? "on" : "off", (t->solo ? "Que suene solo " : "Quitar el solo de ") + a.who());
+    });
+    add("track_rename", "Cambia el nombre de una pista", {trackP(), P("name", T::Text, "Nombre nuevo")}, [](const Args& a, auto&) { return one("track.rename", a.text("name"), a.who() + " pasa a llamarse " + inQuotes(a.text("name"))); });
+    add("track_duplicate", "Duplica una pista con sus clips y efectos", {trackP()}, [](const Args& a, auto&) { return one("track.duplicate", "", "Duplicar la pista " + a.who()); });
+    add("track_delete", "Borra una pista (se puede deshacer)", {trackP()}, [](const Args& a, auto&) { return one("track.delete", "", "BORRAR la pista " + a.who() + " (se puede deshacer)"); }, true, true);
+    add("track_output", "Manda la salida de una pista a un bus o al master", {trackP(), P("bus", T::Bus, "Nombre del bus o \"master\"")}, [](const Args& a, auto&) { return one("track.output", a.text("bus"), a.who() + " sale por " + a.text("bus")); });
+    add("track_send_reverb", "Pone reverb en una pista (por el bus de reverb; lo crea si no hay)", {trackP(), optional(P("db", T::Number, "Cuánta, en dB (por defecto -14)", -40, 0))}, [](const Args& a, auto&) {
+        return one("track.send_reverb", number(a.num("db", -14)), "Reverb en " + a.who() + " (" + decibels(a.num("db", -14)) + ")");
+    });
+    add("track_create", "Crea una pista de audio vacía", {P("name", T::Text, "Nombre")}, [](const Args& a, auto&) { return one("track.create", a.text("name"), "Crear la pista " + inQuotes(a.text("name"))); });
+    add("track_create_vocal", "Crea una pista de voz, lista para grabar", {P("name", T::Text, "Nombre")}, [](const Args& a, auto&) { return one("track.create_vocal", a.text("name"), "Crear la pista de voz " + inQuotes(a.text("name"))); });
+    const auto instrument = [](const std::string& words, std::string& sound) {
+        InstrumentType type = InstrumentType::Synth;
+        const InstrumentPreset* preset = nullptr;
+        if (!findInstrument(words, type, preset)) return false;
+        return sound = preset ? preset->name : instrumentInfo(type).name, true;
+    };
+    const char* const which = "Cualquiera, por su nombre: piano, guitarra, cuerdas, flauta, campanas, 808, sintetizador, sampler, batería...";
+    add("track_create_instrument", "Crea una pista de instrumento vacía, para tocarla o escribirle notas", {P("instrument", T::Text, which)}, [instrument](const Args& a, auto&) {
+        std::string sound;
+        if (!instrument(a.text("instrument"), sound)) return no("No hay ningún instrumento " + inQuotes(a.text("instrument")));
+        return one("track.create_instrument", a.text("instrument"), "Crear una pista de " + inQuotes(sound));
+    });
+    add("track_set_instrument", "Cambia el instrumento de una pista de instrumento", {trackP(), P("instrument", T::Text, which)}, [instrument](const Args& a, auto&) {
+        std::string sound;
+        if (!instrument(a.text("instrument"), sound)) return no("No hay ningún instrumento " + inQuotes(a.text("instrument")));
+        const ProducerTrack* t = a.t.at("track");
+        if (t->id != "@ultima" && !t->instrument) return no(a.who() + " es audio grabado: no se le puede cambiar el instrumento");
+        return one("track.instrument", a.text("instrument"), a.who() + " pasa a sonar con " + inQuotes(sound));
+    });
+    add("track_sidechain", "Que una pista baje un momento cada vez que suena otra (el bajo con el bombo)", {trackP(), trackP("source", "La pista que manda")}, [](const Args& a, auto&) {
+        const ProducerTrack* from = a.t.at("source");
+        if (from->id == a.t.at("track")->id || from->id == "@ultima") return no("La pista que manda tiene que ser otra que ya exista");
+        return one("track.sidechain", from->id, a.who() + " baja con cada golpe de " + a.who("source"));
+    });
 
-    // ---- Composicion (1.7): crean una pista de instrumento con notas en el cursor ----
-    {
-        ToolParam prog = P("progression", T::Text, "Grados (I V vi IV, i VI III VII, ii7 V7 Imaj7) o acordes (Am F C G)");
-        prog.maxLength = 120;
-        add("compose_chords", "Crea acordes en una pista nueva (en la tonalidad del proyecto)",
-            {optional(prog), optional(C("rhythm", "Ritmo", {"sostenidos", "blancas", "negras", "corcheas", "arpegio", "tresillo"}))},
-            [](const Args& a, const ProducerContext& ctx, std::vector<ProducerStep>& o, std::string& err) {
-                std::string p = a.s.count("progression") ? a.s.at("progression") : "";
-                if (!p.empty()) {
-                    int key = 0;
-                    pitch::Scale sc = pitch::Scale::Major;
-                    if (!ctx.key.empty()) pitch::parseKey(ctx.key, key, sc);
-                    std::vector<compose::Chord> chords;
-                    if (!compose::parseProgression(p, key, sc, chords, err)) return false;
-                }
-                const std::string r = a.s.count("rhythm") ? a.s.at("rhythm") : "";
-                step(o, "compose.chords", p + (r.empty() ? "" : " @" + r),
-                     "Crear acordes" + (p.empty() ? std::string() : ": " + p) + (r.empty() ? "" : " (" + r + ")"));
-                return true;
-            });
-    }
-    add("compose_bass", "Crea la linea de bajo de la progresion en una pista nueva",
-        {optional(C("style", "Estilo", {"fundamental", "corcheas", "octavas", "tresillo"}))},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const std::string st = a.s.count("style") ? a.s.at("style") : "";
-            step(o, "compose.bass", st, "Crear el bajo" + (st.empty() ? std::string() : " (" + st + ")"));
-            return true;
+    // ---- Una instrumental o una canción enteras ----
+    add("beat_create", "Crea una instrumental entera, o cambia la que hay, con una frase en español", {text("request", "Cómo la quiere la persona, con sus palabras y sin resumir", 300)}, [](const Args& a, auto&) { return one("beat.create", a.text("request"), "Instrumental: " + a.text("request")); });
+    add("song_create", "Abre «Canción desde la letra» con la letra y el estilo puestos. La letra la escribe la persona, nunca tú", {text("lyrics", "La letra tal como la ha dado la persona, con sus saltos de línea", 12000, true), optional(text("style", "El estilo, con sus palabras: trap triste con guitarra", 200))},
+        [](const Args& a, auto&) { return one("song.open", a.text("style") + "\n" + a.text("lyrics"), "Abrir «Canción desde la letra» con tu letra" + (a.text("style").empty() ? "" : " y este estilo: " + inQuotes(a.text("style")))); }, false);
+    const auto song = [](const ProducerContext& x) { return x.song; };
+    const char* const noSong = "Esta canción no está hecha desde una letra: primero hay que crearla con song_create";
+    add("song_sing", "Canta con la voz entrenada los versos que falten", {}, [=](const Args&, const ProducerContext& x) { return song(x) ? one("song.sing", "", "Cantar los versos que faltan con tu voz entrenada") : no(noSong); });
+    add("song_line", "Una parte o una línea de la canción: otra toma, otra melodía u otra letra", {text("where", "Verso 2 | Estribillo | Verso 1, línea 3 | «lo que dice»", 160), C("what", "toma = cantarla otra vez", {"toma", "melodia", "letra"}), optional(text("text", "La letra nueva, si what=letra", 2000, true))},
+        [=](const Args& a, const ProducerContext& x) {
+            const std::string where = a.text("where"), what = a.text("what");
+            if (!song(x)) return no(noSong);
+            if (what == "toma") return one("song.again", where, "Cantar otra vez " + inQuotes(where));
+            if (what == "melodia") return one("song.melody", where, "Otra melodía para " + inQuotes(where));
+            if (a.text("text").empty()) return no("song_line: falta 'text' con la letra nueva");
+            return one("song.rewrite", where + "\n" + a.text("text"), "Cambiar la letra de " + inQuotes(where) + " por: " + inQuotes(a.text("text")));
         });
-    add("compose_drums", "Crea un patron de bateria (SURGE Drums) en una pista nueva",
-        {C("style", "Estilo", {"reggaeton", "trap", "boombap", "pop", "house", "rock"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "compose.drums", a.s.at("style"), "Crear una bateria de " + a.s.at("style"));
-            return true;
-        });
-    add("compose_melody", "Crea una melodia sobre la progresion en una pista nueva",
-        {optional(C("notes", "Cantidad de notas (otra = otra variacion)", {"pocas", "normal", "muchas", "otra"}))},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const std::string d = a.s.count("notes") ? a.s.at("notes") : "";
-            step(o, "compose.melody", d, "Crear una melodia" + (d.empty() ? std::string() : " (" + d + ")"));
-            return true;
-        });
-    add("beat_create", "Crea una instrumental entera, o cambia la que hay, a partir de una frase en espanol",
-        {P("request", T::Text, "Como la quiere la persona, con sus palabras y sin resumir")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "beat.create", a.s.at("request"), "Instrumental: " + a.s.at("request"));
-            return true;
-        });
+    add("song_change", "Cambia la canción hecha desde la letra con una frase: más lenta, con piano, sin coros, rapeada", {text("request", "El cambio, con palabras de la persona", 200)}, [=](const Args& a, const ProducerContext& x) { return song(x) ? one("song.change", a.text("request"), "Cambiar la canción: " + a.text("request")) : no(noSong); });
 
-    // ---- Edicion inteligente (1.8) ----
-    add("edit_strip_silence", "Quita los silencios de los clips de audio de una pista", {trackP()},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "edit.strip_silence", "", "Quitar los silencios de '" + tname(a) + "'");
-            return true;
-        });
-    add("edit_breaths", "Baja (o quita) las respiraciones de una pista de voz",
-        {trackP(), C("mode", "bajar o quitar", {"bajar", "quitar"}),
-         optional(P("db", T::Number, "dB a bajar (si mode=bajar)", -40, -1))},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            if (a.s.at("mode") == "quitar") {
-                step(o, "edit.breaths", "quitar", "Quitar las respiraciones de '" + tname(a) + "'");
-            } else {
-                const double db = a.n.count("db") ? a.n.at("db") : -10.0;
-                char v[16];
-                std::snprintf(v, sizeof v, "%.0f", db);
-                step(o, "edit.breaths", v, "Bajar " + std::string(v + 1) + " dB las respiraciones de '" + tname(a) + "'");
-            }
-            return true;
-        });
-    add("edit_split_transients", "Divide los clips de una pista en cada golpe (y opcionalmente los pone a tiempo)",
-        {trackP(), optional(P("quantize", T::Boolean, "true = mover cada golpe a la rejilla"))},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            const bool q = a.b.count("quantize") && a.b.at("quantize");
-            step(o, "edit.split_transients", q ? "cuantizar" : "",
-                 "Dividir '" + tname(a) + "' en cada golpe" + (q ? " y ponerlos a tiempo" : ""));
-            return true;
-        });
-    add("edit_align", "Alinea en el tiempo un doble (o coros) con la pista guia (la voz principal)",
-        {trackP(), P("guide", T::Track, "Pista guia (nombre exacto)")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string& err) {
-            const ProducerTrack* g = a.t.at("guide");
-            if (g->id == a.t.at("track")->id || g->id == "@ultima") {
-                err = "La guia tiene que ser otra pista que ya exista";
-                return false;
-            }
-            select(a, o);
-            step(o, "edit.align", g->name, "Alinear '" + tname(a) + "' con '" + g->name + "'");
-            return true;
-        });
+    // ---- Componer por piezas: cada una, en una pista nueva en el cursor ----
+    add("compose_chords", "Crea acordes en una pista nueva, en la tonalidad de la canción", {optional(text("progression", "Grados (I V vi IV, i VI III VII) o acordes (Am F C G)", 120)), optional(C("rhythm", "Ritmo", {"sostenidos", "blancas", "negras", "corcheas", "arpegio", "tresillo"}))}, [](const Args& a, const ProducerContext& x) {
+        const std::string p = a.text("progression"), r = a.text("rhythm");
+        int key = 0;
+        pitch::Scale scale = pitch::Scale::Major;
+        if (!x.key.empty()) pitch::parseKey(x.key, key, scale);
+        std::vector<compose::Chord> chords;
+        if (std::string why; !p.empty() && !compose::parseProgression(p, key, scale, chords, why)) return no(why);
+        return one("compose.chords", p + (r.empty() ? "" : " @" + r), "Crear unos acordes" + (p.empty() ? std::string() : ": " + p) + (r.empty() ? "" : ", en " + r));
+    });
+    const auto detail = [](const std::string& x) { return x.empty() ? std::string() : " (" + x + ")"; };
+    add("compose_bass", "Crea el bajo de esos acordes en una pista nueva", {optional(C("style", "Estilo", {"fundamental", "corcheas", "octavas", "tresillo"}))}, [=](const Args& a, auto&) { return one("compose.bass", a.text("style"), "Crear un bajo" + detail(a.text("style"))); });
+    add("compose_drums", "Crea un ritmo de batería en una pista nueva", {C("style", "Estilo", {"reggaeton", "trap", "boombap", "pop", "house", "rock"})}, [](const Args& a, auto&) { return one("compose.drums", a.text("style"), "Crear una batería de " + a.text("style")); });
+    add("compose_melody", "Crea una melodía sobre esos acordes en una pista nueva", {optional(C("notes", "Cuántas notas (otra = otra distinta)", {"pocas", "normal", "muchas", "otra"}))}, [=](const Args& a, auto&) { return one("compose.melody", a.text("notes"), "Crear una melodía" + detail(a.text("notes"))); });
 
-    // ---- Efectos y voz ----
-    add("fx_add", "Anade un efecto SURGE al final de la cadena de una pista",
-        {trackP(), C("effect", "Efecto", {"eq", "compressor", "deesser", "gate", "reverb", "delay", "saturation", "limiter", "tune"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "fx.add", a.s.at("effect"), "Anadir " + a.s.at("effect") + " a '" + tname(a) + "'");
-            return true;
-        });
-    add("fx_vocal_chain", "Pone la cadena de voz basica (corte de graves, de-esser, compresor, EQ de presencia)", {trackP()},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "fx.vocal_chain", "", "Cadena de voz basica en '" + tname(a) + "'");
-            return true;
-        });
-    add("vocal_analyze", "Analiza la toma de voz de una pista (nivel, ruido, eses, respiraciones, tono)", {trackP()},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "vocal.analyze", "", "Analizar la toma de '" + tname(a) + "'");
-            return true;
-        },
-        false);
-    add("vocal_chain", "Analiza la voz y le pone una cadena ajustada a lo medido, segun el estilo",
-        {trackP(), C("style", "Estilo", {"urbano", "pop", "rnb", "rap", "podcast"}),
-         optional(P("tune", T::Boolean, "true = con afinacion automatica"))},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            const bool tune = a.b.count("tune") && a.b.at("tune");
-            select(a, o);
-            step(o, "vocal.chain", a.s.at("style") + (tune ? " afinar" : ""),
-                 "Cadena de voz " + a.s.at("style") + (tune ? " con afinacion" : "") + " en '" + tname(a) + "'");
-            return true;
-        });
-    add("vocal_parts", "Crea dobles o una armonia de una voz en una pista nueva",
-        {trackP(), C("part", "Voz nueva", {"dobles", "tercera", "tercera-abajo", "quinta", "octava-abajo"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            select(a, o);
-            step(o, "vocal.parts", a.s.at("part"), "Crear " + a.s.at("part") + " de '" + tname(a) + "'");
-            return true;
-        });
+    // ---- La voz y los clips ----
+    add("edit_strip_silence", "Quita los silencios de los clips de audio de una pista", {trackP()}, [](const Args& a, auto&) { return one("edit.strip_silence", "", "Quitar los silencios de " + a.who()); });
+    add("edit_breaths", "Baja o quita las respiraciones de una voz", {trackP(), C("mode", "bajar o quitar", {"bajar", "quitar"}), optional(P("db", T::Number, "dB que se bajan (con mode=bajar)", -40, -1))}, [](const Args& a, auto&) {
+        const bool all = a.text("mode") == "quitar";
+        return one("edit.breaths", all ? "quitar" : number(std::round(a.num("db", -10))), (all ? "Quitar" : "Bajar " + spoken(std::fabs(std::round(a.num("db", -10)))) + " dB") + " las respiraciones de " + a.who());
+    });
+    add("edit_split_transients", "Corta los clips de una pista en cada golpe y, si se pide, los pone a tiempo", {trackP(), optional(P("quantize", T::Boolean, "true = mover cada golpe a la cuadrícula"))}, [](const Args& a, auto&) {
+        return one("edit.split_transients", a.yes("quantize") ? "cuantizar" : "", "Cortar " + a.who() + " en cada golpe" + (a.yes("quantize") ? " y ponerlos a tiempo" : ""));
+    });
+    add("edit_align", "Cuadra en el tiempo un doble o unos coros con la voz principal", {trackP(), trackP("guide", "La voz con la que se cuadra")}, [](const Args& a, auto&) {
+        const ProducerTrack* g = a.t.at("guide");
+        if (g->id == a.t.at("track")->id || g->id == "@ultima") return no("La guía tiene que ser otra pista que ya exista");
+        return one("edit.align", g->name, "Cuadrar " + a.who() + " con " + a.who("guide"));
+    });
+    add("vocal_analyze", "Escucha una voz y dice cómo está: nivel, ruido, eses, respiraciones y tono", {trackP()}, [](const Args& a, auto&) { return one("vocal.analyze", "", "Escuchar " + a.who() + " y decir cómo está"); }, false);
+    add("vocal_chain", "Escucha la voz y le pone una cadena de efectos a su medida", {trackP(), C("style", "Estilo", {"urbano", "pop", "rnb", "rap", "podcast"}), optional(P("tune", T::Boolean, "true = con autotune"))}, [](const Args& a, auto&) {
+        return one("vocal.chain", a.text("style") + (a.yes("tune") ? " afinar" : ""), "Cadena de voz de " + a.text("style") + (a.yes("tune") ? ", con autotune," : "") + " en " + a.who());
+    });
+    add("vocal_parts", "Crea dobles o una segunda voz a partir de una voz", {trackP(), C("part", "Qué voz", {"dobles", "tercera", "tercera-abajo", "quinta", "octava-abajo"})}, [](const Args& a, auto&) { return one("vocal.parts", a.text("part"), "Crear " + a.text("part") + " a partir de " + a.who()); });
 
-    // ---- Buses y master ----
-    add("bus_create", "Crea un bus (vacio, con reverb o con delay)", {C("kind", "Tipo", {"vacio", "reverb", "delay"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "bus.create", a.s.at("kind"), "Crear un bus " + a.s.at("kind"));
-            return true;
-        });
-    add("bus_output", "Envia la salida de un bus a otro bus o al master",
-        {P("bus", T::Bus, "Bus de origen"), P("to", T::Bus, "Bus de destino o \"master\"")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string& err) {
-            if (a.s.at("bus") == "master") {
-                err = "El master no tiene salida a un bus";
-                return false;
-            }
-            step(o, "bus.output", a.s.at("bus") + " > " + a.s.at("to"), "Salida del bus " + a.s.at("bus") + " a " + a.s.at("to"));
-            return true;
-        });
-    add("master_auto", "Masteriza la cancion para un destino", {C("target", "Destino", {"streaming", "apple", "loud", "podcast"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "master.auto", a.s.at("target"), "Masterizar para " + a.s.at("target"));
-            return true;
-        });
-    add("master_remove", "Quita el mastering automatico", {},
-        [](const Args&, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "master.remove", "", "Quitar el mastering automatico");
-            return true;
-        });
-    add("master_limiter", "Anade un limitador al master", {},
-        [](const Args&, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "fx.master_limiter", "", "Anadir un limitador al master");
-            return true;
-        });
-    add("master_volume", "Volumen del master en dB", {P("db", T::Number, "dB", -60, 12)},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "mixer.master_volume", num(a.n.at("db")), "Volumen del master a " + dbText(a.n.at("db")));
-            return true;
-        });
-    add("auto_mix", "Mezcla automatica (volumenes, cadena de voz, reverb) y mastering opcional",
-        {C("target", "Mastering despues", {"streaming", "apple", "loud", "podcast", "none"})},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "producer.auto", a.s.at("target"),
-                 "Mezcla automatica" + (a.s.at("target") == "none" ? std::string() : " y mastering para " + a.s.at("target")));
-            return true;
-        });
+    // ---- Efectos y color ----
+    add("fx_add", "Pone un efecto en una pista", {trackP(), C("effect", "Efecto", kFx)}, [](const Args& a, auto&) { return one("fx.add", a.text("effect"), "Poner " + a.text("effect") + " en " + a.who()); });
+    add("fx_remove", "Quita un efecto de una pista, o todos", {trackP(), C("effect", "Efecto", with(kFx, "todos"))}, [](const Args& a, auto&) { return one("fx.remove", a.text("effect"), a.text("effect") == "todos" ? "Quitar todos los efectos de " + a.who() : "Quitar " + a.text("effect") + " de " + a.who()); });
+    add("fx_adjust", "Más (positivo) o menos (negativo) de un efecto que ya tiene la pista", {trackP(), C("effect", "Efecto", kFx), P("steps", T::Number, "1 = un poco más; -1 = un poco menos", -3, 3)}, [](const Args& a, auto&) {
+        return a.num("steps") == 0 ? Made{} : one("fx.nudge", a.text("effect") + " " + number(a.num("steps")), (a.num("steps") > 0 ? "Más " : "Menos ") + a.text("effect") + " en " + a.who());
+    });
+    add("tone", "Da (positivo) o quita (negativo) brillo, cuerpo, graves... a una pista", {trackP(), C("quality", "caja = sonido a lata", kTone), P("db", T::Number, "dB", -9, 9)}, [](const Args& a, auto&) {
+        return a.num("db") == 0 ? Made{} : one("tone.shape", a.text("quality") + " " + number(a.num("db")), (a.num("db") > 0 ? "Más " : "Menos ") + a.text("quality") + " en " + a.who());
+    });
+    add("mix_tone", "Lo mismo que tone, en toda la mezcla", {C("quality", "Cualidad", kTone), P("db", T::Number, "dB", -9, 9)}, [](const Args& a, auto&) {
+        return a.num("db") == 0 ? Made{} : one("tone.master", a.text("quality") + " " + number(a.num("db")), (a.num("db") > 0 ? "Más " : "Menos ") + a.text("quality") + " en toda la mezcla");
+    });
 
-    // ---- Proyecto, transporte y exportacion ----
-    add("project_set_tempo", "Cambia el tempo", {P("bpm", T::Number, "BPM", 20, 300)},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "project.set_tempo", num(a.n.at("bpm")), "Tempo a " + num(a.n.at("bpm")) + " BPM");
-            return true;
-        });
-    add("project_set_key", "Declara la tonalidad (p. ej. C, F#m, Bbm)", {P("key", T::Text, "Tonalidad")},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string& err) {
-            const std::string& k = a.s.at("key");
-            size_t i = 0;
-            bool ok = !k.empty() && k[0] >= 'A' && k[0] <= 'G';
-            i = 1;
-            if (ok && i < k.size() && (k[i] == '#' || k[i] == 'b')) ++i;
-            if (ok && i < k.size() && k[i] == 'm') ++i;
-            if (!ok || i != k.size()) {
-                err = "Tonalidad no valida: " + k + " (ejemplos: C, F#m, Bbm)";
-                return false;
-            }
-            step(o, "project.set_key", k, "Tonalidad " + k);
-            return true;
-        });
-    add("transport_play", "Reproduce", {},
-        [](const Args&, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "transport.play", "", "Reproducir");
-            return true;
-        },
-        false);
-    add("transport_stop", "Detiene la reproduccion", {},
-        [](const Args&, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "transport.stop", "", "Detener");
-            return true;
-        },
-        false);
-    add("transport_seek", "Lleva el cursor a un tiempo", {P("seconds", T::Number, "Segundos", 0, 36000)},
-        [](const Args& a, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "transport.seek", num(a.n.at("seconds")), "Ir a " + num(a.n.at("seconds")) + " s");
-            return true;
-        },
-        false);
-    add("export_song", "Exporta la cancion completa y verifica el archivo",
-        {C("format", "Formato", {"wav", "wav16", "wav32", "flac", "flac16", "mp3", "mp3v0", "mp3192"})},
-        [](const Args& a, const ProducerContext& ctx, std::vector<ProducerStep>& o, std::string& err) {
-            if (ctx.web && a.s.at("format").rfind("mp3", 0) == 0) {
-                err = "La version web no exporta MP3";
-                return false;
-            }
-            step(o, "render.export", a.s.at("format"), "Preparar la exportacion en " + a.s.at("format"));
-            step(o, "render.run", "", "Exportar la cancion y verificar el archivo");
-            return true;
-        },
-        false);
-    add("undo", "Deshace el ultimo cambio", {},
-        [](const Args&, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "history.undo", "", "Deshacer el ultimo cambio");
-            return true;
-        });
-    add("redo", "Rehace", {},
-        [](const Args&, const ProducerContext&, std::vector<ProducerStep>& o, std::string&) {
-            step(o, "history.redo", "", "Rehacer");
-            return true;
-        });
-    add("open_window", "Abre una ventana del programa",
-        {C("window", "Ventana", {"master", "vocal", "tune", "restore", "stems", "lyrics", "prompter", "voice_lab", "fx_editor"})},
-        [](const Args& a, const ProducerContext& ctx, std::vector<ProducerStep>& o, std::string& err) {
-            if (ctx.web && a.s.at("window") == "stems") {
-                err = "La version web no separa pistas";
-                return false;
-            }
-            step(o, "view." + a.s.at("window"), "", "Abrir la ventana " + a.s.at("window"));
-            return true;
-        },
-        false);
+    // ---- Las partes de la canción ----
+    add("section_volume", "Sube o baja una parte de la canción, entera o en una sola pista", {text("section", "Nombre exacto de la parte: Estribillo", 64), P("db", T::Number, "dB (-60 = callarla)", -60, 9), optional(trackP())}, [](const Args& a, const ProducerContext& x) {
+        const std::string part = sectionNamed(x, a.text("section"));
+        if (part.empty()) return noSection(x, a.text("section"));
+        return one(a.t.count("track") ? "section.gain" : "section.gain_all", number(a.num("db")) + " " + part, decibels(a.num("db")) + (a.t.count("track") ? " a " + a.who() : std::string()) + " en " + part);
+    });
+    add("section_action", "Hace algo con una parte de la canción", {text("section", "Nombre exacto de la parte", 64), C("action", "bucle = repetirla en bucle; mitad = dejarla en la mitad", {"ir", "bucle", "repetir", "mitad", "quitar"})}, [](const Args& a, const ProducerContext& x) {
+        static const std::map<std::string, std::pair<const char*, const char*>> k = {{"ir", {"section.go", "Ir a "}}, {"bucle", {"section.loop", "Repetir en bucle "}}, {"repetir", {"section.repeat", "Repetir a continuación "}}, {"mitad", {"section.halve", "Dejar en la mitad "}}, {"quitar", {"section.delete", "QUITAR y juntar lo de después: "}}};
+        const std::string part = sectionNamed(x, a.text("section"));
+        return part.empty() ? noSection(x, a.text("section")) : one(k.at(a.text("action")).first, part, k.at(a.text("action")).second + part);
+    });
+    add("song_edges", "Cómo empieza y acaba la canción", {C("what", "entrar = que entre poco a poco; apagar = que se vaya apagando", {"entrar", "apagar", "quitar_silencio_inicio", "quitar_silencio_final"}), optional(P("seconds", T::Number, "Segundos (entrar y apagar)", 1, 30))}, [](const Args& a, auto&) {
+        const std::string w = a.text("what");
+        if (w == "quitar_silencio_inicio") return one("song.trim_start", "", "Quitar el silencio del principio");
+        if (w == "quitar_silencio_final") return one("song.trim_end", "", "Quitar el silencio del final");
+        const double s = a.num("seconds", w == "entrar" ? 3 : 6);
+        return one(w == "entrar" ? "song.fade_in" : "song.fade_out", number(s), (w == "entrar" ? "Que la canción entre poco a poco (" : "Que la canción se vaya apagando al final (") + spoken(s) + " segundos)");
+    });
+    add("song_cut", "Quita un trozo de la canción, en todas las pistas, y junta lo demás", {P("from", T::Number, "Desde qué segundo", 0, 36000), optional(P("to", T::Number, "Hasta qué segundo; sin él, hasta el final", 0, 36000))}, [](const Args& a, auto&) {
+        const double from = a.num("from"), to = a.num("to", -1);
+        if (to >= 0 && to <= from) return no("song_cut: 'to' tiene que ser mayor que 'from'");
+        return one("song.cut", number(from) + (to < 0 ? " fin" : " " + number(to)), to < 0 ? "Quitar todo lo que hay después de " + lang::clock(from) : "Quitar de " + lang::clock(from) + " a " + lang::clock(to));
+    });
+    add("track_fill", "Repite una pista hasta el final de la canción", {trackP()}, [](const Args& a, auto&) { return one("track.fill", "", "Repetir " + a.who() + " hasta el final de la canción"); });
+
+    // ---- Buses, mezcla y master ----
+    add("bus_create", "Crea un bus vacío, con reverb o con eco", {C("kind", "Tipo", {"vacio", "reverb", "delay"})}, [](const Args& a, auto&) { return one("bus.create", a.text("kind"), "Crear un bus" + (a.text("kind") == "vacio" ? std::string() : " de " + a.text("kind"))); });
+    add("bus_output", "Manda la salida de un bus a otro bus o al master", {P("bus", T::Bus, "Bus de origen"), P("to", T::Bus, "Bus de destino o \"master\"")}, [](const Args& a, auto&) {
+        return a.text("bus") == "master" ? no("El master no sale por ningún bus") : one("bus.output", a.text("bus") + " > " + a.text("to"), "El bus " + a.text("bus") + " sale por " + a.text("to"));
+    });
+    add("auto_mix", "Mezcla la canción entera (volumen, cadena de voz y reverb) y, si se pide, la masteriza", {C("target", "Mastering después", {"streaming", "apple", "loud", "podcast", "none"})}, [](const Args& a, auto&) { return one("producer.auto", a.text("target"), lang::goalText("producer.auto", a.text("target"))); });
+    add("master_auto", "Masteriza la canción para un destino", {C("target", "streaming = Spotify y YouTube", {"streaming", "apple", "loud", "podcast"})}, [](const Args& a, auto&) { return one("master.auto", a.text("target"), lang::goalText("master.auto", a.text("target"))); });
+    add("master_remove", "Quita el mastering", {}, [](auto&, auto&) { return one("master.remove", "", "Quitar el mastering"); });
+    add("master_limiter", "Pone un limitador en el master", {}, [](auto&, auto&) { return one("fx.master_limiter", "", "Limitador en toda la mezcla"); });
+    add("master_volume", "Volumen general en dB", {P("db", T::Number, "dB", -60, 6)}, [](const Args& a, auto&) { return one("mixer.master_volume", number(a.num("db")), "Volumen general a " + decibels(a.num("db"))); });
+
+    // ---- Proyecto, transporte y archivo ----
+    add("project_set_tempo", "Dice a qué tempo va la canción (los audios no cambian de velocidad)", {P("bpm", T::Number, "BPM", 40, 300)}, [](const Args& a, auto&) { return one("project.set_tempo", number(a.num("bpm")), "Tempo a " + spoken(a.num("bpm")) + " BPM"); });
+    add("project_speed", "Hace que la canción entera vaya más rápida o más lenta, audios incluidos", {P("bpm", T::Number, "El tempo nuevo", 40, 300)}, [](const Args& a, auto&) { return one("project.speed", number(a.num("bpm")), "Que toda la canción vaya a " + spoken(a.num("bpm")) + " BPM"); });
+    add("project_set_key", "Dice en qué tonalidad está la canción (C, F#m, Bbm)", {P("key", T::Text, "Tonalidad")}, [](const Args& a, auto&) {
+        const std::string& k = a.s.at("key");
+        size_t i = 1;
+        const bool letter = k[0] >= 'A' && k[0] <= 'G';
+        if (i < k.size() && (k[i] == '#' || k[i] == 'b')) ++i;
+        if (i < k.size() && k[i] == 'm') ++i;
+        return letter && i == k.size() ? one("project.set_key", k, "Tonalidad: " + lang::keyText(k)) : no("Esa tonalidad no vale: " + k + " (ejemplos: C, F#m, Bbm)");
+    });
+    add("project_transpose", "Sube o baja el tono de toda la canción, menos la batería", {P("semitones", T::Integer, "Semitonos", -12, 12)}, [](const Args& a, auto&) {
+        const double n = a.num("semitones");
+        return n == 0 ? Made{} : one("project.transpose", number(n), (n > 0 ? "Subir toda la canción " : "Bajar toda la canción ") + number(std::fabs(n)) + (std::fabs(n) == 1 ? " semitono" : " semitonos"));
+    });
+    add("transport_play", "Reproduce", {}, [](auto&, auto&) { return one("transport.play", "", "Reproducir"); }, false);
+    add("transport_stop", "Para la reproducción", {}, [](auto&, auto&) { return one("transport.stop", "", "Parar"); }, false);
+    add("transport_seek", "Lleva el cursor a un momento", {P("seconds", T::Number, "Segundos", 0, 36000)}, [](const Args& a, auto&) { return one("transport.seek", number(a.num("seconds")), "Ir al " + lang::clock(a.num("seconds"))); }, false);
+    add("listen", "Escucha la canción y dice cómo está", {C("topic", "Qué se quiere saber", {"todo", "volumen", "recortes", "tono", "tempo", "movil"})}, [](const Args& a, auto&) { return one("producer.listen", a.text("topic"), "Escuchar la canción y decir cómo está"); }, false);
+    add("export_song", "Guarda la canción en un archivo", {C("format", "Formato", {"wav", "wav16", "wav32", "flac", "flac16", "mp3", "mp3v0", "mp3192"}), optional(P("stems", T::Boolean, "true = cada pista en su archivo"))}, [](const Args& a, const ProducerContext& x) {
+        if (x.web && a.text("format").rfind("mp3", 0) == 0) return no("En la web no se puede guardar en MP3");
+        Made m = one("render.export", a.text("format") + (a.yes("stems") ? " pistas" : ""), (a.yes("stems") ? "Exportar cada pista en " : "Exportar en ") + a.text("format"));
+        m.steps.push_back({"render.run", "", "Guardar el archivo y comprobarlo"});
+        return m;
+    }, false);
+    add("undo", "Deshace el último cambio", {}, [](auto&, auto&) { return one("history.undo", "", "Deshacer lo último"); });
+    add("redo", "Rehace", {}, [](auto&, auto&) { return one("history.redo", "", "Rehacer"); });
+    add("open_window", "Abre una ventana del programa", {C("window", "Ventana", {"mixer", "master", "vocal", "tune", "restore", "stems", "lyrics", "prompter", "voice_lab", "train_voice", "links", "compose", "pianoroll", "smartedit", "fx_editor"})}, [](const Args& a, const ProducerContext& x) {
+        const std::string w = a.text("window");
+        if (x.web && (w == "stems" || w == "links" || w == "train_voice")) return no("Eso solo está en el programa de Windows");
+        return one(w == "links" ? "media.links" : w == "train_voice" ? "voice.train" : "view." + w, "", "Abrir la ventana " + w);
+    }, false);
     return c;
 }
 
@@ -469,30 +310,19 @@ const Entry* findEntry(const std::string& name) {
     return nullptr;
 }
 
-// Texto de un modelo: sin caracteres de control, sin espacios a los lados, longitud limitada.
-bool cleanText(const json& v, size_t maxLen, std::string& out, std::string& err, const std::string& name) {
-    if (!v.is_string()) {
-        err = "'" + name + "' debe ser texto";
-        return false;
-    }
+// Texto de un modelo: sin caracteres de control (en una letra valen los saltos de línea), sin espacios a los lados y con un largo limitado.
+bool cleanText(const json& v, const ToolParam& p, std::string& out, std::string& err, const std::string& name) {
+    if (!v.is_string()) return err = "'" + name + "' tiene que ser texto", false;
     std::string s = v.get<std::string>();
+    if (p.lines) std::erase(s, '\r'), std::replace(s.begin(), s.end(), '\t', ' ');
     for (unsigned char c : s)
-        if (c < 0x20 || c == 0x7F) {
-            err = "'" + name + "' contiene caracteres de control";
-            return false;
-        }
-    while (!s.empty() && s.front() == ' ') s.erase(s.begin());
-    while (!s.empty() && s.back() == ' ') s.pop_back();
-    if (s.empty()) {
-        err = "'" + name + "' esta vacio";
-        return false;
-    }
-    if (s.size() > maxLen) {
-        err = "'" + name + "' es demasiado largo (max. " + std::to_string(maxLen) + ")";
-        return false;
-    }
-    out = s;
-    return true;
+        if ((c < 0x20 && !(p.lines && c == '\n')) || c == 0x7F) return err = "'" + name + "' lleva caracteres de control", false;
+    const auto edge = [](char c) { return c == ' ' || c == '\n'; };
+    while (!s.empty() && edge(s.front())) s.erase(s.begin());
+    while (!s.empty() && edge(s.back())) s.pop_back();
+    if (s.empty()) return err = "'" + name + "' está vacío", false;
+    if (s.size() > p.maxLength) return err = "'" + name + "' es demasiado largo (como mucho, " + std::to_string(p.maxLength) + " letras)", false;
+    return out = s, true;
 }
 
 bool toNumber(const json& v, double& out) {
@@ -510,25 +340,24 @@ bool toNumber(const json& v, double& out) {
     return false;
 }
 
-const ProducerTrack* resolveTrack(const std::string& want, const ProducerContext& ctx) {
-    static ProducerTrack last;  // "@ultima": la pista que crea el propio plan
+ProducerTrack* resolveTrack(const std::string& want, ProducerContext& ctx) {
+    static ProducerTrack last;  // "@ultima": la pista que crean los propios pasos
     if (want == "@ultima") {
         last = ProducerTrack();
         last.id = "@ultima";
-        last.name = "la ultima pista creada";
+        last.name = "la pista nueva";
         return &last;
     }
-    for (const ProducerTrack& t : ctx.tracks)
+    for (ProducerTrack& t : ctx.tracks)
         if (t.id == want) return &t;
     const std::string n = producerNormalize(want);
-    for (const ProducerTrack& t : ctx.tracks)
+    for (ProducerTrack& t : ctx.tracks)
         if (producerNormalize(t.name) == n) return &t;
     return nullptr;
 }
 
-// 'created': algun paso anterior del mismo plan ha creado una pista (solo entonces vale "@ultima").
-bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<ProducerStep>& out, std::string& err,
-                 bool& created) {
+// 'created': algún paso anterior ha creado una pista (solo entonces vale "@ultima"). 'ctx' va quedando como estará la canción tras cada paso.
+bool callToSteps(const json& call, ProducerContext& ctx, std::vector<ProducerStep>& out, std::string& err, bool& created) {
     if (!call.is_object()) {
         err = "Cada paso debe ser un objeto {\"tool\", \"args\"}";
         return false;
@@ -539,14 +368,14 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
     if (name.size() > 64) name = name.substr(0, 64) + "...";
     const Entry* e = findEntry(name);
     if (!e) {
-        err = "Herramienta no permitida: " + (name.empty() ? std::string("(sin nombre)") : name);
+        err = "Eso no está permitido: " + (name.empty() ? std::string("(sin nombre)") : name);
         return false;
     }
     json args = json::object();
     for (const char* k : {"args", "arguments", "parameters"}) {
         if (!call.contains(k)) continue;
         const json& v = call[k];
-        // Las API compatibles con OpenAI dan los argumentos como texto JSON.
+        // Las API de chat dan los argumentos como texto JSON.
         args = v.is_string() ? json::parse(v.get<std::string>(), nullptr, false) : v;
         break;
     }
@@ -560,7 +389,7 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
         const auto pit = std::find_if(e->spec.params.begin(), e->spec.params.end(),
                                       [&](const ToolParam& p) { return p.name == it.key(); });
         if (pit == e->spec.params.end()) {
-            err = e->spec.name + ": parametro desconocido '" + it.key() + "'";
+            err = e->spec.name + ": parámetro desconocido '" + it.key() + "'";
             return false;
         }
         const ToolParam& p = *pit;
@@ -571,15 +400,15 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
             case ToolParamType::Integer: {
                 double d;
                 if (!toNumber(v, d)) {
-                    err = where + " debe ser un numero";
+                    err = where + " tiene que ser un número";
                     return false;
                 }
                 if (p.type == ToolParamType::Integer && std::fabs(d - std::round(d)) > 1e-9) {
-                    err = where + " debe ser un numero entero";
+                    err = where + " tiene que ser un número entero";
                     return false;
                 }
                 if (d < p.min || d > p.max) {
-                    err = where + " fuera de rango (" + num(d) + "; de " + num(p.min) + " a " + num(p.max) + ")";
+                    err = where + " fuera de rango: " + number(d) + " (de " + number(p.min) + " a " + number(p.max) + ")";
                     return false;
                 }
                 a.n[p.name] = d;
@@ -591,25 +420,17 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
                 } else if (v.is_string() && (v == "true" || v == "false")) {
                     a.b[p.name] = v == "true";
                 } else {
-                    err = where + " debe ser true o false";
+                    err = where + " tiene que ser true o false";
                     return false;
                 }
                 break;
             case ToolParamType::Choice: {
-                if (!v.is_string()) {
-                    err = where + " debe ser una de: " + [&] {
-                        std::string l;
-                        for (auto& c : p.choices) l += (l.empty() ? "" : ", ") + c;
-                        return l;
-                    }();
-                    return false;
-                }
-                const std::string want = producerNormalize(v.get<std::string>());
-                auto c = std::find_if(p.choices.begin(), p.choices.end(), [&](const std::string& x) { return producerNormalize(x) == want; });
+                const std::string want = v.is_string() ? producerNormalize(v.get<std::string>()) : std::string();
+                const auto c = std::find_if(p.choices.begin(), p.choices.end(), [&](const std::string& x) { return !want.empty() && producerNormalize(x) == want; });
                 if (c == p.choices.end()) {
                     std::string l;
                     for (auto& x : p.choices) l += (l.empty() ? "" : ", ") + x;
-                    err = where + " no admite '" + v.get<std::string>().substr(0, 40) + "' (opciones: " + l + ")";
+                    err = where + " no admite '" + want.substr(0, 40) + "' (puede ser: " + l + ")";
                     return false;
                 }
                 a.s[p.name] = *c;
@@ -617,10 +438,10 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
             }
             case ToolParamType::Text: {
                 std::string s;
-                if (!cleanText(v, p.maxLength, s, err, where)) return false;
+                if (!cleanText(v, p, s, err, where)) return false;
                 // "@ultima" es una referencia a una pista, no un nombre: un texto no puede empezar por '@'.
                 if (!s.empty() && s[0] == '@') {
-                    err = where + ": '" + s + "' no es un texto valido";
+                    err = where + ": '" + s + "' no vale como texto";
                     return false;
                 }
                 a.s[p.name] = s;
@@ -628,14 +449,14 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
             }
             case ToolParamType::Track: {
                 std::string s;
-                if (!cleanText(v, p.maxLength, s, err, where)) return false;
+                if (!cleanText(v, p, s, err, where)) return false;
                 if (s == "@ultima" && !created) {
-                    err = e->spec.name + ": \"@ultima\" solo vale despues de crear una pista en este mismo plan";
+                    err = e->spec.name + ": \"@ultima\" solo vale después de crear una pista";
                     return false;
                 }
-                const ProducerTrack* t = resolveTrack(s, ctx);
+                ProducerTrack* t = resolveTrack(s, ctx);
                 if (!t) {
-                    err = "No hay ninguna pista '" + s + "'";
+                    err = "No hay ninguna pista " + inQuotes(s);
                     return false;
                 }
                 a.t[p.name] = t;
@@ -643,7 +464,7 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
             }
             case ToolParamType::Bus: {
                 std::string s;
-                if (!cleanText(v, p.maxLength, s, err, where)) return false;
+                if (!cleanText(v, p, s, err, where)) return false;
                 if (s.find('>') != std::string::npos) {
                     err = where + ": el nombre no puede llevar '>'";
                     return false;
@@ -651,8 +472,8 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
                 if (producerNormalize(s) == "master") {
                     s = "master";
                 } else {
-                    // Nombre exacto del bus si existe (sin distinguir mayusculas ni tildes); si no, tal cual: puede
-                    // crearlo un paso anterior del mismo plan, y si no existe el comando lo dira al ejecutarse.
+                    // Nombre exacto del bus si existe (sin distinguir mayúsculas ni tildes); si no, tal cual: puede crearlo un paso anterior,
+                    // y si no existe la orden lo dirá al hacerse.
                     for (const std::string& b : ctx.buses)
                         if (producerNormalize(b) == producerNormalize(s)) s = b;
                 }
@@ -666,14 +487,15 @@ bool callToSteps(const json& call, const ProducerContext& ctx, std::vector<Produ
             err = e->spec.name + ": falta '" + p.name + "'";
             return false;
         }
-    std::vector<ProducerStep> steps;
-    if (!e->build(a, ctx, steps, err)) return false;
+    Made made = e->build(a, ctx);
+    if (!made.error.empty()) return err = made.error, false;
+    if (a.t.count("track") && !made.steps.empty()) made.steps.insert(made.steps.begin(), {"track.select", a.t.at("track")->id, "Elegir la pista " + a.who()});
     static const char* creators[] = {"track_create",  "track_create_vocal", "track_create_instrument", "track_duplicate",
                                      "vocal_parts",   "compose_chords",     "compose_bass",            "compose_drums",
                                      "compose_melody"};
     for (const char* c : creators)
         if (e->spec.name == c) created = true;
-    out.insert(out.end(), steps.begin(), steps.end());
+    out.insert(out.end(), made.steps.begin(), made.steps.end());
     return true;
 }
 
@@ -755,7 +577,7 @@ bool toolCallToSteps(const std::string& callJson, const ProducerContext& ctx, st
                      std::string& error) {
     json j = json::parse(callJson, nullptr, false);
     if (j.is_discarded()) {
-        error = "La llamada no es JSON valido";
+        error = "La llamada no es JSON válido";
         return false;
     }
     ProducerContext work = ctx;
@@ -765,7 +587,7 @@ bool toolCallToSteps(const std::string& callJson, const ProducerContext& ctx, st
 
 ProducerPlan planFromModelText(const std::string& textIn, const ProducerContext& ctxIn) {
     ProducerPlan plan;
-    ProducerContext ctx = ctxIn;  // copia: silenciar o solo en un paso cambia lo que ven los siguientes
+    ProducerContext ctx = ctxIn;  // copia: silenciar en un paso cambia lo que ven los siguientes
     const std::string text = textIn.size() > 256 * 1024 ? textIn.substr(0, 256 * 1024) : textIn;
     const std::string js = extractJson(text);
     json j = js.empty() ? json() : json::parse(js, nullptr, false);
@@ -794,7 +616,7 @@ ProducerPlan planFromModelText(const std::string& textIn, const ProducerContext&
     bool created = false;
     for (const json& c : calls) {
         if (++n > kMaxModelSteps) {
-            plan.problems.push_back("El plan tenia mas de " + std::to_string(kMaxModelSteps) + " pasos: el resto se ignora.");
+            plan.problems.push_back("Proponía más de " + std::to_string(kMaxModelSteps) + " pasos: los demás no los hago.");
             break;
         }
         std::string err;
@@ -820,15 +642,17 @@ std::string toolResponseSchema(const ProducerContext& ctx) {
         for (const ToolParam& p : s.params) {
             json jp;
             switch (p.type) {
-                // Entero: la gramatica de llama.cpp solo hace cumplir minimo y maximo en enteros. (La validacion
-                // acepta decimales igualmente.)
+                // Entero: la gramática de llama.cpp solo hace cumplir mínimo y máximo en enteros. (La validación acepta decimales igualmente.)
                 case ToolParamType::Number: jp = {{"type", "integer"}, {"minimum", p.min}, {"maximum", p.max}}; break;
                 case ToolParamType::Integer: jp = {{"type", "integer"}, {"minimum", p.min}, {"maximum", p.max}}; break;
                 case ToolParamType::Boolean: jp = {{"type", "boolean"}}; break;
                 case ToolParamType::Choice: jp = {{"enum", p.choices}}; break;
                 case ToolParamType::Track: jp = {{"enum", trackNames}}; break;
                 case ToolParamType::Bus: jp = {{"enum", busNames}}; break;
-                case ToolParamType::Text: jp = {{"type", "string"}, {"maxLength", p.maxLength}}; break;
+                case ToolParamType::Text:
+                    jp = {{"type", "string"}};
+                    if (!p.lines) jp["maxLength"] = p.maxLength;   // con un tope tan largo, la gramática de llama.cpp se hace enorme
+                    break;
             }
             props[p.name] = jp;
             if (p.required) req.push_back(p.name);
@@ -839,7 +663,7 @@ std::string toolResponseSchema(const ProducerContext& ctx) {
                             {"required", {"tool", "args"}},
                             {"additionalProperties", false}});
     }
-    // "steps" antes que "reply": el modelo decide los pasos y despues los resume.
+    // "steps" antes que "reply": el modelo decide los pasos y después los resume.
     json schema = {{"type", "object"},
                    {"properties",
                     {{"steps", {{"type", "array"}, {"maxItems", kSchemaMaxSteps}, {"items", {{"anyOf", variants}}}}},
@@ -851,65 +675,63 @@ std::string toolResponseSchema(const ProducerContext& ctx) {
 
 std::string producerSystemPrompt(const ProducerContext& ctx) {
     std::string s =
-        "Eres SURGE PRODUCER, el asistente de produccion musical de SURGE STUDIO AI. Respondes en espanol.\n"
-        "Solo puedes actuar con estas herramientas (nada mas: no hay archivos, internet ni ordenes del sistema):\n";
+        "Eres SURGE PRODUCER, el asistente de producción musical de SURGE STUDIO AI. Respondes en español, con frases cortas y sin jerga.\n"
+        "Solo puedes actuar con estas herramientas (nada más: no hay archivos, internet ni órdenes del sistema):\n";
     for (const ToolSpec& t : toolCatalog()) {
         s += "- " + t.name + "(";
         for (size_t i = 0; i < t.params.size(); ++i) {
             const ToolParam& p = t.params[i];
-            if (i) s += ", ";
-            s += p.name;
-            if (!p.required) s += "?";
-            if (p.type == ToolParamType::Choice) {
-                s += ": ";
-                for (size_t k = 0; k < p.choices.size(); ++k) s += (k ? "|" : "") + p.choices[k];
-            } else if (p.type == ToolParamType::Number || p.type == ToolParamType::Integer) {
-                s += ": " + num(p.min) + ".." + num(p.max);
-            } else if (p.type == ToolParamType::Boolean) {
-                s += ": true|false";
-            }
+            s += (i ? ", " : "") + p.name + (p.required ? "" : "?");
+            if (p.type == T::Choice)
+                for (size_t k = 0; k < p.choices.size(); ++k) s += (k ? "|" : ": ") + p.choices[k];
+            else if (p.type == T::Number || p.type == T::Integer) s += ": " + number(p.min) + ".." + number(p.max);
+            else if (p.type == T::Boolean) s += ": true|false";
         }
         s += "): " + t.description + "\n";
     }
-    s += "\nResponde SOLO con un objeto JSON, sin texto antes ni despues:\n"
+    s += "\nResponde SOLO con un objeto JSON, sin texto antes ni después:\n"
          "{\"steps\": [{\"tool\": \"nombre\", \"args\": {...}}], \"reply\": \"frase corta\"}\n"
          "Reglas:\n"
-         "- Usa los nombres de pista exactos de la lista de abajo. Para la pista que crea el propio plan usa \"@ultima\".\n"
+         "- Usa los nombres de pista exactos de la lista de abajo. Para la pista que crean tus propios pasos usa \"@ultima\".\n"
          "- \"sube/baja X dB\" = track_adjust_volume (delta_db positivo o negativo). \"pon a X dB\" = track_set_volume.\n"
-         "- Izquierda = pan negativo, derecha = pan positivo (30 si no dice cuanto).\n"
-         "- Silenciar = track_mute con on=true. Reverb en una pista = track_send_reverb. Masterizar = master_auto "
-         "(Spotify/YouTube = streaming). Exportar = export_song. Mezclar todo = auto_mix.\n"
-         "- Crear musica nueva (acordes, bajo, bateria, melodia) = compose_chords, compose_bass, compose_drums, "
-         "compose_melody; cada una crea su propia pista.\n"
-         "- Quitar silencios, bajar o quitar respiraciones, dividir por golpes y alinear dobles con la voz = "
-         "edit_strip_silence, edit_breaths, edit_split_transients, edit_align.\n"
-         "- Un paso por accion pedida; nada que no se haya pedido. Borrar solo si lo piden nombrando la pista.\n"
-         "- \"@ultima\" SOLO para una pista creada antes en este mismo plan.\n"
-         "- \"reply\" dice en futuro lo que se va a hacer (\"Bajo el beat 3 dB\"); la persona lo confirma despues.\n"
-         "- Si no se puede hacer con las herramientas, \"steps\" vacio y explicalo en \"reply\". No inventes pistas.\n"
+         "- Izquierda = pan negativo, derecha = pan positivo (30 si no dice cuánto).\n"
+         "- Silenciar = track_mute con on=true. Reverb en una pista = track_send_reverb. Más o menos de un efecto = fx_adjust. Brillo, cuerpo o graves = tone. Masterizar = master_auto "
+         "(Spotify y YouTube = streaming). Exportar = export_song. Mezclar todo = auto_mix.\n"
+         "- Una instrumental entera = beat_create con la frase de la persona. Una pieza suelta (acordes, bajo, batería, melodía) = compose_*; cada una crea su propia pista.\n"
+         "- Una canción cantada = song_create, con la letra que ha dado la persona. Nunca escribas tú la letra: si falta, pídela en \"reply\". Cantar = song_sing. Otra toma, otra melodía u otra letra para una parte = song_line.\n"
+         "- Un paso por cada cosa que se pide; nada que no se haya pedido. Borrar solo si lo piden nombrando la pista.\n"
+         "- \"@ultima\" SOLO para una pista creada antes en estos mismos pasos.\n"
+         "- \"reply\" dice en futuro lo que se va a hacer (\"Bajo el beat 3 dB\"); la persona lo confirma después.\n"
+         "- Si no se puede hacer con las herramientas, \"steps\" vacío y dilo en \"reply\". No inventes pistas ni resultados.\n"
          "Ejemplo (con pistas \"Voz\" y \"Beat\"): \"sube la voz 2 dB, ponle reverb y masteriza para spotify\" ->\n"
          "{\"steps\": [{\"tool\": \"track_adjust_volume\", \"args\": {\"track\": \"Voz\", \"delta_db\": 2}}, "
          "{\"tool\": \"track_send_reverb\", \"args\": {\"track\": \"Voz\"}}, "
          "{\"tool\": \"master_auto\", \"args\": {\"target\": \"streaming\"}}], "
-         "\"reply\": \"Subo la voz 2 dB, la mando a la reverb y masterizo para streaming.\"}\n\n";
-    if (!ctx.hasProject) {
-        s += "Estado: no hay ningun proyecto abierto.\n";
-        return s;
-    }
-    s += "Estado del proyecto: tempo " + num(ctx.bpm) + " BPM";
+         "\"reply\": \"Subo la voz 2 dB, le pongo reverb y masterizo para Spotify.\"}\n\n";
+    if (!ctx.hasProject) return s + "Estado: no hay ninguna canción abierta.\n";
+    s += "Estado de la canción: tempo " + spoken(ctx.bpm) + " BPM";
     if (!ctx.key.empty()) s += ", tonalidad " + ctx.key;
-    s += ", master " + dbText(ctx.masterVolumeDb) + (ctx.masteringActive ? ", con mastering" : ", sin mastering") + ".\n";
-    s += "Pistas:\n";
+    s += ", volumen general " + decibels(ctx.masterVolumeDb) + (ctx.masteringActive ? ", con mastering" : ", sin mastering");
+    s += std::string(ctx.beat.empty() ? "" : ", con una instrumental hecha en SURGE") + (ctx.song ? ", hecha desde una letra" : "") + ".\nPistas:\n";
     if (ctx.tracks.empty()) s += "(ninguna)\n";
     for (const ProducerTrack& t : ctx.tracks) {
-        s += "- \"" + t.name + "\" (" + trackRoleName(t.role) + (t.instrument ? ", instrumento" : "") +
-             (t.hasClips ? "" : ", vacia") + "): volumen " + dbText(t.volumeDb) + ", panorama " + num(t.pan * 100.0) +
-             (t.mute ? ", silenciada" : "") + (t.solo ? ", en solo" : "") + "\n";
+        s += "- \"" + t.name + "\" (" + trackRoleName(t.role) + (t.instrument ? ", instrumento" : "") + (t.hasClips ? "" : ", vacía") + "): volumen " + decibels(t.volumeDb) + ", panorama " + number(t.pan * 100.0) + (t.mute ? ", en silencio" : "") + (t.solo ? ", en solo" : "");
+        if (t.fx && !t.fx->empty()) {
+            s += ", efectos:";
+            for (const std::string& f : *t.fx) s += " " + f;
+        }
+        s += "\n";
     }
-    s += "Buses:";
-    if (ctx.buses.empty()) s += " ninguno";
-    for (size_t i = 0; i < ctx.buses.size(); ++i) s += (i ? ", \"" : " \"") + ctx.buses[i] + "\"";
-    s += "\n";
+    const auto names = [&](const char* what, const Strs& v) {
+        s += what;
+        for (size_t i = 0; i < v.size(); ++i) s += (i ? ", \"" : " \"") + v[i] + "\"";
+        s += v.empty() ? " ninguno\n" : "\n";
+    };
+    names("Buses:", ctx.buses);
+    Strs parts;
+    for (const ProducerSection& x : ctx.sections) parts.push_back(x.name);
+    if (!parts.empty()) names("Partes de la canción:", parts);
+    if (!ctx.songParts.empty()) names("Partes de la letra:", ctx.songParts);
     return s;
 }
 

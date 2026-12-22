@@ -1,0 +1,463 @@
+# categoría	contexto	petición	esperado	permitido
+# contexto: D es la canción de cuatro minutos con Voz, Dobles, Coros, Beat, Bajo, Guitarra y Piano; los demás (A, B, I, S, T, U, N, V), en tests/unit/test_producer_language.cpp. petición: varias seguidas, separadas por >>
+# esperado: expresiones regulares sobre "Pista: orden argumento", unidas con &&; otra salida buena, con ||. * no hace nada y dice por qué; ? pregunta; =texto contesta eso. permitido: pasos de más que valen
+# Música, canciones con letra, partes, clips, preguntas y lo que no se puede
+General	D	el piano casi no se siente	^Piano: track\.set_volume -4\s*$
+General	D	quiero que la guitarra este al mismo nivel que el piano	^-: producer\.level =d7\|d6\s*$
+General	D	baja todo menos la voz	^-: track\.nudge_volume -2 d2\|d3\|d4\|d5\|d6\|d7\s*$
+General	D	no se escucha un carajo la voz	^Voz: track\.set_volume 2\s*$
+General	D	el bajo no se distingue	^Bajo: track\.set_volume -2\s*$
+General	D	la voz queda muy por debajo del beat	^Voz: track\.set_volume 2\s*$
+General	D	pon los coros mas atras en la mezcla	^Coros: track\.set_volume -8\s*$
+General	D	dale mas presencia a la voz	^Voz: tone\.shape presencia 2\s*$
+General	D	la guitarra suena muy chillona, arreglalo	^Guitarra: tone\.shape dureza -2\s*$
+General	D	hazme la voz mas gruesa	^Voz: tone\.shape cuerpo 2\s*$
+General	D	esta muy saturada la voz	^Voz: track\.set_volume -3\s*$
+General	D	el beat distorsiona cuando entra el bajo	^Beat: track\.set_volume -6\s*$
+General	D	sepárame los coros a izquierda y derecha	^Coros: vocal\.parts dobles\s*$
+General	D	el piano a la izquierda y la guitarra a la derecha	^Piano: track\.set_pan -35\s*$ && ^Guitarra: track\.set_pan 35\s*$
+General	D	pon la guitarra en el centro	^Guitarra: track\.set_pan 0\s*$
+General	D	silencia todo menos la voz	^Dobles: track\.mute on\s*$ && ^Coros: track\.mute on\s*$ && ^Beat: track\.mute on\s*$ && ^Bajo: track\.mute on\s*$ && ^Guitarra: track\.mute on\s*$ && ^Piano: track\.mute on\s*$
+General	D	quiero escuchar la voz a solas	^Voz: track\.solo on\s*$
+General	D	apaga el bajo un momento	^Bajo: track\.mute on\s*$
+General	D	prende el bajo otra vez	*
+General	D	muteame el piano	^Piano: track\.mute on\s*$
+General	D	sacame el piano	^Piano: track\.mute on\s*$
+General	D	pon el volumen del beat en -8	^Beat: track\.set_volume -8\s*$
+General	D	la voz a -3 y los coros a -10	^Voz: track\.set_volume -3\s*$ && ^Coros: track\.set_volume -10\s*$
+General	D	subele 3 decibeles a la voz	^Voz: track\.set_volume 3\s*$
+General	D	bajale como 2 db a los coros	^Coros: track\.set_volume -8\s*$
+General	D	quiero bajarme la cancion	?
+General	D	acelera un poco	^-: project\.speed 93\s*$
+General	D	revisame la mezcla	^-: producer\.listen todo\s*$
+General	D	mezclame y masterizame esto	^-: producer\.auto streaming\s*$
+General	D	hazlo sonar profesional	^-: producer\.auto streaming\s*$
+General	D	dejala lista para subir a spotify	^-: producer\.auto streaming\s*$
+General	D	quiero que suene como bad bunny	^-: producer\.auto streaming\s*$
+General	D	ponle magia	^-: producer\.auto streaming\s*$
+General	D	hazla mas bonita	^-: producer\.auto streaming\s*$
+General	D	inventame un beat triste con piano	^-: beat\.create un beat triste con piano\s*$
+General	D	quiero tocar el piano yo	^-: track\.create_instrument piano\s*$
+General	D	limpia el audio	^-: view\.restore\s*$
+General	D	hazme unos coros	^Voz: vocal\.parts terceras\s*$
+General	D	pon una segunda voz una tercera arriba	^Voz: vocal\.parts tercera\s*$
+General	D	cambia mi voz por la de shakira	?
+General	D	muchas gracias crack	=A ti\. ¿Qué más hacemos\?
+General	D	cuentame un chiste	=De eso no sé: lo mío es tu c
+General	D	hazme una cancion de amor	^-: beat\.create hazme una cancion de amor\s*$
+General	D	baja este video https://youtu.be/abc123	^-: media\.links https://youtu\.be/abc123\s*$
+General	D	busca un beat en youtube	?
+General	D	hazme la portada del disco	?
+General	D	sube la cancion a tiktok	^-: producer\.auto streaming\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$
+General	D	sacame la acapella	^-: view\.stems\s*$
+General	D	deshaz todo	^-: history\.undo\s*$
+General	D	me equivoque, vuelve atras	^-: history\.undo\s*$
+General	D	sube la voz y baja el beat	^Voz: track\.set_volume 2\s*$ && ^Beat: track\.set_volume -5\s*$
+General	D	primero sube la voz y luego masteriza	^Voz: track\.set_volume 2\s*$ && ^-: master\.auto streaming\s*$
+General	D	la voz mas alta los coros mas bajos y el piano a la derecha	^Voz: track\.set_volume 2\s*$ && ^Coros: track\.set_volume -8\s*$ && ^Piano: track\.set_pan 35\s*$
+General	D	subela boz un pokito	^Voz: track\.set_volume 1\s*$
+General	D	ponle reberb ala bos	^Voz: track\.send_reverb -14\s*$
+General	D	bajale al bajo ke retumba	^Bajo: tone\.shape graves -3\s*$
+General	D	mescla todo porfis	^-: producer\.auto streaming\s*$
+General	D	kiero k suene mas fuerte	^-: producer\.auto streaming\s*$
+General	D	sube lavoz	^Voz: track\.set_volume 2\s*$
+General	D	mas te riza la cancion	^-: master\.auto streaming\s*$
+General	D	deja solo la musica	^Voz: track\.mute on\s*$ && ^Dobles: track\.mute on\s*$ && ^Coros: track\.mute on\s*$
+General	D	sube la voz >> un poco mas >> otro poco	^Voz: track\.set_volume 4\s*$
+General	D	sube la voz >> lo mismo en los coros	^Coros: track\.set_volume -4\s*$
+General	D	sube la voz 3 >> no, 2	^Voz: track\.set_volume 2\s*$
+General	D	baja el beat >> mas >> mas	^Beat: track\.set_volume -9\s*$
+General	D	masteriza >> mas fuerte	^-: master\.auto loud\s*$
+General	D	sube la voz >> no me gusta	^-: history\.undo\s*$
+General	D	sube la voz >> como estaba antes	^-: history\.undo\s*$
+General	D	pon los coros a la izquierda >> al otro lado	^Coros: track\.set_pan 35\s*$
+General	D	silencia el beat >> vuelve a ponerlo	^Beat: track\.mute off\s*$
+General	I	mas triste	^-: beat\.create mas triste\s*$
+General	I	otra parecida	^-: beat\.create otra parecida\s*$
+General	I	sin piano	^-: beat\.create sin piano\s*$
+General	I	ponle guitarra	^-: beat\.create ponle guitarra\s*$
+General	I	quitale los hats	?
+General	I	hazla mas larga	^-: beat\.create hazla mas larga\s*$
+General	S	sin coros	^-: song\.change sin coros\s*$
+General	S	mas animada y con guitarra	^-: song\.change mas animada, con guitarra\s*$
+General	V	sube la voz	?
+General	V	mezcla la cancion	?
+General	N	hola	=¡Hola! Dime qué hacemos con
+General	S	en la linea 2 pon que ya no me quieres	^-: song\.rewrite Línea 2/que ya no me quieres\s*$
+General	S	la musica mas bajita	^Bombo: track\.set_volume -2\s*$ && ^Bajo · 808 saturado: track\.set_volume -4\s*$ && ^Melodía · Campana de cristal: track\.set_volume -7\s*$
+General	S	la voz mas alta	^Voz principal: track\.set_volume 2\s*$
+General	S	hazla en espanol de espana	^-: song\.change hazla en espanol de espana\s*$
+General	S	cambiale la voz	^-: song\.open\s*$
+General	S	duplica Verso 2	^-: section\.repeat Verso 2\s*$
+General	S	pon la cancion a 100	^-: song\.change pon la cancion a 100\s*$
+General	I	quitale el bombo	?
+General	I	el bombo mas fuerte	?
+General	I	cambia el bajo por un 808	^-: beat\.create cambia el bajo por un 808\s*$
+General	I	hazme otra bateria	^-: beat\.create hazme otra bateria\s*$
+General	I	con mas ritmo	^-: beat\.create con mas ritmo\s*$
+General	A	se escucha muy bajito mi voz bro	^Voz principal: track\.set_volume 2\s*$
+General	A	quiero que la voz resalte mas	^Voz principal: track\.set_volume 2\s*$
+General	A	el beat esta muy alto y no me deja oir la voz	^Beat: track\.set_volume -5\s*$
+General	A	bajale tantito al beat	^Beat: track\.set_volume -4\s*$
+General	A	quiero sonar como un profesional	^-: producer\.auto streaming\s*$
+General	A	quiero que mi voz suene profesional	^Voz principal: vocal\.chain pop\s*$
+General	A	arreglame la voz que suena fatal	^Voz principal: vocal\.chain pop\s*$
+General	A	mi voz suena como en una lata arreglala	^Voz principal: tone\.shape caja -2\s*$
+General	A	no me gusta como suena mi voz	^-: producer\.listen pista\s*$
+General	A	tengo la voz muy aguda	?
+General	A	hazme la voz mas grave	?
+General	A	se oye el aire acondicionado	track\.repair (ruido|clics)\s*$
+General	A	quita los silencios	^Voz principal: edit\.strip_silence\s*$
+General	A	masteriza la cancion para spotify	^-: master\.auto streaming\s*$
+General	A	masterizala ya	^-: master\.auto streaming\s*$
+General	A	descarga la cancion	^-: render\.export wav\s*$ && ^-: render\.run\s*$
+General	A	quiero compartirla con un amigo	^-: render\.export mp3\s*$ && ^-: render\.run\s*$
+General	A	no suena	^-: audio\.devices\s*$
+General	A	no se oye nada	^-: audio\.devices\s*$
+General	A	no me funciona	^-: audio\.devices\s*$
+General	A	esta muy fuerte todo	^-: mixer\.master_volume -2\s*$
+General	A	suena muy bajo todo	^-: producer\.auto streaming\s*$
+General	A	mas bajo	^Beat: track\.set_volume -5\s*$
+General	A	mas alto	^Beat: track\.set_volume -1\s*$
+General	A	si	=Vale\. ¿Qué más hacemos\?
+General	A	no	=Vale\. Dime qué hacemos\.
+General	A	sube	^Beat: track\.set_volume -1\s*$
+General	A	bajalo	^Beat: track\.set_volume -5\s*$
+General	A	bajale	^Beat: track\.set_volume -5\s*$
+General	A	hazlo mejor	^-: producer\.auto streaming\s*$
+General	A	ayudame	=Pídemelo como te salga, con
+General	A	por donde empiezo	?
+General	A	empieza de cero	?
+General	A	corta la voz aqui	^-: clip\.split\s*$
+General	A	mueve la voz un poco a la derecha	^Voz principal: track\.set_pan 20\s*$
+General	A	mueve la voz un compas	^Voz principal: clip\.move 1 compases\s*$
+General	A	estira el beat	^Beat: clip\.stretch 90\s*$
+General	A	acelera la voz un 10%	^Voz principal: clip\.stretch 110\s*$
+General	A	quiero una version sped up	^-: project\.transpose 3\s*$ && ^-: project\.speed 108\s*$
+General	A	transcribe la voz	?
+General	A	pon subtitulos	?
+General	A	quiero rapear encima de esto	^Voz principal: record\.arm\s*$ && ^-: record\.toggle\s*$
+General	A	duplica la voz y mandala a la izquierda	^Voz principal: track\.duplicate\s*$ && ^Copia: track\.set_pan -35\s*$
+General	A	compara antes y despues	?
+General	D	añade un 808	^-: compose\.bass\s*$
+General	D	mete un audio	^-: clip\.import\s*$
+General	D	ponme el modo claro	^-: view\.appearance\s*$
+General	D	convierte la voz	^-: view\.voice_lab\s*$
+General	D	corta la cancion en 2:30	^-: transport\.seek 150\s*$ && ^-: clip\.split\s*$
+General	D	mueve el beat dos compases	^Beat: clip\.move 2 compases\s*$
+General	D	pon el beat al reves	^Beat: clip\.reverse\s*$
+General	D	quien eres	=Soy SURGE PRODUCER, el asist
+General	D	eres una ia	=Soy SURGE PRODUCER, el asist
+General	D	te quiero	=A ti\. ¿Qué más hacemos\?
+General	D	no entiendes nada	=Perdona\. Dime la pista y qué
+General	D	pon musica	^-: transport\.play\s*$
+General	D	ponme la cancion	^-: transport\.play\s*$
+General	D	ponla desde el principio	^-: transport\.seek 0\s*$ && ^-: transport\.play\s*$
+General	D	vuelve al principio	^-: transport\.seek 0\s*$
+General	D	pausa	^-: transport\.stop\s*$
+General	D	el beat esta a 90	^-: project\.set_tempo 90\s*$
+General	D	haz que la voz suene mas cerca	^Voz: track\.set_volume 2\s*$
+General	D	aleja los coros	^Coros: track\.set_volume -8\s*$
+General	D	acerca la voz	^Voz: track\.set_volume 2\s*$
+General	D	quiero la voz seca	^Voz: track\.send_reverb -20\s*$
+General	D	dale calor a la voz	^Voz: tone\.shape cuerpo 2\s*$
+General	D	quita lo chillon de la guitarra	^Guitarra: tone\.shape dureza -2\s*$
+General	D	la voz pincha en los oidos	^Voz: tone\.shape dureza -2\s*$
+General	D	el bajo retumba demasiado	^Bajo: tone\.shape graves -3\s*$
+General	D	le falta chispa	^-: tone\.master pegada 2\s*$
+General	D	suena plano	^-: producer\.auto streaming\s*$
+General	D	suena vacio	^-: producer\.auto streaming\s*$
+General	D	esta muy cargado	^-: producer\.auto streaming\s*$
+General	D	hay mucho lio	^-: producer\.auto streaming\s*$
+General	D	la musica se come la voz	^Beat: track\.set_volume -5\s*$
+General	D	la voz y el beat no pegan	^-: producer\.auto streaming\s*$
+General	D	iguala las voces	^-: producer\.level d1\|d2\|d3\s*$
+General	D	quita todos los solos	*
+General	D	desmutea todo	*
+General	D	activa la voz	*
+General	D	desactiva el piano	^Piano: track\.mute on\s*$
+General	D	renombra la voz como lead	^Voz: track\.rename lead\s*$
+General	D	la guitarra se llama solo	^Guitarra: track\.rename solo\s*$
+General	D	haz el master mas flojo	^-: master\.auto apple\s*$
+General	D	quita el master	=No hay ningún mastering que
+General	D	prepara la cancion para subirla	^-: producer\.auto streaming\s*$
+General	D	arreglalo todo	^-: producer\.auto streaming\s*$
+General	D	haz tu magia	^-: producer\.auto streaming\s*$
+General	D	sorprendeme	^-: producer\.auto streaming\s*$
+General	D	dale	=Vale\. ¿Qué más hacemos\?
+General	D	ok	=Vale\. ¿Qué más hacemos\?
+General	D	sube la voz, no, mejor baja el beat	^Beat: track\.set_volume -5\s*$
+General	D	sube la voz pero no mucho	^Voz: track\.set_volume 1\s*$
+General	D	no toques el beat	=Vale, eso lo dejo como está\.
+General	D	no me subas la voz	=Vale, eso lo dejo como está\.
+General	D	sube la voz sin tocar el beat	^Voz: track\.set_volume 2\s*$
+General	D	sube la voz 2 db y los coros 1 db y baja el beat 3 db	^Voz: track\.set_volume 2\s*$ && ^Coros: track\.set_volume -5\s*$ && ^Beat: track\.set_volume -6\s*$
+General	D	sube la boz un pokito i bajale al bit	^Voz: track\.set_volume 1\s*$ && ^Beat: track\.set_volume -5\s*$
+General	D	kitale el eko alos coros	^Coros: fx\.remove delay\s*$
+General	D	pon la vos mas adelante	^Voz: track\.set_volume 2\s*$
+General	D	masterisalo para espotifai	^-: master\.auto streaming\s*$
+General	D	azme una vase de regeton	^-: beat\.create hazme una base de regeton\s*$
+Efectos	D	ponele mas cuerpo al bajo	^Bajo: tone\.shape cuerpo 2\s*$
+Efectos	D	quitale un poco de reverb a los coros	^Coros: track\.send_reverb -16\s*$
+Efectos	D	la voz tiene mucho eco	^Voz: fx\.nudge delay -2\s*$
+Efectos	D	ponle un efecto de radio vieja a la voz	^Voz: tone\.shape telefono\s*$
+Efectos	D	que la voz no suene tan robotica	^Voz: fx\.nudge tune -1\s*$
+Efectos	D	que me recomiendas	^-: producer\.listen todo\s*$
+Efectos	D	abreme los efectos de la voz	^-: view\.fx_editor\s*$
+Efectos	D	que es un compresor	=El compresor baja lo que sue
+Efectos	D	para que sirve el sidechain	=El sidechain baja una pista
+Efectos	D	sube la voz 2 baja el beat 1 y ponle reverb a los coros	^Voz: track\.set_volume 2\s*$ && ^Beat: track\.set_volume -4\s*$ && ^Coros: track\.send_reverb -14\s*$
+Efectos	D	quitale los graves a la voz y ponle brillo	^Voz: tone\.shape graves -2\s*$ && ^Voz: tone\.shape brillo 2\s*$
+Efectos	D	quiero la voz mas clara, con menos graves y un poco de reverb	^Voz: tone\.shape brillo 2\s*$ && ^Voz: tone\.shape graves -2\s*$ && ^Voz: track\.send_reverb -18\s*$
+Efectos	D	ponle reverb a la voz >> mas	^Voz: track\.send_reverb -10\s*$
+Efectos	D	ponle reverb a la voz >> te has pasado	^Voz: track\.send_reverb -18\s*$
+Efectos	D	ponle reverb a la voz >> un poco menos	^Voz: track\.send_reverb -16\s*$
+Efectos	D	ponle eco a la voz >> mas	^Voz: fx\.nudge delay 1\s*$
+Efectos	D	ponle eco a la voz >> mas >> y a los coros tambien	^Coros: fx\.nudge delay 1\s*$
+Efectos	D	ponle brillo a la voz >> mucho mas	^Voz: tone\.shape brillo 4\s*$
+Efectos	S	ponle reverb a la voz	^Voz principal: track\.send_reverb -14\s*$
+Efectos	A	pon la voz con eco como en un estadio	^Voz principal: fx\.add delay\s*$
+Efectos	A	la mezcla suena sucia	^-: tone\.master barro -2\s*$
+Efectos	A	falta brillo	^Voz principal: tone\.shape brillo 2\s*$
+Efectos	A	mas graves	^-: tone\.master graves 2\s*$
+Efectos	A	slowed and reverb	^-: project\.transpose -3\s*$ && ^-: project\.speed 77\s*$ && ^Voz principal: track\.send_reverb -10\s*$
+Efectos	A	copia los efectos de la voz a los coros	^Coros: fx\.copy a1\s*$
+Efectos	A	pon los mismos efectos en los coros	^Coros: fx\.copy a1\s*$
+Efectos	A	quita todos los efectos de la voz	^Voz principal: fx\.remove todos\s*$
+Efectos	A	apaga los efectos	^Voz principal: fx\.bypass todos on\s*$
+Efectos	A	quiero oirla sin efectos	^Voz principal: fx\.bypass todos on\s*$
+Efectos	D	enciende el reverb	^Voz: fx\.bypass reverb off\s*$
+Efectos	D	menos reverb en la voz	^Voz: track\.send_reverb -18\s*$
+Efectos	D	la reverb de la voz a -20	^Voz: track\.send_reverb -20\s*$
+Efectos	D	pon reverb a la voz, eco a los coros y compresor al bajo	^Voz: track\.send_reverb -14\s*$ && ^Coros: fx\.add delay\s*$ && ^Bajo: fx\.add compressor\s*$
+Efectos	D	a la voz le pones eco y a los coros reverb	^Voz: fx\.add delay\s*$ && ^Coros: track\.send_reverb -14\s*$
+Voz	D	los dobles muy altos bro	^Dobles: track\.set_volume -10\s*$
+Voz	D	esta desafinada la voz?	^Voz: vocal\.analyze\s*$
+Voz	D	afina la voz	^Voz: fx\.add tune\s*$
+Voz	D	ponle autotune a tope tipo travis scott	^Voz: fx\.add tune\s*$ && ^Voz: fx\.set tune speed 0\s*$
+Voz	D	quita las respiraciones	^Voz: edit\.breaths quitar\s*$
+Voz	D	quita los ruidos de boca	^-: view\.restore\s*$
+Voz	D	se escucha un perro de fondo	^-: view\.restore\s*$
+Voz	D	cuadra los dobles con la voz	^Dobles: edit\.align Voz\s*$
+Voz	D	los coros entran tarde	^Coros: edit\.align Voz\s*$
+Voz	D	entrena mi voz	^-: voice\.train\s*$
+Voz	D	quiero cantar con la voz de otra persona	?
+Voz	D	hazme una cancion sobre mi perro	?
+Voz	D	quita la voz de la cancion y deja solo la musica	^Voz: track\.mute on\s*$ && ^Dobles: track\.mute on\s*$ && ^Coros: track\.mute on\s*$
+Voz	D	auto tune a la voz	^Voz: fx\.add tune\s*$
+Voz	D	afina la voz >> menos	^Voz: fx\.nudge tune -1\s*$
+Voz	S	con mucho autotune	^-: song\.change con mucho autotune\s*$
+Voz	S	sin autotune	^-: song\.change sin autotune\s*$
+Voz	A	sube la voz de mi cancion porfa	^Voz principal: track\.set_volume 2\s*$
+Voz	A	ponme voz de robot	^Voz principal: fx\.add tune\s*$ && ^Voz principal: fx\.set tune speed 0\s*$
+Voz	A	la voz tiene mucho ruido	track\.repair (ruido|clics)\s*$
+Voz	A	quita el ruido de fondo de la voz	track\.repair (ruido|clics)\s*$
+Voz	A	la voz esta desafinada	^Voz principal: fx\.add tune\s*$
+Voz	A	la voz va adelantada	^Voz principal: clip\.move 30 ms\s*$
+Voz	A	la voz no cuadra con el beat	?
+Voz	A	cuadra la voz con el beat	?
+Voz	D	quiero entrenar una voz	^-: voice\.train\s*$
+Voz	D	retrasa los coros 20 ms	^Coros: clip\.move 20 ms\s*$
+Voz	D	adelanta la voz medio segundo	^Voz: clip\.move -0\.5 s\s*$
+Voz	D	como pongo autotune	^Voz: fx\.add tune\s*$
+Voz	D	abre los dobles	?
+Voz	D	mete la voz en un tunel	^Voz: track\.send_reverb -9\s*$
+Voz	D	apaga el autotune	^Voz: fx\.bypass tune on\s*$
+Voz	D	mas autotune	^Voz: fx\.nudge tune 1\s*$
+Voz	D	borra los dobles y los coros	^Dobles: track\.delete\s*$ && ^Coros: track\.delete\s*$
+Voz	D	sube la voz y los dobles y baja el beat y la guitarra	^Voz: track\.set_volume 2\s*$ && ^Dobles: track\.set_volume -6\s*$ && ^Beat: track\.set_volume -5\s*$ && ^Guitarra: track\.set_volume -7\s*$
+Partes	D	ve al estribillo	^-: section\.go Estribillo\s*$
+Partes	D	pon el estribillo en bucle	^-: section\.loop Estribillo\s*$
+Partes	D	repite el estribillo dos veces	^-: section\.repeat Estribillo\s*$
+Partes	D	quita la intro	^-: section\.delete Intro\s*$
+Partes	D	la intro es demasiado larga	?
+Partes	D	acorta la intro	^-: section\.halve Intro\s*$
+Partes	D	el estribillo tiene que sonar mas grande	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2\s*$
+Partes	D	baja la guitarra en el puente	^Guitarra: section\.gain -2 Puente\s*$
+Partes	D	quita el bajo en la intro	^Bajo: section\.gain -60 Intro\s*$
+Partes	D	haz que termine con un fade	^-: song\.fade_out 6\s*$
+Partes	D	que la musica se vaya bajando al final	^-: song\.fade_out 6\s*$
+Partes	D	la voz desafina en el estribillo	?
+Partes	D	doblame la voz en el estribillo	?
+Partes	S	cambia el estribillo por ven conmigo esta noche que te quiero ver	^-: song\.rewrite Estribillo/ven conmigo esta noche que te quiero ver\s*$
+Partes	S	canta otra vez el estribillo	^-: song\.again Estribillo\s*$
+Partes	S	que el estribillo diga ven conmigo a bailar	^-: song\.rewrite Estribillo/ven conmigo a bailar\s*$
+Partes	I	ponle un puente	^-: beat\.create ponle un puente\s*$
+Partes	A	el estribillo tiene que pegar mas	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2\s*$
+Partes	A	haz el estribillo mas potente	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2\s*$
+Partes	A	baja el beat en las estrofas	^Beat: section\.gain -2 Verso\|Verso 2\s*$
+Partes	A	la intro sin bateria	?
+Partes	A	pon un silencio antes del estribillo	^-: section\.drop_all Estribillo\|Estribillo 2\s*$
+Partes	A	ponle un delay al final de la voz	^Voz principal: fx\.add delay\s*$
+Partes	A	afinala un poco	^Voz principal: fx\.add tune\s*$ && ^Voz principal: fx\.set tune speed 60\s*$
+Partes	D	marca aqui el estribillo	^-: section\.create Estribillo\s*$
+Partes	D	aqui empieza el puente	^-: section\.create Puente\s*$
+Partes	D	repite el estribillo al final	^-: section\.copy Estribillo\s*$
+Partes	D	alarga la intro	^-: section\.repeat Intro\s*$
+Partes	D	el estribillo mas fuerte y las estrofas mas flojas	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2\s*$ && ^-: section\.gain_all -1\.5 Verso\|Verso 2\s*$
+Partes	D	solo la voz en la intro	^-: section\.solo d1 Intro\s*$
+Partes	D	pon el estribillo dos veces	^-: section\.repeat Estribillo\s*$
+Partes	D	quita el silencio del principio	^-: song\.trim_start\s*$
+Partes	D	hay mucho silencio al final	^-: song\.trim_end\s*$
+Partes	D	haz un fundido de 8 segundos	^-: song\.fade_out 8\s*$
+Partes	D	exporta el estribillo	^-: section\.loop Estribillo\s*$ && ^-: render\.export wav bucle\s*$ && ^-: render\.run\s*$
+Partes	D	cuantas partes tiene la cancion	=Tiene 7 partes: Intro, Verso
+Partes	D	cuanto dura la intro	=Intro: de 0:00 a 0:20 \(20 se
+Partes	D	como se hace un fade	^-: song\.fade_out 6\s*$
+Partes	D	duplica el estribillo	^-: section\.repeat Estribillo\s*$
+Partes	D	quiero que en el estribillo suenen mas los coros y menos el beat	^Coros: section\.gain 2 Estribillo\|Estribillo 2\s*$ && ^Beat: section\.gain -2 Estribillo\|Estribillo 2\s*$
+Partes	D	en el puente deja solo la voz	^-: section\.solo d1 Puente\s*$
+Música	D	cambia el nombre de la guitarra a acustica	^Guitarra: track\.rename acustica\s*$
+Música	D	necesito un beat de trap oscuro	^-: beat\.create necesito un beat de trap oscuro\s*$
+Música	D	armame una pista de reggaeton romantico	^-: beat\.create una pista de reggaeton romantico\s*$
+Música	D	quiero una instrumental tipo drill a 142	^-: beat\.create quiero una instrumental tipo drill a 142\s*$
+Música	D	hazme una bateria de trap	^-: compose\.drums trap\s*$
+Música	D	ponle una linea de bajo	^-: compose\.bass\s*$
+Música	D	crea unos acordes tristes en re menor	^-: project\.set_key Dm\s*$ && ^-: compose\.chords VI III VII i\s*$
+Música	D	hazme una melodia con flauta	^-: compose\.melody\s*$ && ^-: track\.instrument flauta\s*$
+Música	D	pon el tempo a 100 y hazme un beat de reggaeton	^-: project\.set_tempo 100\s*$ && ^-: beat\.create hazme un beat de reggaeton\s*$
+Música	I	cambia solo la melodia	^-: beat\.create cambia solo la melodia\s*$
+Música	V	hazme una cancion de reggaeton que hable de la playa	?
+Música	N	hazme un trap triste	^-: beat\.create hazme un trap triste\s*$
+Música	I	quiero un reggaeton	^-: beat\.create quiero un reggaeton\s*$
+Música	A	quiero que el beat desaparezca en el puente	^Beat: section\.gain -60 Puente\s*$
+Música	A	haz un remix	?
+Música	A	hazla en version acustica	?
+Música	D	hazme unos acordes de guitarra	^-: compose\.chords\s*$ && ^-: track\.instrument guitarra\s*$
+Música	D	hazme una base de reggaeton a 95 con guitarra	^-: beat\.create hazme una base de reggaeton a 95 con guitarra\s*$
+Música	D	quiero algo como drake	^-: beat\.create quiero algo como drake\s*$
+Música	D	hazme tres instrumentales de trap	^-: beat\.create hazme tres instrumentales de trap\s*$
+Música	D	una base triste de piano a 80	^-: beat\.create una base triste de piano a 80\s*$
+Música	D	asme un trap	^-: beat\.create hazme un trap\s*$
+Canción	D	escribeme una letra de amor	?
+Canción	S	cantala	^-: song\.sing\s*$
+Canción	S	otra toma del segundo verso	^-: song\.again Verso 2\s*$
+Canción	S	que la cante una mujer	^-: song\.change que la cante una mujer\s*$
+Canción	S	otra melodia para el estribillo	^-: song\.melody Estribillo\s*$
+Canción	S	repite el segundo verso, no me convence	^-: song\.again Verso 2\s*$
+Canción	S	rapeala	^-: song\.change rapeada\s*$
+Canción	S	cambia la letra	^-: song\.open\s*$
+Canción	S	la linea 3 del primer verso ponla asi: no me llames mas que ya no estoy	^-: song\.rewrite Verso 1, línea 3/no me llames mas que ya no estoy\s*$
+Canción	V	hazme una canción con esta letra: No me llames más\nque ya no estoy\nme fui de tu lado\ny no volveré	^-: song\.open /No me llames más\\nque ya no estoy\\nme fui de tu lado\\ny no volveré\s*$
+Canción	V	hazme una cancion de trap triste con esta letra: no me llames mas / que ya no estoy / me fui de tu lado	^-: song\.open trap triste/no me llames mas/que ya no estoy/me fui de tu lado\s*$
+Canción	V	cantame esto	?
+Canción	V	quiero hacer una cancion con mi letra	?
+Canción	N	hazme una cancion con esta letra: hola que tal / como te va / yo estoy aqui	^-: song\.open /hola que tal/como te va/yo estoy aqui\s*$
+Canción	S	repite el segundo verso	?
+Canción	S	cambia el verso 1 por uno mas alegre	?
+Canción	S	donde dice te quiero pon te odio tanto	^-: song\.rewrite «te quiero»/te odio tanto\s*$
+Canción	S	cambia donde dice te quiero mucho por te odio tanto	^-: song\.rewrite «te quiero mucho»/te odio tanto\s*$
+Canción	S	cambia la letra del estribillo: vente conmigo / que te quiero ver / esta noche fria	^-: song\.rewrite Estribillo/vente conmigo/que te quiero ver/esta noche fria\s*$
+Canción	S	otra toma de donde dice te vi bailando sola	^-: song\.again «te vi bailando sola»\s*$
+Canción	S	que voz la canta	^-: song\.open\s*$
+Canción	S	quiero otra voz	^-: song\.open\s*$
+Canción	S	hazme otra cancion con esta letra: una dos tres / cuatro cinco seis / siete ocho nueve	^-: song\.open /una dos tres/cuatro cinco seis/siete ocho nueve\s*$
+Canción	S	cambia el segundo verso	?
+Canción	A	ponle letra	?
+Canción	A	escribe la letra que canto	?
+Canción	D	quiero ver las letras	^-: view\.lyrics\s*$
+Canción	D	abre canciones con letra	^-: song\.open\s*$
+Canción	D	ponle letra a la cancion	?
+Canción	D	no se entiende la letra	^Voz: track\.set_volume 2\s*$
+Proyecto	D	borrame la guitarra	^Guitarra: track\.delete\s*$
+Proyecto	D	copia la voz en otra pista	^Voz: track\.duplicate\s*$
+Proyecto	D	exportame esto en mp3 de 320	^-: render\.export mp3\s*$ && ^-: render\.run\s*$
+Proyecto	D	guarda porfa	^-: project\.save\s*$
+Proyecto	D	guardar proyecto	^-: project\.save\s*$
+Proyecto	D	reproducir desde el segundo 30	^-: transport\.seek 30\s*$ && ^-: transport\.play\s*$
+Proyecto	D	sube el tempo a 128	^-: project\.speed 128\s*$
+Proyecto	D	ponla mas lenta	^-: project\.speed 85\s*$
+Proyecto	D	la cancion va muy lenta	^-: project\.speed 95\s*$
+Proyecto	D	baja el tono de la cancion un semitono	^-: project\.transpose -1\s*$
+Proyecto	D	esta en re menor	^-: project\.set_key Dm\s*$
+Proyecto	D	a que bpm va esto	^-: producer\.listen tempo\s*$
+Proyecto	D	que pistas tengo	=Hay 7 pistas: Voz, Dobles, C
+Proyecto	D	crea una pista de sintetizador	^-: track\.create_instrument sintetizador\s*$
+Proyecto	D	agrega una pista para grabar la voz	^-: track\.create_vocal Voz\s*$
+Proyecto	D	quiero grabar	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	D	graba los coros	^Coros: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	D	para	^-: transport\.stop\s*$
+Proyecto	D	stop	^-: transport\.stop\s*$
+Proyecto	D	dale play	^-: transport\.play\s*$
+Proyecto	D	pon el metronomo	^-: record\.metronome\s*$
+Proyecto	D	abre el mezclador	^-: view\.mixer\s*$
+Proyecto	I	mas lenta	^-: beat\.create mas lenta\s*$
+Proyecto	I	ponla en re menor	^-: beat\.create en Re menor\s*$
+Proyecto	I	sube el tempo a 150	^-: beat\.create a 150 bpm\s*$
+Proyecto	S	subela dos semitonos	^-: song\.change subela dos semitonos\s*$
+Proyecto	S	exporta la cancion	^-: render\.export wav\s*$ && ^-: render\.run\s*$
+Proyecto	S	en la menor	^-: song\.change en la menor\s*$
+Proyecto	I	mas oscura y mas lenta	^-: beat\.create mas oscura, mas lenta\s*$
+Proyecto	A	ya esta lista, exportala	^-: render\.export wav\s*$ && ^-: render\.run\s*$
+Proyecto	A	guarda la cancion en mp3	^-: render\.export mp3\s*$ && ^-: render\.run\s*$
+Proyecto	A	borra todo	?
+Proyecto	A	cierra	?
+Proyecto	A	corta el audio en el segundo 10	^-: transport\.seek 10\s*$ && ^-: clip\.split\s*$
+Proyecto	A	ajusta la voz al tempo	^Voz principal: clip\.fit_tempo\s*$
+Proyecto	A	el beat va a otro tempo	?
+Proyecto	A	graba mi voz encima del beat	^Voz principal: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	A	como hago para grabar	^Voz principal: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	A	no se me oye el microfono	^-: audio\.devices\s*$
+Proyecto	A	cambia el microfono	^-: audio\.devices\s*$
+Proyecto	A	conecta mi microfono	^-: audio\.devices\s*$
+Proyecto	A	que micro uso	^-: audio\.devices\s*$
+Proyecto	D	crea una pista de guitarra electrica	^-: track\.create_instrument guitarra electrica\s*$
+Proyecto	D	quiero una pista de saxofon	?
+Proyecto	D	pon una pista de bateria	^-: track\.create_drums\s*$
+Proyecto	D	importa un beat	^-: clip\.import\s*$
+Proyecto	D	abre los ajustes de audio	^-: audio\.devices\s*$
+Proyecto	D	abre mis voces	^-: voice\.library\s*$
+Proyecto	D	estira la guitarra al tempo	^Guitarra: clip\.fit_tempo\s*$
+Proyecto	D	sube el beat un semitono	^Beat: clip\.pitch 1\s*$
+Proyecto	D	baja la cancion dos tonos	^-: project\.transpose -4\s*$
+Proyecto	D	pasa la cancion a mi menor	^-: project\.transpose -5\s*$
+Proyecto	D	exporta cada pista por separado	^-: render\.export wav pistas\s*$ && ^-: render\.run\s*$
+Proyecto	D	exporta solo la voz	^Voz: track\.solo on\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$ && ^Voz: track\.solo off\s*$
+Proyecto	D	quiero un wav de 24 bits	^-: render\.export wav\s*$ && ^-: render\.run\s*$
+Proyecto	D	guarda una copia	^-: project\.create_snapshot\s*$
+Proyecto	D	mas despacio	^-: project\.speed 85\s*$
+Proyecto	D	mas rapido	^-: project\.speed 95\s*$
+Proyecto	D	dobla el tempo	^-: project\.set_tempo 180\s*$
+Proyecto	D	la mitad de tempo	^-: project\.set_tempo 45\s*$
+Proyecto	D	esta a 90 bpm	^-: project\.set_tempo 90\s*$
+Proyecto	D	esta en la menor	^-: project\.set_key Am\s*$
+Proyecto	D	todas las pistas al mismo volumen	^-: producer\.level d1\|d2\|d3\|d4\|d5\|d6\|d7\s*$
+Proyecto	D	copia el beat	^Beat: track\.duplicate\s*$
+Proyecto	D	borra la ultima pista	^Piano: track\.delete\s*$
+Proyecto	D	crea 3 pistas de coros	^-: track\.create_vocal Coros\s*$ && ^-: track\.create_vocal Coros 2\s*$ && ^-: track\.create_vocal Coros 3\s*$
+Proyecto	D	otra pista de voz	^-: track\.create_vocal Voz\s*$
+Proyecto	D	necesito grabar otra toma	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	D	regraba la voz	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	D	para de grabar	^-: transport\.stop\s*$
+Proyecto	D	exportalo en emepetres	^-: render\.export mp3\s*$ && ^-: render\.run\s*$
+Preguntas	D	que el beat entre mas suave	^Beat: track\.set_volume -5\s*$
+Preguntas	D	en que tonalidad esta	^-: producer\.listen tono\s*$
+Preguntas	D	cuanto dura la cancion	=Dura 4:00\.
+Preguntas	D	suena bien?	^-: producer\.listen todo\s*$
+Preguntas	D	que le pasa a la voz	^-: producer\.listen pista\s*$
+Preguntas	D	por que suena tan flojo	^-: producer\.listen volumen\s*$
+Preguntas	D	se entiende lo que digo?	^-: producer\.listen todo\s*$
+Preguntas	D	que pegue duro	^-: producer\.auto loud\s*$
+Preguntas	D	que voces tengo	^-: voice\.library\s*$
+Preguntas	D	donde esta el piano roll	^-: view\.pianoroll\s*$
+Preguntas	D	como grabo la voz	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$
+Preguntas	D	que puedes hacer	=Pídemelo como te salga, con
+Preguntas	D	que tiempo hace hoy	=De eso no sé: lo mío es tu c
+Preguntas	D	https://www.youtube.com/watch?v=xyz	^-: media\.links https://www\.youtube\.com/watch\?v=xyz\s*$
+Preguntas	I	que tenga mas pegada	^-: tone\.master pegada 2\s*$
+Preguntas	I	que empiece mas tranquila	^-: beat\.create que empiece mas tranquila\s*$
+Preguntas	I	que dure 2 minutos	^-: beat\.create que dure 2 minutos\s*$
+Preguntas	A	que no se oiga tanto el beat	^Beat: track\.set_volume -5\s*$
+Preguntas	A	como la subo a spotify	^-: producer\.auto streaming\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$
+Preguntas	A	cuanto le falta a la cancion	^-: producer\.listen todo\s*$
+Preguntas	A	que tal suena	^-: producer\.listen todo\s*$
+Preguntas	A	esta bien el volumen de la voz	^-: producer\.listen pista\s*$
+Preguntas	A	que hago ahora	^-: producer\.listen todo\s*$
+Preguntas	A	cuantas voces hay	=3 pistas de voz: Voz princip
+Preguntas	D	que has hecho	=Todavía no he tocado nada\.
+Preguntas	D	a que volumen esta el beat	=«Beat
+Preguntas	D	que significa lufs	=Los LUFS miden lo fuerte que
+Preguntas	D	que la voz entre antes	^Voz: clip\.move -30 ms\s*$
+Preguntas	D	que los coros esten alrededor	^Coros: vocal\.parts dobles\s*$
+Preguntas	D	que suene como en el baño	^Voz: track\.send_reverb -17\s*$
+Preguntas	D	que quede perfecta	^-: producer\.auto streaming\s*$

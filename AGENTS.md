@@ -120,6 +120,9 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   segundo en la web va por `ui/heavy.*` (un trabajador aparte; el encargo y su respuesta, en `services/jobs/remote_*`) o a pasos con `JobManager::submitSteps`; lo que tenga que seguir con la ventana minimizada
   o escondida va en `App::backstage`, sin dibujar; lo que se esté tecleando se apunta con `App::typing` para que entre en la canción al guardar; todo `submit` que marque algo como «en marcha» lleva su función de fallo; los mensajes de error son frases enteras, sin jerga.
   Ver `docs/SONGS.md` y `docs/WEB.md`.
+  1.12: `services/producer/language.*` y `lexicon.h` (el intérprete de SURGE PRODUCER; sustituye al de `producer.cpp`), `services/producer/mix_moves.*` (arreglos de mezcla sobre `Project`),
+  `ui/producer/producer_commands.cpp` (sus órdenes de la paleta), `services/song/song_find.cpp` (de «el segundo verso» a sus líneas) y los bancos de frases `tests/data/producer_*.tsv`
+  (prueba `producer_frases`). Ver `docs/PRODUCER_AI.md`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

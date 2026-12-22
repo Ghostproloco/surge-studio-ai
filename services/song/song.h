@@ -292,6 +292,11 @@ int copyToRepeats(Song& s, const std::string& lineId);
 bool anotherTake(Song& s, const std::string& lineId);
 // Notas puestas a mano en una línea (una lista por sílaba). false si no casan con sus sílabas.
 bool setLineNotes(Song& s, const std::string& lineId, const std::vector<std::vector<SungNote>>& notes);
+// De qué líneas se habla: "Verso 2" (en todas sus vueltas), "Verso 2, línea 3", "Línea 3", "«que ya no estoy»" (lo que dice) o
+// "Toda". Devuelve sus identificadores; vacío si no hay ninguna así.
+std::vector<std::string> findLines(const Song& s, const std::string& where);
+// La letra de la canción con eso cambiado por 'text'. Entre « » cambia solo esas palabras. Vacía si no está.
+std::string lyricsWith(const Song& s, const std::string& where, const std::string& text);
 // Si un cambio pedido a la instrumental ("más lenta", "en La menor", "con puente") obliga a volver a componer la voz.
 bool needsNewVoice(const beat::BeatRequest& before, const beat::BeatRequest& after);
 

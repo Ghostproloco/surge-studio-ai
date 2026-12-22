@@ -7,10 +7,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "dsp/effects/fx_processor.h"
 #include "services/export/exporter.h"
 #include "services/mastering/mastering.h"
+#include "services/producer/language.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/heavy.h"
@@ -106,6 +108,7 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
     auto cancel = master_.cancel;
     heavy::master(*this, "Masterizando", graph, end, ms, bpm, cancel, prog, [this, ms, key, projectId](std::shared_ptr<MasterPlan> plan) {
         master_.running = false;
+        const bool tell = std::exchange(master_.tell, false);
         if (!hasProject_ || project_.id != projectId) return;
         if (!plan) {
             master_.error = "Cancelado";
@@ -113,7 +116,7 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
         }
         if (!plan->ok) {
             master_.error = plan->error;
-            toast("Mastering: " + plan->error, kYellow, 6);
+            tell ? producerSay("No he podido masterizar. " + plan->error, kYellow) : toast("Mastering: " + plan->error, kYellow, 6);
             return;
         }
         beginEdit("Masterizar");
@@ -141,9 +144,16 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
         project_.masterVolumeDb = 0.0f;
         endEdit();
         char b[160];
-        std::snprintf(b, sizeof b, "Masterizado: %.1f LUFS, %.1f dBTP", plan->lufsAfter, plan->truePeakAfter);
-        toast(b, kGreen, 6);
-    }, [this](const std::string& why) { master_.running = false, master_.error = why; });
+        if (!tell) {
+            std::snprintf(b, sizeof b, "Masterizado: %.1f LUFS, %.1f dBTP", plan->lufsAfter, plan->truePeakAfter);
+            return toast(b, kGreen, 6);
+        }
+        std::snprintf(b, sizeof b, ": de %.1f a %.1f LUFS, sin pasar de %.1f dB.", plan->before.lufs, plan->lufsAfter, ms.ceilingDb);
+        std::string text = b;
+        std::replace(text.begin(), text.end() - 1, '.', ',');
+        producerSay("Masterizada para " + lang::presetText(key) + text, kGreen);
+        producer_.log.back().options = {{"Ver los detalles", "abre el mastering"}};
+    }, [this](const std::string& why) { master_.running = master_.tell = false, master_.error = why; });
     return true;
 }
 

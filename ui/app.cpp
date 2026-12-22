@@ -648,7 +648,8 @@ int64_t App::snapPosition(int64_t pos, bool altOff) const {
     return std::max<int64_t>(0, std::llround(std::round(double(pos) / grid) * grid));
 }
 
-void App::setTempo(double bpm) {
+void App::setTempo(double bpm, int mode) {
+    if (mode < 0) mode = settings_.tempoMode;
     bpm = std::clamp(bpm, 20.0, 999.0);
     const double k = project_.bpm / bpm;  // cuanto se alarga la cancion
     if (std::fabs(k - 1) < 1e-9) return;
@@ -657,14 +658,14 @@ void App::setTempo(double bpm) {
         return;
     }
     beginEdit("Tempo");
-    if (settings_.tempoMode == 0) {
+    if (mode == 0) {
         project_.bpm = bpm;
     } else {
         edit::scaleTempo(project_, bpm);
-        if (settings_.tempoMode == 2) clips::scaleAudio(*this, k);
+        if (mode == 2) clips::scaleAudio(*this, k);
     }
     endEdit();
-    if (settings_.tempoMode != 0) seek(std::llround(double(engine_.position()) * k));  // el cursor sigue en su compas
+    if (mode != 0) seek(std::llround(double(engine_.position()) * k));  // el cursor sigue en su compas
 }
 
 std::string App::formatBarsBeats(int64_t pos) const {
@@ -1908,6 +1909,7 @@ void App::drawFrame() {
         drawDockspace();
     else
         drawHome();
+    if (showProducer_) drawProducer(*this);
     if (showAppearance_) drawAppearance();
     drawDialogs();
     drawToasts();
@@ -2157,7 +2159,6 @@ void App::drawDockspace() {
     if (showFxEditor_) drawFxEditor(*this);
     if (showMaster_) drawMastering(*this);
     if (showVocal_) drawVocal(*this);
-    if (showProducer_) drawProducer(*this);
     if (showCompose_) drawCompose(*this);
     if (showSmartEdit_) drawSmartEdit(*this);
     if (showHistory_) drawHistoryPanel();

@@ -1,0 +1,158 @@
+// SURGE PRODUCER · Escuchar la canción, decir qué falla y arreglarlo con un botón. Las medidas y las reglas están en services/producer/ear.*.
+#include <algorithm>
+#include <cmath>
+
+#include "ui/app.h"
+#include "ui/heavy.h"
+#include "ui/timeline/sections_band.h"
+
+namespace surge {
+
+namespace {
+
+struct Hearing {
+    std::string projectId, topic;
+    ear::Song song;
+    std::map<std::string, vocal::Report> takes;
+    std::vector<std::string> left;   // las tomas que faltan por mirar, la última primero
+    std::shared_ptr<std::atomic<bool>> cancel;
+    std::shared_ptr<ear::Opinion> before;
+};
+
+void conclude(App& app, const Hearing& h) {
+    std::vector<ear::Part> parts;
+    const double rate = app.project_.sampleRate;
+    for (const sections::Block& b : sections::list(app.project_)) parts.push_back({b.name, double(b.from) / rate, double(b.to) / rate});
+    ear::Opinion o = ear::judge(app.project_, h.song, h.takes, parts);
+    const std::string news = h.before ? ear::change(*h.before, o) + " " : "";
+    o = ear::about(std::move(o), h.topic);
+    app.producerSay(news + o.verdict, 0);
+    App::ProducerMsg& m = app.producer_.log.back();
+    app.producer_.heard = m.id;
+    m.project = h.projectId;
+    m.fixed.assign(o.findings.size(), 0);
+    m.opinion = std::move(o);
+}
+
+// Las grabaciones de voz, una detrás de otra: ruido, golpes, eses y tono se miran en la toma, sin sus efectos.
+void hearTakes(App& app, const std::shared_ptr<Hearing>& h) {
+    auto& P = app.producer_;
+    if (h->cancel->load() || !app.hasProject_ || app.project_.id != h->projectId) {
+        P.autoRunning = false;
+        return app.producerHalt();   // ya se ha dicho al pararlo
+    }
+    if (h->left.empty()) {
+        P.autoRunning = false;
+        return conclude(app, *h);
+    }
+    const std::string id = h->left.back();
+    h->left.pop_back();
+    const Track* const t = app.project_.findTrack(id);
+    int64_t from = INT64_MAX, to = 0;
+    if (t)
+        for (const Clip& c : t->clips)
+            if (!c.muted) from = std::min(from, c.start), to = std::max(to, c.start + c.length);
+    if (to <= from) return hearTakes(app, h);
+    TrackSlots slots;
+    const std::shared_ptr<RenderGraph> graph = buildRenderGraph(vocal::rawSoloProject(app.project_, id), app.pool_, slots);
+    const double offset = double(from) / app.project_.sampleRate;
+    heavy::voice(app, "Escuchando «" + t->name + "»", graph, from, to, nullptr, {}, h->cancel, std::make_shared<std::atomic<double>>(0.0), [&app, h, id, offset](std::shared_ptr<AudioBuffer>, std::shared_ptr<remote::VoiceHeard> heard) {
+        if (heard && heard->report.ok) {
+            vocal::Report& r = h->takes[id] = std::move(heard->report);
+            for (vocal::Issue& i : r.issues)
+                for (vocal::TimeRange& w : i.where) w.start += offset, w.end += offset;
+        }
+        hearTakes(app, h);
+    }, [&app](const std::string&) { app.producer_.autoRunning = false; });
+}
+
+}  // namespace
+
+bool App::producerListen(const std::string& topic, std::string& error) {
+    auto& P = producer_;
+    if (!hasProject_ || project_.contentEnd() <= 0) return error = "La canción está vacía: todavía no hay nada que escuchar", false;
+    if (P.autoRunning) return error = "Ya la estoy escuchando", false;
+    syncPluginStates(*this);
+    const auto h = std::make_shared<Hearing>();
+    h->projectId = project_.id;
+    h->topic = topic;
+    h->cancel = P.cancel = std::make_shared<std::atomic<bool>>(false);
+    h->before = std::exchange(P.before, nullptr);
+    if (topic != "volumen" && topic != "movil") {
+        for (const std::string& id : ear::voices(project_)) {   // lo que canta el propio programa no trae ruido ni golpes
+            const bool ours = std::any_of(project_.song.tracks.begin(), project_.song.tracks.end(), [&](const auto& x) { return x.second == id; });
+            if (!ours) h->left.push_back(id);
+        }
+        std::stable_partition(h->left.begin(), h->left.end(), [&](const std::string& id) { return project_.findTrack(id)->role == TrackRole::LeadVocal; });
+        if (h->left.size() > 3) h->left.resize(3);   // la principal y dos más: con veinte coros no acabaría nunca
+        std::reverse(h->left.begin(), h->left.end());
+    }
+    P.autoRunning = true;
+    const auto listener = std::make_shared<ear::Listener>(project_, pool_);
+    jobs_.submitSteps("Escuchando la canción", [listener, h](Job& job) {
+        if (job.cancel.load()) h->cancel->store(true);
+        if (h->cancel->load()) return false;
+        job.progress.store(listener->progress());
+        return listener->step();
+    }, [this, listener, h] {
+        if (!h->cancel->load()) h->song = listener->finish();
+        hearTakes(*this, h);
+    }, [this](const std::string&) { producer_.autoRunning = false; });
+    return true;
+}
+
+// Si se deshace, vuelve a estar sin arreglar.
+bool App::producerDone(const ProducerMsg& m, size_t i) const { return m.fixed[i] != 0 && history_.undoCount() >= m.fixed[i]; }
+
+// El botón de un hallazgo, o el de arreglarlo todo ('which' < 0). Se hace al momento: se deshace igual que lo demás.
+void App::producerFix(int id, int which) {
+    auto& P = producer_;
+    const auto m = std::find_if(P.log.begin(), P.log.end(), [&](const ProducerMsg& x) { return x.id == id; });
+    if (m == P.log.end() || P.running || P.thinking || !hasProject_ || m->project != project_.id || which >= int(m->opinion.findings.size())) return;
+    ProducerPlan plan;
+    if (which >= 0) {
+        plan.steps = m->opinion.findings[size_t(which)].steps;
+    } else {
+        ear::Opinion left = m->opinion;
+        size_t i = 0;
+        std::erase_if(left.findings, [&](const ear::Finding&) { return producerDone(*m, i++); });
+        plan.steps = ear::everything(project_, left);
+    }
+    if (plan.steps.empty()) return;
+    P.fixing = {id, which};
+    producerPropose(plan, which < 0 ? "arreglar la canción" : m->opinion.findings[size_t(which)].fix, "", {}, false, true);
+}
+
+bool App::producerFixAsked(const std::string& request) {
+    auto& P = producer_;
+    static const std::set<std::string> fix = {"arreglalo", "arreglala", "arreglalo todo", "arreglala toda", "arreglala entera", "arregla todo", "arregla eso", "arregla la cancion", "arreglamelo", "arreglamela", "arreglalos", "arregla los fallos",
+                                              "corrigelo", "corrigela", "corrigelo todo", "corrige todo", "si arreglalo", "si arreglala", "si arreglalo todo", "si arregla todo", "vale arreglalo", "venga arreglalo"},
+                                yes = {"si", "si por favor", "si porfa", "dale", "hazlo", "hazlo todo", "venga", "vale", "ok", "adelante", "claro"};
+    std::string w = producerNormalize(request);
+    std::erase_if(w, [](char c) { return c == ',' || c == '.'; });
+    const bool just = P.log.size() > 1 && P.log[P.log.size() - 2].id == P.heard;   // es la respuesta a lo que acaba de decir
+    if (!P.heard || P.hasPending || !(fix.count(w) || (just && yes.count(w)))) return false;
+    const auto m = std::find_if(P.log.begin(), P.log.end(), [&](const ProducerMsg& x) { return x.id == P.heard; });
+    if (m == P.log.end() || !hasProject_ || m->project != project_.id) return false;
+    bool left = false;
+    for (size_t i = 0; i < m->fixed.size(); ++i) left = left || (!m->opinion.findings[i].steps.empty() && !producerDone(*m, i));
+    if (!left) return false;
+    producerFix(P.heard, -1);
+    return true;
+}
+
+// Lo que se pidió arreglar ya está, o no ha podido ser. Después de arreglarlo todo se vuelve a escuchar, para decir qué ha cambiado.
+void App::producerFixed() {
+    auto& P = producer_;
+    const auto [id, which] = std::exchange(P.fixing, {0, 0});
+    const auto m = std::find_if(P.log.begin(), P.log.end(), [&, id = id](const ProducerMsg& x) { return x.id == id; });
+    if (!id || m == P.log.end() || P.failed) return;
+    for (size_t i = 0; i < m->fixed.size(); ++i)
+        if (which < 0 ? !m->opinion.findings[i].steps.empty() && !producerDone(*m, i) : int(i) == which) m->fixed[i] = std::max<size_t>(1, history_.undoCount());
+    m->height = 0;
+    if (which >= 0) return;
+    P.before = std::make_shared<ear::Opinion>(m->opinion);
+    producerPropose({{{"producer.listen", "todo", "Volver a escuchar la canción"}}, {}, {}}, "", "", {}, false, true);
+}
+
+}  // namespace surge

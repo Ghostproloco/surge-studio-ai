@@ -131,7 +131,7 @@ const FxParamInfo kTpLim[] = {
 const FxParamInfo kTune[] = {
     C("key", "Tonalidad", 12, 9, kKeys),
     C("scale", "Escala", 6, 2, kScales),
-    P("speed", "Velocidad de correccion", "ms", 0, 400, 10, S::Linear),
+    P("speed", "Velocidad de corrección", "ms", 0, 400, 10, S::Linear),
     P("amount", "Cantidad", "%", 0, 100, 100, S::Linear),
     P("mix", "Mezcla", "%", 0, 100, 100, S::Linear),
 };

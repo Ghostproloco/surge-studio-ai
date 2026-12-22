@@ -29,6 +29,8 @@
 #include "services/export/exporter.h"
 #include "services/compose/compose.h"
 #include "services/smartedit/smart_edit.h"
+#include "services/producer/ear.h"
+#include "services/producer/language.h"
 #include "services/producer/producer.h"
 #include "services/export/wav_writer.h"
 #include "services/jobs/job_manager.h"
@@ -311,7 +313,7 @@ public:
     int64_t snapPosition(int64_t pos, bool altOff = true) const;  // altOff: con Alt pulsado no hay iman
     int64_t snapStep() const;
     double snapGrid() const;  // el paso exacto del iman, en muestras; 0 = sin iman
-    void setTempo(double bpm);  // con lo que diga settings_.tempoMode: mover los clips, estirar el audio o solo la cuadricula
+    void setTempo(double bpm, int mode = -1);  // 0 solo la cuadricula, 1 mueve los clips, 2 ademas estira el audio; -1: lo que diga settings_.tempoMode
     bool stretchEdges_ = false;  // tirar de un borde de clip estira en vez de recortar (igual que con Alt)
     double sampleRate() const { return project_.sampleRate; }
     std::string formatBarsBeats(int64_t pos) const;
@@ -400,6 +402,7 @@ public:
     // Comandos internos (paleta Ctrl+K y futura API del asistente).
     std::vector<Command> commands_;
     void registerCommands();
+    void producerCommands();  // las de mezcla y partes que usa el asistente (ui/producer/producer_commands.cpp)
     bool runCommand(const std::string& line, std::string& result);
 
     // Exportacion.
@@ -755,6 +758,8 @@ public:
         std::map<std::string, restore::Report> reports;  // por medio restaurado
     } restore_;
     bool showRestore_ = false;
+    void restoreSet(const std::string& clipId, ClipRestore d);   // estos ajustes, sin paso de deshacer
+    bool restoring() const;                                      // queda alguno por calcular
 
     // Audio calculado (afinado, restaurado, estirado): ver ui/media/derived_audio.h.
     DerivedAudio stretch_;
@@ -846,6 +851,7 @@ public:
         int preset = 0;
         float ceilingDb = -1.0f;
         bool tonal = true, glue = true, running = false;
+        bool tell = false;   // lo ha pedido el asistente: el resultado se cuenta en su conversación
         std::string error;
         std::shared_ptr<std::atomic<double>> progress;
         std::shared_ptr<std::atomic<bool>> cancel;
@@ -893,40 +899,62 @@ public:
     bool masteringBypassed() const;
     void masteringSetBypass(bool bypass);
 
-    // ---- SURGE PRODUCER (fase 10) ----
+    // ---- SURGE PRODUCER: el asistente (ui/producer) ----
     struct ProducerMsg {
+        // Una propuesta: lo que va a hacer, haciéndose y hecha, en la misma tarjeta.
+        enum class Card { None, Waiting, Running, Done, Stopped, Dropped };
+        int id = 0;
         bool user = false;
         std::string text;
-        std::vector<std::string> lines;
+        std::vector<std::string> lines;     // en una tarjeta, un paso cada una
         unsigned color = 0;
+        std::string note;                   // en gris, debajo: "boz → voz"
+        std::vector<std::string> warnings;  // lo que no se ha entendido o hay que mirar
+        std::vector<lang::Option> options;  // botones: lo que se lee y lo que se pide al pulsarlos
+        Card card = Card::None;
+        std::vector<char> ticks;            // cada paso: 0 por hacer, 1 hecho, 2 no se ha podido, 3 haciéndose
+        size_t undoMark = 0;                // cuántos pasos de deshacer había al acabar; 0: nada que deshacer
+        size_t undoSteps = 0;               // y cuántos son suyos: mezclar y masterizar son dos
+        ear::Opinion opinion;               // lo que ha encontrado al escuchar la canción
+        std::vector<size_t> fixed;          // de cada hallazgo, los pasos de deshacer que había al arreglarlo; 0: sin arreglar
+        std::string project;                // y de qué canción habla
+        float width = 0, height = 0;        // lo que ocupó la última vez que se dibujó
     };
     struct ProducerUi {
-        char input[512] = "";
+        std::string input;
         std::vector<ProducerMsg> log;
-        ProducerPlan pending;           // plan a la espera de confirmacion
+        int lastId = 0;
+        lang::Talk talk;                    // la conversación: «un poco más», «lo mismo en los coros»
+        ProducerPlan pending;               // lo propuesto, a la espera de un sí
         std::string pendingRequest;
         bool hasPending = false;
-        bool confirm = true;            // pedir confirmacion antes de ejecutar
-        std::vector<ProducerStep> queue; // pasos en ejecucion (esperan a los trabajos en segundo plano)
-        bool grouped = false;           // un solo paso de deshacer para todo el plan
-        bool autoRunning = false;       // mezcla automatica en marcha
-        bool stepping = false;          // ahora mismo se esta ejecutando un paso del plan
-        std::shared_ptr<std::atomic<double>> progress;
+        bool pendingFromModel = false;      // lo ha propuesto el modelo local: se pregunta siempre
+        int card = 0;                       // la tarjeta de lo propuesto o de lo que se está haciendo
+        std::vector<std::pair<ProducerStep, int>> queue;  // lo que queda por hacer, y su línea en la tarjeta
+        bool running = false;               // haciendo lo que se ha pedido
+        bool grouped = false;               // en un solo paso de deshacer
+        bool failed = false;
+        int doing = -1;                     // la línea del paso que se está esperando
+        bool inSong = false;                // si ya había una canción abierta: al abrirse una, sus ventanas se pondrían delante
+        int front = 0;                      // fotogramas que le quedan para ponerse delante
+        size_t undoBefore = 0;
+        std::vector<std::string> later;     // lo pedido mientras tanto
+        int heard = 0;                      // el mensaje de la última vez que la escuchó: solo ese se puede arreglar
+        std::pair<int, int> fixing{0, 0};   // el mensaje y el hallazgo que se está arreglando (-1: todos)
+        std::shared_ptr<ear::Opinion> before;  // cómo estaba antes de arreglarla, para decir qué ha cambiado
+        bool stepping = false;              // ahora mismo se está haciendo uno de sus pasos
+        bool autoRunning = false;           // midiendo pistas
         std::shared_ptr<std::atomic<bool>> cancel;
         bool focusInput = false;
-        bool scrollDown = false;
-        // 1.6: modelo de lenguaje local.
-        bool pendingFromModel = false;  // el plan pendiente lo ha propuesto el modelo (siempre se confirma)
-        bool thinking = false;          // esperando al modelo
+        int scrollDown = 0;
+        // Modelo de lenguaje en este ordenador (opcional)
+        bool thinking = false;
         double thinkingSince = 0;
         std::shared_ptr<std::atomic<bool>> llmCancel;
-        bool testing = false;           // probando la conexion
+        bool testing = false;
         std::string llmStatus;
         unsigned llmStatusColor = 0;
         std::vector<std::string> models;
-        char url[200] = "";
-        char model[120] = "";
-        bool fieldsLoaded = false;
     } producer_;
     bool showProducer_ = false;
 
@@ -951,7 +979,6 @@ public:
     bool showSong_ = false;
     void openSong();
     void createBeat(const std::string& text);  // crea una, o cambia la que hay, con una frase
-    bool producerAskBeat(const std::string& request);  // true si la peticion era para la instrumental
     bool fitPending_ = false;  // la Playlist debe ajustarse para que se vea la cancion entera
     void composeSync();  // tonalidad del proyecto -> ventana (si ha cambiado)
     // Una parte en la posicion del cursor (al principio de su compas), un paso de deshacer.
@@ -1000,14 +1027,30 @@ public:
     int editGroup_ = 0;  // > 0: beginEdit no abre pasos nuevos (todo va al paso abierto)
     ProducerContext producerContext() const;
     void producerAsk(const std::string& request);
-    void producerAskRules(const std::string& request);
-    void producerAskModel(const std::string& request);
-    void producerShowPlan(const ProducerPlan& plan, const std::string& request, bool fromModel);
+    void producerRules(const std::string& request);
+    void producerAskModel(const std::string& request, const lang::Reply& rules);  // 'rules': lo que han entendido las reglas, por si no contesta
+    void producerAnswer(const lang::Reply& r, const std::string& request, bool fromModel = false);
     void producerTestModel();
+    // Una tarjeta con lo que va a hacer. 'now': sin preguntar.
+    void producerPropose(const ProducerPlan& plan, const std::string& request, const std::string& text, std::vector<std::string> warnings, bool fromModel, bool now);
     void producerExecute();
-    void producerTick();  // cada fotograma: avanza la cola
+    void producerDrop();   // no hacer lo propuesto
+    void producerStop();
+    void producerHalt();   // parar lo que está haciendo
+    void producerTick();   // cada fotograma: sigue con lo que queda
+    ProducerMsg* producerCard();
     void producerSay(const std::string& text, unsigned color, std::vector<std::string> lines = {});
     bool producerAutoStart(const std::string& preset, std::string& error);
+    // Mide en segundo plano cada pista de 'planned' (sola, con sus efectos y el fader a 0 dB); un id vacío es la mezcla entera. 'done' recibe lo medido
+    // en el hilo de la interfaz; si se cancela o se cambia de proyecto, no se le llama. false si no hay nada que medir.
+    using Measured = std::map<std::string, LevelReport>;
+    // Escuchar la canción y decir qué falla: "todo", "voz", "volumen", "recortes" o "movil". Y arreglarlo (ui/producer/producer_listen.cpp).
+    bool producerListen(const std::string& topic, std::string& error);
+    void producerFix(int id, int which);
+    void producerFixed();
+    bool producerDone(const ProducerMsg& m, size_t i) const;
+    bool producerFixAsked(const std::string& request);   // «arréglalo», justo después de escucharla
+    bool producerMeasure(const std::string& label, const Project& planned, const std::vector<std::string>& ids, std::function<void(const Measured&)> done);
 
     // Plugins VST3 encontrados (solo nombres y moduleinfo.json: nada se carga al buscar).
     std::vector<vst3::BundleInfo> vst3Bundles_;

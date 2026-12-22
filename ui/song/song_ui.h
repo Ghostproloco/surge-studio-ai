@@ -124,6 +124,10 @@ std::string blocked(App& app);
 void read(App& app, bool now = false);
 // Relee la canción del proyecto si ha cambiado.
 void look(App& app, bool now = false);
+// Lo que hay que saber para cambiarla o cantarla sin haber abierto la ventana: el motor, las voces y la canción que hay. 'tell': cómo acabe se
+// cuenta en la conversación del asistente, y la ventana solo sale si va a hacer falta (la primera vez hay que bajar la voz guía).
+void ready(App& app);
+void prepare(App& app, bool tell);
 // Mira si está la voz guía.
 void checkTools(App& app);
 // Lo escrito, convertido en una canción nueva. Si hay voz, después la canta.

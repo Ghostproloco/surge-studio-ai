@@ -636,6 +636,40 @@ TEST(cancion_cambios_en_el_piano_roll) {
 }
 
 // El nombre del proyecto sale del estribillo, sin palabras colgando al final.
+// "Otra toma del segundo verso", "cambia el estribillo por...": de lo que se dice, a las líneas y a la letra.
+TEST(cancion_encontrar_lo_que_se_nombra) {
+    const std::string lyrics = "[Verso 1]\nLa brisa del puerto me trajo tu voz\nVenías cantando, descalza, hacia el sol\n\n[Estribillo]\nMueve la marea\nMueve el corazón\n\n[Verso 2]\nNo traje maletas, no traje reloj\nMe traje las ganas de verte y ya estoy\n\n[Estribillo]";
+    const Song s = song::compose(requestFrom(lyrics, "pop", 1));
+    CHECK(s.ok);
+    const auto said = [&](const std::string& where) {
+        std::string t;
+        for (const std::string& id : findLines(s, where)) t += (t.empty() ? "" : " | ") + s.find(id)->line.text;
+        return t;
+    };
+    CHECK(said("Verso 2") == "No traje maletas, no traje reloj | Me traje las ganas de verte y ya estoy");
+    CHECK(said("Verso 1, línea 2") == "Venías cantando, descalza, hacia el sol");
+    CHECK(said("Línea 3") == "Mueve la marea");
+    CHECK(said("Línea 5") == "No traje maletas, no traje reloj");   // el estribillo repetido no cuenta dos veces
+    CHECK(said("«DESCALZA hacia el sol»") == "Venías cantando, descalza, hacia el sol");
+    CHECK(findLines(s, "Estribillo").size() == 4);                  // las dos vueltas
+    CHECK(findLines(s, "Toda").size() == 8);
+    CHECK(said("Puente").empty() && said("«nada de esto»").empty() && said("Verso 1, línea 9").empty());
+
+    // La letra cambiada: esa parte y nada más. El estribillo está escrito una vez y suena dos.
+    const auto with = [&](const std::string& where, const std::string& text) { return readLyrics(lyricsWith(s, where, text)); };
+    const Lyrics verse = with("Verso 2", "Dime que te quedas\nAunque salga el sol\nAunque llueva fuera");
+    CHECK(verse.sections.size() == 4 && verse.sections[2].lines.size() == 3 && verse.sections[2].lines[1].text == "Aunque salga el sol");
+    CHECK(verse.sections[0].lines[0].text == "La brisa del puerto me trajo tu voz" && verse.sections[1].lines.size() == 2);
+    const Lyrics chorus = with("Estribillo", "Ven conmigo esta noche");
+    CHECK(chorus.sections[1].lines.size() == 1 && chorus.sections[3].lines.size() == 1 && chorus.sections[3].lines[0].text == "Ven conmigo esta noche");
+    const Lyrics line = with("Verso 1, línea 1", "La luna del puerto me trajo tu voz");
+    CHECK(line.sections[0].lines.size() == 2 && line.sections[0].lines[0].text == "La luna del puerto me trajo tu voz");
+    // Entre comillas cambia esas palabras, no la línea entera, y respeta la puntuación de alrededor.
+    CHECK(lyricLine(lyricsWith(s, "«descalza»", "despacio"), 3) == "Venías cantando, despacio, hacia el sol");
+    CHECK(lyricsWith(s, "Puente", "nada").empty() && lyricsWith(s, "«no está»", "nada").empty());
+    CHECK(lyricsWith(s, "Toda", "otra letra") == "otra letra");
+}
+
 TEST(cancion_titulo) {
     const auto title = [](const char* line) {
         SongRequest r;

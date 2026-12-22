@@ -1,113 +1,359 @@
-// SURGE PRODUCER (fase 10): ventana del asistente de produccion.
+// SURGE PRODUCER: la ventana del asistente.
 //
-// La persona escribe lo que quiere ("sube la voz 2 dB y masteriza para Spotify"). El interprete
-// local (services/producer) lo convierte en un plan de comandos internos; aqui se muestra y, al
-// confirmar, se ejecuta paso a paso con los mismos comandos de la paleta Ctrl+K. Los pasos que
-// lanzan un trabajo en segundo plano (mezcla automatica, mastering, exportacion) se esperan antes
-// de seguir. Todo el plan es un solo paso de deshacer.
+// La persona dice lo que quiere, como le salga. services/producer lo convierte en órdenes de la paleta; aquí se enseña lo que se va a hacer y, con un
+// toque, se hace: paso a paso, con las mismas órdenes que se pueden escribir en Ctrl+K, y en un solo paso de deshacer. Los pasos que tardan (mezclar,
+// cantar, exportar) se esperan antes de seguir.
 //
-// Motores (1.6): las reglas (por defecto, services/producer/producer.cpp) o un modelo de lenguaje que la persona
-// tenga en SU ordenador (services/producer/local_llm.h, solo 127.0.0.1). El modelo solo propone llamadas a la lista
-// blanca de herramientas (tool_api.h); se validan, se ensenan como plan y siempre se confirman. No usa internet ni
-// ningun proveedor externo: no sale nada del ordenador, y nunca audio.
-
+// Si la persona tiene un modelo de lenguaje en su ordenador, puede usarlo de ayuda: solo se le pregunta lo que las reglas no entienden, solo puede elegir
+// de una lista cerrada (tool_api.h) y siempre se confirma. No sale nada del ordenador.
 #include <algorithm>
 #include <cstdio>
-#include <map>
 
-#include "dsp/analysis/loudness.h"
-#include "services/export/exporter.h"
+#include "services/beat/beat.h"
 #include "services/mastering/mastering.h"
 #include "services/producer/local_llm.h"
+#include "services/producer/mix_moves.h"
 #include "services/producer/tool_api.h"
-#include "ui/beat/beat_ui.h"
-#include "ui/song/song_ui.h"
+#include "imgui_internal.h"
 #include "ui/app.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
-#include "ui/platform/file_dialogs.h"
-#include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
+#include "ui/platform/file_dialogs.h"
+#include "ui/song/song_ui.h"
+#include "ui/theme/theme.h"
+#include "ui/timeline/sections_band.h"
 
 namespace surge {
 
 using namespace surge::theme;
 using namespace surge::ui;
+using Card = App::ProducerMsg::Card;
+
+namespace {
+
+const char* const kProposal = "Voy a hacer esto:";
+
+bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
+bool oneOf(const ProducerStep& s, std::initializer_list<const char*> prefixes) {
+    return std::any_of(prefixes.begin(), prefixes.end(), [&](const char* p) { return starts(s.command, p); });
+}
+bool choosing(const ProducerStep& s) { return oneOf(s, {"track.select"}); }   // elegir pista o clips no se enseña: es parte del siguiente
+bool beatWindow(const ProducerStep& s) { return s.command == "beat.create" && s.arg.empty(); }
+
+// Lo que solo mira, abre o se pide tal cual ("dale al play", "deshaz") no se pregunta.
+bool harmless(const ProducerStep& s) {
+    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "vocal.analyze", "voice.library", "voice.train", "media.links", "audio.", "section.go", "song.open", "project.save", "project.untitled", "clip.import", "midi.import"});
+}
+// Lo que abre una ventana: se queda delante de la conversación.
+bool opens(const ProducerStep& s) { return beatWindow(s) || oneOf(s, {"view.", "voice.library", "voice.train", "media.links", "audio.devices", "song.open", "render.", "clip.import", "midi.import", "project.open"}); }
+// Lo que cambia la canción y se puede deshacer.
+bool changes(const ProducerStep& s) { return !harmless(s) && !oneOf(s, {"render.", "midi.export", "record.", "project.new", "project.open", "project.close", "project.create_snapshot", "project.download"}); }
+
+std::string shortText(std::string s, size_t n) {
+    if (s.size() <= n) return s;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;   // sin partir una letra con tilde
+    return s.substr(0, n) + "...";
+}
+std::string list(const std::vector<std::string>& v, const char* last) {
+    std::string s;
+    for (size_t i = 0; i < v.size(); ++i) s += (i == 0 ? "" : i + 1 == v.size() ? last : ", ") + ("«" + v[i] + "»");
+    return s;
+}
+
+}  // namespace
 
 ProducerContext App::producerContext() const {
     ProducerContext c;
     c.hasProject = hasProject_;
     c.web = platform::kIsWeb;
     if (!hasProject_) return c;
+    const Project& P = project_;
     c.selectedTrack = selectedTrack_;
-    c.bpm = project_.bpm;
-    c.masterVolumeDb = project_.masterVolumeDb;
-    c.masteringActive = project_.mastering.active;
-    c.key = project_.key;
-    for (const Bus& b : project_.buses) c.buses.push_back(b.name);
-    for (const Track& t : project_.tracks) {
-        ProducerTrack pt;
-        pt.id = t.id;
-        pt.name = t.name;
-        pt.role = t.role == TrackRole::Other ? guessRoleFromName(t.name) : t.role;
-        pt.instrument = t.isInstrument();
-        pt.hasClips = !t.clips.empty();
-        pt.mute = t.mute;
-        pt.solo = t.solo;
-        pt.volumeDb = t.volumeDb;
-        pt.pan = t.pan;
-        c.tracks.push_back(pt);
+    c.bpm = P.bpm;
+    c.masterVolumeDb = P.masterVolumeDb;
+    c.masteringActive = P.mastering.active;
+    c.key = P.key;
+    c.beat = P.beat.recipe;
+    c.song = !P.song.empty();
+    if (c.song) c.noVoice = songui::blocked(const_cast<App&>(*this));
+    c.seconds = double(P.contentEnd()) / P.sampleRate;
+    if (const Clip* k = P.findClip(selectedClip_)) c.clip = k->name;
+    for (const Bus& b : P.buses) c.buses.push_back(b.name);
+    for (const sections::Block& b : sections::list(P)) c.sections.push_back({b.name, double(b.from) / P.sampleRate, double(b.to) / P.sampleRate});
+    if (c.song)
+        for (const song::SongSection& s : sg_->now.song.sections)
+            if (s.lyric >= 0 && std::find(c.songParts.begin(), c.songParts.end(), s.name) == c.songParts.end()) c.songParts.push_back(s.name);
+    for (const Track& t : P.tracks) {
+        ProducerTrack x;
+        x.id = t.id, x.name = t.name;
+        x.role = t.role == TrackRole::Other ? guessRoleFromName(t.name) : t.role;
+        x.instrument = t.isInstrument();
+        x.hasClips = !t.clips.empty();
+        x.mute = t.mute, x.solo = t.solo;
+        x.volumeDb = t.volumeDb, x.pan = t.pan;
+        x.fx = moves::fxOf(P, t);
+        for (const Send& s : t.sends)
+            if (const Bus* b = P.findBus(s.busId); b && std::any_of(b->inserts.begin(), b->inserts.end(), [](const Effect& e) { return e.type == FxType::Reverb; })) x.reverbDb = s.levelDb;
+        c.tracks.push_back(x);
     }
     return c;
 }
 
+// ------------------------------------------------------------------------------------------------------------- La conversación
+
 void App::producerSay(const std::string& text, unsigned color, std::vector<std::string> lines) {
     ProducerMsg m;
-    m.text = text;
-    m.color = color;
-    m.lines = std::move(lines);
+    m.id = ++producer_.lastId;
+    m.text = text, m.color = color, m.lines = std::move(lines);
     producer_.log.push_back(std::move(m));
     if (producer_.log.size() > 200) producer_.log.erase(producer_.log.begin());
-    producer_.scrollDown = true;
+    producer_.scrollDown = 2;
+}
+App::ProducerMsg* App::producerCard() {
+    for (auto it = producer_.log.rbegin(); it != producer_.log.rend(); ++it)
+        if (it->id == producer_.card) return &*it;
+    return nullptr;
 }
 
-void App::producerAsk(const std::string& request) {
-    if (request.empty()) return;
+void App::producerAsk(const std::string& asked) {
+    if (asked.find_first_not_of(" \t\r\n") == std::string::npos) return;
+    // Una letra pegada llega con barras (ver inputPhrase): vuelve a tener sus líneas.
+    std::string request = asked;
+    if (std::count(asked.begin(), asked.end(), '/') >= 2 && asked.find("://") == std::string::npos)
+        for (const auto& [bar, line] : {std::pair<std::string, const char*>{" // ", "\n\n"}, {" / ", "\n"}})
+            for (size_t p = 0; (p = request.find(bar, p)) != std::string::npos;) request.replace(p, bar.size(), line);
     ProducerMsg u;
+    u.id = ++producer_.lastId;
     u.user = true;
     u.text = request;
     producer_.log.push_back(u);
-    producer_.scrollDown = true;
-    if (!producer_.queue.empty()) {
-        producerSay("Espera a que termine el plan en marcha.", kYellow);
-        return;
+    producer_.scrollDown = 2;
+    if (producer_.running || producer_.thinking) {
+        const std::string w = producerNormalize(request);
+        if (w == "para" || w == "cancela" || w == "cancelalo" || w == "stop" || w == "espera" || w == "no") return producerStop();
+        producer_.later.push_back(request);
+        return producerSay("Me pongo con eso en cuanto acabe lo de antes.", kText2);
     }
-    if (producer_.thinking) {
-        producerSay("Espera a que conteste el modelo (o cancélalo).", kYellow);
-        return;
-    }
-    if (producerAskBeat(request)) return;
-    if (settings_.producerEngine == 1 && !platform::kIsWeb)
-        producerAskModel(request);
-    else
-        producerAskRules(request);
+    producerRules(request);
 }
 
-void App::producerAskRules(const std::string& request) {
-    producerShowPlan(producerInterpret(request, producerContext()), request, false);
+void App::producerRules(const std::string& request) {
+    if (producerFixAsked(request)) return;
+    if (hasProject_ && !project_.song.empty()) songui::ready(*this);
+    const lang::Reply r = producer_.talk.say(request, producerContext(), producer_.hasPending);
+    if (settings_.producerEngine == 1 && !platform::kIsWeb && (r.lost || !r.doubts.empty())) return producerAskModel(request, r);
+    producerAnswer(r, request);
 }
 
-void App::producerAskModel(const std::string& request) {
+// Lo que se ha entendido: contestar, preguntar, proponer o hacer.
+void App::producerAnswer(const lang::Reply& r, const std::string& request, bool fromModel) {
+    auto& P = producer_;
+    if (!r.fixes.empty())
+        for (auto it = P.log.rbegin(); it != P.log.rend(); ++it)
+            if (it->user) {
+                for (const std::string& f : r.fixes) it->note += (it->note.empty() ? "" : "  ·  ") + f;
+                it->height = 0;
+                break;
+            }
+    if (r.kind == lang::Reply::Kind::Yes) return producerExecute();
+    if (r.kind == lang::Reply::Kind::No) {
+        producerDrop();
+        if (!r.plan.reply.empty()) producerSay(r.plan.reply, 0);
+        return;
+    }
+    ProducerPlan plan = r.plan;
+    if (const ProducerMsg* m = producerCard(); m && plan.steps.size() == 1 && plan.steps[0].command == "history.undo" && m->undoSteps > 1 && m->undoMark == history_.undoCount())
+        plan.steps[0].arg = std::to_string(m->undoSteps);   // «deshaz» deshace entero lo último que se hizo
+    const std::vector<ProducerStep>& steps = plan.steps;
+    std::vector<std::string> warnings = r.plan.problems;
+    if (!steps.empty() && !r.doubts.empty()) warnings.insert(warnings.begin(), "No sé qué es " + list(r.doubts, " ni ") + ". Mira si es esto lo que querías.");
+    if (!steps.empty()) {
+        if (P.hasPending) {   // la de antes se queda sin hacer
+            if (ProducerMsg* old = producerCard()) old->card = Card::Dropped, old->height = 0;
+        }
+        producerPropose(plan, request, plan.reply, warnings, fromModel, r.sure && !fromModel && (!settings_.producerConfirm || std::all_of(steps.begin(), steps.end(), harmless)));
+    } else if (!r.plan.reply.empty() || (!r.ask && !warnings.empty())) {
+        producerSay(r.plan.reply.empty() ? warnings[0] : r.plan.reply, 0, std::vector<std::string>(warnings.begin() + (r.plan.reply.empty() ? 1 : 0), warnings.end()));
+        if (r.ask) P.log.back().options = r.ask->options;
+    }
+    if (r.ask && !r.ask->text.empty()) {
+        producerSay(r.ask->text, 0, steps.empty() ? warnings : std::vector<std::string>());
+        P.log.back().options = r.ask->options;
+    }
+}
+
+void App::producerPropose(const ProducerPlan& plan, const std::string& request, const std::string& text, std::vector<std::string> warnings, bool fromModel, bool now) {
+    auto& P = producer_;
+    ProducerMsg m;
+    m.id = P.card = ++P.lastId;
+    m.card = Card::Waiting;
+    m.warnings = std::move(warnings);
+    for (const ProducerStep& s : plan.steps)
+        if (!choosing(s)) m.lines.push_back(s.text);
+    m.text = !text.empty() ? text : now && m.lines.size() == 1 ? "" : kProposal;
+    m.ticks.assign(m.lines.size(), 0);
+    P.log.push_back(std::move(m));
+    P.scrollDown = 2;
+    P.pending = plan;
+    P.pendingRequest = request;
+    P.hasPending = true;
+    P.pendingFromModel = fromModel;
+    if (now) producerExecute();
+}
+
+void App::producerDrop() {
+    if (!producer_.hasPending) return;
+    producer_.hasPending = false;
+    producer_.talk.dropped();
+    if (ProducerMsg* m = producerCard()) m->card = Card::Dropped, m->height = 0;
+}
+
+// --------------------------------------------------------------------------------------------------------------------- Hacer
+
+void App::producerExecute() {
+    auto& P = producer_;
+    if (!P.hasPending || P.running) return;
+    P.hasPending = P.failed = false;
+    P.doing = -1;
+    P.queue.clear();
+    int line = 0, edits = 0;
+    bool history = false;
+    for (const ProducerStep& s : P.pending.steps) {
+        P.queue.push_back({s, line});
+        line += !choosing(s);
+        edits += changes(s);
+        history = history || starts(s.command, "history.");
+    }
+    // Varias cosas son un solo paso de deshacer. Una sola ya pone el suyo, y así no se queda nada abierto mientras tarda.
+    P.grouped = hasProject_ && edits > 1 && !history;
+    P.undoBefore = history_.undoCount();
+    if (P.grouped) {
+        beginEdit(shortText("Asistente: " + P.pendingRequest, 70));
+        ++editGroup_;
+    }
+    P.running = true;
+    if (ProducerMsg* m = producerCard()) m->card = Card::Running, m->height = 0;
+    producerTick();
+}
+
+// Al pararse a medias, lo que queda ya no se hace. Salvo devolver el sonido a lo que se calló solo para exportar.
+void App::producerHalt() {
+    auto& P = producer_;
+    const bool exporting = std::any_of(P.pending.steps.begin(), P.pending.steps.end(), [](const ProducerStep& s) { return s.command == "render.run"; });
+    std::erase_if(P.queue, [&](const auto& q) { return !exporting || !(q.first.command == "track.select" || (oneOf(q.first, {"track.mute", "track.solo"}) && q.first.arg == "off")); });
+    P.failed = true;
+}
+
+void App::producerStop() {
+    auto& P = producer_;
+    producerHalt();
+    P.later.clear();
+    const auto stop = [](bool on, const std::shared_ptr<std::atomic<bool>>& c) {
+        if (on && c) c->store(true);
+    };
+    stop(P.autoRunning, P.cancel), stop(P.thinking, P.llmCancel), stop(master_.running, master_.cancel), stop(vocal_.running, vocal_.cancel), stop(vocal_.partsRunning, vocal_.partsCancel);
+    stop(smart_.running, smart_.cancel), stop(bt_->changing, bt_->changeCancel);
+    if (export_.running && export_.progress) export_.progress->cancel.store(true);
+    if (songui::busy(*sg_)) songui::cancel(*this);
+    producerSay("Vale, lo dejo aquí.", kText2);
+}
+
+void App::producerTick() {
+    auto& P = producer_;
+    if (!P.running) return;
+    // Los pasos que van en segundo plano se esperan.
+    const auto busy = [&] { return P.autoRunning || master_.running || export_.running || export_.waiting || vocal_.running || vocal_.partsRunning || smart_.running || bt_->changing || songui::busy(*sg_) || restoring(); };
+    const auto mark = [&](int line, char how) {
+        if (ProducerMsg* m = producerCard(); m && line >= 0 && size_t(line) < m->ticks.size()) m->ticks[size_t(line)] = how, m->height = 0;
+    };
+    if (P.doing >= 0 && !busy()) mark(P.doing, P.failed ? 2 : 1), P.doing = -1;
+    while (!P.queue.empty() && !busy()) {
+        const auto [step, line] = P.queue.front();
+        P.queue.erase(P.queue.begin());
+        std::string result;
+        P.stepping = true;
+        const bool ok = runCommand(step.arg.empty() ? step.command : step.command + " " + step.arg, result);
+        P.stepping = false;
+        if (!choosing(step)) {
+            mark(line, !ok ? 2 : busy() ? 3 : 1);
+            if (ok && busy()) P.doing = line;
+        }
+        if (!ok) {
+            producerHalt();
+            if (!result.empty() && std::string(".!?").find(result.back()) == std::string::npos) result += ".";
+            producerSay(result.empty() ? "Eso no se ha podido hacer." : result, kYellow);
+            if (starts(step.command, "song.") && !platform::kIsWeb && !songui::blocked(*this).empty()) P.log.back().options = {{"Mis voces", "abre mis voces"}, {"Entrenar mi voz", "entrena mi voz"}};
+            continue;
+        }
+        if (step.command == "audio.analyze") producerSay(result, 0);   // aquí el resultado es la respuesta
+        if (opens(step)) P.focusInput = false, P.front = 0, P.inSong = hasProject_, ImGui::NavMoveRequestCancel();   // la ventana que se abre se queda delante
+        P.scrollDown = 2;
+    }
+    if (!P.queue.empty() || busy()) return;
+    if (P.grouped) {
+        P.grouped = false;
+        editGroup_ = std::max(0, editGroup_ - 1);
+        endEdit();
+    }
+    P.running = false;
+    ProducerMsg* m = producerCard();
+    const bool any = !m || std::find(m->ticks.begin(), m->ticks.end(), 1) != m->ticks.end();
+    any ? P.talk.done() : P.talk.dropped();
+    if (m) {
+        m->card = P.failed && !any ? Card::Stopped : Card::Done;
+        if (m->text == kProposal) m->text = any ? "Hecho:" : "No ha podido ser:";
+        m->undoSteps = history_.undoCount() - std::min(history_.undoCount(), P.undoBefore);
+        m->undoMark = m->undoSteps ? history_.undoCount() : 0;
+        m->options = P.failed ? std::vector<lang::Option>() : P.talk.next();
+        m->height = 0;
+    }
+    if (P.fixing.first) producerFixed();
+    if (!P.later.empty()) {
+        const std::string next = P.later.front();
+        P.later.erase(P.later.begin());
+        producerRules(next);
+    }
+}
+
+bool App::producerAutoStart(const std::string& preset, std::string& error) {
+    if (!hasProject_) return error = "No hay ninguna canción abierta", false;
+    if (producer_.autoRunning) return error = "Ya se está mezclando", false;
+    if (preset != "none" && !findMasterPreset(preset)) return error = "No conozco ese destino: " + preset, false;
+    syncPluginStates(*this);
+    auto prep = std::make_shared<AutoMixPrep>(prepareAutoMix(project_));
+    if (!prep->ok) return error = prep->error, false;
+    // Cada pista suena sola, con sus efectos y el fader a 0 dB: se mide lo fuerte que va.
+    const bool ok = producerMeasure("Mezclando", prep->planned, prep->measure, [this, prep, preset](const Measured& m) {
+        std::map<std::string, double> lufs;
+        for (const auto& [id, x] : m) lufs[id] = x.integratedLufs;
+        finishAutoMix(*prep, lufs);
+        beginEdit("Mezcla automática");
+        applyAutoMix(project_, prep->planned);
+        endEdit();
+        producerSay("Mezclada:", kGreen, prep->notes);
+        if (preset == "none") return;
+        std::string err;
+        if (masteringStart(preset, err)) master_.tell = true;
+        else producerSay("La mezcla está hecha, pero no he podido masterizar. " + err, kYellow);
+    });
+    if (!ok) error = "Las pistas están vacías: no hay nada que mezclar";
+    return ok;
+}
+
+// ----------------------------------------------------------------------------------------- Un modelo de lenguaje en este ordenador
+
+void App::producerAskModel(const std::string& request, const lang::Reply& rules) {
     LocalLlmConfig cfg;
     cfg.url = settings_.llmUrl;
     cfg.model = settings_.llmModel;
     LoopbackUrl u;
     std::string err;
     if (!parseLoopbackUrl(cfg.url, u, err)) {
-        producerSay("Modelo local: " + err + ". Lo hago con las reglas:", kYellow);
-        producerAskRules(request);
-        return;
+        producerSay("El modelo de tu ordenador no se puede usar: " + err + ".", kYellow);
+        return producerAnswer(rules, request);
     }
-    // Lo unico que sale hacia el servidor local: instrucciones + estado del proyecto (sin audio) + la frase.
+    // Lo único que sale hacia ese servidor, que está en este ordenador: instrucciones, estado de la canción (sin audio) y la frase.
     const ProducerContext ctx = producerContext();
     const std::string system = producerSystemPrompt(ctx);
     cfg.responseSchema = toolResponseSchema(ctx);
@@ -115,7 +361,7 @@ void App::producerAskModel(const std::string& request) {
     producer_.thinkingSince = ImGui::GetTime();
     producer_.llmCancel = std::make_shared<std::atomic<bool>>(false);
     auto cancel = producer_.llmCancel;
-    jobs_.submit("SURGE PRODUCER: modelo local", [this, cfg, system, request, cancel](Job& job) -> std::function<void()> {
+    jobs_.submit("Preguntando al modelo de tu ordenador", [this, cfg, system, request, rules, cancel](Job& job) -> std::function<void()> {
         std::string reply, error;
         bool ok;
         {
@@ -124,23 +370,19 @@ void App::producerAskModel(const std::string& request) {
             });
             ok = localLlmChat(cfg, system, request, reply, error, cancel.get());
         }
-        return [this, ok, reply, error, request, cancel] {
+        return [this, ok, reply, error, request, rules, cancel] {
             producer_.thinking = false;
-            if (cancel->load()) {
-                producerSay("Petición al modelo cancelada.", kText2);
-                return;
-            }
-            const double secs = ImGui::GetTime() - producer_.thinkingSince;
+            if (cancel->load()) return producerSay("Vale, no se lo pregunto.", kText2);
             if (!ok) {
-                producerSay("El modelo local no ha contestado (" + error + "). Lo hago con las reglas:", kYellow);
-                producerAskRules(request);
-                return;
+                producerSay("El modelo de tu ordenador no contesta (" + error + "). Esto es lo que he entendido yo:", kYellow);
+                return producerAnswer(rules, request);
             }
-            char t[64];
-            std::snprintf(t, sizeof t, "Modelo local (%.1f s):", secs);
-            producerSay(t, kTextOff);
-            // Se valida contra el proyecto tal como esta AHORA (pudo cambiar mientras pensaba).
-            producerShowPlan(planFromModelText(reply, producerContext()), request, true);
+            // Se comprueba con la canción tal como está ahora: pudo cambiar mientras pensaba.
+            lang::Reply r;
+            r.plan = planFromModelText(reply, producerContext());
+            if (r.plan.empty() && r.plan.reply.empty()) return producerAnswer(rules, request);
+            producer_.talk.dropped();
+            producerAnswer(r, request, true);
         };
     }, [this](const std::string&) { producer_.thinking = false; });
 }
@@ -151,24 +393,18 @@ void App::producerTestModel() {
     producer_.testing = true;
     producer_.llmStatus = "Probando " + cfg.url + "...";
     producer_.llmStatusColor = kText2;
-    jobs_.submit("SURGE PRODUCER: probar modelo local", [this, cfg](Job&) -> std::function<void()> {
+    jobs_.submit("Probando el modelo de tu ordenador", [this, cfg](Job&) -> std::function<void()> {
         std::vector<std::string> models;
         std::string error;
         const bool ok = localLlmModels(cfg, models, error);
         return [this, ok, models, error] {
             producer_.testing = false;
-            if (!ok) {
-                producer_.llmStatus = error;
-                producer_.llmStatusColor = kRed;
-                return;
-            }
+            producer_.llmStatus = !ok ? error : models.empty() ? std::string("Conectado, pero no dice qué modelos tiene.") : "Conectado: " + std::to_string(models.size()) + (models.size() == 1 ? " modelo." : " modelos.");
+            producer_.llmStatusColor = ok ? kGreen : kRed;
+            if (!ok) return;
             producer_.models = models;
-            producer_.llmStatus = models.empty() ? std::string("Conectado (el servidor no lista modelos)")
-                                                 : "Conectado: " + std::to_string(models.size()) + " modelo(s)";
-            producer_.llmStatusColor = kGreen;
             if (settings_.llmModel.empty() && !models.empty()) {
                 settings_.llmModel = models[0];
-                std::snprintf(producer_.model, sizeof producer_.model, "%s", models[0].c_str());
                 std::string e;
                 saveSettings(settings_, e);
             }
@@ -180,400 +416,401 @@ void App::producerTestModel() {
     });
 }
 
-void App::producerShowPlan(const ProducerPlan& plan, const std::string& request, bool fromModel) {
-    if (!plan.reply.empty()) producerSay(plan.reply, kText2);
-    if (!plan.problems.empty())
-        producerSay(plan.steps.empty() ? "No puedo hacerlo:" : (fromModel ? "Pasos rechazados (no se harán):" : "Ojo:"), kYellow,
-                    plan.problems);
-    if (plan.steps.empty()) {
-        producer_.hasPending = false;
-        if (fromModel && plan.reply.empty() && plan.problems.empty()) producerSay("El modelo no ha propuesto ninguna acción.", kText2);
-        return;
+// ----------------------------------------------------------------------------------------------------------------- La ventana
+
+namespace {
+
+// La insignia del asistente: un orbe con la luz de la aplicación. Gira mientras trabaja.
+void orb(ImDrawList* dl, ImVec2 c, float r, bool busy) {
+    const auto& L = fx::light();
+    const float br = std::max(L.brightness(), busy ? 0.6f : 0.0f), turn = busy && !L.cfg.reduceMotion ? float(std::fmod(ImGui::GetTime() * 0.55, 1.0)) * 6.2832f : 0.0f;
+    const unsigned c0 = L.off() ? kViolet : L.colorAt(0.00f), c1 = L.off() ? kVioletHi : L.colorAt(0.20f);
+    fx::additive(dl);
+    fx::glowDot(dl, c, r * 2.1f, col(c0, 0.40f * br));
+    fx::normal(dl);
+    fx::gradientV(dl, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), mix(c1, 0xFFFFFF, 0.12f), mix(c0, 0x000000, 0.18f), r);
+    if (busy) {
+        dl->PathArcTo(c, r * 1.15f, turn, turn + 1.9f, 20);
+        dl->PathStroke(col(mix(c1, 0xFFFFFF, 0.4f)), 0, r * 0.12f);
     }
-    std::vector<std::string> lines;
-    for (size_t i = 0; i < plan.steps.size(); ++i) lines.push_back(std::to_string(i + 1) + ". " + plan.steps[i].text);
-    producer_.pending = plan;
-    producer_.pendingRequest = request;
-    producer_.hasPending = true;
-    producer_.pendingFromModel = fromModel;
-    if (!producer_.confirm && !fromModel) {
-        producerSay("Plan:", kVioletHi, lines);
-        producerExecute();
-    } else {
-        producerSay("Este es el plan. Pulsa Ejecutar para hacerlo (todo se puede deshacer de una vez):", kVioletHi, lines);
-    }
+    drawIcon(dl, Icon::Spark, c, r * 1.15f, col(0xFFFFFF));
 }
 
-void App::producerExecute() {
-    if (!producer_.hasPending) return;
-    producer_.hasPending = false;
-    producer_.queue = producer_.pending.steps;
-    // Un solo paso de deshacer para todo el plan (salvo si el propio plan deshace o rehace).
-    const bool touchesHistory = std::any_of(producer_.queue.begin(), producer_.queue.end(), [](const ProducerStep& s) {
-        return s.command.rfind("history.", 0) == 0;
-    });
-    // Si el plan solo mira (ventanas, reproducir, exportar...), no abre ningun paso de deshacer.
-    const bool changes = std::any_of(producer_.queue.begin(), producer_.queue.end(), [](const ProducerStep& s) {
-        static const char* readOnly[] = {"view.", "transport.", "render.", "audio.analyze", "project.save", "record.metronome",
-                                         "midi.export", "clip.import", "midi.import", "voice.ab", "vocal.analyze"};
-        for (const char* r : readOnly)
-            if (s.command.rfind(r, 0) == 0) return false;
-        return true;
-    });
-    producer_.grouped = hasProject_ && !touchesHistory && changes;
-    if (producer_.grouped) {
-        std::string label = "SURGE PRODUCER: " + producer_.pendingRequest;
-        if (label.size() > 70) label = label.substr(0, 67) + "...";
-        beginEdit(label);
-        ++editGroup_;
+// El texto con sus saltos de línea puestos en los espacios. ImGui también parte tras una coma, y deja "-0," arriba y "2 dB" abajo.
+std::string folded(const std::string& t, float width) {
+    std::string out;
+    const float gap = ImGui::CalcTextSize(" ").x;
+    float x = 0;
+    for (size_t i = 0; i < t.size();) {
+        const size_t j = std::min(t.find_first_of(" \n", i), t.size());
+        const float w = ImGui::CalcTextSize(t.c_str() + i, t.c_str() + j).x;
+        if (x > 0 && x + gap + w > width) out += '\n', x = 0;
+        else if (x > 0) out += ' ', x += gap;
+        out.append(t, i, j - i);
+        x += w;
+        if (j < t.size() && t[j] == '\n') out += '\n', x = 0;
+        i = j + 1;
     }
-    producerTick();
+    return out;
 }
 
-void App::producerTick() {
-    if (producer_.queue.empty() && !producer_.grouped) return;
-    // Los pasos que dependen de un trabajo en segundo plano esperan a que termine.
-    auto busy = [&] { return producer_.autoRunning || master_.running || export_.running || export_.waiting || vocal_.running || vocal_.partsRunning || bt_->changing || songui::busy(*sg_); };
-    while (!producer_.queue.empty() && !busy()) {
-        const ProducerStep st = producer_.queue.front();
-        producer_.queue.erase(producer_.queue.begin());
-        std::string result;
-        const std::string line = st.arg.empty() ? st.command : st.command + " " + st.arg;
-        producer_.stepping = true;
-        const bool ok = runCommand(line, result);
-        producer_.stepping = false;
-        if (!ok) {
-            producerSay("Me he parado en \"" + st.text + "\": " + result, kRed);
-            if (!producer_.queue.empty())
-                producerSay(std::to_string(producer_.queue.size()) + " paso(s) sin hacer.", kYellow);
-            producer_.queue.clear();
-            break;
-        }
-        producerSay(result.empty() ? st.text : result, kGreen);
+// Pastillas en las filas que hagan falta. Devuelve la que se pulsa, o -1.
+int pills(const std::vector<lang::Option>& o, float width, float s) {
+    int hit = -1;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
+    const float left = ImGui::GetCursorScreenPos().x;
+    for (size_t i = 0; i < o.size(); ++i) {
+        const std::string label = fitText(o[i].label.c_str(), width - 28 * s);
+        const float w = ImGui::CalcTextSize(label.c_str()).x + 26 * s;
+        if (i && ImGui::GetItemRectMax().x + 8 * s + w <= left + width) ImGui::SameLine(0, 8 * s);
+        else if (i) ImGui::SetCursorScreenPos(ImVec2(left, ImGui::GetCursorScreenPos().y));
+        if (ImGui::Button((label + "##" + std::to_string(i)).c_str())) hit = int(i);
     }
-    if (producer_.queue.empty() && !busy() && producer_.grouped) {
-        // Todo hecho (o parado por un error): se cierra el paso de deshacer.
-        producer_.grouped = false;
-        editGroup_ = std::max(0, editGroup_ - 1);
-        endEdit();
-        producerSay("Listo. \"Deshacer\" quita todo el plan de una vez (Ctrl+Alt+Z, también mientras escribes aquí).", kText2);
-    }
+    ImGui::PopStyleVar(2);
+    return hit;
 }
 
-bool App::producerAutoStart(const std::string& preset, std::string& error) {
-    if (!hasProject_) {
-        error = "No hay ningún proyecto abierto";
-        return false;
-    }
-    if (producer_.autoRunning) {
-        error = "Ya se está mezclando";
-        return false;
-    }
-    if (preset != "none" && !findMasterPreset(preset)) {
-        error = "Objetivo de mastering desconocido: " + preset;
-        return false;
-    }
-    syncPluginStates(*this);
-    auto prep = std::make_shared<AutoMixPrep>(prepareAutoMix(project_));
-    if (!prep->ok) {
-        error = prep->error;
-        return false;
-    }
-    // Una renderizacion por pista (sola, con sus efectos, fader a 0 dB): se miden sus LUFS.
-    struct Item {
-        std::string id;
-        std::shared_ptr<RenderGraph> graph;
-        int64_t end;
+void paragraph(const std::string& t, unsigned c, float x, float width) {
+    ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width + 1);
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(c));
+    ImGui::TextUnformatted(folded(t, width).c_str());
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+}
+
+// Lo que ha encontrado al escuchar la canción: qué pasa, dónde (se pulsa y se oye desde ahí) y el botón que lo arregla.
+void findings(App& app, App::ProducerMsg& m, float x, float w, float s, std::string& ask) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float ind = 22 * s, lh = ImGui::GetTextLineHeight();
+    const bool here = app.hasProject_ && m.project == app.project_.id, last = here && m.id == app.producer_.heard, free = last && !app.producer_.running && !app.producer_.thinking;
+    const auto fix = [&](int which) { ask = "\x04" + std::to_string(m.id) + " " + std::to_string(which); };
+    const auto line = [&] {
+        const float y = ImGui::GetCursorScreenPos().y + 4 * s;
+        dl->AddLine(ImVec2(x, y), ImVec2(x + w, y), col(kBorder));
+        ImGui::SetCursorScreenPos(ImVec2(x, y + 8 * s));
     };
-    auto items = std::make_shared<std::vector<Item>>();
-    for (const std::string& id : prep->measure) {
-        Project solo = autoMixSoloProject(prep->planned, id);
-        TrackSlots tmp;
-        std::shared_ptr<RenderGraph> g = buildRenderGraph(solo, pool_, tmp);
-        items->push_back({id, g, solo.contentEnd() + g->tailFrames});
-    }
-    producer_.autoRunning = true;
-    producer_.progress = std::make_shared<std::atomic<double>>(0.0);
-    producer_.cancel = std::make_shared<std::atomic<bool>>(false);
-    auto prog = producer_.progress;
-    auto cancel = producer_.cancel;
-    const std::string projectId = project_.id;
-    auto lufs = std::make_shared<std::map<std::string, double>>();
-    // Se mide mientras se mezcla, sin guardar el audio, y a ratos: en el navegador la pantalla no se para.
-    struct Listen {
-        size_t item = 0;
-        int64_t at = 0;
-        std::unique_ptr<OfflineMix> mix;
-        std::unique_ptr<LevelMeter> meter;
-        std::vector<float> l = std::vector<float>(OfflineMix::kBlock), r = l;
-    };
-    jobs_.submitSteps("Mezclando", [items, lufs, prog, cancel, w = std::make_shared<Listen>()](Job& job) {
-        if (job.cancel.load()) cancel->store(true);
-        if (cancel->load() || w->item >= items->size()) return false;
-        const Item& it = (*items)[w->item];
-        if (!w->mix) {
-            w->mix = std::make_unique<OfflineMix>(*it.graph, 0, it.end);
-            w->meter = std::make_unique<LevelMeter>(it.graph->sampleRate, 2);
-            w->at = 0;
-        }
-        const int n = w->mix->read(w->l.data(), w->r.data());
-        if (n > 0) {
-            const float* const both[2] = {w->l.data(), w->r.data()};
-            w->meter->process(both, n);
-            w->at += n;
-        } else {
-            (*lufs)[it.id] = w->meter->finish().integratedLufs;
-            w->mix.reset();
-            ++w->item;
-        }
-        const double f = (double(w->item) + (n > 0 ? double(w->at) / double(std::max<int64_t>(1, it.end)) : 0.0)) / double(items->size());
-        prog->store(f);
-        job.progress.store(f);
-        return true;
-    }, [this, prep, lufs, cancel, preset, projectId] {
-        producer_.autoRunning = false;
-        if (!hasProject_ || project_.id != projectId || cancel->load()) {
-            producerSay("Mezcla automática cancelada.", kYellow);
-            producer_.queue.clear();
-            return;
-        }
-        finishAutoMix(*prep, *lufs);
-        beginEdit("Mezcla automática");
-        applyAutoMix(project_, prep->planned);
-        endEdit();
-        producerSay("Mezcla automática hecha:", kGreen, prep->notes);
-        if (preset == "none") return;
-        std::string err;
-        if (masteringStart(preset, err)) {
-            producerSay("Masterizando... el resultado aparece también en la ventana Mastering.", kText2);
-            showMaster_ = true;
-        } else {
-            producerSay("Mastering: " + err, kRed);
-        }
-    }, [this](const std::string&) { producer_.autoRunning = false; });
-    return true;
-}
-
-void drawProducer(App& app) {
-    auto& P = app.producer_;
-    const float s = app.uiScale();
-    if (!ui::beginTool("SURGE PRODUCER###producer", &app.showProducer_, ImVec2(620 * s, 640 * s), ui::Icon::Spark)) {
-        ImGui::End();
-        return;
-    }
-    // Insignia del productor: un orbe con la luz de la aplicacion; gira mientras piensa o mide.
-    auto orb = [&](ImDrawList* dl, ImVec2 c, float r, bool busy) {
-        const auto& L = fx::light();
-        const float br = std::max(L.brightness(), busy ? 0.6f : 0.0f), sp = busy && !L.cfg.reduceMotion ? float(std::fmod(ImGui::GetTime() * 0.55, 1.0)) : 0.0f;
-        const unsigned c0 = L.off() ? kViolet : L.colorAt(0.00f), c1 = L.off() ? kVioletHi : L.colorAt(0.20f);
-        fx::additive(dl);
-        fx::glowDot(dl, c, r * 2.1f, col(c0, 0.40f * br));
-        fx::normal(dl);
-        fx::gradientV(dl, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), mix(c1, 0xFFFFFF, 0.12f), mix(c0, 0x000000, 0.18f), r);
-        if (busy) {
-            dl->PathArcTo(c, r + 2.5f * s, sp * 6.2832f, sp * 6.2832f + 1.9f, 20);
-            dl->PathStroke(col(mix(c1, 0xFFFFFF, 0.4f)), 0, 2.0f * s);
-        }
-        drawIcon(dl, Icon::Spark, c, r * 1.15f, col(0xFFFFFF));
-    };
-    {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        orb(dl, ImVec2(p.x + 21 * s, p.y + 21 * s), 17 * s, P.thinking || P.autoRunning);
-        ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 3 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
+    int left = 0;
+    bool some = false;
+    for (size_t i = 0; i < m.opinion.findings.size(); ++i) {
+        const ear::Finding& f = m.opinion.findings[i];
+        const bool done = app.producerDone(m, i);
+        some = some || done;
+        ImGui::PushID(int(i));
+        line();
+        const ImVec2 mark(x + 7 * s, ImGui::GetCursorScreenPos().y + lh * 0.5f);
+        if (done) drawIcon(dl, Icon::Check, mark, 13 * s, col(kGreen));
+        else dl->AddCircleFilled(mark, 4.5f * s, col(f.level == ear::Level::Bad ? kRed : f.level == ear::Level::Warn ? kYellow : kViolet));
         ImGui::PushFont(fonts().semibold);
-        ImGui::TextUnformatted("¿Qué hacemos con la canción?");
+        paragraph(f.title, done ? kText2 : kText, x + ind, w - ind);
         ImGui::PopFont();
-        ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 22 * s));
-        ImGui::TextDisabled("Te enseña el plan antes de tocar nada. En tu ordenador, sin internet.");
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 48 * s));
-        ImGui::Dummy(ImVec2(0, 0));
-    }
-    const bool local = !platform::kIsWeb;
-    if (local) {
-        if (!P.fieldsLoaded) {
-            std::snprintf(P.url, sizeof P.url, "%s", app.settings_.llmUrl.c_str());
-            std::snprintf(P.model, sizeof P.model, "%s", app.settings_.llmModel.c_str());
-            P.fieldsLoaded = true;
-        }
-        auto save = [&] {
-            std::string e;
-            saveSettings(app.settings_, e);
-        };
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Motor:");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(270 * s);
-        static const char* engines[] = {"Reglas (sin modelo de lenguaje)", "Modelo local en este ordenador"};
-        int eng = std::clamp(app.settings_.producerEngine, 0, 1);
-        if (ui::combo("##engine", &eng, engines, 2)) {
-            app.settings_.producerEngine = eng;
-            save();
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("(?)");
-        ImGui::SetItemTooltip(
-            "Reglas: intérprete propio, al instante y sin nada que instalar.\n"
-            "Modelo local: un servidor de modelos que tengas en ESTE ordenador (Ollama, llama.cpp server, LM Studio...)\n"
-            "con la API compatible con OpenAI. Solo se conecta a 127.0.0.1 / localhost: nada sale a internet.\n"
-            "Se le envía tu frase y el estado del proyecto (nombres de pistas, volumenes, tempo). Nunca audio ni rutas.\n"
-            "El modelo solo puede elegir herramientas de una lista cerrada; todo se valida y siempre te pide confirmación.\n"
-            "Si el modelo no contesta, se usan las reglas.\n"
-            "Proveedor externo por internet: desactivado (no está implementado).");
-        if (eng == 1) {
-            ImGui::SetNextItemWidth(230 * s);
-            if (ImGui::InputTextWithHint("##llmurl", "http://127.0.0.1:11434", P.url, sizeof P.url)) {
-                app.settings_.llmUrl = P.url;
-                P.llmStatus.clear();
+        if (!done) {
+            paragraph(f.why, kText2, x + ind, w - ind);
+            float at = 0;   // los botones, seguidos mientras quepan
+            const auto place = [&](float width) {
+                if (at > 0 && at + 8 * s + width <= w - ind) ImGui::SameLine(0, 8 * s), at += 8 * s + width;
+                else ImGui::SetCursorScreenPos(ImVec2(x + ind, ImGui::GetCursorScreenPos().y + 2 * s)), at = width;
+            };
+            if (!f.steps.empty() && last) {
+                ++left;
+                const std::string label = fitText(f.fix.c_str(), w - ind - 28 * s);
+                place(ImGui::CalcTextSize(label.c_str()).x + 26 * s);
+                ImGui::PushStyleColor(ImGuiCol_Button, vec(mix(kPanelHi, kViolet, 0.32f)));
+                ImGui::BeginDisabled(!free);
+                if (ImGui::Button(label.c_str())) fix(int(i));
+                ImGui::EndDisabled();
+                ImGui::PopStyleColor();
             }
+            for (size_t k = 0; k < f.where.size() && k < 4; ++k) {
+                const int sec = int(f.where[k].from);
+                char t[24];
+                std::snprintf(t, sizeof t, "%d:%02d", sec / 60, sec % 60);
+                const float tw = ImGui::CalcTextSize(t).x, bw = tw + 38 * s;
+                place(bw);
+                ImGui::PushID(int(k));
+                ImGui::BeginDisabled(!here);
+                if (ImGui::Button("##oir", ImVec2(bw, 0))) app.seek(int64_t(std::max(0.0, f.where[k].from - 0.5) * app.project_.sampleRate)), app.play();
+                ImGui::SetItemTooltip("Oírlo desde aquí");
+                const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+                drawIcon(dl, Icon::Play, ImVec2(a.x + 17 * s, (a.y + b.y) / 2), 10 * s, col(kText2));
+                dl->AddText(ImVec2(a.x + 27 * s, (a.y + b.y - lh) / 2), col(kText2), t);
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+        }
+        ImGui::PopID();
+    }
+    if (!m.opinion.good.empty()) {
+        std::string t = "Está bien: ";
+        for (size_t i = 0; i < m.opinion.good.size(); ++i) t += (i == 0 ? "" : i + 1 == m.opinion.good.size() ? " y " : ", ") + m.opinion.good[i];
+        line();
+        drawIcon(dl, Icon::Check, ImVec2(x + 7 * s, ImGui::GetCursorScreenPos().y + lh * 0.5f), 13 * s, col(kGreen));
+        paragraph(t + ".", kText2, x + ind, w - ind);
+    }
+    ImGui::PopStyleVar(2);
+    if (!last || (left < 2 && !some)) return;
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetCursorScreenPos().y));
+    ImGui::BeginDisabled(!free);
+    if (left >= 2) {
+        if (primaryButton("Arreglar todo", ImVec2(150 * s, 32 * s))) fix(-1);
+        ImGui::SetItemTooltip("Hace todos los arreglos y la vuelve a escuchar. Se deshace de una vez");
+        if (some) ImGui::SameLine(0, 8 * s);
+    }
+    if (some && sideButton("Escuchar otra vez")) ask = "escucha la canción otra vez";
+    ImGui::EndDisabled();
+}
+
+// Un mensaje: lo que pide la persona, a la derecha con el acento; lo demás, a la izquierda con su insignia. 'fresh': nadie ha hablado después.
+void bubble(App& app, App::ProducerMsg& m, bool fresh, float s, std::string& ask) {
+    auto& P = app.producer_;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float full = ImGui::GetContentRegionAvail().x, padX = 13 * s, padY = 9 * s, av = m.user ? 0.0f : 34 * s;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    if (m.height > 0 && m.width == full && !ImGui::IsRectVisible(ImVec2(full, m.height))) return ImGui::Dummy(ImVec2(full, m.height));
+    ImGui::PushID(m.id);
+    const bool card = m.card != Card::None, gone = m.card == Card::Dropped, buttons = !m.options.empty() && fresh && !P.running, heard = !m.project.empty();
+    const bool undoable = m.card == Card::Done && m.undoMark && m.undoMark == app.history_.undoCount() && !P.running;
+    const float most = std::min((full - av) * (m.user ? 0.84f : 1.0f), 660 * s) - 2 * padX, ind = 22 * s;
+    float w = ImGui::CalcTextSize(folded(m.text, most).c_str(), nullptr, false, most).x;
+    for (const auto* v : {&m.lines, &m.warnings})
+        for (const std::string& l : *v) w = std::max(w, ImGui::CalcTextSize(folded(l, most - ind).c_str(), nullptr, false, most - ind).x + ind);
+    if (card || buttons) w = std::max(w, std::min(most, 260 * s));
+    if (buttons || heard) w = most;
+    w = std::ceil(w) + 1;
+    const float x0 = m.user ? p.x + full - w - 2 * padX : p.x + av;
+
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    ImGui::SetCursorScreenPos(ImVec2(x0 + padX, p.y + padY));
+    ImGui::BeginGroup();
+    const auto say = [&](const std::string& t, unsigned c, float from) { paragraph(t, c, x0 + padX + from, most - from); };
+    if (!m.text.empty()) say(m.text, m.user ? textOnAccent() : gone ? kTextOff : m.color ? m.color : kText, 0);
+    const float lh = ImGui::GetTextLineHeight();
+    for (size_t i = 0; i < m.lines.size(); ++i) {
+        const ImVec2 q = ImGui::GetCursorScreenPos();
+        const ImVec2 mark(x0 + padX + 7 * s, q.y + lh * 0.5f);
+        const char tick = i < m.ticks.size() ? m.ticks[i] : 0;
+        if (tick == 1) drawIcon(dl, Icon::Check, mark, 13 * s, col(kGreen));
+        else if (tick == 2) drawIcon(dl, Icon::Cross, mark, 12 * s, col(kRed));
+        else if (tick == 3) {   // haciéndose
+            const float turn = fx::light().cfg.reduceMotion ? 0.0f : float(std::fmod(ImGui::GetTime() * 4.0, 6.2831853));
+            dl->PathArcTo(mark, 5 * s, turn, turn + 4.2f, 16);
+            dl->PathStroke(col(kVioletHi), 0, 1.8f * s);
+        }
+        else dl->AddCircleFilled(mark, 2.6f * s, col(gone ? kTextOff : fx::light().off() ? kViolet : fx::light().colorAt(0.1f)));
+        say(m.lines[i], gone ? kTextOff : card ? kText : kText2, ind);
+    }
+    if (!gone)
+        for (const std::string& l : m.warnings) {
+            drawIcon(dl, Icon::Warning, ImVec2(x0 + padX + 7 * s, ImGui::GetCursorScreenPos().y + lh * 0.5f), 13 * s, col(kYellow));
+            say(l, kYellow, ind);
+        }
+    if (gone) say("No lo he hecho.", kTextOff, 0);
+    if (heard) findings(app, m, x0 + padX, w, s, ask);
+    const auto row = [&] {
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        ImGui::SetCursorScreenPos(ImVec2(x0 + padX, ImGui::GetCursorScreenPos().y));
+    };
+    if (m.card == Card::Waiting && P.hasPending && P.card == m.id) {
+        row();
+        if (primaryButton("Hacerlo", ImVec2(118 * s, 32 * s))) ask = "\x01";
+        ImGui::SetItemTooltip("También con Enter, o diciendo «sí»");
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button("No", ImVec2(64 * s, 32 * s))) ask = "\x02";
+        if (P.pendingFromModel && w > 420 * s) ImGui::SameLine(0, 12 * s), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Lo propone el modelo de tu ordenador");
+    }
+    std::vector<lang::Option> o;
+    if (undoable) o.push_back({"Deshacer", "\x03"});
+    if (buttons) o.insert(o.end(), m.options.begin(), m.options.end());
+    if (!o.empty()) {
+        row();
+        if (const int k = pills(o, w, s); k >= 0) ask = o[size_t(k)].request;
+    }
+    ImGui::EndGroup();
+    const ImVec2 q0(x0, p.y), q1(x0 + w + 2 * padX, ImGui::GetItemRectMax().y + padY);
+    dl->ChannelsSetCurrent(0);
+    if (m.user) {
+        fx::gradientV(dl, q0, q1, mix(kViolet, 0xFFFFFF, 0.10f), mix(kViolet, 0x000000, 0.12f), 12 * s);
+    } else {
+        orb(dl, ImVec2(p.x + 13 * s, p.y + 16 * s), 11 * s, m.card == Card::Running && P.running && P.card == m.id);
+        const unsigned edge = m.card == Card::Waiting ? kViolet : m.card == Card::Done ? kGreen : m.color;
+        dl->AddRectFilled(q0, q1, col(kPanelHi, gone ? 0.5f : 1.0f), 12 * s);
+        dl->AddRect(q0, q1, col(edge && !gone ? mix(kBorder, edge, 0.45f) : kBorder), 12 * s);
+    }
+    dl->ChannelsMerge();
+    if (ImGui::IsMouseHoveringRect(q0, q1) && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) ImGui::OpenPopup("copiar");
+    if (ImGui::BeginPopup("copiar")) {
+        if (ImGui::MenuItem("Copiar el texto")) {
+            std::string t = m.text;
+            for (const std::string& l : m.lines) t += "\n· " + l;
+            for (const ear::Finding& f : m.opinion.findings) t += "\n· " + f.title + ". " + f.why;
+            ImGui::SetClipboardText(t.c_str());
+        }
+        ImGui::EndPopup();
+    }
+    float y = q1.y;
+    if (!m.note.empty()) {   // lo que se ha leído en lugar de lo escrito
+        const float nw = std::min(ImGui::CalcTextSize(m.note.c_str()).x, full);
+        ImGui::SetCursorScreenPos(ImVec2(p.x + full - nw - 2 * s, y + 3 * s));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + nw + 1);
+        ImGui::TextDisabled("%s", m.note.c_str());
+        ImGui::PopTextWrapPos();
+        y = ImGui::GetItemRectMax().y;
+    }
+    ImGui::SetCursorScreenPos(p);
+    m.width = full;
+    m.height = y - p.y + 7 * s;
+    ImGui::Dummy(ImVec2(full, m.height));
+    ImGui::PopID();
+}
+
+// Cómo trabaja: preguntar antes o no, y el modelo de este ordenador si lo hay.
+void options(App& app, float s) {
+    auto& P = app.producer_;
+    const auto save = [&] {
+        std::string e;
+        saveSettings(app.settings_, e);
+    };
+    ImGui::PushTextWrapPos(330 * s);
+    if (ImGui::Checkbox("Preguntarme antes de cambiar nada", &app.settings_.producerConfirm)) save();
+    dimText("Sin esto, lo que entienda del todo lo hace al momento. Lo dudoso lo pregunta siempre, y todo se deshace.");
+    if (!P.log.empty()) {
+        ImGui::BeginDisabled(P.running || P.thinking);
+        if (ImGui::Button("Borrar la conversación")) P.log.clear(), P.talk.forget(), P.hasPending = false;
+        ImGui::EndDisabled();
+    }
+    if (!platform::kIsWeb) {
+        ImGui::Separator();
+        bool model = app.settings_.producerEngine == 1;
+        if (ImGui::Checkbox("Ayudarse de un modelo de este ordenador", &model)) app.settings_.producerEngine = model, save();
+        dimText("Solo si ya tienes uno (Ollama, llama.cpp, LM Studio). Se le pregunta lo que el asistente no entiende, y lo que proponga se confirma siempre. Recibe tu frase y los nombres de las pistas, nunca audio, y no sale nada a internet.");
+        if (model) {
+            ImGui::SetNextItemWidth(330 * s);
+            if (inputText("##direccion", &app.settings_.llmUrl, "http://127.0.0.1:11434")) P.llmStatus.clear();
             if (ImGui::IsItemDeactivatedAfterEdit()) save();
-            ImGui::SetItemTooltip("Dirección del servidor en este ordenador.\nOllama: http://127.0.0.1:11434\n"
-                                  "llama.cpp server: http://127.0.0.1:8080\nLM Studio: http://127.0.0.1:1234");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(170 * s);
-            if (ImGui::InputTextWithHint("##llmmodel", "modelo", P.model, sizeof P.model)) app.settings_.llmModel = P.model;
-            if (ImGui::IsItemDeactivatedAfterEdit()) save();
-            ImGui::SetItemTooltip("Nombre del modelo (Ollama lo exige, p. ej. qwen2.5:3b). Pulsa Probar para ver la lista.");
-            if (!P.models.empty()) {
-                ImGui::SameLine();
-                if (ImGui::ArrowButton("##models", ImGuiDir_Down)) ImGui::OpenPopup("##modellist");
-                if (ImGui::BeginPopup("##modellist")) {
-                    for (const auto& m : P.models)
-                        if (ImGui::Selectable(m.c_str(), m == app.settings_.llmModel)) {
-                            app.settings_.llmModel = m;
-                            std::snprintf(P.model, sizeof P.model, "%s", m.c_str());
-                            save();
-                        }
-                    ImGui::EndPopup();
-                }
+            ImGui::SetNextItemWidth(230 * s);
+            if (P.models.empty()) {
+                inputText("##modelo", &app.settings_.llmModel, "Nombre del modelo");
+                if (ImGui::IsItemDeactivatedAfterEdit()) save();
+            } else if (beginCombo("##modelo", app.settings_.llmModel.c_str())) {
+                for (const std::string& m : P.models)
+                    if (ImGui::Selectable(m.c_str(), m == app.settings_.llmModel)) app.settings_.llmModel = m, save();
+                ImGui::EndCombo();
             }
             ImGui::SameLine();
             ImGui::BeginDisabled(P.testing);
-            if (ImGui::Button("Probar")) app.producerTestModel();
+            if (ImGui::Button("Probar", ImVec2(-1, 0))) app.producerTestModel();
             ImGui::EndDisabled();
             if (!P.llmStatus.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, vec(P.llmStatusColor ? P.llmStatusColor : kText2));
-                ImGui::TextWrapped("%s", P.llmStatus.c_str());
+                ImGui::TextUnformatted(P.llmStatus.c_str());
                 ImGui::PopStyleColor();
             }
         }
     }
-    ImGui::Separator();
+    ImGui::PopTextWrapPos();
+}
 
-    // Conversacion.
-    const float inputH = ImGui::GetFrameHeightWithSpacing() * 2.6f + (P.hasPending ? 42 * s : 0) + 10 * s +
-                         ((P.autoRunning || P.thinking) ? ImGui::GetFrameHeightWithSpacing() : 0);
-    ImGui::BeginChild("##plog", ImVec2(0, -inputH), ImGuiChildFlags_Borders);
-    ImDrawList* cdl = ImGui::GetWindowDrawList();
+}  // namespace
+
+void drawProducer(App& app) {
+    auto& P = app.producer_;
+    const float s = app.uiScale();
+    if (!beginTool("SURGE PRODUCER###producer", &app.showProducer_, ImVec2(620 * s, 660 * s), Icon::Spark)) return ImGui::End();
+    if (P.inSong != app.hasProject_) P.inSong = app.hasProject_, P.front = 3;
+    if (P.front > 0) --P.front, ImGui::SetWindowFocus(), P.focusInput = true;
+    const float width = ImGui::GetContentRegionAvail().x;
+    bool listen = false;
+    {   // cabecera
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        orb(dl, ImVec2(p.x + 21 * s, p.y + 21 * s), 17 * s, P.thinking || P.running);
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 3 * s));
+        ImGui::PushFont(fonts().semibold);
+        ImGui::TextUnformatted(app.hasProject_ ? "¿Qué hacemos con la canción?" : "¿Qué hacemos?");
+        ImGui::PopFont();
+        const bool wide = width >= 520 * s;
+        const float listenW = !app.hasProject_ ? 0.0f : wide ? buttonWidth("Escuchar la canción") + 26 * s : 32 * s;
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 22 * s));
+        ImGui::TextDisabled("%s", fitText(platform::kIsWeb ? "Dímelo como te salga. No sale nada de este navegador." : "Dímelo como te salga. Todo se queda en tu ordenador.", width - 100 * s - listenW).c_str());
+        if (app.hasProject_) {
+            const ImVec2 q(p.x + width - 40 * s - listenW, p.y + 5 * s);
+            ImGui::SetCursorScreenPos(q);
+            ImGui::BeginDisabled(P.running || P.thinking || app.project_.contentEnd() <= 0);
+            if (ImGui::Button("##escuchar", ImVec2(listenW, 32 * s))) listen = true;
+            ImGui::SetItemTooltip("Oye la canción entera, te dice qué está bien y qué no, y lo arregla si quieres");
+            ImGui::EndDisabled();
+            drawIcon(dl, Icon::Wave, ImVec2(q.x + 16 * s, q.y + 16 * s), 17 * s, col(P.running ? kTextOff : kVioletHi));
+            if (wide) dl->AddText(ImVec2(q.x + 30 * s, q.y + 16 * s - ImGui::GetTextLineHeight() / 2), col(P.running ? kTextOff : kText), "Escuchar la canción");
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x + width - 32 * s, p.y + 5 * s));
+        if (iconButton("##opciones", Icon::Gear, 32 * s, false, false, "Cómo trabaja el asistente")) ImGui::OpenPopup("opciones");
+        if (ImGui::BeginPopup("opciones")) {
+            options(app, s);
+            ImGui::EndPopup();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 48 * s));
+    }
+
+    // Lo que se escribe crece con el texto, hasta cinco líneas.
+    const ImVec2 pad(14 * s, 9 * s);
+    const float send = width < 420 * s ? 44 * s : 104 * s, inputW = width - send - 8 * s;
+    const float textH = ImGui::CalcTextSize(P.input.empty() ? "A" : P.input.c_str(), nullptr, false, inputW - 2 * pad.x - 8 * s).y;
+    const float inputH = std::clamp(textH, ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight() * 5) + 2 * pad.y;
+    const bool working = P.thinking || P.running;
+    const float below = inputH + ImGui::GetStyle().ItemSpacing.y + (working ? ImGui::GetFrameHeightWithSpacing() : 0);
+
+    std::string ask = listen ? "Escucha la canción y dime qué mejorarías" : "";
+    ImGui::BeginChild("##conversacion", ImVec2(0, -below), ImGuiChildFlags_Borders);
     if (P.log.empty()) {
         ImGui::TextDisabled("Prueba con una de estas:");
         ImGui::Dummy(ImVec2(0, 2 * s));
-        static const char* ex[] = {"produce la canción", "masteriza para Spotify", "sube la voz 2 dB y ponle reverb",
-                                   "crea una pista de voz llamada Coro", platform::kIsWeb ? "exporta en wav" : "exporta en mp3", "haz una batería de reggaetón", "qué puedes hacer"};
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
-        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-        float x = 0;
-        for (const char* e : ex) {  // pastillas en varias filas
-            const float w = ImGui::CalcTextSize(e).x + 26 * s;
-            if (x > 0 && x + 8 * s + w < right) ImGui::SameLine(0, 8 * s);
-            if (ImGui::Button(e)) app.producerAsk(e);
-            x = ImGui::GetItemRectMax().x;
-        }
-        ImGui::PopStyleVar(2);
+        std::vector<lang::Option> o;
+        for (const std::string& x : lang::examples(app.producerContext())) o.push_back({x, x});
+        if (const int k = pills(o, ImGui::GetContentRegionAvail().x, s); k >= 0) ask = o[size_t(k)].request;
     }
-    for (const auto& m : P.log) {
-        // Burbujas: lo que pides a la derecha con el acento; las respuestas a la izquierda con su insignia.
-        const float full = ImGui::GetContentRegionAvail().x, padX = 12 * s, padY = 8 * s, av = m.user ? 0.0f : 34 * s, ind = 18 * s;
-        const float wrap = std::min((full - av) * (m.user ? 0.78f : 0.94f), 640 * s) - 2 * padX;
-        ImVec2 ts = ImGui::CalcTextSize(m.text.c_str(), nullptr, false, wrap);
-        float w = ts.x, h = ts.y;
-        for (const auto& l : m.lines) {
-            const ImVec2 z = ImGui::CalcTextSize(l.c_str(), nullptr, false, wrap - ind);
-            w = std::max(w, z.x + ind);
-            h += z.y + 6 * s;
-        }
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const ImVec2 q0(m.user ? p.x + full - w - 2 * padX : p.x + av, p.y), q1(q0.x + w + 2 * padX, p.y + h + 2 * padY);
-        if (ImGui::IsRectVisible(ImVec2(p.x, q0.y), ImVec2(p.x + full, q1.y))) {
-            if (m.user) {
-                fx::gradientV(cdl, q0, q1, mix(kViolet, 0xFFFFFF, 0.10f), mix(kViolet, 0x000000, 0.12f), 12 * s);
-            } else {
-                orb(cdl, ImVec2(p.x + 13 * s, p.y + 15 * s), 11 * s, false);
-                cdl->AddRectFilled(q0, q1, col(kPanelHi), 12 * s);
-                cdl->AddRect(q0, q1, col(m.color ? mix(kBorder, m.color, 0.45f) : kBorder), 12 * s);
-            }
-            float y = p.y + padY;
-            cdl->AddText(nullptr, 0.0f, ImVec2(q0.x + padX, y), col(m.user ? textOnAccent() : (m.color ? m.color : kText)), m.text.c_str(), nullptr, wrap);
-            y += ts.y;
-            for (const auto& l : m.lines) {
-                y += 6 * s;
-                const float lh = ImGui::CalcTextSize(l.c_str(), nullptr, false, wrap - ind).y;
-                cdl->AddCircleFilled(ImVec2(q0.x + padX + 5 * s, y + ImGui::GetTextLineHeight() * 0.5f), 2.6f * s, col(fx::light().off() ? kViolet : fx::light().colorAt(0.1f)));
-                cdl->AddText(nullptr, 0.0f, ImVec2(q0.x + padX + ind, y), col(kText2), l.c_str(), nullptr, wrap - ind);
-                y += lh;
-            }
-        }
-        ImGui::Dummy(ImVec2(full, q1.y - p.y + 6 * s));
-    }
-    if (P.scrollDown) {
-        ImGui::SetScrollHereY(1.0f);
-        P.scrollDown = false;
-    }
+    for (size_t i = 0; i < P.log.size(); ++i) bubble(app, P.log[i], i + 1 == P.log.size() || (i + 2 == P.log.size() && !P.log.back().user && P.log.back().options.empty()), s, ask);
+    if (P.scrollDown > 0) ImGui::SetScrollHereY(1.0f), --P.scrollDown;
     ImGui::EndChild();
 
-    if (P.hasPending) {
-        if (primaryButton("Ejecutar el plan", ImVec2(190 * s, 30 * s))) app.producerExecute();
-        ImGui::SameLine();
-        if (ImGui::Button("Descartar", ImVec2(110 * s, 30 * s))) {
-            P.hasPending = false;
-            app.producerSay("Plan descartado.", kText2);
-        }
-        if (P.pendingFromModel) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("Propuesto por el modelo local: revísalo antes.");
-        }
-    }
-    if (P.thinking) {
-        char t[96];
-        std::snprintf(t, sizeof t, "Pensando con el modelo local... %.0f s", ImGui::GetTime() - P.thinkingSince);
-        ImGui::ProgressBar(float(-ImGui::GetTime()), ImVec2(-110 * s, 0), t);
-        ImGui::SameLine();
-        if (ImGui::Button("Cancelar##llm", ImVec2(-1, 0)) && P.llmCancel) P.llmCancel->store(true);
-    }
-    if (P.autoRunning) {
-        ImGui::ProgressBar(float(P.progress ? P.progress->load() : 0.0), ImVec2(-110 * s, 0), "Midiendo cada pista...");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(-1, 0)) && P.cancel) P.cancel->store(true);
-    } else if (!P.queue.empty()) {
-        dimText("Esperando a que termine el paso anterior (%d pendiente/s)...", int(P.queue.size()));
+    if (working) {
+        const auto jobs = app.jobs_.active();
+        const std::string what = P.thinking ? "Preguntando al modelo" : !jobs.empty() ? jobs.front().label : "Trabajando";
+        const double f = P.thinking || jobs.empty() ? -1 : jobs.front().progress;
+        char t[160];
+        std::snprintf(t, sizeof t, f > 0.005 ? "%s · %.0f %%" : "%s...", shortText(what, 90).c_str(), f * 100);
+        ImGui::ProgressBar(f > 0.005 ? float(f) : float(-ImGui::GetTime()), ImVec2(-(buttonWidth("Parar") + 8 * s), 0), t);
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button("Parar", ImVec2(-1, 0))) app.producerStop();
     }
 
-    // Entrada.
-    if (P.focusInput) {
-        ImGui::SetKeyboardFocusHere();
-        P.focusInput = false;
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * s, 8 * s));
+    // Entrada
+    if (P.focusInput && !platform::kIsWeb) ImGui::SetKeyboardFocusHere();   // en un móvil saldría el teclado sin pedirlo
+    P.focusInput = false;
+    bool space = false;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * s);
-    ImGui::SetNextItemWidth(-104 * s);
-    const bool enter = ImGui::InputTextWithHint("##pin", "Escribe qué quieres hacer...", P.input, sizeof P.input,
-                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool enter = inputPhrase("##peticion", &P.input, ImVec2(inputW, inputH), P.hasPending ? "Enter para hacerlo, o dime qué cambio" : width < 420 * s ? "Sube la voz, ponle eco..." : "Sube la voz, hazme un trap triste, ponle eco...", &space, true);
     ImGui::PopStyleVar(2);
-    const float inH = ImGui::GetItemRectSize().y;
-    ImGui::SameLine();
-    if ((primaryButton("Enviar", ImVec2(-1, inH)) || enter) && P.input[0]) {
-        const std::string req = P.input;
-        P.input[0] = 0;
-        app.producerAsk(req);
-        P.focusInput = true;
+    if (space) app.togglePlay();
+    ImGui::SameLine(0, 8 * s);
+    ImGui::BeginDisabled(P.input.empty() && !P.hasPending);
+    const bool click = primaryButton(width < 420 * s ? "»##enviar" : P.input.empty() && P.hasPending ? "Hacerlo##enviar" : "Enviar##enviar", ImVec2(-1, inputH));
+    ImGui::EndDisabled();
+    if (enter || click) {
+        if (!P.input.empty()) ask = P.input, P.input.clear();
+        else if (P.hasPending) ask = "\x01";
     }
-    ImGui::Checkbox("Pedir confirmación antes de ejecutar", &P.confirm);
-    ImGui::SameLine();
-    ImGui::TextDisabled("(?)");
-    ImGui::SetItemTooltip(
-        "Los planes que propone el modelo local se confirman siempre, aunque desmarques esta casilla.\n"
-        "Nada sale a internet. Un proveedor externo (con tu propia clave y sin audio) está desactivado: no implementado.");
+    if (!ask.empty()) P.focusInput = true;
+    if (ask == "\x01") app.producerExecute();
+    else if (ask == "\x02") app.producerDrop();
+    else if (ask == "\x03") app.producerAsk("deshaz");
+    else if (!ask.empty() && ask[0] == '\x04') app.producerFix(std::atoi(ask.c_str() + 1), std::atoi(ask.c_str() + ask.find(' ')));
+    else if (!ask.empty()) app.producerAsk(ask);
     ImGui::End();
 }
 

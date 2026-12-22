@@ -110,9 +110,16 @@ void begin(SongUi& sg, Stage stage) {
     sg.watch = std::make_shared<SongUi::Watch>();
 }
 
+// Si lo pidió el asistente, cómo ha acabado se cuenta también en la conversación.
+void tellBack(App& app, const std::string& text, unsigned color = kGreen) {
+    if (app.sg_->tell) app.producerSay(text, color);
+    app.sg_->tell = false;
+}
+
 void fail(App& app, const std::string& what) {
     app.sg_->error = what;
     app.toast(what, kRed, 10);
+    tellBack(app, what, kRed);
 }
 
 // Los versos que ya no suenan o no dicen lo mismo que antes. El tempo no cuenta.
@@ -199,9 +206,12 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
     auto& sg = *app.sg_;
     sg.warnings.clear();
     sg.range = {};
+    const std::string done = label == "Cambiar la letra" ? "La letra nueva ya está en la canción." : "La canción ya está cambiada.";
     const bool follow = !fresh || !sg.toSong || !beatui::hasOwnMaterial(app.project_);
     if (!music) {
-        if (put(app, s, nullptr, {}, label, fresh, follow) && thenSing) songui::sing(app);
+        if (!put(app, s, nullptr, {}, label, fresh, follow)) return;
+        if (thenSing) songui::sing(app);
+        else tellBack(app, done);
         return;
     }
     begin(sg, Stage::Music);
@@ -244,8 +254,9 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
             app.selectedTrack_ = app.project_.song.melodyId;
             if (!playing) app.seek(sg.now.start), app.fitPending_ = true;
         }
-        if (thenSing) songui::sing(app);
-        else if (fresh)
+        if (thenSing) return songui::sing(app);
+        tellBack(app, done);
+        if (fresh)
             app.offer("«" + s.title + "» ya está en tu proyecto, con cada instrumento en su pista y la melodía de la voz con su letra.",
                       {{"Oírla", [&app] { app.seek(app.sg_->now.start), app.play(); }}}, kGreen);
     }, [&app](const std::string&) { app.sg_->stage = Stage::Idle; });
@@ -356,14 +367,19 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
     const size_t left = sg.now.pending.size();
     if (!sg.queue.empty()) return nextAsked(app);
     if (t->whole) {
-        app.offer("«" + next.title + "» ya la canta " + t->voice + (left ? ". Quedan " + std::to_string(left) + " líneas por cantar." : ". Cada voz va en su pista."),
-                  {{"Oírla", [&app] { app.seek(app.sg_->now.start), app.play(); }}}, left ? kYellow : kGreen);
+        const std::string text = "«" + next.title + "» ya la canta " + t->voice + (left ? ". Quedan " + std::to_string(left) + " líneas por cantar." : ". Cada voz va en su pista.");
+        app.offer(text, {{"Oírla", [&app] { app.seek(app.sg_->now.start), app.play(); }}}, left ? kYellow : kGreen);
+        tellBack(app, text);
     } else if (t->job.lines.size() == 1) {
         const std::string id = t->job.lines[0];
         const song::SungLine* l = sg.now.song.find(id);
-        app.offer("Ya está la línea nueva" + (l ? ": «" + l->line.text + "»" : std::string(".")), {{"Oírla", [&app, id] { songui::hear(app, id); }}}, kGreen, 8);
+        const std::string text = "Ya está la línea nueva" + (l ? ": «" + l->line.text + "»" : std::string("."));
+        app.offer(text, {{"Oírla", [&app, id] { songui::hear(app, id); }}}, kGreen, 8);
+        tellBack(app, text);
     } else {
-        app.toast(std::to_string(t->job.lines.size()) + " líneas cantadas y puestas en su sitio.", kGreen, 7);
+        const std::string text = std::to_string(t->job.lines.size()) + " líneas cantadas y puestas en su sitio.";
+        app.toast(text, kGreen, 7);
+        tellBack(app, text);
     }
 }
 
@@ -417,7 +433,9 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
                 if (cancelled) {
                     songui::look(app, true);
                     const int left = sg.now.has ? int(sg.now.pending.size()) : 0;
-                    app.toast(left ? "He dejado de cantar. " + std::string(left == 1 ? "Queda 1 verso" : "Quedan " + std::to_string(left) + " versos") + " por cantar." : std::string("He dejado de cantar. No ha cambiado nada en tu canción."), kText2, 6);
+                    const std::string text = left ? "He dejado de cantar. " + std::string(left == 1 ? "Queda 1 verso" : "Quedan " + std::to_string(left) + " versos") + " por cantar." : std::string("He dejado de cantar. No ha cambiado nada en tu canción.");
+                    app.toast(text, kText2, 6);
+                    tellBack(app, text, kYellow);
                 } else {
                     sg.tools = {};  // puede que falte una pieza que antes estaba: se vuelve a mirar, y el siguiente «Cantar» la pone
                     fail(app, why);  // ya es una frase entera
@@ -604,6 +622,20 @@ std::string blocked(App& app) {
     return {};
 }
 
+void ready(App& app) {
+    if (!platform::kIsWeb) {
+        app.voiceEnsurePaths();
+        if (!app.vl_.installRead) app.voiceRefreshInstall();
+        if (!app.vl_.voicesListed) app.voiceRefreshLibrary();
+    }
+    look(app, true);
+}
+void prepare(App& app, bool tell) {
+    ready(app);
+    app.sg_->tell = tell;
+    if (!tell || (singer(app) && blocked(app).empty() && !app.sg_->tools.ready)) app.openSong();
+}
+
 void checkTools(App& app) {
     auto& sg = *app.sg_;
     if (platform::kIsWeb || sg.checking || sg.tools.known || busy(sg)) return;
@@ -700,8 +732,8 @@ void change(App& app, const SongRequest& r, const std::string& label, bool thenS
     if (!sg.now.has) return;
     const Song before = sg.now.song;
     Song next = song::recompose(r, before);
-    if (!next.ok) return app.toast(next.error, kYellow, 8);
-    if (next == before) return app.toast("La canción ya estaba así.", kText2, 4);
+    if (!next.ok) return app.toast(next.error, kYellow, 8), tellBack(app, next.error, kYellow);
+    if (next == before) return app.toast("La canción ya estaba así.", kText2, 4), tellBack(app, "La canción ya estaba así.", kText2);
     // Si se ha borrado la instrumental (para cantar sobre otra música), no se vuelve a hacer sola.
     beat::BeatRequest music;
     bool rebuild = beat::currentRequest(app.project_, music) && !(next.beat == music);
@@ -730,6 +762,7 @@ static void ask(App& app, const std::string* lyrics, const std::string& phrase) 
         std::string said = nothing && other ? std::string() : q.summary();
         for (const std::string& w : voice) said += (said.empty() ? "" : " ") + w + ".";
         app.toast(said, other ? kGreen : kYellow, other ? 8.0 : 9.0);
+        if (!other && !words && !lyrics) return tellBack(app, said, kYellow);
     }
     if (!words && !other && !lyrics) return;
     // Si ya estaba cantada, las líneas nuevas se cantan solas. Un cambio de la canción entera espera a que la persona lo pida.
@@ -796,7 +829,7 @@ void sing(App& app, std::vector<std::string> lines) {
     if (!sg.tools.ready) return install(app, [&app, lines] { sing(app, lines); });
     const Song s = sg.now.song;
     if (lines.empty()) lines = song::pendingLines(s, card->path);
-    if (lines.empty()) return app.toast("Esta voz ya la ha cantado entera.", kText2, 4);
+    if (lines.empty()) return app.toast("Esta voz ya la ha cantado entera.", kText2, 4), tellBack(app, "Esa voz ya la ha cantado entera. Si algo no te gusta, pídeme otra toma.", kText2);
     perform(app, s, s, lines, {}, "Poner las voces");
 }
 
@@ -823,8 +856,9 @@ void again(App& app, const std::string& line, bool melody) {
     if (!blocked(app).empty() || !singer(app)) {
         if (!melody) return app.toast(blocked(app), kYellow, 6);
         // Se oye enseguida: así se van probando melodías hasta dar con la buena. Si ya estaba sonando, no se corta.
-        if (put(app, s, nullptr, {}, label, false, true) && !app.engine_.isPlaying()) hear(app, line);
-        return;
+        if (!put(app, s, nullptr, {}, label, false, true)) return;
+        if (!app.engine_.isPlaying()) hear(app, line);
+        return tellBack(app, "Otra melodía puesta. Si no te gusta, pídeme otra.");
     }
     std::vector<std::string> lines = changedLines(before, s);
     if (std::find(lines.begin(), lines.end(), line) == lines.end()) lines.push_back(line);

@@ -1,14 +1,12 @@
 #pragma once
-// SURGE PRODUCER (fase 10): asistente de produccion local.
+// SURGE PRODUCER: el asistente de producción, en el propio equipo.
 //
-// 1) Interprete: convierte una peticion en espanol ("sube la voz 2 dB y masteriza para Spotify")
-//    en un plan de comandos internos de SURGE (los mismos de la paleta Ctrl+K). No ejecuta nada:
-//    la interfaz muestra el plan y lo ejecuta al confirmar, en un solo paso de deshacer.
-//    Funciona sin internet y sin enviar nada a ningun servicio (reglas propias, no un modelo de lenguaje).
-// 2) Mezcla automatica: cadena de voz en las voces sin efectos, bus de reverb con envios y
-//    volumen de cada pista segun su papel, medido en LUFS sobre su propio audio.
-#include <atomic>
+// 1) Lo que se le pide con palabras se convierte en órdenes de la paleta (Ctrl+K). Aquí no se ejecuta nada: la interfaz enseña lo que va a hacer y lo
+//    hace en un solo paso de deshacer. Son reglas propias, sin red ni modelos: ver language.h.
+// 2) Mezcla automática: cadena de voz en las voces sin efectos, una reverb común y el volumen de cada pista según su papel, medido en LUFS sobre su
+//    propio audio.
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,6 +24,13 @@ struct ProducerTrack {
     bool solo = false;
     float volumeDb = 0.0f;
     float pan = 0.0f;  // -1..1
+    std::optional<std::vector<std::string>> fx{};  // claves de sus efectos ("eq", "reverb"...), con los que le llegan por envío; vacío: no se sabe
+    std::optional<float> reverbDb{};               // cuánto manda al bus de reverb; vacío: nada, o no se sabe
+};
+
+struct ProducerSection {  // una parte marcada de la canción
+    std::string name;
+    double from = 0, to = 0;  // segundos
 };
 
 struct ProducerContext {
@@ -35,38 +40,45 @@ struct ProducerContext {
     double bpm = 120.0;
     float masterVolumeDb = 0.0f;
     bool masteringActive = false;
-    bool web = false;  // version web: sin MP3 ni separacion de pistas
-    std::vector<std::string> buses;  // nombres de los buses (1.6: para el modelo de lenguaje)
+    bool web = false;                // versión web: sin MP3 ni separación de pistas
+    std::vector<std::string> buses;  // nombres de los buses
     std::string key;                 // tonalidad declarada
+    std::vector<ProducerSection> sections;
+    std::string beat;                    // la receta de la instrumental hecha en SURGE (vacía: no hay)
+    std::string noVoice;  // por qué ninguna voz entrenada puede cantar ahora; vacío: puede, o no se sabe
+    bool song = false;                   // hay una canción hecha desde la letra
+    std::vector<std::string> songParts;  // sus partes con voz: "Verso 1", "Estribillo"...
+    std::string clip;                    // nombre del clip elegido (vacío: ninguno)
+    double seconds = 0;                  // lo que dura la canción
 };
 
 struct ProducerStep {
-    std::string command;  // nombre del comando interno (p. ej. "track.set_volume")
+    std::string command;  // la orden de la paleta: "track.set_volume"
     std::string arg;
-    std::string text;     // descripcion en espanol para el plan
+    std::string text;     // lo que hace, para leerlo
 };
 
 struct ProducerPlan {
     std::vector<ProducerStep> steps;
-    std::vector<std::string> problems;  // partes no entendidas o imposibles (se explican, no se ejecutan)
-    std::string reply;                  // respuesta sin pasos (ayuda, saludo)
+    std::vector<std::string> problems;  // lo que no se ha entendido o no se puede: se explica
+    std::string reply;                  // lo que se contesta
     bool empty() const { return steps.empty(); }
 };
 
-// Minusculas, sin tildes (a e i o u u n) y sin signos: "¿Súbele 2,5 dB!" -> "subele 2,5 db".
-// Conserva digitos, '-', ',', '.', ':' y '#'.
+// Minúsculas, sin tildes y sin signos: "¡Súbele 2,5 dB!" -> "subele 2,5 db". Conserva dígitos, '-', ',', '.', ':' y '#'.
 std::string producerNormalize(const std::string& text);
 
+// Una petición suelta, sin conversación (para hablar, lang::Talk).
 ProducerPlan producerInterpret(const std::string& request, const ProducerContext& ctx);
 
 // El instrumento de SURGE, con su sonido, que responde a unas palabras: "piano de fieltro", "808", "flauta", "sampler".
 // 'sound' queda en nullptr si se nombra un instrumento sin sonidos propios. false si nada responde a todas las palabras.
 bool findInstrument(const std::string& words, InstrumentType& type, const InstrumentPreset*& sound);
 
-// Texto de ayuda (lo que entiende el interprete).
+// Qué se le puede pedir.
 std::string producerHelp();
 
-// ---- Mezcla automatica ----
+// ---- Mezcla automática ----
 
 // Sonoridad objetivo de cada papel (LUFS integrados de la pista sola, tras sus efectos).
 // La voz principal queda 1 LU por encima del instrumental; el resto, por debajo.
@@ -82,17 +94,17 @@ struct AutoMixPrep {
     bool ok = false;
 };
 
-// Prepara la mezcla: cadena de voz en las voces sin efectos, bus "Reverb" (si no hay uno) con
-// envios de las voces que no envian a ningun bus, y abre los dobles y armonias si hay varias.
+// Prepara la mezcla: cadena de voz en las voces sin efectos, bus "Reverb" (si no hay uno) con envíos de las voces que no
+// envían a ningún bus, y abre los dobles y las armonías si hay varias.
 AutoMixPrep prepareAutoMix(const Project& p);
 
-// Copia para medir una pista: solo ella suena, sin envios, directa al master, master limpio a 0 dB.
+// Copia para medir una pista: solo ella suena, sin envíos, directa al master, master limpio a 0 dB.
 Project autoMixSoloProject(const Project& planned, const std::string& trackId);
 
 // Ajusta los faders de 'prep.planned' con lo medido (LUFS de cada pista sola con el fader a 0 dB).
 void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs);
 
-// Lleva a 'dst' lo planificado (efectos, volumen, panorama y envios de cada pista y los buses nuevos).
+// Lleva a 'dst' lo planificado (efectos, volumen, panorama y envíos de cada pista y los buses nuevos).
 // Las pistas que ya no existen se ignoran.
 void applyAutoMix(Project& dst, const Project& planned);
 

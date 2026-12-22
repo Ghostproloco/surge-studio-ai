@@ -1,0 +1,90 @@
+# categoría	contexto	petición	esperado	permitido
+# contexto: D es la canción de cuatro minutos con Voz, Dobles, Coros, Beat, Bajo, Guitarra y Piano; los demás (A, B, I, S, T, U, N, V), en tests/unit/test_producer_language.cpp. petición: varias seguidas, separadas por >>
+# esperado: expresiones regulares sobre "Pista: orden argumento", unidas con &&; otra salida buena, con ||. * no hace nada y dice por qué; ? pregunta; =texto contesta eso. permitido: pasos de más que valen
+# Lo que ya entendía antes de la 1.12
+Clásicas	T	sube la voz 2 dB	^Voz principal: track\.set_volume 2$
+Clásicas	T	Bájale 3 dB al beat	^Beat: track\.set_volume \-6$
+Clásicas	T	pon el volumen del coro final a -8	^Coro final: track\.set_volume \-8$
+Clásicas	T	sube la voz y el coro 1,5 dB	^Voz principal: track\.set_volume 1\.5$ && ^Coro final: track\.set_volume 1\.5$
+Clásicas	T	baja el master 2 db	^-: mixer\.master_volume \-2$
+Clásicas	T	sube todas las voces 1 dB	^Voz principal: track\.set_volume 1$ && ^Coro final: track\.set_volume 1$ && ^Adlibs: track\.set_volume \-1$
+Clásicas	T	ponle reverb a la voz	^Voz principal: track\.send_reverb \-14$
+Clásicas	T	añade compresor y de-esser a la voz	^Voz principal: fx\.add compressor$ && ^Voz principal: fx\.add deesser$
+Clásicas	T	ponle autotune al coro final	^Coro final: fx\.add tune$
+Clásicas	T	procesa la voz	^Voz principal: fx\.vocal_chain\s*$
+Clásicas	T	pon un limitador en el master	^-: fx\.master_limiter\s*$
+Clásicas	T	ponle delay a la voz y al coro	^Voz principal: fx\.add delay$ && ^Coro final: fx\.add delay$
+Clásicas	U	silencia el bajo	^808: track\.mute on$
+Clásicas	U	sube el bajo 2 db	^808: track\.set_volume 2$
+Clásicas	T	Crea una pista de voz llamada Puente Final y ponle reverb	^-: track\.create_vocal Puente Final$ && track\.send_reverb -14$
+Clásicas	T	añade una pista de sinte	^-: track\.create_instrument (sinte|synth)$
+Clásicas	T	crea 2 pistas de coros	^-: track\.create_vocal Coros$ && ^-: track\.create_vocal Coros 2$
+Clásicas	T	añade reverb a la pista de voz	^Voz principal: track\.send_reverb \-14$
+Clásicas	T	masteriza para Spotify	^-: master\.auto streaming$
+Clásicas	T	masterízalo fuerte para el club	^-: master\.auto loud$
+Clásicas	T	exporta en mp3	^-: render\.export mp3$ && ^-: render\.run\s*$
+Clásicas	T	exporta la canción en wav de 16 bits	^-: render\.export wav16$ && ^-: render\.run\s*$
+Clásicas	T	pon el tempo a 95	^-: project\.set_tempo 95$
+Clásicas	T	la tonalidad es la menor	^-: project\.set_key Am$
+Clásicas	T	tonalidad do sostenido menor	^-: project\.set_key C#m$
+Clásicas	T	cambia la tonalidad a F#m	^-: project\.set_key F#m$
+Clásicas	T	reproduce desde el principio	^-: transport\.seek 0$ && ^-: transport\.play\s*$
+Clásicas	T	para	^-: transport\.stop\s*$
+Clásicas	T	ve al 1:20	^-: transport\.seek 80$
+Clásicas	T	deshaz	^-: history\.undo\s*$
+Clásicas	T	panea el coro final a la izquierda 30	^Coro final: track\.set_pan \-30$
+Clásicas	T	quita el silencio de los adlibs	^Adlibs: track\.mute off$
+Clásicas	T	silencia los adlibs	*
+Clásicas	T	separa la voz del beat	^-: view\.stems\s*$
+Clásicas	T	guarda el proyecto	^-: project\.save\s*$
+Clásicas	T	renombra el beat como Beat Final	^Beat: track\.rename Beat Final$
+Clásicas	T	produce la canción	^-: producer\.auto streaming$
+Clásicas	T	mezcla la canción y masteriza para Apple	^-: producer\.auto apple$
+Clásicas	T	mézclalo sin mastering	^-: producer\.auto none$
+Clásicas	T	sube la voz 1 dB, ponle reverb y exporta en mp3	^Voz principal: track\.set_volume 1$ && ^Voz principal: track\.send_reverb \-14$ && ^-: render\.export mp3$ && ^-: render\.run\s*$
+Clásicas	T	analiza la voz	^Voz principal: vocal\.analyze\s*$
+Clásicas	T	analiza la voz principal	^Voz principal: vocal\.analyze\s*$
+Clásicas	T	cadena de voz para reggaeton con afinacion	^Voz principal: vocal\.chain urbano afinar$
+Clásicas	T	procesa la voz estilo pop	^Voz principal: vocal\.chain pop$
+Clásicas	T	cadena de voz para el coro estilo rnb	^Coro final: vocal\.chain rnb$
+Clásicas	T	cadena de voz en la voz principal	^Voz principal: fx\.vocal_chain\s*$
+Clásicas	T	analiza el clip	^-: audio\.analyze\s*$
+Clásicas	T	ponle dobles a la voz	^Voz principal: vocal\.parts dobles$
+Clásicas	T	haz una armonia a la tercera	^Voz principal: vocal\.parts tercera$
+Clásicas	T	crea dobles en el coro	^Coro final: vocal\.parts dobles$
+Clásicas	T	ponle dobles al coro y una armonia a la quinta	^Coro final: vocal\.parts dobles$ && ^Coro final: vocal\.parts quinta$
+Clásicas	T	armonia una tercera abajo	^Voz principal: vocal\.parts tercera\-abajo$
+Clásicas	T	ponle armonias	^Voz principal: vocal\.parts tercera$
+Clásicas	T	duplica la voz principal	^Voz principal: track\.duplicate\s*$
+Clásicas	T	haz una batería de reggaetón	^-: compose\.drums reggaeton$
+Clásicas	T	hazme un beat de trap	^-: beat\.create .*beat de trap$
+Clásicas	T	crea acordes I V vi IV	^-: compose\.chords I V vi IV$
+Clásicas	T	pon unos acordes de pop en arpegio	^-: compose\.chords I V vi IV @arpegio$
+Clásicas	T	ponle una melodía tranquila	^-: compose\.melody pocas$
+Clásicas	T	crea acordes y una linea de bajo y luego una bateria de house	^-: compose\.chords\s*$ && ^-: compose\.bass\s*$ && ^-: compose\.drums house$
+Clásicas	T	compón una canción de reggaeton	^-: beat\.create .*reggaeton$
+Clásicas	T	haz otra melodia	^-: compose\.melody otra$
+Clásicas	A	crea la progresion i vi iii vii	^-: compose\.chords i VI III VII$
+Clásicas	A	haz acordes lam fa do sol	^-: compose\.chords lam fa do sol$
+Clásicas	A	haz unos acordes tristes	^-: compose\.chords VI III VII i$
+Clásicas	A	haz acordes en la menor	^-: compose\.chords\s*$
+Clásicas	T	pon el bajo a -3 dB	*
+Clásicas	T	crea una pista de batería	^-: track\.create_drums\s*$
+Clásicas	T	crea una pista de caja de ritmos	^-: track\.create_drums\s*$
+Clásicas	T	abre la composicion	^-: view\.compose\s*$
+Clásicas	T	quita los silencios de la voz	^Voz principal: edit\.strip_silence\s*$
+Clásicas	T	baja las respiraciones de la voz 8 dB	^Voz principal: edit\.breaths \-8$
+Clásicas	T	baja las respiraciones de la voz	^Voz principal: edit\.breaths \-10$
+Clásicas	T	quita las respiraciones de los adlibs	^Adlibs: edit\.breaths quitar$
+Clásicas	T	divide el beat por golpes y cuantizalo	^Beat: edit\.split_transients cuantizar$
+Clásicas	T	trocea el beat	^Beat: edit\.split_transients\s*$
+Clásicas	T	alinea los coros con la voz principal	^Coro final: edit\.align Voz principal$
+Clásicas	T	alinea los adlibs con la voz principal	^Adlibs: edit\.align Voz principal$
+Clásicas	T	silencia el beat	^Beat: track\.mute on$
+Clásicas	T	abre la edicion inteligente	^-: view\.smartedit\s*$
+Clásicas	T	empieza un proyecto de podcast	^-: project\.template podcast$
+Clásicas	T	usa la plantilla de voz sobre beat	^-: project\.template voz$
+Clásicas	T	plantilla para mezclar stems	^-: project\.template stems$
+Clásicas	T	nuevo proyecto para hacer un beat desde cero	^-: project\.template beat$
+Clásicas	T	crea una pista de voz llamada Coro	^-: track\.create_vocal Coro$
+Clásicas	T	crea una pista nueva en el proyecto	^-: track\.create\s*$

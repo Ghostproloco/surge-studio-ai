@@ -139,6 +139,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.linksMp3 = j.value("linksMp3", s.linksMp3);
         s.linksMaxMinutes = std::clamp(j.value("linksMaxMinutes", s.linksMaxMinutes), 1, 600);
         s.producerEngine = std::clamp(j.value("producerEngine", 0), 0, 1);
+        s.producerConfirm = j.value("producerConfirm", s.producerConfirm);
         s.llmUrl = j.value("llmUrl", s.llmUrl).substr(0, 200);
         s.llmModel = j.value("llmModel", s.llmModel).substr(0, 120);
         s.telemetry = false;  // desactivada en esta version
@@ -196,6 +197,7 @@ std::string settingsText(const Settings& s) {
     j["linksMp3"] = s.linksMp3;
     j["linksMaxMinutes"] = s.linksMaxMinutes;
     j["producerEngine"] = s.producerEngine;
+    j["producerConfirm"] = s.producerConfirm;
     j["llmUrl"] = s.llmUrl;
     j["llmModel"] = s.llmModel;
     j["updateCheck"] = s.updateCheck;

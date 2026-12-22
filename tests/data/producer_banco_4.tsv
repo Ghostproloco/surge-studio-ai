@@ -1,0 +1,86 @@
+# categoría	contexto	petición	esperado	permitido
+# contexto: D es la canción de cuatro minutos con Voz, Dobles, Coros, Beat, Bajo, Guitarra y Piano; los demás (A, B, I, S, T, U, N, V), en tests/unit/test_producer_language.cpp. petición: varias seguidas, separadas por >>
+# esperado: expresiones regulares sobre "Pista: orden argumento", unidas con &&; otra salida buena, con ||. * no hace nada y dice por qué; ? pregunta; =texto contesta eso. permitido: pasos de más que valen
+# Cuarta tanda
+Volumen	Ab	la voz esta perdida en la mezcla	^Voz principal: track\.set_volume (0\.5|1|1\.5|2|2\.5|3|4|5|6)$
+Volumen	Ab	necesito que la voz destaque	^Voz principal: track\.set_volume (0\.5|1|1\.5|2|2\.5|3|4|5|6)$|^Voz principal: tone\.
+Volumen	Ab	aprieta un poco el beat	^Beat: (track\.set_volume -(2|2\.5)|fx\.add compressor( -1)?)$
+Volumen	Ab	quita un par de decibelios al beat	^Beat: track\.set_volume -5$
+Volumen	Ab	los coros a la mitad	^Coros: track\.set_volume -10$
+Volumen	Ab	ponme la voz tres db mas arriba	^Voz principal: track\.set_volume 3$
+Volumen	Ab	el volumen de los adlibs a menos doce	^Adlibs: track\.set_volume -12$
+Volumen	B	la guitarra casi que ni la pongas, muy bajita	^Guitarra: track\.(set_volume -([7-9]|1\d)|mute)
+Volumen	B	el piano y la guitarra estan muy altos	^Piano: track\.set_volume -[5-9]$ && ^Guitarra: track\.set_volume -[6-9]$
+Volumen	B	quita el sinte	^Sinte: track\.(mute|delete)
+Volumen	Ab	deja la voz sola a ver	^Voz principal: track\.solo
+Volumen	Ab	quiero oir solo el beat	^Beat: track\.solo
+Volumen	Ab	vuelve a activar todo	^Adlibs: track\.mute
+Sonido	Ab	la voz esta muy brillante	^Voz principal: tone\.shape (brillo|dureza) -
+Sonido	Ab	suena muy metalica la voz	^Voz principal: tone\.
+Sonido	Ab	a la voz le sobran graves	^Voz principal: tone\.shape graves -
+Sonido	Ab	el beat suena sucio	^Beat: (tone\.|fx\.)|producer\.listen
+Sonido	Ab	ponle mas aire a la voz	^Voz principal: tone\.shape brillo [1-4]
+Sonido	Ab	que la voz suene en una sala grande	^Voz principal: (track\.send_reverb|fx\.add reverb)
+Sonido	Ab	quitale los efectos al beat	^Beat: fx\.remove todos
+Sonido	Ab	ponle menos autotune	^Voz principal: fx\.(nudge|set) tune
+Sonido	B	el bombo y el 808 se pisan	track\.sidechain|^808: (tone\.|track\.set_volume)|producer\.listen
+Sonido	B	dale vida a la bateria	^(Bombo|Caja|Charles): |producer\.
+Sonido	Ab	ponle una puerta de ruido a la voz	^Voz principal: fx\.add gate
+Voz	Ab	mi voz suena horrible	^Voz principal: (vocal\.|fx\.)
+Voz	Ab	ponme voz de cantante famoso	^Voz principal: vocal\.chain
+Voz	Ab	se me escucha tragar saliva y respirar	^Voz principal: edit\.breaths
+Voz	Ab	arregla los gallos	^Voz principal: fx\.add tune|view\.tune
+Voz	Ab	los adlibs no estan a tiempo	^Adlibs: edit\.align Voz principal
+Voz	Ab	hazme una voz mas grave por debajo	^Voz principal: vocal\.parts (octava-abajo|tercera-abajo)
+Voz	Ab	metele a los coros la misma cadena que a la voz	^Coros: (vocal\.chain|fx\.vocal_chain)
+Partes	Ab	el estribillo mas arriba	section\.gain(_all)? -?[\d.]+ .*Estribillo
+Partes	Ab	la intro sin bateria	section\.gain(_all)? -?[\d.]+ .*Intro|section\.drop || *
+Partes	Ab	vete a la segunda estrofa	section\.go Verso
+Partes	Ab	que la voz entre mas fuerte en el estribillo	^Voz principal: section\.gain(_all)? -?[\d.]+ .*Estribillo
+Partes	Ab	ponle un final suave	song\.fade_out
+Partes	Ab	dime las partes que tiene	=Intro.*Estribillo
+Objetivos	Ab	quiero que se escuche como un exito	^-: (producer\.auto|master\.auto)
+Objetivos	Ab	mezclamelo como si fuera un tema de quevedo	^-: (producer\.auto|master\.auto)
+Objetivos	Ab	dejame el tema redondo	^-: (producer\.auto|master\.auto)
+Objetivos	Ab	necesito tenerla lista para esta noche	^-: (producer\.auto|master\.auto)
+Objetivos	Ab	hazla sonar cara	^-: (producer\.auto|master\.auto)
+Objetivos	Ab	para tiktok	^-: (producer\.auto|master\.auto) streaming
+Objetivos	Ab	quiero ponerla en la discoteca	^-: (producer\.auto|master\.auto) loud
+Objetivos	Ab	en los cascos suena bien pero en el movil no	^-: (producer\.auto|master\.auto) |producer\.listen
+Componer	Ab	hazme un ritmo de reggaeton viejo	(compose\.(drums|all|song) reggaeton|beat\.create)
+Componer	Ab	ponme unas palmas	compose\.drums|track\.create || *
+Componer	Ab	quiero un beat oscuro de trap a ciento cuarenta y cinco	(set_tempo|speed) 145 && (compose\.(drums|all|song) trap|beat\.create) || ^-: beat\.create	compose\.
+Componer	Ab	ponle musica a mi voz	?
+Componer	Ab	crea un estribillo pegadizo	?
+Componer	Ab	hazme algo parecido pero mas lento	compose\.|project\.(set_tempo|speed)
+Componer	Ab	unos acordes en re menor tipo balada	compose\.chords	set_key Dm
+Proyecto	Ab	cambia el tempo a cien	(set_tempo|speed) 100
+Proyecto	Ab	guardalo todo	project\.save
+Proyecto	Ab	quiero el wav	render\.run	render\.export wav
+Proyecto	Ab	ponla	transport\.play
+Proyecto	Ab	parala ya	transport\.stop
+Proyecto	Ab	adelanta hasta el minuto dos y medio	transport\.seek 150	transport\.play
+Proyecto	Ab	quiero grabar otra voz	track\.create_vocal|record\.
+Proyecto	Ab	borra los adlibs que no me gustan	? || ^Adlibs: track\.(delete|mute)
+Proyecto	Ab	metele el metronomo	record\.metronome
+Preguntas	Ab	como esta la voz	producer\.listen|vocal\.analyze
+Preguntas	Ab	que volumen tiene la cancion	producer\.listen
+Preguntas	Ab	le falta algo?	producer\.listen
+Preguntas	Ab	por que no suena la voz	producer\.listen|^Voz principal: track\.set_volume (0\.5|1|1\.5|2|2\.5|3|4|5|6)$
+Preguntas	Ab	que me aconsejas	producer\.listen
+Preguntas	Ab	esta afinada la voz?	producer\.listen|vocal\.analyze
+Seguir	Ab	sube la voz 2 >> no, tres	^Voz principal: track\.set_volume 3$
+Seguir	Ab	ponle reverb a los coros >> mas mas	^Coros: track\.send_reverb -([5-9]|1[01])$
+Seguir	Ab	ponle un compresor a la voz >> quitalo que no me gusta	history\.undo|fx\.remove compressor
+Seguir	Ab	baja el beat >> ahora la voz	^Voz principal: track\.set_volume -[1-3]$
+Seguir	Ab	hazme una bateria de trap >> mas movida	compose\.drums
+Seguir	Ab	sube la voz 3 >> vale asi si	*
+Varias	Ab	baja un poco el beat, la voz subela 2 y los coros que se oigan mas atras	^Beat: track\.set_volume -(3\.5|4|4\.5)$ && ^Voz principal: track\.set_volume 2$ && ^Coros: track\.set_volume -([5-9]|1\d)
+Varias	Ab	ponle autotune en la menor a la voz, un poco de reverb y que suene fuerte en el coche	^Voz principal: fx\.add tune && ^Voz principal: track\.send_reverb && (producer|master)\.auto loud	set_key Am
+Varias	Ab	quitale el eco y la reverb a la voz y luego comprimela un poco	^Voz principal: fx\.remove delay && ^Voz principal: fx\.remove reverb && ^Voz principal: fx\.add compressor
+Varias	B	el bombo mas fuerte la caja un poco mas baja y el charles casi nada	^Bombo: track\.set_volume [1-3] && ^Caja: track\.set_volume -[34] && ^Charles: track\.set_volume -1\d
+Dictado	Ab	pon la bos mas halta	^Voz principal: track\.set_volume (0\.5|1|1\.5|2|2\.5|3|4|5|6)$
+Dictado	Ab	hechale reber a la bos	^Voz principal: track\.send_reverb
+Dictado	Ab	cita el ruido	(view\.restore|track\.repair (ruido|clics))
+Dictado	Ab	asme un tema de regeton en mi menor	set_key Em && (compose\.(drums|all|song) reggaeton|beat\.create) || ^-: beat\.create	(set_tempo|speed)
+Dictado	Ab	mascteriza la cancion para espoti	^-: (master|producer)\.auto streaming

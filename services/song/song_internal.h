@@ -31,6 +31,7 @@ bool isVowelLetter(char32_t c);        // a e i o u, con o sin tilde
 Text lowered(const Text& t);
 std::string plainText(const std::string& utf8);   // minúsculas, sin tildes ni signos y con un espacio entre palabras
 std::string trimmed(const std::string& s);
+std::vector<std::string> rowsOf(const std::string& text);   // las líneas de un texto, también las vacías
 
 // ---- Palabras ----
 // Una sílaba suelta, antes de juntarla con las vecinas.

@@ -639,7 +639,7 @@ static void wrapPhrase(char* s, int n, float width, float height, float bar) {
     }
 }
 
-bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint, bool* space) {
+bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint, bool* space, bool bars) {
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImVec2 pad = st.FramePadding, box = ImGui::CalcItemSize(size, ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 3);
     struct Data {
@@ -650,7 +650,9 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
     wrapPhrase(d.text.data(), int(d.text.size()), d.w, d.h, d.bar);
     const auto keep = [](ImGuiInputTextCallbackData* e) {
         auto* x = static_cast<Data*>(e->UserData);
-        if (e->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        if (e->EventFlag == ImGuiInputTextFlags_CallbackCharFilter) {
+            if (e->EventChar == '\n') e->EventChar = '\x01';   // un salto pegado: se marca, y abajo se escribe " / "
+        } else if (e->EventFlag == ImGuiInputTextFlags_CallbackResize) {
             x->text.resize(size_t(e->BufTextLen));
             e->Buf = x->text.data();
         } else {
@@ -658,13 +660,22 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
                 if (e->BufTextLen == 1) *x->space = true;
                 e->DeleteChars(0, 1);
             }
+            for (int i = 0; i < e->BufTextLen; ++i)
+                if (e->Buf[i] == '\x01') {   // una línea en blanco separa estrofas: " // "
+                    const std::string before(e->Buf, size_t(i));
+                    const bool blank = before.ends_with(" / "), none = before.empty() || before.ends_with(" // ");
+                    e->DeleteChars(i, 1);
+                    if (blank) e->InsertChars(i - 1, "/");
+                    else if (!none) e->InsertChars(i, " / ");
+                    i += blank ? 0 : none ? -1 : 2;
+                }
             wrapPhrase(e->Buf, e->BufTextLen, x->w, x->h, x->bar);
         }
         return 0;
     };
     const bool enter = ImGui::InputTextEx(id, hint, d.text.data(), int(d.text.capacity()) + 1, box,
                                           kLines | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_CallbackAlways |
-                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_NoHorizontalScroll,
+                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_NoHorizontalScroll | (bars ? ImGuiInputTextFlags_CallbackCharFilter : 0),
                                           keep, &d);
     if (enter && space && mayFocus()) ImGui::SetKeyboardFocusHere(-1);
     std::replace(d.text.begin(), d.text.end(), '\n', ' ');

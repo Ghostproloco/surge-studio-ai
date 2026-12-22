@@ -45,7 +45,7 @@ bool parseLoopbackUrl(const std::string& urlIn, LoopbackUrl& out, std::string& e
     while (!url.empty() && url.front() == ' ') url.erase(url.begin());
     for (unsigned char c : url)
         if (c < 0x21 || c > 0x7E) {
-            error = "La direccion tiene espacios o caracteres no validos";
+            error = "La dirección tiene espacios o caracteres que no valen";
             return false;
         }
     const std::string l = lower(url);
@@ -58,21 +58,21 @@ bool parseLoopbackUrl(const std::string& urlIn, LoopbackUrl& out, std::string& e
     std::string authority = slash == std::string::npos ? rest : rest.substr(0, slash);
     std::string path = slash == std::string::npos ? "" : rest.substr(slash);
     if (authority.find('@') != std::string::npos || path.find('?') != std::string::npos || path.find('#') != std::string::npos) {
-        error = "La direccion no puede llevar usuario, consulta ni fragmento";
+        error = "La dirección no puede llevar usuario, consulta ni fragmento";
         return false;
     }
     std::string host, portText;
     if (!authority.empty() && authority[0] == '[') {
         const size_t close = authority.find(']');
         if (close == std::string::npos) {
-            error = "Direccion IPv6 mal escrita";
+            error = "La dirección está mal escrita";
             return false;
         }
         host = authority.substr(1, close - 1);
         const std::string after = authority.substr(close + 1);
         if (!after.empty()) {
             if (after[0] != ':') {
-                error = "Direccion mal escrita";
+                error = "La dirección está mal escrita";
                 return false;
             }
             portText = after.substr(1);
@@ -95,18 +95,18 @@ bool parseLoopbackUrl(const std::string& urlIn, LoopbackUrl& out, std::string& e
     out.port = 80;
     if (!portText.empty()) {
         if (portText.size() > 5 || !std::all_of(portText.begin(), portText.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-            error = "Puerto no valido";
+            error = "Ese puerto no vale";
             return false;
         }
         out.port = std::stoi(portText);
         if (out.port < 1 || out.port > 65535) {
-            error = "Puerto no valido";
+            error = "Ese puerto no vale";
             return false;
         }
     }
     while (!path.empty() && path.back() == '/') path.pop_back();
     if (path.find("..") != std::string::npos) {
-        error = "Ruta no valida";
+        error = "Esa ruta no vale";
         return false;
     }
     out.basePath = path;
@@ -128,7 +128,7 @@ std::string localLlmEndpoint(const LoopbackUrl& u, const std::string& what) {
 
 bool loopbackHttp(const LoopbackUrl&, const std::string&, const std::string&, const std::string&, int,
                   const std::atomic<bool>*, LocalHttpResult&, std::string& error) {
-    error = "El modelo local no esta disponible en la version web";
+    error = "En la web no hay modelo local";
     return false;
 }
 
@@ -217,7 +217,7 @@ bool loopbackHttp(const LoopbackUrl& u, const std::string& method, const std::st
         return false;
     }
     if (method != "GET" && method != "POST") {
-        error = "Metodo no permitido";
+        error = "Método no permitido";
         return false;
     }
     static NetInit net;
@@ -251,7 +251,7 @@ bool loopbackHttp(const LoopbackUrl& u, const std::string& method, const std::st
     if (rc != 0) {
         if (!wouldBlock()) {
             closeSock(s);
-            error = "No hay ningun servidor escuchando en " + where;
+            error = "No hay ningún servidor escuchando en " + where;
             return false;
         }
         const int w = waitSock(s, true, deadline, cancel);
@@ -260,7 +260,7 @@ bool loopbackHttp(const LoopbackUrl& u, const std::string& method, const std::st
         if (w == 1) getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soErr), &len);
         if (w != 1 || soErr != 0) {
             closeSock(s);
-            error = w == -2 ? "Cancelado" : w == 0 ? "El servidor de " + where + " no contesta" : "No hay ningun servidor escuchando en " + where;
+            error = w == -2 ? "Cancelado" : w == 0 ? "El servidor de " + where + " no contesta" : "No hay ningún servidor escuchando en " + where;
             return false;
         }
     }
@@ -278,7 +278,7 @@ bool loopbackHttp(const LoopbackUrl& u, const std::string& method, const std::st
         }
         if (n < 0 && wouldBlock() && waitSock(s, true, deadline, cancel) == 1) continue;
         closeSock(s);
-        error = cancel && cancel->load() ? "Cancelado" : "No se pudo enviar la peticion a " + where;
+        error = cancel && cancel->load() ? "Cancelado" : "No se pudo enviar la petición a " + where;
         return false;
     }
     std::string raw;
@@ -287,7 +287,7 @@ bool loopbackHttp(const LoopbackUrl& u, const std::string& method, const std::st
         const int w = waitSock(s, false, deadline, cancel);
         if (w != 1) {
             closeSock(s);
-            error = w == -2 ? "Cancelado" : w == 0 ? "El modelo tarda demasiado (mas de " + std::to_string(timeoutMs / 1000) + " s)" : "Error de red";
+            error = w == -2 ? "Cancelado" : w == 0 ? "El modelo tarda demasiado (más de " + std::to_string(timeoutMs / 1000) + " s)" : "Error de red";
             return false;
         }
         const int n = int(recv(s, buf, sizeof buf, 0));
@@ -313,7 +313,7 @@ bool loopbackHttp(const LoopbackUrl& u, const std::string& method, const std::st
     closeSock(s);
     const size_t hdrEnd = raw.find("\r\n\r\n");
     if (raw.empty()) {
-        error = "El servidor de " + where + " ha cerrado la conexion sin responder (puede haberse caido: mira su ventana)";
+        error = "El servidor de " + where + " ha cerrado la conexión sin responder (puede haberse caído: mira su ventana)";
         return false;
     }
     if (raw.rfind("HTTP/1.", 0) != 0 || hdrEnd == std::string::npos || raw.size() < 12) {
@@ -357,7 +357,7 @@ std::string serverError(const LocalHttpResult& r) {
     }
     if (msg.empty()) msg = r.body.substr(0, 200);
     if (msg.size() > 300) msg = msg.substr(0, 300) + "...";
-    return "El servidor respondio " + std::to_string(r.status) + (msg.empty() ? "" : ": " + msg);
+    return "El servidor ha contestado " + std::to_string(r.status) + (msg.empty() ? "" : ": " + msg);
 }
 
 }  // namespace
@@ -397,7 +397,7 @@ bool localLlmChat(const LocalLlmConfig& cfg, const std::string& system, const st
         break;
     }
     if (r.status == 404) {
-        error = "El servidor no tiene " + path + " (necesita la API compatible con OpenAI)";
+        error = "El servidor no tiene " + path + ": no es un servidor de modelos compatible";
         return false;
     }
     if (r.status != 200) {
@@ -407,7 +407,7 @@ bool localLlmChat(const LocalLlmConfig& cfg, const std::string& system, const st
     json j = json::parse(r.body, nullptr, false);
     if (!j.is_object() || !j.contains("choices") || !j["choices"].is_array() || j["choices"].empty() ||
         !j["choices"][0].is_object() || !j["choices"][0].contains("message") || !j["choices"][0]["message"].is_object()) {
-        error = "Respuesta del modelo con formato desconocido";
+        error = "No se entiende la respuesta del modelo";
         return false;
     }
     const json& msg = j["choices"][0]["message"];

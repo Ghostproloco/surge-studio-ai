@@ -14,6 +14,7 @@
 #include "services/projects/fx_presets.h"
 #include "dsp/analysis/loudness.h"
 #include "engine/timeline/edit_time.h"
+#include "services/producer/mix_moves.h"
 #include "services/projects/project_io.h"
 #include "services/projects/project_shelf.h"
 #include "services/util/sysinfo.h"
@@ -553,10 +554,13 @@ void App::registerCommands() {
              r = "Nuevo proyecto";
              return true;
          }},
-        {"project.open", "Abrir un proyecto", "", [this](const std::string&, std::string& r) {
-             requestOpenProject();
+        {"project.open", "Abrir un proyecto ('ultimo': el último que se guardó)", "ultimo", [this](const std::string& a, std::string& r) {
              r = "Abrir un proyecto";
-             return true;
+             if (a != "ultimo") return requestOpenProject(), true;
+             for (const std::string& file : settings_.recentProjects)
+                 if (!hasProject_ || file != projectFile_) return switchProject(std::string(file)), true;
+             r = "No hay ninguna canción guardada antes";
+             return false;
          }},
         {"project.close", "Cerrar el proyecto", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
@@ -685,20 +689,20 @@ void App::registerCommands() {
              r = "Pista renombrada";
              return true;
          }},
-        {"track.mute", "Silenciar/activar pista", "", [this, needTrack](const std::string&, std::string& r) {
+        {"track.mute", "Silenciar o volver a oír la pista", "[on|off]", [this, needTrack](const std::string& a, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
              beginEdit("Mute");
-             t->mute = !t->mute;
+             t->mute = a.empty() ? !t->mute : a == "on";
              endEdit();
              r = t->mute ? "Pista silenciada" : "Pista activa";
              return true;
          }},
-        {"track.solo", "Solo de pista", "", [this, needTrack](const std::string&, std::string& r) {
+        {"track.solo", "Solo de pista", "[on|off]", [this, needTrack](const std::string& a, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
              beginEdit("Solo");
-             t->solo = !t->solo;
+             t->solo = a.empty() ? !t->solo : a == "on";
              endEdit();
              r = t->solo ? "Solo activado" : "Solo desactivado";
              return true;
@@ -1039,8 +1043,11 @@ void App::registerCommands() {
              r = lat_.running ? "Midiendo (unos 3 s)..." : "No se pudo medir: revisa la entrada";
              return lat_.running;
          }},
-        {"fx.add", "Añadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune",
-         [this, needProject](const std::string& arg, std::string& r) {
+        {"fx.add", "Añadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune [-1: poco, 2: mucho]",
+         [this, needProject](const std::string& full, std::string& r) {
+             const std::string arg = full.substr(0, full.find(' '));
+             float much = 0;
+             if (arg.size() < full.size()) parseFloat(full.substr(arg.size() + 1), much);
              if (!needProject(r)) return false;
              Track* t = project_.findTrack(selectedTrack_);
              FxType type;
@@ -1054,13 +1061,20 @@ void App::registerCommands() {
              }
              beginEdit(std::string("Añadir ") + fxInfo(type).name);
              const std::string id = edit::addEffect(t->inserts, type);
+             int key = 0;
+             pitch::Scale scale = pitch::Scale::Minor;
+             if (!id.empty() && type == FxType::Tune && pitch::parseKey(project_.key, key, scale)) {   // en el tono de la canción
+                 t->inserts.back().params[fxp::TuneKey] = float(key);
+                 t->inserts.back().params[fxp::TuneScale] = float(int(scale));
+             }
+             if (!id.empty() && much != 0) moves::nudgeFx(project_, t->id, arg, std::clamp(much, -3.0f, 3.0f));
              endEdit();
              if (id.empty()) {
                  r = "La cadena de la pista está llena";
                  return false;
              }
              selectedFx_ = id;
-             showFxEditor_ = focusFxEditor_ = true;
+             if (!producer_.stepping) showFxEditor_ = focusFxEditor_ = true;   // el asistente no le quita el sitio a la conversación
              r = std::string(fxInfo(type).name) + " añadido a " + t->name;
              return true;
          }},
@@ -1324,8 +1338,9 @@ void App::registerCommands() {
         {"master.auto", "Masterizar la canción: streaming, apple, loud o podcast (por defecto streaming)", "streaming",
          [this](const std::string& a, std::string& r) {
              std::string key = a.empty() ? "streaming" : a;
-             showMaster_ = true;
+             if (!producer_.stepping) showMaster_ = true;
              if (!masteringStart(key, r)) return false;
+             master_.tell = producer_.stepping;
              r = "Masterizando (" + key + ")...";
              return true;
          }},
@@ -1407,9 +1422,16 @@ void App::registerCommands() {
              r = "Acordes, bajo, batería y melodía creados";
              return true;
          }},
-        {"song.open", "Canción desde la letra: tu letra, el estilo y la voz entrenada que la canta", "",
-         [this](const std::string&, std::string& r) {
+        {"song.open", "Canción desde la letra: tu letra, el estilo y la voz entrenada que la canta", "[estilo] (y debajo, la letra)",
+         [this](const std::string& a, std::string& r) {
              openSong();
+             if (!a.empty()) {   // se rellena, y la persona la crea: decir que la letra es suya le toca a ella
+                 songui::loadDraft(*this);
+                 const size_t line = a.find('\n');
+                 sg_->style = a.substr(0, line);
+                 if (line != std::string::npos) sg_->lyrics = a.substr(line + 1), sg_->mine = false;
+                 sg_->tab = 1;
+             }
              r = "Canción desde la letra";
              return true;
          }},
@@ -1419,7 +1441,7 @@ void App::registerCommands() {
                  r = "Este proyecto no tiene una canción hecha desde la letra";
                  return false;
              }
-             openSong();
+             songui::prepare(*this, producer_.stepping);
              if (!a.empty()) songui::request(*this, a);
              r = "Canción desde la letra";
              return true;
@@ -1430,9 +1452,9 @@ void App::registerCommands() {
                  r = "Este proyecto no tiene una canción hecha desde la letra";
                  return false;
              }
-             openSong();
-             if (platform::kIsWeb) {
-                 r = "La voz se canta en la app de PC. Aquí puedes hacer la canción y su melodía, y descargarla para cantarla allí";
+             songui::prepare(*this, producer_.stepping);
+             if (const std::string why = songui::blocked(*this); !why.empty()) {
+                 r = why;
                  return false;
              }
              if (songui::busy(*sg_)) {
@@ -1669,8 +1691,9 @@ void App::registerCommands() {
              r = "Biblioteca de voces";
              return true;
          }},
-        {"voice.train", "Entrenar una voz con vídeos, archivos o clips", "", [this](const std::string&, std::string& r) {
+        {"voice.train", "Entrenar una voz con vídeos, archivos o clips", "[enlaces]", [this](const std::string& a, std::string& r) {
              openVoiceLab("entrenar");
+             if (!a.empty()) va_.links.text = a, va_.pasting = true;
              r = "Entrenar una voz";
              return true;
          }},
@@ -1714,9 +1737,9 @@ void App::registerCommands() {
              r = "Master: " + formatDb(v) + " dB";
              return true;
          }},
-        {"history.undo", "Deshacer", "", [this](const std::string&, std::string& r) {
+        {"history.undo", "Deshacer", "veces", [this](const std::string& a, std::string& r) {
              bool can = history_.canUndo();
-             undo();
+             for (int n = std::clamp(std::atoi(a.c_str()), 1, 20); n > 0 && history_.canUndo(); --n) undo();
              r = can ? "Deshecho" : "Nada que deshacer";
              return can;
          }},
@@ -1726,7 +1749,8 @@ void App::registerCommands() {
              r = can ? "Rehecho" : "Nada que rehacer";
              return can;
          }},
-        {"render.export", "Exportar la canción (WAV, FLAC, MP3)", "[wav|flac|mp3|mp3v0|mp3192]", [this](const std::string& a, std::string& r) {
+        {"render.export", "Exportar la canción (WAV, FLAC, MP3)", "[wav|flac|mp3|mp3v0|mp3192] [pistas|bucle]", [this](const std::string& full, std::string& r) {
+             const std::string a = full.substr(0, full.find(' ')), what = a.size() < full.size() ? full.substr(a.size() + 1) : std::string();
              static const std::pair<const char*, int> fm[] = {{"wav", 1}, {"wav16", 0}, {"wav32", 2}, {"flac", 4},
                                                               {"flac16", 3}, {"mp3", 5}, {"mp3v0", 6}, {"mp3192", 7}};
              if (!a.empty()) {
@@ -1738,6 +1762,8 @@ void App::registerCommands() {
                      return false;
                  }
                  export_.format = f;
+                 export_.stems = what == "pistas";
+                 export_.range = what == "bucle" ? 1 : 0;
              }
              showExport_ = true;
              r = "Diálogo de exportación abierto";
@@ -1892,6 +1918,7 @@ void App::registerCommands() {
              return true;
          }},
     };
+    producerCommands();
     // Para comprobar que un fallo no se lleva el trabajo por delante. Solo si se pide al arrancar.
     if (std::getenv("SURGE_UI_CHECK")) {
         const auto add = [this](const char* name, std::function<void()> run) {
@@ -1928,7 +1955,7 @@ bool App::runCommand(const std::string& line, std::string& result) {
         if (window && !hasProject_) newUntitledProject();
         return c.run(arg, result);
     }
-    result = "Comando desconocido: " + name;
+    result = "No existe la orden «" + name + "»";
     return false;
 }
 

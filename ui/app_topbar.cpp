@@ -462,8 +462,7 @@ void App::drawTopBar() {
         ImGui::SameLine();
         if (!compact) {
             if (iconButton("ai", Icon::Spark, btn, showProducer_, false,
-                           "SURGE PRODUCER: pídelo con palabras (\"produce la canción\", \"sube la voz 2 dB\"...). "
-                           "Ctrl+K: lista de comandos.",
+                           "SURGE PRODUCER: pídeselo con tus palabras.\n«Sube la voz», «hazme un trap triste», «déjala lista para Spotify»...",
                            kVioletHi)) {
                 showProducer_ = !showProducer_;
                 producer_.focusInput = showProducer_;

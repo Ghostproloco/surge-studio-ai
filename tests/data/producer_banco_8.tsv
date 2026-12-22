@@ -1,0 +1,35 @@
+# categoría	contexto	petición	esperado	permitido
+# Escuchar la canción y arreglar lo que falla (1.12). Mismo formato que los demás bancos
+Escuchar	D	Escucha la canción y dime qué mejorarías	^-: producer\.listen todo\s*$
+Escuchar	D	escucha la canción otra vez	^-: producer\.listen todo\s*$
+Escuchar	D	¿suena bien?	^-: producer\.listen todo\s*$
+Escuchar	D	qué falla	^-: producer\.listen todo\s*$
+Escuchar	D	que le pasa a la cancion	^-: producer\.listen todo\s*$
+Escuchar	D	porque suena mal	^-: producer\.listen todo\s*$
+Escuchar	D	¿se entiende lo que digo?	^-: producer\.listen todo\s*$
+Escuchar	D	¿qué tal la mezcla?	^-: producer\.listen todo\s*$
+Escuchar	D	revisa la canción	^-: producer\.listen todo\s*$
+Escuchar	D	busca fallos	^-: producer\.listen todo\s*$
+Escuchar	D	busca errores en la mezcla	^-: producer\.listen todo\s*$
+Escuchar	D	que le falta para ser un hit	^-: producer\.listen todo\s*$
+Escuchar	D	escuchala y dime que tal	^-: producer\.listen todo\s*$
+Escuchar	D	¿por qué no se entiende la voz?	^-: producer\.listen pista\s*$
+Escuchar	D	dime si la voz se entiende	^-: producer\.listen pista\s*$
+Escuchar	D	que le pasa a la voz	^-: producer\.listen pista\s*$
+Escuchar	D	el autotune suena raro	^-: producer\.listen pista\s*$
+Escuchar	D	el autotune se oye fatal	^-: producer\.listen pista\s*$
+Escuchar	D	¿satura?	^-: producer\.listen recortes\s*$
+Escuchar	D	¿está saturando?	^-: producer\.listen recortes\s*$
+Escuchar	D	por que se rompe el sonido	^-: producer\.listen recortes\s*$|^-: producer\.listen todo\s*$
+Escuchar	D	¿está muy bajita?	^-: producer\.listen volumen\s*$
+Escuchar	D	está bien de volumen?	^-: producer\.listen volumen\s*$
+Escuchar	D	¿se oye bien en el móvil?	^-: producer\.listen movil\s*$
+Escuchar	D	en el movil suena mal	^-: producer\.listen movil\s*$
+Escuchar	D	quítale el ruido a la voz	^Voz: track\.repair ruido\s*$
+Escuchar	D	quita el ruido de fondo de la voz	^Voz: track\.repair ruido\s*$
+Escuchar	D	se oye el ventilador en la voz	^Voz: track\.repair ruido\s*$
+Escuchar	D	quita los clics de la voz	^Voz: track\.repair clics\s*$
+Escuchar	D	pon el autotune en el tono de la canción	^Voz: track\.tune_key\s*$
+Escuchar	D	el autotune va en otro tono	^Voz: track\.tune_key\s*$
+Escuchar	D	satura la voz	^Voz: fx\.add saturation
+Escuchar	D	satura un poco el beat	^Beat: fx\.add saturation

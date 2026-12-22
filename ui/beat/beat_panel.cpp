@@ -997,28 +997,14 @@ void App::createBeat(const std::string& text) {
         }
         backupSoon();
         if (!playing && !has) fitPending_ = true;
-        if (tell) producerSay("«" + b.plan.title + "» ya está en tu canción: " + std::to_string(b.plan.parts.size()) + " instrumentos, cada uno en su pista. " + b.plan.describe(), kGreen);
+        if (tell) {
+            const std::string what = b.plan.describe();   // "Trap triste · 140 BPM · Mi menor · 2:31 · Guitarra y humo"
+            producerSay(has ? "Cambiada: " + what + "." : "Ya está en tu canción, con cada instrumento en su pista (" + std::to_string(b.plan.parts.size()) + "): " + what + ".", kGreen);
+        }
     }, [this, tell](const std::string& why) {
         bt_->changing = false;
         if (tell) producerSay("La instrumental se ha quedado sin hacer. " + why, kRed);
     });
-}
-
-// SURGE PRODUCER: las frases que son para la instrumental. Va ENTERA: lleva comas e «y», y el intérprete de mezcla la
-// partiría en órdenes sueltas.
-bool App::producerAskBeat(const std::string& request) {
-    BeatRequest now;
-    const bool has = hasProject_ && currentRequest(project_, now);
-    if (!isForBeat(request, has ? &now : nullptr)) return false;
-    const ParsedRequest q = parseRequest(request, has ? &now : nullptr);
-    if (q.kind == RequestKind::Nothing) {  // «hazme un beat»: falta decir de qué, y summary() lo pregunta
-        producerSay(q.summary(), kText2);
-        return true;
-    }
-    ProducerPlan p;
-    p.steps.push_back({"beat.create", request, "Instrumental: " + q.summary()});
-    producerShowPlan(p, request, false);
-    return true;
 }
 
 void beatui::tick(App& app) {

@@ -1,4 +1,4 @@
-// SURGE PRODUCER 1.6: API de herramientas tipada y respuesta de un modelo de lenguaje.
+// SURGE PRODUCER: la lista cerrada de herramientas y la respuesta de un modelo de lenguaje.
 #include <set>
 #include <string>
 
@@ -54,7 +54,7 @@ TEST(herramientas_catalogo_y_esquema) {
     bool ranged = false;
     for (auto& t : j)
         if (t["function"]["name"] == "track_set_volume")
-            ranged = t["function"]["parameters"]["properties"]["db"]["maximum"] == 12.0 &&
+            ranged = t["function"]["parameters"]["properties"]["db"]["maximum"] == 6.0 &&
                      t["function"]["parameters"]["required"].size() == 2;
     CHECK(ranged);
 }
@@ -76,7 +76,7 @@ TEST(herramientas_plan_valido_del_modelo) {
     std::printf("  %s\n", cmds(p).c_str());
     CHECK(cmds(p) ==
           "track.select t-voz;track.set_volume -3;track.select t-coros;track.set_pan -30;track.select t-coros;"
-          "track.mute;track.select t-coros;track.mute;track.select t-coros;track.output Voces;render.export mp3;render.run;");
+          "track.mute off;track.select t-coros;track.mute on;track.select t-coros;track.output Voces;render.export mp3;render.run;");
     // "@ultima": la pista que crea el propio plan.
     p = planFromModelText("{\"steps\":[{\"tool\":\"track_create_vocal\",\"args\":{\"name\":\"Adlibs\"}},"
                           "{\"tool\":\"fx_add\",\"args\":{\"track\":\"@ultima\",\"effect\":\"reverb\"}}]}",
@@ -96,17 +96,17 @@ TEST(herramientas_rechazan_lo_que_no_esta_permitido) {
         const char* call;
         const char* expect;
     } cases[] = {
-        {R"({"tool":"shell_exec","args":{"cmd":"rm -rf /"}})", "no permitida"},
-        {R"({"tool":"run_command","args":{"line":"track.delete"}})", "no permitida"},
+        {R"({"tool":"shell_exec","args":{"cmd":"rm -rf /"}})", "no está permitido"},
+        {R"({"tool":"run_command","args":{"line":"track.delete"}})", "no está permitido"},
         {R"({"tool":"track_set_volume","args":{"track":"Voz","db":50}})", "fuera de rango"},
-        {R"({"tool":"track_set_volume","args":{"track":"Voz","db":"mucho"}})", "numero"},
+        {R"({"tool":"track_set_volume","args":{"track":"Voz","db":"mucho"}})", "número"},
         {R"({"tool":"track_set_volume","args":{"track":"Voz"}})", "falta 'db'"},
         {R"({"tool":"track_set_volume","args":{"track":"Voz","db":-3,"path":"C:/x"}})", "desconocido"},
         {R"({"tool":"track_set_volume","args":{"track":"Voz; rm -rf /","db":-3}})", "ninguna pista"},
         {R"({"tool":"track_rename","args":{"track":"Voz","name":"a\nproject.save"}})", "control"},
         {R"({"tool":"fx_add","args":{"track":"Voz","effect":"vst:../../evil.dll"}})", "no admite"},
         {R"({"tool":"bus_output","args":{"bus":"Voces > Reverb","to":"master"}})", "'>'"},
-        {R"({"tool":"project_set_key","args":{"key":"H#x"}})", "no valida"},
+        {R"({"tool":"project_set_key","args":{"key":"H#x"}})", "no vale"},
         {R"({"tool":"track_mute","args":{"track":"Voz","on":"quizas"}})", "true o false"},
         {R"({"tool":"track_set_volume","args":"no es un objeto"})", "objeto"},
     };
@@ -162,7 +162,7 @@ TEST(herramientas_esquema_de_respuesta_con_nombres_reales) {
         R"({"tool":"track_adjust_volume","args":{"track":"Voz","delta_db":-1.5}},)"
         R"({"tool":"track_adjust_volume","args":{"track":"Coros","delta_db":24}}]})",
         c);
-    CHECK(cmds(p) == "track.select t-voz;track.set_volume 1;track.select t-voz;track.set_volume -0.5;track.select t-coros;track.set_volume 12;");
+    CHECK(cmds(p) == "track.select t-voz;track.set_volume 1;track.select t-voz;track.set_volume -0.5;track.select t-coros;track.set_volume 6;");
 }
 
 TEST(herramientas_instrucciones_del_modelo_sin_datos_privados) {
@@ -170,13 +170,13 @@ TEST(herramientas_instrucciones_del_modelo_sin_datos_privados) {
     const std::string s = producerSystemPrompt(c);
     for (const ToolSpec& t : toolCatalog()) CHECK(s.find("- " + t.name + "(") != std::string::npos);
     CHECK(s.find("\"Voz\"") != std::string::npos && s.find("\"Coros\"") != std::string::npos);
-    CHECK(s.find("silenciada") != std::string::npos && s.find("92 BPM") != std::string::npos);
+    CHECK(s.find("en silencio") != std::string::npos && s.find("92 BPM") != std::string::npos);
     CHECK(s.find("\"Reverb\"") != std::string::npos);
     // Solo nombres y estado: ni ids internos ni rutas.
     CHECK(s.find("t-voz") == std::string::npos && s.find("/") == s.find("/"));
     CHECK(s.find(".wav") == std::string::npos);
     ProducerContext none;
-    CHECK(producerSystemPrompt(none).find("no hay ningun proyecto") != std::string::npos);
+    CHECK(producerSystemPrompt(none).find("no hay ninguna canción abierta") != std::string::npos);
 }
 
 TEST(herramientas_de_composicion) {
@@ -199,9 +199,48 @@ TEST(herramientas_de_composicion) {
     p = planFromModelText(R"({"steps":[{"tool":"compose_melody","args":{}},{"tool":"track_create_vocal","args":{"name":"@ultima"}}]})", c);
     // Se queda el paso valido y se avisa del otro (el plan del modelo siempre se confirma).
     CHECK(cmds(p) == "compose.melody;" && p.problems.size() == 1 && p.problems[0].find("@ultima") != std::string::npos);
-    // Bateria como instrumento vacio.
-    p = planFromModelText(R"({"steps":[{"tool":"track_create_instrument","args":{"kind":"drums"}}]})", c);
-    CHECK(cmds(p) == "track.create_drums;");
+    // Cualquier instrumento, por su nombre; el que no existe se rechaza.
+    p = planFromModelText(R"({"steps":[{"tool":"track_create_instrument","args":{"instrument":"guitarra eléctrica"}},{"tool":"track_set_instrument","args":{"track":"@ultima","instrument":"flauta"}}]})", c);
+    CHECK(cmds(p) == "track.create_instrument guitarra eléctrica;track.select @ultima;track.instrument flauta;" && p.problems.empty());
+    p = planFromModelText(R"({"steps":[{"tool":"track_create_instrument","args":{"instrument":"theremín"}},{"tool":"track_set_instrument","args":{"track":"Voz","instrument":"piano"}}]})", c);
+    CHECK(p.steps.empty() && p.problems.size() == 2);
+}
+
+TEST(herramientas_de_canciones) {
+    auto c = ctx2();
+    ProducerPlan p = planFromModelText(R"({"tool":"song_create","args":{"style":"trap triste","lyrics":"No me llames más\r\nque ya no estoy\n"}})", c);
+    CHECK(p.steps.size() == 1 && p.steps[0].command == "song.open" && p.steps[0].arg == "trap triste\nNo me llames más\nque ya no estoy");
+    // La letra admite saltos de línea; el estilo, no. Y ninguna de las dos, otros caracteres de control.
+    CHECK(planFromModelText(R"({"tool":"song_create","args":{"style":"trap\ntrack.delete","lyrics":"hola que tal"}})", c).steps.empty());
+    CHECK(planFromModelText(R"({"tool":"song_create","args":{"lyrics":"hola\u0007 que tal"}})", c).steps.empty());
+    CHECK(planFromModelText(R"({"tool":"song_create","args":{"style":"trap"}})", c).steps.empty());
+    // Cantar y cambiar, solo si la canción está hecha desde una letra.
+    const char* const sing = R"({"steps":[{"tool":"song_sing","args":{}},{"tool":"song_line","args":{"where":"Verso 2","what":"toma"}},{"tool":"song_line","args":{"where":"Estribillo","what":"letra","text":"ven conmigo\nesta noche"}},{"tool":"song_change","args":{"request":"más lenta"}}]})";
+    p = planFromModelText(sing, c);
+    CHECK(p.steps.empty() && p.problems.size() == 4);
+    c.song = true;
+    p = planFromModelText(sing, c);
+    CHECK(p.problems.empty() && cmds(p) == "song.sing;song.again Verso 2;song.rewrite Estribillo\nven conmigo\nesta noche;song.change más lenta;");
+    CHECK(planFromModelText(R"({"tool":"song_line","args":{"where":"Estribillo","what":"letra"}})", c).steps.empty());   // falta la letra
+}
+
+TEST(herramientas_de_partes_y_color) {
+    auto c = ctx2();
+    c.sections = {{"Intro", 0, 10}, {"Estribillo", 10, 40}};
+    ProducerPlan p = planFromModelText(
+        R"({"steps":[{"tool":"section_volume","args":{"section":"estribillo","db":2}},{"tool":"section_volume","args":{"section":"Intro","db":-60,"track":"Coros"}},{"tool":"section_action","args":{"section":"Intro","action":"mitad"}},)"
+        R"({"tool":"tone","args":{"track":"Voz","quality":"brillo","db":2}},{"tool":"mix_tone","args":{"quality":"graves","db":-3}},{"tool":"fx_remove","args":{"track":"Voz","effect":"todos"}},{"tool":"fx_adjust","args":{"track":"Voz","effect":"reverb","steps":-1}},)"
+        R"({"tool":"track_sidechain","args":{"track":"Coros","source":"Voz"}}]})", c);
+    CHECK(p.problems.empty());
+    CHECK(cmds(p) == "section.gain_all 2 Estribillo;track.select t-coros;section.gain -60 Intro;section.halve Intro;track.select t-voz;tone.shape brillo 2;tone.master graves -3;"
+                     "track.select t-voz;fx.remove todos;track.select t-voz;fx.nudge reverb -1;track.select t-coros;track.sidechain t-voz;");
+    p = planFromModelText(R"({"tool":"section_volume","args":{"section":"Puente","db":2}})", c);
+    CHECK(p.steps.empty() && p.problems.size() == 1 && p.problems[0].find("Intro, Estribillo") != std::string::npos);
+    p = planFromModelText(R"({"steps":[{"tool":"song_cut","args":{"from":0,"to":10}},{"tool":"song_cut","args":{"from":150}},{"tool":"track_fill","args":{"track":"Coros"}}]})", c);
+    CHECK(p.problems.empty() && cmds(p) == "song.cut 0 10;song.cut 150 fin;track.select t-coros;track.fill;");
+    CHECK(planFromModelText(R"({"tool":"song_cut","args":{"from":20,"to":10}})", c).steps.empty());
+    CHECK(planFromModelText(R"({"tool":"track_sidechain","args":{"track":"Voz","source":"Voz"}})", c).steps.empty());
+    CHECK(planFromModelText(R"({"tool":"tone","args":{"track":"Voz","quality":"brillo","db":40}})", c).steps.empty());
 }
 
 TEST(herramientas_de_edicion_inteligente) {

@@ -51,30 +51,36 @@ void App::restoreOpen(const std::string& clipId, bool show) {
     }
 }
 
-void App::restoreApply() {
-    Clip* c = project_.findClip(restore_.clipId);
-    if (!c || !c->tune.empty() || !restore_.draft.anything()) return;
-    ClipRestore d = restore_.draft;
-    if (c->restore.empty()) {
-        // Primera vez: empieza sonando el original y pasa a lo restaurado al terminar.
-        d.sourceMediaId = edit::stretchSource(*c);
-        d.active = false;
+void App::restoreSet(const std::string& clipId, ClipRestore d) {
+    Clip* const c = project_.findClip(clipId);
+    if (!c || !c->tune.empty() || !d.anything()) return;
+    const bool first = c->restore.empty();
+    d.sourceMediaId = first ? edit::stretchSource(*c) : c->restore.sourceMediaId;
+    d.active = !first && c->restore.active;
+    // Hasta que acabe el calculo sigue sonando lo de antes.
+    if (!first) {
+        d.restoredMediaId = c->restore.restoredMediaId;
+        c->restore = d;
+    } else {
         d.restoredMediaId = restore::restoreMediaId(d);
-        beginEdit("Restaurar clip");
-        edit::applyClipRestore(project_, c->id, d);
-        restore_.activateOnRender.insert(c->id);
-        endEdit();
-        return;
+        edit::applyClipRestore(project_, clipId, d);
     }
-    // Ya restaurado: se cambian los ajustes; el medio en uso se cambia al terminar el calculo.
-    d.sourceMediaId = c->restore.sourceMediaId;
-    d.restoredMediaId = c->restore.restoredMediaId;
-    d.active = c->restore.active;
-    beginEdit("Ajustes de restauración");
-    c = project_.findClip(restore_.clipId);
-    c->restore = d;
-    if (!d.active) restore_.activateOnRender.insert(c->id);
+    if (!d.active) restore_.activateOnRender.insert(clipId);
+}
+
+void App::restoreApply() {
+    const Clip* const c = project_.findClip(restore_.clipId);
+    if (!c || !c->tune.empty() || !restore_.draft.anything()) return;
+    beginEdit(c->restore.empty() ? "Restaurar clip" : "Ajustes de restauración");
+    restoreSet(restore_.clipId, restore_.draft);
     endEdit();
+}
+
+bool App::restoring() const {
+    return std::any_of(restore_.activateOnRender.begin(), restore_.activateOnRender.end(), [&](const std::string& id) {
+        const Clip* const c = project_.findClip(id);
+        return c && !c->restore.empty() && !restore_.audio.failed.count(restore::restoreMediaId(c->restore));
+    });
 }
 
 void App::restoreEnsureRendered() {

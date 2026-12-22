@@ -16,6 +16,8 @@
 
 namespace surge {
 
+class Renderer;
+
 struct ExportRequest {
     fs::path path;
     WavWriteOptions wav;

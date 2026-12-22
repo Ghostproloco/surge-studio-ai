@@ -871,6 +871,8 @@ void rhymeScheme(LyricSection& s) {
 }
 
 // Las líneas del texto, con cualquier salto de línea (\n, \r\n o \r).
+}  // namespace
+
 std::vector<std::string> rowsOf(const std::string& text) {
     std::vector<std::string> rows(1);
     for (size_t i = 0; i < text.size(); ++i) {
@@ -882,8 +884,6 @@ std::vector<std::string> rowsOf(const std::string& text) {
     }
     return rows;
 }
-
-}  // namespace
 
 std::string lyricLine(const std::string& lyrics, int source) {
     const std::vector<std::string> rows = rowsOf(lyrics);

@@ -1,0 +1,274 @@
+# categoría	contexto	petición	esperado	permitido
+# contexto: D es la canción de cuatro minutos con Voz, Dobles, Coros, Beat, Bajo, Guitarra y Piano; los demás (A, B, I, S, T, U, N, V), en tests/unit/test_producer_language.cpp. petición: varias seguidas, separadas por >>
+# esperado: expresiones regulares sobre "Pista: orden argumento", unidas con &&; otra salida buena, con ||. * no hace nada y dice por qué; ? pregunta; =texto contesta eso. permitido: pasos de más que valen
+# Dichas de otra manera: América, dictado, trozos de la canción y dudas
+General	D	buenas me puedes subir un poquito la voz que casi no se me escucha	^Voz: track\.set_volume 1\s*$
+General	D	necesito que la voz principal suene mas limpia y mas fuerte	^Voz: vocal\.chain pop\s*$ && ^Voz: track\.set_volume 2\s*$
+General	D	podrias bajar el volumen de la guitarra por favor	^Guitarra: track\.set_volume -7\s*$
+General	D	el coro suena muy bajo subele	^Coros: track\.set_volume -4\s*$
+General	D	mezcla y masteriza la rola para subirla a spotify	^-: producer\.auto streaming\s*$
+General	D	mejora la calidad del audio de la voz	^Voz: vocal\.chain pop\s*$
+General	D	se escucha mucho cuarto en la voz	?
+General	D	quiero que mi voz se escuche como la de travis	?
+General	D	quiero un dembow bien sucio	^-: beat\.create quiero un dembow bien sucio\s*$
+General	D	metele un break antes del coro	^-: section\.drop_all Estribillo\|Estribillo 2\s*$
+General	D	atrasa la voz un poquito	^Voz: clip\.move 30 ms\s*$
+General	D	deja la cancion en 2 minutos y medio	^-: song\.cut 150 fin\s*$
+General	D	hazla mas corta	?
+General	D	repite el beat	^Beat: clip\.repeat 1\s*$
+General	D	loopea el beat	^Beat: clip\.repeat 1\s*$
+General	D	pon el beat 4 veces	^Beat: clip\.repeat 3\s*$
+General	D	el beat se acaba antes que la voz	^Beat: track\.fill\s*$
+General	D	haz que mi voz suene mas grave como de hombre	?
+General	D	quiero que suene como una ardilla	^Voz: clip\.pitch 7\s*$
+General	D	pon la voz al reves	^Voz: clip\.reverse\s*$
+General	D	hazme los coros automaticamente	^Voz: vocal\.parts terceras\s*$
+General	D	ponle voces de fondo	^Voz: vocal\.parts terceras\s*$
+General	D	quiero escuchar solo el beat	^Beat: track\.solo on\s*$
+General	D	ponme la voz sola un momento	^Voz: track\.solo on\s*$
+General	D	ve al minuto 1 con 20	^-: transport\.seek 80\s*$
+General	D	dale para atras	^-: history\.undo\s*$
+General	D	regresa lo que hiciste	^-: history\.undo\s*$
+General	D	cancela eso	=Vale\. Dime qué hacemos\.
+General	D	espera	=Vale\. Dime qué hacemos\.
+General	D	crea un proyecto nuevo	^-: project\.new\s*$
+General	D	quiero el archivo para subirlo a distrokid	^-: producer\.auto streaming\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$
+General	D	mandamela al correo	^-: render\.export mp3\s*$ && ^-: render\.run\s*$
+General	D	explicame que es el mastering	=El mastering es el último pa
+General	D	esto es gratis	=De eso no sé: lo mío es tu c
+General	D	puedo vender la cancion	=La música que hago no lleva
+General	D	de quien son los derechos	=La música que hago no lleva
+General	D	me puedes hacer un video	?
+General	D	ponle un sample de james brown	^-: clip\.import\s*$
+General	D	pon la cancion de bad bunny	?
+General	D	hazme una colaboracion con rosalia	?
+General	D	la voz con mas aire y menos nasal	^Voz: tone\.shape brillo 2\s*$ && ^Voz: tone\.shape caja -2\s*$
+General	D	quitale lo nasal	^Voz: tone\.shape caja -2\s*$
+General	D	suena como si cantara con la nariz tapada	^Voz: tone\.shape caja -2\s*$
+General	D	la voz suena lejos	^Voz: track\.set_volume 2\s*$
+General	D	siento que le falta algo a la mezcla	^-: producer\.listen todo\s*$
+General	D	hay un pitido	^-: view\.restore\s*$
+General	D	se escucha un click cada rato	track\.repair (ruido|clics)\s*$
+General	D	las s me lastiman	^Voz: fx\.add deesser\s*$
+General	D	la guitarra y el piano chocan	?
+General	D	el bajo y el bombo se pelean	?
+General	D	el bombo no se siente	?
+General	D	quiero sentir mas el bajo en el pecho	^Bajo: track\.set_volume -2\s*$
+General	D	ponle un filtro	?
+General	D	automatiza el volumen del beat	?
+General	D	baja el beat cuando canto	^Beat: track\.sidechain d1\s*$
+General	D	quita del 1:00 al 1:20	^-: song\.cut 60 80\s*$
+General	D	quita del minuto 1 al minuto 1 y medio	^-: song\.cut 60 90\s*$
+General	D	corta la cancion en el minuto 3	^-: transport\.seek 180\s*$ && ^-: clip\.split\s*$
+General	D	acorta la cancion a 2 minutos	^-: song\.cut 120 fin\s*$
+General	D	elimina todo despues del 2:40	^-: song\.cut 160 fin\s*$
+General	D	quita el trozo del minuto 1 al 2	^-: song\.cut 60 120\s*$
+General	D	ve al minuto dos y medio	^-: transport\.seek 150\s*$
+General	D	reproduce desde el minuto 1:30	^-: transport\.seek 90\s*$ && ^-: transport\.play\s*$
+General	D	repite el beat 3 veces	^Beat: clip\.repeat 3\s*$
+General	D	alarga el beat	^Beat: track\.fill\s*$
+General	D	sube el coro	^Coros: track\.set_volume -4\s*$
+General	D	en el coro sube la voz	^Voz: section\.gain 2 Estribillo\|Estribillo 2\s*$
+General	D	sube la voz en el coro	^Voz: section\.gain 2 Estribillo\|Estribillo 2\s*$
+General	D	vete al coro	^-: section\.go Estribillo\s*$
+General	D	repite el coro	^-: section\.repeat Estribillo\s*$
+General	D	sube la voz que casi no se oye y baja el beat	^Voz: track\.set_volume 2\s*$ && ^Beat: track\.set_volume -5\s*$
+General	D	mueve la voz un compas	^Voz: clip\.move 1 compases\s*$
+General	D	mueve la guitarra al compas 9	^Guitarra: clip\.move a 8 compases\s*$
+General	I	hazla de 2 minutos y medio	^-: beat\.create hazla de 2 minutos y medio\s*$
+General	S	cambia el coro	?
+General	S	mas rapida	^-: song\.change mas rapida\s*$
+General	D	automatiza el volumen de la voz	?
+General	D	ponle un filtro a la guitarra	?
+General	D	quiero vender esta cancion	=La música que hago no lleva
+General	D	puedo subirla a youtube sin problemas de copyright	=La música que hago no lleva
+General	D	me duelen los oidos	^Voz: tone\.shape dureza -2\s*$
+General	D	suena muy digital	^Voz: tone\.shape cuerpo 2\s*$
+General	D	pasala a do mayor	?
+General	T	cambia la tonalidad a F#m	^-: project\.set_key F#m\s*$
+General	J	sube la guitarra	^Acordes · Guitarra de nailon: track\.set_volume -3\s*$
+General	J	baja el beat	^-: track\.nudge_volume -2 j1\|j2\|j3\|j4\|j5\|j6\|j7\s*$
+General	J	el beat tapa la voz	^-: track\.nudge_volume -2 j1\|j2\|j3\|j4\|j5\|j6\|j7\s*$
+General	J	sube el piano	?
+General	J	la voz se pierde entre tanto instrumento	^Voz: track\.set_volume 2\s*$
+General	J	dejale sitio a la voz	^Acordes · Guitarra de nailon: tone\.shape presencia -3\s*$ && ^Colchón · Pad cálido: tone\.shape presencia -3\s*$ && ^Melodía · Campana de cristal: tone\.shape presencia -3\s*$
+General	J	el beat y la voz chocan	^Acordes · Guitarra de nailon: tone\.shape presencia -3\s*$ && ^Colchón · Pad cálido: tone\.shape presencia -3\s*$ && ^Melodía · Campana de cristal: tone\.shape presencia -3\s*$
+General	J	quita la guitarra	^Acordes · Guitarra de nailon: track\.mute on\s*$
+General	J	sin guitarra	^-: beat\.create sin guitarra\s*$
+General	J	silencia el beat	^Bombo: track\.mute on\s*$ && ^Bajo · 808 limpio: track\.mute on\s*$ && ^Caja y palmas: track\.mute on\s*$ && ^Charles: track\.mute on\s*$ && ^Acordes · Guitarra de nailon: track\.mute on\s*$ && ^Colchón · Pad cálido: track\.mute on\s*$ && ^Melodía · Campana de cristal: track\.mute on\s*$
+General	J	deja solo la bateria	^Bombo: track\.solo on\s*$ && ^Caja y palmas: track\.solo on\s*$ && ^Charles: track\.solo on\s*$
+General	J	sube la bateria	^Bombo: track\.set_volume -6\s*$ && ^Caja y palmas: track\.set_volume -6\s*$ && ^Charles: track\.set_volume -12\s*$
+General	J	baja las campanas	^Melodía · Campana de cristal: track\.set_volume -17\s*$
+General	J	el 808 y el bombo se pisan	^Bajo · 808 limpio: track\.sidechain j1\s*$
+General	J	sube el colchon	^Colchón · Pad cálido: track\.set_volume -12\s*$
+General	J	quita el colchon	^Colchón · Pad cálido: track\.mute on\s*$
+General	J	cambia la guitarra por un piano	^Acordes · Guitarra de nailon: track\.instrument piano\s*$
+General	J	mete un violin	^-: beat\.create mete un violin\s*$
+General	J	mas triste y sin campanas	^-: beat\.create mas triste, sin campanas\s*$
+General	J	mas bajo	^-: beat\.create mas bajo\s*$
+General	J	menos hats	^Charles: track\.set_volume -16\s*$
+General	J	quiero oir solo la voz	^Voz: track\.solo on\s*$
+General	J	la musica muy alta	^-: track\.nudge_volume -2 j1\|j2\|j3\|j4\|j5\|j6\|j7\s*$
+General	J	mezclala	^-: producer\.auto streaming\s*$
+General	J	otra bateria	^-: beat\.create otra bateria\s*$
+General	J	baja un poco la caja	^Caja y palmas: track\.set_volume -9\s*$
+General	S	mete piano	^-: song\.change mete piano\s*$
+General	J	añade piano	^-: beat\.create añade piano\s*$
+General	J	el beat esta muy fuerte	^-: track\.nudge_volume -2 j1\|j2\|j3\|j4\|j5\|j6\|j7\s*$
+General	J	sube el bajo 3	^Bajo · 808 limpio: track\.set_volume -7\s*$
+General	J	mueve el beat un compas	^Varias: clip\.move 1 compases\s*$
+General	J	sube las transiciones	?
+General	J	ponle una guitarra electrica	^-: beat\.create ponle una guitarra electrica\s*$
+General	J	el bombo mas fuerte	^Bombo: track\.set_volume -6\s*$
+General	J	quiero otro ritmo	^-: beat\.create quiero otro ritmo\s*$
+General	J	hazla mas alegre	^-: beat\.create hazla mas alegre\s*$
+General	J	ponla mas rapida a 150	^-: beat\.create a 150 bpm\s*$
+General	J	dame otra igual	^-: beat\.create dame otra igual\s*$
+General	J	esa no me gusta haz otra	^-: beat\.create haz otra\s*$
+General	J	quiero la misma pero con piano	^-: beat\.create con piano\s*$
+General	J	vuelve a la de antes	^-: history\.undo\s*$
+General	J	dame los stems	^-: render\.export wav pistas\s*$ && ^-: render\.run\s*$
+General	J	quiero escuchar el beat sin la voz	^Voz: track\.mute on\s*$
+General	S	sin coros	^-: song\.change sin coros\s*$
+General	S	baja la musica	^Bombo: track\.set_volume -2\s*$ && ^Bajo · 808 saturado: track\.set_volume -4\s*$ && ^Melodía · Campana de cristal: track\.set_volume -7\s*$
+General	S	quien canta	^-: song\.open\s*$
+General	V	quiero hacer un tema con mi voz	?
+General	V	no se por donde empezar	?
+General	V	pon un beat	?
+General	V	quiero rapear	?
+General	V	sube la voz	?
+General	V	mezcla	?
+General	N	hola	=¡Hola! Dime qué hacemos con
+General	N	hazme un beat	?
+General	N	descargame una cancion de youtube	^-: media\.links\s*$
+General	N	quiero mezclar una cancion	?
+Efectos	D	oye bro ponle un chin de reverb a la voz y bájale al beat	^Voz: track\.send_reverb -18\s*$ && ^Beat: track\.set_volume -5\s*$
+Efectos	D	la voz tiene mucho eco del cuarto	?
+Efectos	D	que es la reverb	=La reverb es el eco de una s
+Efectos	D	para que es el compresor	=El compresor baja lo que sue
+Efectos	D	efecto submarino en la voz	^Voz: tone\.shape agua\s*$
+Efectos	D	ponle eco al coro	^Coros: fx\.add delay\s*$
+Efectos	D	ponle reverb a la voz que no se note	^Voz: track\.send_reverb -18\s*$
+Efectos	D	ponle eco a la voz que se note bien	^Voz: fx\.add delay\s*$
+Efectos	J	ponle eco al colchon	^Colchón · Pad cálido: fx\.add delay\s*$
+Voz	D	ponle auto tune pero que no se note	^Voz: fx\.add tune\s*$ && ^Voz: fx\.set tune speed 60\s*$
+Voz	D	la voz entra tarde	^Voz: clip\.move -30 ms\s*$
+Voz	D	voz de demonio	^Voz: clip\.pitch -6\s*$
+Voz	D	estoy desafinado?	^Voz: vocal\.analyze\s*$
+Voz	D	estoy afinado o no?	^Voz: vocal\.analyze\s*$
+Voz	D	la voz va tarde	^Voz: clip\.move -30 ms\s*$
+Voz	D	los coros van adelantados	^Coros: edit\.align Voz\s*$
+Voz	D	que la voz entre un poco mas tarde	^Voz: clip\.move 30 ms\s*$
+Voz	D	esta afinada la voz?	^Voz: vocal\.analyze\s*$
+Voz	D	ponle ruido de vinilo	?
+Voz	J	ponle autotune a mi voz en mi menor	^-: project\.set_key Em\s*$ && ^Voz: fx\.add tune\s*$
+Voz	S	con menos autotune	^-: song\.change con menos autotune\s*$
+Voz	N	entrena mi voz	^-: voice\.train\s*$
+Partes	D	el estribillo que pegue mas duro	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2\s*$
+Partes	D	hazle un fade out a la rola	^-: song\.fade_out 6\s*$
+Partes	D	hacele una intro	?
+Partes	D	quiero agregar un puente	?
+Partes	D	corta el beat antes del estribillo	^Beat: section\.drop Estribillo\|Estribillo 2\s*$
+Partes	D	recorta el final	?
+Partes	D	extiende el beat hasta el final	^Beat: track\.fill\s*$
+Partes	D	pon play desde el estribillo	^-: transport\.play\s*$ && ^-: section\.go Estribillo\s*$
+Partes	D	un filtro de telefono en la intro	?
+Partes	D	sube poco a poco el volumen de la intro	^-: section\.ramp -12 0 Intro\s*$
+Partes	D	fade out de 10 segundos	^-: song\.fade_out 10\s*$
+Partes	D	pon el beat hasta el final	^Beat: track\.fill\s*$
+Partes	S	quita el puente	^-: section\.delete Puente\s*$
+Partes	J	repite el beat hasta el final	^-: beat\.create más larga\s*$
+Partes	J	quita la bateria en el estribillo	^Bombo: section\.gain -60 Estribillo\|Estribillo 2\s*$ && ^Caja y palmas: section\.gain -60 Estribillo\|Estribillo 2\s*$ && ^Charles: section\.gain -60 Estribillo\|Estribillo 2\s*$
+Partes	J	sube la voz en los estribillos	^Voz: section\.gain 2 Estribillo\|Estribillo 2\s*$
+Partes	J	haz la intro mas larga	^-: section\.repeat Intro\s*$
+Partes	J	quita el ultimo estribillo	^-: section\.delete Estribillo 2\s*$
+Partes	J	repite el estribillo al final	^-: section\.copy Estribillo\s*$
+Partes	S	la segunda linea del estribillo no me gusta	?
+Partes	S	cambia la segunda linea del estribillo por te sigo esperando	^-: song\.rewrite Estribillo, línea 2/te sigo esperando\s*$
+Partes	S	el estribillo mas alto	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2\s*$
+Música	D	dame un beat de drill oscuro	^-: beat\.create dame un beat de drill oscuro\s*$
+Música	D	hazme un tipo beat de eladio carrion	^-: beat\.create hazme un tipo beat de eladio carrion\s*$
+Música	D	tirame un reggaeton	^-: beat\.create un reggaeton\s*$
+Música	D	que acordes tiene el beat	?
+Música	D	descarga un beat de internet	?
+Música	D	saca los acordes del beat	?
+Música	J	ponle eco a la melodia	^Melodía · Campana de cristal: fx\.add delay\s*$
+Música	J	ponle reverb a los acordes	^Acordes · Guitarra de nailon: track\.send_reverb -14\s*$
+Música	J	otra melodia	^-: beat\.create otra melodia\s*$
+Música	J	cambiame la melodia que esta muy fea	^-: beat\.create cambiame la melodia que esta muy fea\s*$
+Música	J	exporta solo la instrumental	^Voz: track\.mute on\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$ && ^Voz: track\.mute off\s*$
+Música	S	hazla en reggaeton	^-: song\.change hazla en reggaeton\s*$
+Música	V	hazme una cancion de reggaeton	^-: beat\.create hazme una cancion de reggaeton\s*$
+Música	V	crea una bateria de trap	^-: compose\.drums trap\s*$
+Canción	D	dime la letra	^-: view\.lyrics\s*$
+Canción	J	que en el verso 2 suene solo el bajo y la voz	^-: section\.solo j2\|j8 Verso 2\s*$
+Canción	S	que la cante mi voz	^-: song\.sing\s*$
+Canción	S	cantala otra vez	^-: song\.again Toda\s*$
+Canción	S	otra melodia para el puente	^-: song\.melody Puente\s*$
+Canción	S	que se entienda mejor la letra	^Voz principal: track\.set_volume 2\s*$
+Canción	S	quiero que el verso 1 sea rapeado	^-: song\.change quiero que el verso 1 sea rapeado\s*$
+Canción	S	cambia la letra del verso 2	?
+Canción	S	repite el verso 1	?
+Canción	V	tengo una letra	?
+Proyecto	D	mueve los coros al segundo 40	^Coros: clip\.move a 40 s\s*$
+Proyecto	D	borra lo que hay despues del minuto 3	^-: song\.cut 180 fin\s*$
+Proyecto	D	quita los primeros 10 segundos	^-: song\.cut 0 10\s*$
+Proyecto	D	cambia el tono del beat	?
+Proyecto	D	sube el tono de la voz medio tono	^Voz: clip\.pitch 1\s*$
+Proyecto	D	pon mi voz en tono de mujer	?
+Proyecto	D	activa todas las pistas	*
+Proyecto	D	guarda los cambios	^-: project\.save\s*$
+Proyecto	D	guardalo con otro nombre	?
+Proyecto	D	abre mi ultimo proyecto	^-: project\.open ultimo\s*$
+Proyecto	D	exporta en la mejor calidad	^-: render\.export wav\s*$ && ^-: render\.run\s*$
+Proyecto	D	en que tono estoy cantando	^-: producer\.listen tono\s*$
+Proyecto	D	cuantos bpm tiene	^-: producer\.listen tempo\s*$
+Proyecto	D	copia el estilo de quevedo	^-: beat\.create el estilo de quevedo\s*$
+Proyecto	D	hay un hum en la grabacion	^-: view\.restore\s*$
+Proyecto	D	revienta el microfono en las p	^Voz: tone\.shape graves -4\s*$
+Proyecto	D	quita los ultimos 15 segundos	^-: song\.cut 225 fin\s*$
+Proyecto	D	pon la voz en el segundo 12	^Voz: clip\.move a 12 s\s*$
+Proyecto	D	que el beat empiece en el segundo 8	^Beat: clip\.move a 8 s\s*$
+Proyecto	D	guarda la cancion como verano triste	^-: project\.save_as verano triste\s*$
+Proyecto	D	guardala	^-: project\.save\s*$
+Proyecto	D	guardala como esta	^-: project\.save\s*$
+Proyecto	D	sube el tono de la cancion	?
+Proyecto	D	baja el tono de la voz	?
+Proyecto	D	cambia el tono de la cancion a re menor	^-: project\.transpose 5\s*$
+Proyecto	N	guarda la cancion como prueba	?
+Proyecto	N	abre la ultima cancion	^-: project\.open ultimo\s*$
+Proyecto	D	cambia la tonalidad a re menor	?
+Proyecto	D	esta en re menor	^-: project\.set_key Dm\s*$
+Proyecto	D	pon la cancion en si menor	?
+Proyecto	D	subela a do menor	^-: project\.transpose 3\s*$
+Proyecto	J	mas lenta y sube la guitarra 2	^-: beat\.create mas lenta\s*$ && ^Acordes · Guitarra de nailon: track\.set_volume -3\s*$
+Proyecto	J	pasala a re menor	^-: beat\.create en Re menor\s*$
+Proyecto	J	subela un tono	^-: project\.transpose 2\s*$
+Proyecto	J	crea una pista de instrumento con vinilo	^-: track\.create_instrument vinilo\s*$
+Proyecto	J	graba mi voz encima	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$
+Proyecto	J	exportala sin voz	^Voz: track\.mute on\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$ && ^Voz: track\.mute off\s*$
+Proyecto	S	mas despacio	^-: song\.change mas despacio\s*$
+Proyecto	S	sube el tono	?
+Proyecto	S	exportala	^-: render\.export wav\s*$ && ^-: render\.run\s*$
+Proyecto	V	importa mi beat	^-: clip\.import\s*$
+Proyecto	N	abre un proyecto	^-: project\.open\s*$
+Preguntas	D	que se escuche mas el coro	^Coros: track\.set_volume -4\s*$
+Preguntas	D	que el beat se corte justo antes de que entre la voz	?
+Preguntas	D	esta listo para subir?	^-: producer\.listen todo\s*$
+Preguntas	D	que le falta a mi cancion para sonar profesional	^-: producer\.listen todo\s*$
+Preguntas	D	por que mi voz se escucha tan baja	^-: producer\.listen pista\s*$
+Preguntas	D	por que satura	^-: producer\.listen recortes\s*$
+Preguntas	D	como le hago para que suene mas fuerte	^-: producer\.auto streaming\s*$
+Preguntas	D	cuanto cuesta esto	=De eso no sé: lo mío es tu c
+Preguntas	D	que retumbe	^-: producer\.auto loud\s*$
+Preguntas	D	que suene mas analogico	^Voz: tone\.shape cuerpo 2\s*$
+Preguntas	D	que suene a vinilo	?
+Preguntas	D	que el beat baje cuando entra la voz	^Beat: track\.sidechain d1\s*$
+Preguntas	D	que la cancion dure dos minutos y medio	^-: song\.cut 150 fin\s*$
+Preguntas	D	que en el coro se oiga mas la guitarra	^Guitarra: section\.gain 2 Estribillo\|Estribillo 2\s*$
+Preguntas	D	que la voz entre antes	^Voz: clip\.move -30 ms\s*$
+Preguntas	I	que dure dos minutos	^-: beat\.create que dure dos minutos\s*$
+Preguntas	S	que dure 3 minutos	^-: song\.change que dure 3 minutos\s*$
+Preguntas	J	que el beat baje cuando canto	^Bombo: track\.sidechain j8 j1\|j2\|j3\|j4\|j5\|j6\|j7\s*$
+Preguntas	J	que suene mas gordo el 808	^Bajo · 808 limpio: tone\.shape cuerpo 2\s*$
+Preguntas	N	que puedes hacer	=Pídemelo como te salga, con

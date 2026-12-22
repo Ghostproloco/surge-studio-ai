@@ -69,6 +69,7 @@ struct Settings {
     // SURGE PRODUCER 1.6: 0 = reglas (por defecto, sin modelo), 1 = modelo de lenguaje en ESTE ordenador
     // (Ollama, llama.cpp server, LM Studio...). Solo se conecta a 127.0.0.1 / localhost / [::1].
     int producerEngine = 0;
+    bool producerConfirm = true;  // preguntar antes de hacer lo que se ha entendido del todo (lo dudoso se pregunta siempre)
     std::string llmUrl = "http://127.0.0.1:11434";
     std::string llmModel;
     // Privacidad: nunca se envia nada fuera del equipo en esta version. El proveedor externo no existe todavia.

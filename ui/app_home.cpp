@@ -381,10 +381,7 @@ void App::drawHome() {
          [this] {
              showProducer_ = true;
              producer_.focusInput = true;
-             if (hasProject_)
-                 producerAsk("produce la canción");
-             else
-                 toast("Abre o crea un proyecto con audio y pide «produce la canción» en SURGE PRODUCER.", 0xF28C38, 8);
+             producerAsk("Mezcla y masteriza la canción");   // si no hay ninguna abierta, él mismo lo dice y ofrece por dónde empezar
          }},
     };
     constexpr int kCards = IM_ARRAYSIZE(cards);

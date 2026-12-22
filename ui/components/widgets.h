@@ -77,8 +77,9 @@ void helpMarker(const char* text);
 bool inputMultiline(const char* id, std::string* text, ImVec2 size, const char* hint = nullptr);
 // Para una frase o un parrafo: parte las lineas sola por las palabras (el texto no lleva saltos). true al pulsar Enter.
 // Con 'space' es una caja de pedir cosas: tras Enter se queda lista para la siguiente frase, y el espacio con la caja vacia no
-// se escribe sino que se avisa ahi (es el de reproducir y parar).
-bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint = nullptr, bool* space = nullptr);
+// se escribe sino que se avisa ahi (es el de reproducir y parar). Con 'bars', un texto pegado de varias lineas conserva las suyas
+// como " / ", y una en blanco como " // ": así cabe una letra.
+bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint = nullptr, bool* space = nullptr, bool bars = false);
 
 // Caja de una linea sobre un std::string.
 bool inputText(const char* id, std::string* text, const char* hint = nullptr);

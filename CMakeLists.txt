@@ -107,6 +107,15 @@ add_library(surge_core STATIC
     services/export/mp3_writer.cpp
     services/mastering/mastering.cpp
     services/producer/producer.cpp
+    services/producer/language_words.cpp
+    services/producer/language_read.cpp
+    services/producer/language_mix.cpp
+    services/producer/language_voice.cpp
+    services/producer/ear.cpp
+    services/producer/ear_opinion.cpp
+    services/producer/language_music.cpp
+    services/producer/language_project.cpp
+    services/producer/mix_moves.cpp
     services/producer/tool_api.cpp
     services/producer/local_llm.cpp
     services/compose/compose.cpp
@@ -128,6 +137,7 @@ add_library(surge_core STATIC
     services/song/song_accents.cpp
     services/song/song_lyrics.cpp
     services/song/song_request.cpp
+    services/song/song_find.cpp
     services/song/song_styles.cpp
     services/song/song_form.cpp
     services/song/song_flow.cpp
@@ -290,6 +300,8 @@ if(SURGE_BUILD_APP)
         ui/mixer/plugin_ui.cpp
         ui/mastering/master_panel.cpp
         ui/producer/producer_panel.cpp
+        ui/producer/producer_listen.cpp
+        ui/producer/producer_commands.cpp
         ui/smartedit/smart_edit_panel.cpp
         ui/compose/compose_panel.cpp
         ui/vocal/vocal_panel.cpp
@@ -397,6 +409,9 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_master.cpp
         tests/unit/test_mp3.cpp
         tests/unit/test_producer.cpp
+        tests/unit/test_producer_language.cpp
+        tests/unit/test_producer_moves.cpp
+        tests/unit/test_producer_ear.cpp
         tests/unit/test_shortcuts.cpp
         tests/unit/test_compute.cpp
         tests/unit/test_theme.cpp
@@ -441,6 +456,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_dependencies(surge_tests surge_test_vst3)
     target_compile_definitions(surge_tests PRIVATE SURGE_TEST_VST3="${SURGE_TEST_VST3_BUNDLE}")
+    target_compile_definitions(surge_tests PRIVATE SURGE_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
     # Pruebas MP3: biblioteca compilada con tools/build_lame.sh linux (o SURGE_LAME_PATH).
     target_compile_definitions(surge_tests PRIVATE SURGE_TEST_LAME="${CMAKE_SOURCE_DIR}/build/lame/linux/libmp3lame.so.0")
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

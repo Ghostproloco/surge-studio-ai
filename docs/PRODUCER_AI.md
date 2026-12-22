@@ -1,91 +1,55 @@
-# SURGE PRODUCER · Producer AI (1.6)
+# SURGE PRODUCER, el asistente
 
-SURGE PRODUCER convierte una frase ("baja el beat 4 dB y masteriza para Spotify") en un **plan de comandos
-internos**, lo enseña y no hace nada hasta que se confirma. El plan entero es un solo paso de deshacer.
+Se le pide con palabras lo que se quiere («sube un poco la voz y ponle eco a los coros», «hazme un trap triste a 140», «otra toma del segundo verso»). Dice lo que
+va a hacer y, con un toque, lo hace: siempre con órdenes que existen en la paleta (Ctrl+K) y en un solo paso de deshacer. Todo ocurre en el propio equipo, sin red.
 
-Hay dos motores, que se eligen en la propia ventana (**Motor**):
+## Cómo entiende (`services/producer/language.*`)
 
-| Motor | Qué es | Por defecto |
-|---|---|---|
-| Reglas | Intérprete propio en español (`services/producer/producer.cpp`). Al instante, sin nada que instalar. | Sí |
-| Modelo local | Un modelo de lenguaje que la persona tiene en **su propio ordenador** (Ollama, llama.cpp server, LM Studio...). | No |
-| Proveedor externo (internet) | No implementado. `allowExternalAi` sigue en `false` y no hay código que lo use. | — |
+Un solo intérprete, de reglas propias, al instante (menos de 1 ms por frase):
 
-## API de herramientas (`services/producer/tool_api.*`)
+| Archivo | Qué hace |
+|---|---|
+| `lexicon.h` | Las palabras: verbos con lo que significan, nombres de las cosas y lo que el dictado escribe de otra manera. Solo datos. |
+| `language_words.cpp` | De letras a palabras: faltas («boz»), palabras pegadas («alavoz») o partidas («mas teriza»), verbos conjugados, números con letras. |
+| `language_read.cpp` | Parte la petición en trozos de una idea, sabe de qué pistas y de cuánto se habla, sigue la conversación y prueba las reglas en orden. |
+| `language_mix.cpp`, `language_voice.cpp`, `language_music.cpp`, `language_project.cpp` | Las reglas, por temas. |
 
-Lista blanca de 34 herramientas con parámetros tipados. Es lo único que un modelo puede pedir:
+- **Conversación** (`lang::Talk`): «un poco más», «te has pasado», «lo mismo en los coros», «no, tres», «sí, dale». Con una propuesta delante, la cambia; ya hecha, sigue desde ahí.
+- **Lo dudoso se pregunta.** Cada regla marca las palabras que ha tenido en cuenta. Si queda alguna sin explicar, o una se ha corregido por parecido y no porque suene igual,
+  la propuesta se confirma siempre, también con «Preguntarme antes de cambiar nada» quitado, y se dice qué palabra ha sido.
+- **Lo que falta se pregunta con botones**, y cada botón es otra petición de verdad.
+- Las letras y los enlaces no se parten: una letra abre «Canción desde la letra» con el estilo puesto (decir que es suya y crearla le toca a la persona); un enlace, «Audio desde enlaces».
+- Lo que no se puede hacer se dice, con lo más parecido que sí.
 
-- Pistas: `track_set_volume`, `track_adjust_volume` (relativo), `track_set_pan`, `track_mute`, `track_solo`,
-  `track_rename`, `track_duplicate`, `track_delete` (marcada como destructiva), `track_output`,
-  `track_send_reverb`, `track_create`, `track_create_vocal`, `track_create_instrument`.
-- Efectos y voz: `fx_add`, `fx_vocal_chain`, `vocal_analyze`, `vocal_chain`, `vocal_parts`.
-- Buses y master: `bus_create`, `bus_output`, `master_auto`, `master_remove`, `master_limiter`, `master_volume`,
-  `auto_mix`.
-- Proyecto: `project_set_tempo`, `project_set_key`, `transport_play`, `transport_stop`, `transport_seek`,
-  `export_song`, `undo`, `redo`, `open_window`.
+Para que entienda una palabra nueva casi siempre basta con ponerla en su fila de `lexicon.h`. Para una forma nueva de pedir, una regla en su archivo. No se meten frases enteras en el código.
 
-Tipos: número (mínimo y máximo), entero, sí/no, opción de una lista cerrada, texto (longitud máxima, sin
-caracteres de control), pista y bus (deben existir; se aceptan sin distinguir mayúsculas ni tildes).
+## Lo que hace
 
-Cada llamada `{"tool": ..., "args": {...}}` se valida entera antes de convertirse en pasos. Se rechaza, con el
-motivo, y **no se ejecuta**:
+Órdenes de la paleta. Las de mezcla y partes están en `ui/producer/producer_commands.cpp` y sus cuentas, en `services/producer/mix_moves.*` (funciones puras sobre `Project`):
+`fx.remove|bypass|nudge|set|copy`, `tone.shape|master`, `track.sidechain|instrument|nudge_volume|fill|select_clips`, `section.go|loop|gain|gain_all|solo|drop|repeat|copy|halve|delete|ramp`,
+`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `producer.level|listen`.
 
-- una herramienta que no está en la lista (`shell_exec`, `run_command`...);
-- un parámetro desconocido (`"path": "C:/..."`), que falte uno obligatorio o que no tenga el tipo;
-- un número fuera de rango (volumen 50 dB) o un texto con saltos de línea (`"a\nproject.save"`);
-- una pista que no existe (`"Voz; rm -rf /"`), un efecto que no está en la lista (`"vst:../../evil.dll"`), un bus
-  con `>`;
-- `"@ultima"` (la pista que crea el propio plan) si el plan no ha creado ninguna antes;
-- más de 24 pasos (el resto se ignora).
+La ventana es `ui/producer/producer_panel.cpp` y sale también en la pantalla de inicio. Lo que solo mira o abre algo se hace al momento; lo demás se enseña antes. Varias cosas van en un
+paso de deshacer. Si se para a medias, lo que se calló para exportar vuelve a sonar.
 
-Los pasos válidos de una respuesta se proponen; los rechazados se enseñan aparte ("Pasos rechazados (no se
-harán)"). `toolCatalogJson()` da el catálogo en el formato de herramientas compatible con OpenAI y
-`toolResponseSchema(ctx)` el JSON Schema de la respuesta, con los nombres reales de pistas y buses como listas
-cerradas.
+## Los bancos de frases (`tests/data/producer_*.tsv`)
 
-## Modelo local (`services/producer/local_llm.*`)
+`surge_tests producer_frases` pasa todos los bancos y dice qué frases fallan, qué se esperaba y qué hace. Para mirar unas frases sin juzgarlas:
+`SURGE_FRASES=mis_frases.tsv surge_tests producer_mirar`. El formato está al principio de `tests/unit/test_producer_language.cpp`. Toda frase que alguien haya dicho y no saliera bien va a un banco.
 
-- **Solo tu ordenador**: la dirección debe ser `http://127.0.0.1`, `http://localhost` o `http://[::1]` (puerto y
-  ruta opcionales). `localhost` se convierte en 127.0.0.1 sin DNS; no se usa ningún proxy; no se siguen
-  redirecciones. Cualquier otra dirección (192.168..., un dominio, `127.0.0.1.evil.com`, `localhost@evil.com`,
-  https) se rechaza antes de abrir un socket, y el cliente lo vuelve a comprobar al conectar.
-- **API**: compatible con OpenAI, `POST /v1/chat/completions` y `GET /v1/models` (botón **Probar**). Sirve para
-  Ollama (`http://127.0.0.1:11434`), llama.cpp server (`:8080`) y LM Studio (`:1234`).
-- **Qué se envía**: las instrucciones con la lista de herramientas, el estado del proyecto (nombres de pistas, su
-  papel, volumen, panorama, silencio/solo, buses, tempo, tonalidad, volumen del master) y la frase escrita.
-  **Nunca audio, rutas de archivos, claves ni el historial de la conversación.** No hay cabecera de autorización.
-- **Respuesta restringida**: se pide `response_format` con el JSON Schema (`json_schema`; si el servidor no lo
-  admite, `json_object` con `schema`, luego `json_object`, luego nada). Con llama.cpp el modelo no puede escribir
-  herramientas ni pistas que no existen. Las claves del esquema van en orden (`tool` antes que `args`, `steps`
-  antes que `reply`).
-- **Límites**: respuesta de 1 MB como mucho, 120 s de plazo, se puede cancelar, en un hilo aparte (la ventana no se
-  bloquea). Si el modelo no contesta, se usa el motor de reglas y se dice por qué.
-- **Siempre se confirma**: los planes del modelo piden confirmación aunque la casilla esté desmarcada.
-- No existe en la versión web.
+## Un modelo de lenguaje en tu ordenador (opcional)
 
-## Cómo probarlo con un modelo en tu PC
+Desactivado. Si la persona ya tiene un servidor de modelos en **su** ordenador (Ollama, llama.cpp server, LM Studio), en los ajustes de la ventana puede usarlo de ayuda: solo se le
+pregunta lo que las reglas no entienden, y lo que proponga **se confirma siempre**. No existe en la web ni hay proveedores por internet (`allowExternalAi` sigue en `false`).
 
-1. Instala un servidor de modelos local (por ejemplo Ollama o LM Studio, gratuitos) y descarga un modelo de
-   instrucciones de **3B o más** (con 1,5B los planes son poco fiables; ver abajo).
-2. En SURGE PRODUCER: Motor = "Modelo local en este ordenador", escribe la dirección y pulsa **Probar**. Elige el
-   modelo en la lista.
-3. Pide algo. Revisa el plan antes de pulsar Ejecutar.
+- **Solo tu ordenador** (`services/producer/local_llm.*`): la dirección tiene que ser `127.0.0.1`, `localhost` (sin DNS) o `[::1]`. Cualquier otra se rechaza antes de abrir un
+  socket y se vuelve a comprobar al conectar. Sin proxy ni redirecciones. Respuesta de 1 MB y 120 s como mucho; se puede parar.
+- **Qué recibe**: la lista de herramientas, el estado de la canción (nombres y ajustes de pistas, buses y partes) y la frase. **Nunca audio, rutas ni claves.**
+- **Qué puede pedir** (`services/producer/tool_api.*`): una lista cerrada de herramientas con parámetros comprobados, que solo dan órdenes de la paleta. Se rechaza, y se dice por qué,
+  una herramienta o un parámetro que no existe, un número fuera de rango, una pista que no está, un texto con caracteres de control (los saltos de línea solo valen en una letra) o
+  `"@ultima"` sin haber creado antes una pista. Como mucho, 24 pasos.
+- Cantar pasa por `song::makeSingJob`: sin el permiso completo de la voz no se canta, lo pida quien lo pida.
+- `toolResponseSchema(ctx)` da el esquema de la respuesta con los nombres reales de pistas y buses: con llama.cpp, el modelo no puede escribir otros.
 
-## Calidad medida (CPU del contenedor de desarrollo, 4 núcleos, llama.cpp server)
-
-Prueba `llm_real_opcional` (se activa con `SURGE_LLM_URL`), 8 peticiones sobre un proyecto con Voz principal,
-Coros, Beat y Bajo:
-
-| Modelo (Q4_K_M) | Planes correctos | Tiempo por petición |
-|---|---|---|
-| Qwen2.5 1.5B Instruct, sin esquema | 1 de 8 (solo el rechazo de "borra mis archivos"), 2 parciales | 4–20 s |
-| Qwen2.5 1.5B Instruct, con esquema | 1 de 8, 2 parciales | 2–13 s |
-| Qwen2.5 3B Instruct, con esquema | 5 de 8 (uno es el rechazo de "borra todos mis archivos"), 2 parciales, 1 mal | 6–28 s |
-
-Los errores del modelo (otra pista, un paso de más) son siempre pasos válidos de la lista: se ven en el plan antes
-de ejecutar y se deshacen de una vez. En la app (Linux, pantalla virtual), con 3B: "baja el beat 4 dB, pon los
-coros a la derecha y masteriza para spotify" → plan correcto de 5 pasos en 90 s (la CPU compartida con la
-interfaz por software), ejecutado y deshecho en un paso.
-
-No probado: GPU, Windows, Ollama y LM Studio reales (solo llama.cpp server y un servidor de prueba), modelos de 7B
-o más.
+Medido con llama.cpp server en 4 núcleos y 8 peticiones (`llm_real_opcional`, con `SURGE_LLM_URL`), con el modelo decidiéndolo todo: uno de instrucciones de 3B acierta 5 de 8 (6–28 s); uno
+de 1,5B, 1 de 8. Por eso primero van las reglas. No probado: GPU, Windows, ni modelos de 7B o más.
