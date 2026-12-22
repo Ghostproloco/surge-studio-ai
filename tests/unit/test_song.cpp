@@ -715,6 +715,118 @@ TEST(cancion_cambiar_la_musica) {
     CHECK(same.parts[0].lines == plain.parts[0].lines && same.beat == plain.beat);
 }
 
+// Pedirla más lenta, más alta o para otra voz es pedir la misma canción: la melodía no cambia. Con otro ambiente cambian los
+// acordes, pero cada verso se sigue diciendo igual.
+TEST(cancion_la_misma_a_otro_tempo_altura_o_voz) {
+    struct Kept {
+        int lines = 0, same = 0, rhythm = 0, said = 0;   // said: cada sílaba en su sitio, aunque cambie un adorno
+        std::set<int> shifts;
+    };
+    const auto compare = [](const Song& a, const Song& b, const char* part) {
+        Kept k;
+        const VoicePart *x = nullptr, *y = nullptr;
+        for (const VoicePart& p : a.parts)
+            if (p.id == part) x = &p;
+        for (const VoicePart& p : b.parts)
+            if (p.id == part) y = &p;
+        if (!x || !y) return k;
+        for (size_t i = 0; i < x->lines.size(); ++i) {
+            ++k.lines;
+            const SungLine& o = x->lines[i];
+            if (i >= y->lines.size() || y->lines[i].id != o.id || y->lines[i].notes.size() != o.notes.size()) continue;
+            const SungLine& n = y->lines[i];
+            bool rhythm = true, said = true;
+            for (size_t s = 0; said && s < o.notes.size(); ++s)
+                said = o.notes[s].empty() == n.notes[s].empty() && (o.notes[s].empty() || o.notes[s][0].start - o.from == n.notes[s][0].start - n.from);
+            k.said += said ? 1 : 0;
+            std::set<int> by;
+            for (size_t s = 0; rhythm && s < o.notes.size(); ++s) {
+                rhythm = o.notes[s].size() == n.notes[s].size();
+                for (size_t q = 0; rhythm && q < o.notes[s].size(); ++q) {
+                    rhythm = o.notes[s][q].start - o.from == n.notes[s][q].start - n.from;
+                    by.insert(n.notes[s][q].pitch - o.notes[s][q].pitch);
+                }
+            }
+            k.rhythm += rhythm ? 1 : 0;
+            if (rhythm && by.size() == 1) ++k.same, k.shifts.insert(*by.begin());
+        }
+        return k;
+    };
+    const auto form = [](const Song& s) {
+        std::vector<int> v;
+        for (const SongSection& x : s.sections) v.push_back(x.bars);
+        return v;
+    };
+    const auto inside = [](const Song& s) {
+        for (const SungLine& l : s.parts[0].lines)
+            for (const auto& v : l.notes)
+                for (const SungNote& q : v)
+                    if (q.pitch < s.low - 1 || q.pitch > s.high + 1) return false;
+        return true;
+    };
+    for (const char* key : {"reggaeton", "balada", "corrido", "trap"}) {
+        SongRequest first = ask(letra(key), 5);
+        first.voice = {131, 185, 294};
+        const Song s = song::compose(first);
+        CHECK(s.ok);
+        const beat::BeatRequest music = musicOf(s);
+        const auto asked = [&](const char* t) { return recompose(withMusic(s, beat::parseRequest(t, &music, 5).request), s); };
+        for (const char* t : {"más lenta", "más rápida"}) {
+            const Song b = asked(t);
+            const Kept k = compare(s, b, "principal");
+            CHECK(b.bpm != s.bpm && form(b) == form(s) && k.lines == int(s.parts[0].lines.size()));
+            CHECK(k.rhythm == k.lines && k.same * 100 >= k.lines * 90 && k.shifts == std::set<int>{0});
+        }
+        // Un salto grande de tempo tampoco cambia los compases mientras se pueda cantar.
+        const Song hundred = asked("a 100 bpm");
+        const Kept h = compare(s, hundred, "principal");
+        CHECK(hundred.bpm == 100 && form(hundred) == form(s) && h.rhythm * 100 >= h.lines * 90);
+        // Más alta o más baja es la canción entera, y volver atrás la deja como estaba.
+        for (int by : {2, -3}) {
+            SongRequest q = s.request;
+            q.transpose += by;
+            const Song b = recompose(q, s);
+            CHECK(b.key == ((s.key + by) % 12 + 12) % 12 && form(b) == form(s) && (b.request.beat.key < 0) == (s.request.beat.key < 0));
+            for (const VoicePart& p : s.parts) {
+                const Kept k = compare(s, b, p.id.c_str());
+                CHECK(k.same == k.lines || p.role == VoiceRole::Harmony);   // los coros buscan su sitio dentro de lo que alcanza la voz
+                if (p.role != VoiceRole::Harmony) CHECK(k.shifts == std::set<int>{by} || k.lines == 0);
+            }
+            CHECK(inside(b));
+            const Song back = recompose(s.request, b);
+            CHECK(back.parts == s.parts && back.key == s.key);
+        }
+        // Otra voz: el tono en el que ella canta a gusto.
+        for (const voice::VoiceRange& v : {voice::VoiceRange{98, 139, 233}, voice::VoiceRange{196, 262, 440}}) {
+            SongRequest q = s.request;
+            q.voice = v;
+            const Song b = recompose(q, s);
+            const Kept k = compare(s, b, "principal");
+            CHECK(b.key != s.key && k.same == k.lines && k.shifts.size() == 1 && inside(b) && form(b) == form(s));
+            CHECK(!k.shifts.empty() && (*k.shifts.begin() < 0) == (v.mid < s.request.voice.mid));
+        }
+        const SongStats was = measure(s);
+        for (const char* t : {"más oscura", "más alegre", "en la menor"}) {
+            const Song b = asked(t);
+            const Kept k = compare(s, b, "principal");
+            const SongStats now = measure(b);
+            CHECK(form(b) == form(s) && k.said * 100 >= k.lines * 90 && inside(b));
+            CHECK(now.chordOrColor >= 93 && now.stressStrong >= was.stressStrong - 3);
+        }
+        // Lo retocado a mano se mueve con lo demás.
+        Song mine = s;
+        const std::string id = mine.parts[0].lines[1].id;
+        std::vector<std::vector<SungNote>> notes = mine.parts[0].lines[1].notes;
+        notes[0][0].pitch += 1;
+        CHECK(setLineNotes(mine, id, notes));
+        SongRequest q = mine.request;
+        q.transpose += 2;
+        const Song up = recompose(q, mine);
+        const SungLine *a = mine.find(id), *b = up.find(id);
+        CHECK(a && b && b->edited && b->notes[0][0].pitch == a->notes[0][0].pitch + 2 && b->notes[0][0].start == a->notes[0][0].start);
+    }
+}
+
 // Meter compases en medio (o mover partes) deja notas de unas frases donde iban otras: no se toman por retoques.
 TEST(cancion_partes_movidas) {
     const Song s = song::compose(ask(letra("pop")));

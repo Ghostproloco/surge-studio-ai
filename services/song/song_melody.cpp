@@ -108,7 +108,7 @@ std::vector<int> drawMelody(const std::vector<Slot>& slots, const Harmony& h, co
             }
             if (!model.empty() && model[i] >= 0) {
                 const int e = std::abs(p - model[i]);
-                v += e == 0 ? 0.95 : -0.22 * std::min(e, 7);
+                v += double(s.keep) * (e == 0 ? 0.95 : -0.22 * std::min(e, 7));
             }
             v += 0.30 * double(whim(s.seed, int(i) + 1, p)) + 0.22 * double(whim(s.seed, 90, pc(p)));   // el gusto de esta melodía por unas notas
             unary[i * size_t(P) + size_t(k)] = v;

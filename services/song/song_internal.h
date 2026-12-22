@@ -110,6 +110,7 @@ struct HeldLine {
 };
 struct HeldForm {
     std::vector<std::vector<HeldLine>> lines;          // por parte de la letra; una lista vacía: no hay nada que conservar
+    std::vector<int> bars;                             // y lo que duraba esa parte entera (0: es nueva)
     std::map<SectionKind, int> silent;                 // lo que duraban la entrada, el final y las partes sin voz
     int again = -1;                                    // ¿volvía al final el estribillo que la letra solo trae una vez? -1: no se sabe
 };
@@ -191,6 +192,7 @@ struct Shape {
     Cadence cadence = Cadence::Closed;
     float repeat = 0.4f, leap = 0.4f, penta = 0.2f;
     float tick = 0.0005f;              // segundos de un pulso
+    float keep = 1;                    // cuánto pesa parecerse al modelo (menos, si los acordes ya no son los suyos)
     bool spoken = false;
 };
 // Una nota por hueco. 'model' (vacío o del mismo tamaño): la nota a la que se quiere parecer (-1: libre). 'score' recibe

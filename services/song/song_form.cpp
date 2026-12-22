@@ -173,8 +173,9 @@ const SungLine* lineAt(const Song& s, int section, size_t number) {
     return nullptr;
 }
 
-// Compases de cada línea de una parte. 'held': los que ya tenía; se respetan mientras la letra nueva quepa bien en ellos.
-std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool waltz, const std::vector<HeldLine>& held, int& total, std::vector<Notice>& notices) {
+// Compases de cada línea de una parte. 'held': los que ya tenía, y 'lasted' los de la parte entera; se respetan mientras la
+// letra nueva quepa bien en ellos.
+std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool waltz, const std::vector<HeldLine>& held, int lasted, int& total, std::vector<Notice>& notices) {
     const size_t n = s.lines.size();
     std::vector<double> w(n);
     for (size_t i = 0; i < n; ++i) w[i] = lineWeight(s.lines[i]);
@@ -191,7 +192,7 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
         return bars;
     };
     // Las partes van de cuatro en cuatro compases; en lo lento, un preestribillo de dos ya es largo.
-    const double whole = !waltz && fit.bar > 2.4 && s.kind == SectionKind::PreChorus ? 2 : 4;
+    const double whole = lasted > 0 ? (lasted % 4 ? 2 : 4) : !waltz && fit.bar > 2.4 && s.kind == SectionKind::PreChorus ? 2 : 4;
     double base = 2, best = 1e18;
     for (double b : waltz ? std::vector<double>{2, 4} : std::vector<double>{1, 2, 4}) {
         double c = 0, total = 0;
@@ -213,7 +214,8 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
         for (size_t i = 0; i < n; ++i) {
             const double was = held[i].bars > 0 ? held[i].bars : base;
             bars[i] = was;
-            if (held[i].firm || (fit.fits(w[i], was) && (held[i].same || fit.cost(w[i], was) < (company ? 6.0 : 1.2)))) continue;
+            // Al acelerar, lo que ya se cantaba puede ir un poco más apretado de lo que se escribiría de nuevas.
+            if (held[i].firm || (held[i].same ? fit.fits(w[i] / 1.1, was) : fit.fits(w[i], was) && fit.cost(w[i], was) < (company ? 6.0 : 1.2))) continue;
             for (double b : {was / 2, was * 2})
                 if (b >= (waltz ? 2 : 1) && b <= 4 && fit.cost(w[i], b) < fit.cost(w[i], bars[i])) bars[i] = b;
         }
@@ -298,18 +300,21 @@ HeldForm heldForm(const SongRequest& r, const Lyrics& l, const FlowDef& f, const
     const bool steady = std::abs(bpm - was.bpm) < 0.01;
     HeldForm out;
     out.lines.resize(now.size());
+    out.bars.resize(now.size());
     for (size_t i = 0; i < now.size(); ++i) {
         if (parts[i] < 0) continue;
         const Verse& o = old[size_t(parts[i])];
         const std::vector<int> lines = pairLines(now[i], o);
         const Delivery how = deliveryOf(r, f, l.sections[i].kind, l.sections[i].delivery);
         out.lines[i].resize(lines.size());
+        out.bars[i] = was.sections[size_t(from[size_t(parts[i])])].bars;
         for (size_t k = 0; k < lines.size(); ++k) {
             const SungLine* x = lines[k] < 0 ? nullptr : lineAt(was, from[size_t(parts[i])], size_t(lines[k]));
             if (!x) continue;
             // Lo que antes se cantaba y ahora se rapea pide otros compases.
             if (x->delivery != how) {
                 out.lines[i].clear();
+                out.bars[i] = 0;
                 break;
             }
             const bool same = now[i].lines[k] == o.lines[size_t(lines[k])];
@@ -357,7 +362,7 @@ std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const Flow
         }
         const Delivery d = deliveryOf(r, f, s.kind, s.delivery);
         Fit fit{rateOf(r, f, s.kind, d), double(f.rateMax) * (1 + 0.05 * r.pace), idealFill(d, f, s.kind), bar, d == Delivery::Sung ? 0.42 : 0.30};
-        p.lines = planLines(s, fit, waltz, i < held.lines.size() ? held.lines[i] : std::vector<HeldLine>{}, p.bars, notices);
+        p.lines = planLines(s, fit, waltz, i < held.lines.size() ? held.lines[i] : std::vector<HeldLine>{}, i < held.bars.size() ? held.bars[i] : 0, p.bars, notices);
         // La letra que se repite dura lo mismo.
         out.push_back(std::move(p));
     }

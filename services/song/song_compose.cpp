@@ -454,6 +454,7 @@ class Writer {
             if (i == stressed) x.stressAt = x.at.back();
         }
         x.shape = shapeFor(t, seed);
+        x.shape.keep = t.exact ? 0.6f : 1.0f;
         std::vector<int> model;
         if (t.model && !t.model->empty()) {
             // Lo que canta la otra en ese momento.
@@ -715,7 +716,7 @@ Register registerOf(const Song& s) { return registerFor(s.request, flowDef(s.bea
 bool samePlan(const SongRequest& r, const beat::BeatPlan& plan, const Song& was) {
     const SongRequest& o = was.request;
     return r.beat.genre == o.beat.genre && r.seeds.rhythm == o.seeds.rhythm && r.seeds.melody == o.seeds.melody && r.pace == o.pace && plan.num == was.num && plan.den == was.den &&
-           plan.bpm > was.bpm * 0.7 && plan.bpm < was.bpm * 1.45;
+           plan.bpm > was.bpm * 0.66 && plan.bpm < was.bpm * 1.6;
 }
 int mod12(int v) { return ((v % 12) + 12) % 12; }
 // Semitonos que se mueve la melodía de 'was' al pasar a 's': de los que casan con la tonalidad, los que la dejan donde esta voz
@@ -934,8 +935,9 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
                 const bool reach = o.edited || std::all_of(o.notes.begin(), o.notes.end(), [&](const std::vector<SungNote>& v) {
                                        return std::all_of(v.begin(), v.end(), [&](const SungNote& q) { return q.pitch + shift >= s.low - 1 && q.pitch + shift <= s.high + 1; });
                                    });
-                if (!reach || !sameHarmony(st, l, before, o) || (s.bpm > was->bpm + 0.01 && !sayable(st, o))) {
-                    if (words && !o.edited) steady.insert(l.id);
+                const bool clear = s.bpm <= was->bpm + 0.01 || sayable(st, o);
+                if (!reach || !clear || !sameHarmony(st, l, before, o)) {
+                    if (words && clear && !o.edited) steady.insert(l.id);
                     continue;
                 }
                 l.notes = o.notes;
