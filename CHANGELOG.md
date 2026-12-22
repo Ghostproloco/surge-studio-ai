@@ -1,5 +1,19 @@
 # Cambios
 
+## 1.12.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+El asistente entiende como una persona, escucha la canción y arregla lo que falla con un botón.
+
+### SURGE PRODUCER
+- **Pídeselo como te salga**: con faltas, sin tildes, dictado o con palabras pegadas. «Sube un poco la voz y ponle eco a los coros», «hazme un trap triste con guitarra», «otra toma del segundo verso»,
+  «quita los primeros diez segundos». Todo en tu ordenador, sin internet.
+- **Es una conversación**: «un poco más», «te has pasado», «lo mismo en los coros», «no, mejor baja el beat», «deshaz». Lo que no entiende lo pregunta con botones, y lo dudoso lo confirma antes.
+- **Escuchar la canción**: la oye entera y te dice qué está bien y qué no, en qué segundo (se pulsa y se oye) y por qué importa. Si la voz se entiende, si se rompe, si el estribillo levanta, si hay ruido,
+  si el autotune va en otro tono, si en un móvil se pierde algo, si le falta masterizar.
+- **Cada cosa se arregla con su botón, y «Arreglar todo» las arregla de una vez**: después la vuelve a escuchar y cuenta qué ha cambiado («la voz se entiende mejor: de 25 a 53 sobre 100»). Todo se deshace.
+- La ventana es nueva: cada propuesta es una tarjeta con lo que va a hacer, cómo va y su «Deshacer». Se abre también desde el inicio, y en estrecho cabe entera.
+- Órdenes nuevas, también en el buscador (Ctrl+K): limpiar lo grabado (ruido, clics, golpes rotos), poner el autotune en el tono de la canción, quitar o ajustar un efecto, dar brillo o cuerpo, apartar una
+  pista de otra, subir o callar una parte, y cómo empieza y acaba la canción.
+
 ## 1.11.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Instrumentales a petición, canciones cantadas desde tu letra con una voz entrenada, y una versión web que ya no pierde trabajo.
 

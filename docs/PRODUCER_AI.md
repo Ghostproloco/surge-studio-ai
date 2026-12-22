@@ -27,10 +27,26 @@ Para que entienda una palabra nueva casi siempre basta con ponerla en su fila de
 
 Órdenes de la paleta. Las de mezcla y partes están en `ui/producer/producer_commands.cpp` y sus cuentas, en `services/producer/mix_moves.*` (funciones puras sobre `Project`):
 `fx.remove|bypass|nudge|set|copy`, `tone.shape|master`, `track.sidechain|instrument|nudge_volume|fill|select_clips`, `section.go|loop|gain|gain_all|solo|drop|repeat|copy|halve|delete|ramp`,
-`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `producer.level|listen`.
+`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `producer.level|listen`.
 
 La ventana es `ui/producer/producer_panel.cpp` y sale también en la pantalla de inicio. Lo que solo mira o abre algo se hace al momento; lo demás se enseña antes. Varias cosas van en un
 paso de deshacer. Si se para a medias, lo que se calló para exportar vuelve a sonar.
+
+## Escuchar la canción (`services/producer/ear.*`)
+
+«Escuchar la canción» (el botón de arriba), «¿qué falla?», «¿por qué no se entiende la voz?», «¿satura?», «¿se oye bien en el móvil?». Contesta qué está bien, qué no, en qué segundo (al pulsarlo se
+oye) y por qué importa, y cada cosa lleva el botón que la arregla. «Arreglar todo», o escribir «arréglalo», hace los arreglos en un paso de deshacer, la vuelve a escuchar y dice qué ha cambiado.
+
+- **`ear.cpp`, las medidas.** Se oyen a la vez la mezcla como va a salir y la voz sola, y lo demás es la resta: así cuenta también lo que se aparta para dejarle sitio. El audio pasa por trozos y no
+  se guarda; en el navegador va a pasos (`JobManager::submitSteps`). Los solos no cuentan. Las tomas de voz (hasta tres; las que canta el propio programa, no) se miran sin sus efectos con
+  `vocal::analyze`.
+- **Cuánto se entiende la voz**: índice de inteligibilidad por octavas (ANSI S3.5), de 0 a 100. Por debajo de 45 se avisa; el arreglo busca 54.
+- **`ear_opinion.cpp`, las reglas.** Cada hallazgo es una frase, su porqué, dónde pasa y las órdenes de la paleta que lo arreglan. Lo que no puede arreglar el programa no lleva botón. Se avisa de: solos
+  puestos, saturación, voz tapada o demasiado delante, voz sin tratar, golpes, ruido, eses, desafinación, autotune en otro tono, estribillo que no levanta, silencios, huecos, final cortado, graves y agudos,
+  lo que se pierde en mono y el volumen para publicar.
+- **Los umbrales** se eligieron con catorce instrumentales y seis canciones cantadas hechas con el programa, y con una canción sintética estropeada de veinticuatro maneras (`test_producer_ear.cpp`): encuentra
+  cada fallo y en las sanas no avisa de nada. Son reglas, no un oído: no están contrastadas con discos comerciales ni con técnicos.
+- Solo se puede arreglar lo último que ha escuchado. Si un arreglo se deshace, su hallazgo vuelve a salir pendiente.
 
 ## Los bancos de frases (`tests/data/producer_*.tsv`)
 

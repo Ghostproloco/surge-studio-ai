@@ -1,6 +1,7 @@
 // El lector: parte la petición en trozos de una idea, sabe de qué pistas y de cuánto se habla, sigue la conversación y prueba las reglas en orden.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 #include "services/producer/language_internal.h"
@@ -216,7 +217,47 @@ std::vector<Clause> Reader::split(const std::vector<Token>& t) const {
 
 // -------------------------------------------------------------------------------------------------------------- Utilidades
 
-Reader::Reader(Talk& talk, const std::string& request, const ProducerContext& ctx, bool pending) : talk_(talk), text_(request), ctx_(ctx), pending_(pending && !talk.proposed_.empty()), tracks_(ctx.tracks) {}
+bool chordName(std::string w) {
+    static const std::set<std::string> romans = {"I", "II", "III", "IV", "V", "VI", "VII", "i", "ii", "iii", "iv", "v", "vi", "vii"}, kinds = {"", "m", "7", "m7", "maj7", "dim", "aug", "sus2", "sus4"};
+    if (w.size() > 1 && w.back() == '7' && romans.count(w.substr(0, w.size() - 1))) w.pop_back();
+    if (w.empty() || romans.count(w)) return !w.empty();
+    return w[0] >= 'A' && w[0] <= 'G' && kinds.count(w.substr(w.size() > 1 && (w[1] == '#' || w[1] == 'b') ? 2 : 1)) > 0;
+}
+// "los acordes I, V, vi, IV", "de Am, F, C y G": son una sola cosa, no cuatro peticiones.
+static std::string chordsTogether(const std::string& request) {
+    if (request.size() > 300 || (request.find("corde") == std::string::npos && request.find("rogresi") == std::string::npos && request.find("ueda") == std::string::npos)) return request;
+    std::string out, row, last;   // 'row': los acordes seguidos que van; 'last': lo que los separaba tal como estaba
+    int n = 0;
+    std::string raw;
+    const auto close = [&] {
+        out += n >= 3 ? row : raw;
+        out += last;
+        row.clear(), raw.clear(), last.clear(), n = 0;
+    };
+    for (size_t i = 0; i < request.size();) {
+        size_t j = i;
+        while (j < request.size() && !std::strchr(" ,-", request[j])) ++j;
+        const std::string word = request.substr(i, j - i);
+        size_t k = j;
+        while (k < request.size() && std::strchr(" ,-", request[k])) ++k;
+        const std::string gap = request.substr(j, k - j);
+        if (chordName(word)) {
+            raw += last + word;
+            row += (n++ ? " " : "") + word;
+            last = gap;
+        } else if (word == "y" && n > 0) {
+            last += word + gap;
+        } else {
+            close();
+            out += word + gap;
+        }
+        i = k;
+    }
+    close();
+    return out;
+}
+
+Reader::Reader(Talk& talk, const std::string& request, const ProducerContext& ctx, bool pending) : talk_(talk), text_(chordsTogether(request)), ctx_(ctx), pending_(pending && !talk.proposed_.empty()), tracks_(ctx.tracks) {}
 
 void Reader::step(const std::string& command, const std::string& arg, const std::string& text) {
     std::vector<ProducerStep>& v = r_.plan.steps;

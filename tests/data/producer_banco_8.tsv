@@ -33,3 +33,5 @@ Escuchar	D	pon el autotune en el tono de la canción	^Voz: track\.tune_key\s*$
 Escuchar	D	el autotune va en otro tono	^Voz: track\.tune_key\s*$
 Escuchar	D	satura la voz	^Voz: fx\.add saturation
 Escuchar	D	satura un poco el beat	^Beat: fx\.add saturation
+Acordes	D	pon los acordes I, V, vi, IV	^-: compose\.chords I V vi IV
+Acordes	D	haz una progresion de Am, F, C y G	^-: compose\.chords Am F C G

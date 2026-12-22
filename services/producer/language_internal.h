@@ -37,6 +37,7 @@ std::string sound(const std::string& w);   // cómo suena: "hazme" y "asme" son 
 int distance(const std::string& a, const std::string& b, int limit);
 std::string number(double v);              // "2", "1.5": para las órdenes
 std::string spoken(double v);              // "1,5": para leerlo
+bool chordName(std::string w);             // "vi", "V7", "F#m7", tal como se ha escrito
 std::string decibels(double v);            // "+1,5 dB"
 std::string inQuotes(const std::string& name);
 bool measureWord(const std::string& w);     // "db", "bpm", "semitonos"...
@@ -206,7 +207,7 @@ private:
     void goal(const std::string& command, const std::string& preset);
 
     Talk& talk_;
-    const std::string& text_;
+    const std::string text_;
     const ProducerContext& ctx_;
     const bool pending_;
     Reply r_;

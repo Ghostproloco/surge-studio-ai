@@ -122,7 +122,7 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   Ver `docs/SONGS.md` y `docs/WEB.md`.
   1.12: `services/producer/language.*` y `lexicon.h` (el intérprete de SURGE PRODUCER; sustituye al de `producer.cpp`), `services/producer/mix_moves.*` (arreglos de mezcla sobre `Project`),
   `ui/producer/producer_commands.cpp` (sus órdenes de la paleta), `services/song/song_find.cpp` (de «el segundo verso» a sus líneas) y los bancos de frases `tests/data/producer_*.tsv`
-  (prueba `producer_frases`). Ver `docs/PRODUCER_AI.md`.
+  (prueba `producer_frases`); `services/producer/ear.*` y `ear_opinion.cpp` (escuchar la canción y decir qué falla) y `ui/producer/producer_listen.cpp`. Ver `docs/PRODUCER_AI.md`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

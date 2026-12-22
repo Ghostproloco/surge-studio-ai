@@ -31,21 +31,29 @@ constexpr double kLong = 20, kHook = 10;
 struct Fault {
     double hook = 2;           // lo que levanta el estribillo, en dB
     double boom = 0, hiss = 0.0006, ess = 0.05;
-    double late = 0, ends = kLong;
-    bool gap = false, dull = false, broken = false, against = false, cut = false;
+    double late = 0, ends = kLong, after = 0, sour = 0;   // 'after': segundos vacíos al final. 'sour': cuánto se va de tono, en semitonos
+    bool gap = false, dull = false, broken = false, against = false, cut = false, thin = false, sharp = false, boxy = false;
 };
 bool hollow(const Fault& f, double t) { return f.gap && t > 4 && t < 8; }
 
-void dull(std::vector<float>& x) {
+void filter(std::vector<float>& x, BqType type, double hz, double db = 0) {
     Biquad a, b;
-    a.design(BqType::LowPass, 1200, 0.7, 0, kRate);
-    b.design(BqType::LowPass, 1200, 0.7, 0, kRate);
+    a.design(type, hz, 0.7, db, kRate);
+    b.design(type, hz, 0.7, db, kRate);
     for (float& v : x) v = b.tick(a.tick(v, 0), 0);
+}
+void colour(std::vector<float>& x, const Fault& f) {
+    if (f.dull) filter(x, BqType::LowPass, 1200);
+    if (f.thin) filter(x, BqType::HighPass, 400);
+    if (f.sharp) {
+        filter(x, BqType::HighShelf, 2600, 9);
+        for (float& v : x) v *= 0.4f;
+    }
 }
 
 std::shared_ptr<AudioBuffer> beat(const Fault& f) {
     auto out = std::make_shared<AudioBuffer>();
-    out->allocate(2, int64_t((f.late + f.ends) * kRate), kRate);
+    out->allocate(2, int64_t((f.late + f.ends + f.after) * kRate), kRate);
     Noise noise;
     Biquad bright;
     bright.design(BqType::HighPass, 5000, 0.7, 0, kRate);
@@ -65,13 +73,13 @@ std::shared_ptr<AudioBuffer> beat(const Fault& f) {
         out->channels[0][size_t(at)] = float(g * (v + hats + 0.6 * wide));
         out->channels[1][size_t(at)] = float((f.against ? -1 : 1) * g * (v + hats - 0.6 * wide));
     }
-    if (f.dull) dull(out->channels[0]), dull(out->channels[1]);
+    colour(out->channels[0], f), colour(out->channels[1], f);
     return out;
 }
 
 std::shared_ptr<AudioBuffer> singing(const Fault& f) {
     auto out = std::make_shared<AudioBuffer>();
-    out->allocate(1, int64_t((f.late + f.ends) * kRate), kRate);
+    out->allocate(1, int64_t((f.late + f.ends + f.after) * kRate), kRate);
     Noise noise;
     Biquad ess, air;
     ess.design(BqType::HighPass, 5800, 0.9, 0, kRate);
@@ -80,12 +88,13 @@ std::shared_ptr<AudioBuffer> singing(const Fault& f) {
     double phase = 0;
     for (int64_t i = 0; i < int64_t(f.ends * kRate); ++i) {
         const double t = double(i) / kRate, in = std::fmod(t, 0.75);
-        const double hz = kNotes[int(t / 0.75) % 8] * (1 + 0.004 * std::sin(2 * kPi * 5.5 * t));
+        const int note = int(t / 0.75) % 8;
+        const double hz = kNotes[note] * std::pow(2, (note % 2 ? 1 : -1) * f.sour / 12) * (1 + 0.004 * std::sin(2 * kPi * 5.5 * t));
         phase += 2 * kPi * hz / kRate;
         const double open = std::clamp(std::min(in / 0.03, (0.55 - in) / 0.05), 0.0, 1.0);   // canta 0,55 s y calla 0,2
         double v = 0;
         for (int h = 1; h <= 30; ++h) {   // con formantes, como una «a»
-            const double at = hz * h, shape = 1 / (1 + std::pow((at - 700) / 250, 2)) + 0.6 / (1 + std::pow((at - 1200) / 300, 2)) + 0.35 / (1 + std::pow((at - 2800) / 700, 2)) + 0.05;
+            const double at = hz * h, shape = f.boxy ? 1 / (1 + std::pow((at - 400) / 120, 2)) + 0.02 : 1 / (1 + std::pow((at - 700) / 250, 2)) + 0.6 / (1 + std::pow((at - 1200) / 300, 2)) + 0.35 / (1 + std::pow((at - 2800) / 700, 2)) + 0.05;
             v += shape / std::sqrt(double(h)) * std::sin(phase * h);
         }
         const bool s = int(t / 0.75) % 2 == 0 && in > 0.56 && in < 0.65;
@@ -97,7 +106,7 @@ std::shared_ptr<AudioBuffer> singing(const Fault& f) {
         if (f.broken) x = std::clamp(x, -0.12f, 0.12f) * 8.2f;
         out->channels[0][size_t(i + int64_t(f.late * kRate))] = x;
     }
-    if (f.dull) dull(out->channels[0]);
+    colour(out->channels[0], f);
     return out;
 }
 
@@ -112,7 +121,7 @@ struct Tune {
         p.key = "Am";
         voice = add("Voz", TrackRole::LeadVocal, singing(f));
         music = add("Beat", TrackRole::Instrumental, beat(f));
-        edit::addEffect(p.findTrack(voice)->inserts, FxType::Eq);   // ya está tratada
+        edit::addEffect(p.findTrack(voice)->inserts, f.boxy ? FxType::Compressor : FxType::Eq);   // ya está tratada
         if (f.broken) p.findTrack(voice)->volumeDb = -17;
     }
     std::string add(const char* name, TrackRole role, std::shared_ptr<AudioBuffer> audio) {
@@ -243,6 +252,11 @@ TEST(producer_escucha_encuentra_lo_grabado) {
         {"noise", [](Fault& f) { f.hiss = 0.03; }},
         {"clip", [](Fault& f) { f.broken = true; }},
         {"sibilance", [](Fault& f) { f.ess = 0.5; }},
+        {"tail", [](Fault& f) { f.after = 6; }},
+        {"thin", [](Fault& f) { f.thin = true; }},
+        {"harsh", [](Fault& f) { f.sharp = true; }},
+        {"mud", [](Fault& f) { f.boxy = true; }},
+        {"pitch", [](Fault& f) { f.sour = 0.38; }},
     };
     for (const Case& c : cases) {
         Fault f;
@@ -252,7 +266,7 @@ TEST(producer_escucha_encuentra_lo_grabado) {
         if (!x) std::printf("  no encuentra «%s»: %s\n", c.code, codes(o).c_str());
         CHECK(x != nullptr);
         if (o.findings.size() > 1) std::printf("  con «%s» salen: %s\n", c.code, codes(o).c_str());
-        CHECK(o.findings.size() <= 2);   // un fallo así puede traer otro detrás, no más
+        CHECK(o.findings.size() <= (std::string(c.code) == "harsh" ? 3 : 2));   // un fallo así puede traer otro detrás: con tantos agudos, también pinchan las eses
         if (x && std::string(c.code) == "gap") CHECK(x->where.size() == 1 && std::fabs(x->where[0].from - 4) < 0.3 && std::fabs(x->where[0].to - 8) < 0.3);
     }
 }

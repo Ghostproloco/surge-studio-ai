@@ -110,7 +110,7 @@
 81. Con un limitador true peak en el master o en un bus, al empezar a reproducir o al saltar con el cursor los primeros ~2 ms salen en silencio (la anticipación se llena). La exportación no lo tiene (se ceba antes de empezar).
 82. El MP3 sube algo los picos al codificar (en una prueba, −1,02 dBTP en la mezcla y −0,77 dBFS releído). Por eso el techo por defecto del mastering es −1 dBTP; con techos más altos el diálogo avisa.
 83. **MP3 solo en la app de PC**: en la web el formato no aparece (PENDIENTE: codificador en WebAssembly). En Linux usa la `libmp3lame` del sistema (paquete `libmp3lame0`).
-84. SURGE PRODUCER entiende órdenes concretas de producción con un intérprete de reglas: frases muy libres ("que suene más profesional") no las entiende y lo dice. Conectar un **modelo de lenguaje externo** (opcional, con clave propia y sin enviar audio) está **PENDIENTE**.
+84. SURGE PRODUCER entiende con reglas propias (1.12): una petición muy rebuscada, o que mezcla muchas cosas en una frase larga, puede no entenderla; entonces lo dice y pregunta. Conectar un **modelo de lenguaje externo** (opcional, con clave propia y sin enviar audio) está **PENDIENTE**.
 85. Resuelto en 1.1.0-alpha.1: Ctrl+Alt+Z deshace el proyecto también mientras escribes (Ctrl+Z sigue siendo del texto).
 86. La mezcla automática solo ajusta volumen, panorama de dobles/armonías, cadena de voz y reverb; no toca el EQ ni la compresión de las pistas que ya tienen efectos. Si alguna voz está grabada muy baja, todas las pistas quedan por debajo de su objetivo (para que ningún fader pase de 0 dB) y el mastering pone el volumen final.
 87. **Instalador sin firma digital**: Windows SmartScreen avisará ("Más información" > "Ejecutar de todas formas"). Firmarlo requiere un certificado de pago (decisión del propietario). El instalador no se ha probado en un Windows real (ver `DEVELOPMENT_STATE.md`).
@@ -162,7 +162,7 @@
 123. Los acordes van siempre a 4 voces y el registro de la disposición se limita a 3 octavas.
 124. En compases que no son de 4/4 los patrones de batería y el tresillo se recortan al compás (no hay ritmos propios de 3/4 o 6/8).
 125. "Sustituir lo último generado" solo recuerda lo creado en esta sesión de la ventana: al reabrir el proyecto añade otro clip.
-126. En SURGE PRODUCER (reglas), una progresión escrita con comas ("I, V, vi, IV") se lee como órdenes separadas: escríbela con espacios o guiones.
+126. Resuelto en 1.12.0-alpha.1: SURGE PRODUCER entiende una progresión escrita con comas ("I, V, vi, IV").
 127. Con el modelo local, el de 3B acierta el tipo de parte pero se equivoca a menudo en el ritmo o añade pasos: revisa el plan antes de ejecutarlo.
 128. Los nombres de los acordes en español usan siempre la misma grafía (Do#, Mib, Fa#, Lab, Sib) aunque la tonalidad pida otra (Re bemol en lugar de Do#).
 129. Los proyectos que importaron percusión MIDI antes de la 1.7 la siguen teniendo en un SURGE Synth: cambia el instrumento a SURGE Drums en el Inspector.
@@ -215,3 +215,9 @@
 162. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.
 163. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.
 164. Versión web: el sonido y el dibujo comparten hilo. En un equipo lento, o sin tarjeta gráfica, puede haber tirones al reproducir (en las pruebas, sin gráfica y con ocho pistas, un 14 % del tiempo). Subir el búfer a 4096 ayuda.
+
+## El asistente que escucha (1.12.0-alpha.1)
+165. Lo que dice al escuchar una canción sale de medidas y reglas, no de un oído. Están probadas con canciones hechas con el programa y con fallos puestos a propósito, no con discos comerciales ni con técnicos: si algo te suena bien, hazte caso a ti.
+166. Escuchar tarda: oye la canción entera, y las tomas de voz aparte. En el equipo de desarrollo (cuatro núcleos compartidos), una canción de 53 segundos con 16 pistas tardó unos 20. En la web, más, pero se puede seguir trabajando.
+167. Si en un móvil se pierde parte de la música, avisa pero no dice qué pista es ni puede arreglarlo: casi siempre es un audio con los dos lados en contra.
+168. Un hueco en silencio de más de dos segundos y medio se señala aunque esté puesto a propósito.

@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.11.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.12.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -107,6 +107,16 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Proyecto dañado que se abre desde su copia, audios cortados, grabación con huecos en su sitio | Probada automáticamente | Pruebas `proyecto_danado`, `archivo_cortado` y `grabacion_que_desborda` |
 | Todo lo anterior en Windows, con GPU, en Safari o en un teléfono | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md` |
 
+## 1.12 · El asistente que entiende y escucha
+
+| Función | Estado | Cómo se comprobó |
+|---|---|---|
+| Entender lo que se pide, con faltas y dictado, y seguir la conversación | Probada automáticamente | Prueba `producer_frases`: más de 1.400 frases en nueve bancos, ninguna falla. Sin probar con personas que no la conozcan |
+| Escuchar la canción: qué está bien, qué no y dónde | Probada automáticamente | Pruebas `producer_escucha_`: una canción sana sin ningún aviso y la misma con veinticuatro fallos puestos a propósito, uno cada vez, todos encontrados. Seis canciones cantadas y catorce instrumentales del programa, sanas |
+| Arreglar con un botón o todo de una vez, volver a escuchar y deshacer | Probada manualmente | En la app (Linux), con una canción estropeada a propósito: la voz pasa de 25 a 53 sobre 100, deja de pasarse del tope y queda a −14,1 LUFS; «Deshacer» la deja como estaba |
+| La ventana, en ancho, estrecho y tema claro | Probada manualmente | En la app (Linux) |
+| Que los consejos sean buenos para un oído | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md`: hace falta una canción de verdad y una persona |
+
 ## 1.9 · Optimización y distribución
 
 | Función | Estado | Cómo se comprobó |
@@ -200,7 +210,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.9 Optimización y distribución | En desarrollo (1.9.0-alpha.1: ver 1.9) |
 | 1.10 Voces naturales, entrenar con un botón, enlaces, importar, editar y diseño | En desarrollo (1.10.0-alpha.1: ver 1.10) |
 | 1.11 Instrumentales a petición, canciones cantadas desde la letra y versión web que no pierde trabajo | En desarrollo (1.11.0-alpha.1: ver 1.11) |
-| 1.12 SURGE PRODUCER que escucha la canción | En desarrollo |
+| 1.12 El asistente entiende como una persona, escucha la canción y arregla con un botón | En desarrollo (1.12.0-alpha.1: ver 1.12) |
 | 1.13 Versión web y móvil | En desarrollo |
 | 2.0 Beta / RC / Estable | Pendiente |
 

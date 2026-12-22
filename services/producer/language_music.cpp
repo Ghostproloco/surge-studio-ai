@@ -673,7 +673,8 @@ bool Reader::compose(Clause& c) {
     if (parts.empty() && !sound.empty() && make && some && mood) parts.push_back("chords");
     if (parts.empty()) return false;
     const Token* y = c.first(Kind::Style);
-    if (!(make || (add && (some || y)) || change || other || (!ownVerb(c) && (some || y)))) {
+    const bool dictated = std::count_if(c.t.begin(), c.t.end(), [&](const Token& x) { return chordName(said(x.at, x.end)); }) > 2;   // "pon los acordes I V vi IV"
+    if (!(make || (add && (some || y || dictated)) || change || other || (!ownVerb(c) && (some || y)))) {
         // "crea acordes y luego una batería": hereda el verbo.
         if (acts_.empty() || acts_.back().kind != Act::Kind::Compose || ownVerb(c)) return false;
     }

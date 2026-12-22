@@ -534,7 +534,13 @@ void App::producerCommands() {
     commands_.push_back({"producer.level", "Poner varias pistas igual de fuertes, midiéndolas", "id|id", [=, this](const std::string& a, std::string& r) { return needProject(r) && level(*this, a, r); }});
     commands_.push_back({"producer.listen", "Escuchar la canción y decir qué está bien y qué no", "todo|voz|volumen|recortes|movil|tono|tempo|pista", [=, this](const std::string& a, std::string& r) {
         if (!needProject(r)) return false;
-        if (!producer_.stepping) showProducer_ = true;   // la respuesta sale en la conversación
+        if (!producer_.stepping) {   // desde el buscador: como si se le pidiera en la conversación, que es donde contesta
+            if (producer_.running || producer_.thinking) return r = "El asistente todavía está con otra cosa", false;
+            showProducer_ = true;
+            producerDrop();
+            producerPropose({{{"producer.listen", a.empty() ? "todo" : a, "Escuchar la canción"}}, {}, {}}, "", "", {}, false, true);
+            return r = "Escuchando...", true;
+        }
         const Track* const t = a == "pista" ? project_.findTrack(selectedTrack_) : nullptr;
         const bool voice = t && isVocalRole(t->role) && !t->isInstrument();
         if (a == "tono" || a == "tempo" || (a == "pista" && !voice)) return listen(*this, a, r);
