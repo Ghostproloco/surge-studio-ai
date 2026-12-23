@@ -34,6 +34,7 @@ struct Copy {
     std::string name;       // como se llama la cancion
     std::time_t made = 0;   // cuando se hizo la copia
     std::time_t saved = 0;  // cuando se guardo el proyecto por ultima vez (0 = nunca)
+    bool away = false;      // su carpeta no esta ahora: un disco sin conectar
 };
 
 bool write(const fs::path& dir, const std::string& surge, const std::string& project, const std::string& name, std::string& error);
@@ -59,6 +60,7 @@ struct Take {
     bool loop = false, punch = false;
     int64_t loopStart = 0, loopEnd = 0, punchIn = 0, punchOut = 0;  // pinchazo: solo cambia [punchIn, punchOut)
     std::time_t made = 0;       // al leerla: la ultima vez que se escribio
+    bool away = false;          // al leerla: falta la carpeta de algun WAV (un disco sin conectar); su nota no se toca
 };
 bool writeTake(const fs::path& dir, const Take& t, std::string& error);
 Take findTake(const fs::path& dir);  // sin pistas si no hay nada que recuperar; los WAV pueden ir con la ruta desde 'dir'

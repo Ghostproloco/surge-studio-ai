@@ -9,7 +9,10 @@ self.onmessage = (e) => {
   if (d.trozo) trozos.push(d.trozo);          // audio que va llegando: [canal, canal...]
   if (d.ya) { encargo.ya = true; empieza(); }
 };
-const falla = (x) => self.postMessage({ fallo: (x && x.message) || String(x), arrancado });
+const falla = (x) => {
+  const t = (x && x.message) || String(x);
+  self.postMessage({ fallo: /memor|alloc|OOM|out of bounds/i.test(t) ? 'No hay memoria suficiente.' : t, arrancado });
+};
 
 function enciende(d) {
   self.Module = {
@@ -22,7 +25,7 @@ function enciende(d) {
     print: () => {},
     printErr: (t) => console.warn(t)
   };
-  try { importScripts('surge.js?v=' + d.v); } catch (x) { falla(x); }
+  try { importScripts(d.programa); } catch (x) { falla(x); }   // el mismo que lleva la pagina, aunque ya se haya publicado otro
 }
 
 function empieza() {

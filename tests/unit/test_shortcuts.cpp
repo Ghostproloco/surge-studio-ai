@@ -104,6 +104,8 @@ TEST(buscador_opciones_para_elegir) {
     CHECK(commandOptions("nombre").empty());
     CHECK(commandOptions("Bombo|ninguna").empty());  // un ejemplo, no una lista cerrada
     CHECK(commandOptions("dB|quitar").empty());
+    CHECK((commandOptions("eq|reverb|tune [-1: poco, 2: mucho]")) == (std::vector<std::string>{"eq", "reverb", "tune"}));   // lo que va detrás es de regalo
+    CHECK(commandOptions("[veces]").empty() && commandOptions("[ultimo]").empty());   // con Intro basta
     CHECK((std::string(commandShortcut("project.save"))) == (std::string("Ctrl+S")));
     CHECK((std::string(commandShortcut("fx.add"))) == (std::string("")));
 }

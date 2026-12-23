@@ -650,7 +650,7 @@ void drawFxEditor(App& app) {
         ImGui::PopFont();
         if (!app.engine_.isPlaying()) ImGui::TextDisabled("(se mide durante la reproducción)");
     }
-    if (edit::fxSupportsSidechain(e->type)) {
+    if (edit::fxSupportsSidechain(e->type) && std::none_of(app.project_.masterInserts.begin(), app.project_.masterInserts.end(), [&](const Effect& x) { return x.id == eid; })) {   // en el máster ya va todo junto
         // Sidechain: otra pista controla el detector (bombo que baja el bajo, voz que baja la base...).
         const Track* src = app.project_.findTrack(e->sidechain);
         std::string owner;

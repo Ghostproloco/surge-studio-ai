@@ -17,6 +17,8 @@ std::string attempt(const std::function<void()>& work) {
         return kNoMemory;
     } catch (const std::length_error&) {  // pedir un bloque imposible: para quien lo usa es lo mismo
         return kNoMemory;
+    } catch (const Told& e) {
+        return e.what();
     } catch (const std::filesystem::filesystem_error& e) {
         return "No se puede usar un archivo o una carpeta: " + e.code().message() + ".";
     } catch (const std::exception& e) {

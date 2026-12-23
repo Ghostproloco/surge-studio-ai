@@ -47,6 +47,7 @@ Result fadeOut(Project& p, double seconds);
 // Lo que suena de verdad, sin los silencios de los bordes. Vacío si no suena nada.
 Span audible(const Project& p, const MediaPool& pool);
 Result trimStart(Project& p, const MediaPool& pool);
+int64_t headRoom(const Project& p, int64_t firstSound);   // lo que quitaría, si lo primero suena ahí: compases enteros cuando la canción va por compases
 Result trimEnd(Project& p, const MediaPool& pool);
 Result fill(Project& p, const std::string& trackId);   // repite la pista hasta donde acaban las demás
 

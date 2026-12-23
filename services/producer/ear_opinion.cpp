@@ -6,6 +6,7 @@
 #include "dsp/effects/fx_params.h"
 #include "dsp/pitch/pitch.h"
 #include "services/producer/ear.h"
+#include "services/producer/mix_moves.h"
 #include "services/producer/language_internal.h"
 
 namespace surge::ear {
@@ -24,9 +25,19 @@ std::string joined(const std::vector<std::string>& v) {
 std::string positive(double db) { return spoken(std::fabs(db)) + " dB"; }
 double half(double v) { return std::round(v * 2) / 2; }
 int percent(double v) { return int(std::lround(v * 100)); }
+constexpr double kBassOnPhone = -24;   // por debajo, el bajo no se nota: un 808 limpio se queda en -38 dB y uno saturado, en -19
 
-bool has(const Track& t, FxType type) {
-    return std::any_of(t.inserts.begin(), t.inserts.end(), [&](const Effect& e) { return e.type == type && e.enabled; });
+// Los efectos por los que pasa una pista: los suyos y los del bus por el que sale.
+std::vector<const Effect*> chainOf(const Project& p, const Track& t) {
+    std::vector<const Effect*> v;
+    for (const Effect& e : t.inserts) v.push_back(&e);
+    for (const Bus* b = p.findBus(t.outputBus); b && v.size() < 64; b = p.findBus(b->outputBus))
+        for (const Effect& e : b->inserts) v.push_back(&e);
+    return v;
+}
+bool has(const Project& p, const Track& t, FxType type) {
+    const auto v = chainOf(p, t);
+    return std::any_of(v.begin(), v.end(), [&](const Effect* e) { return e->type == type && e->enabled; });
 }
 bool named(const std::string& part, std::initializer_list<const char*> names) {
     const std::string n = producerNormalize(part);
@@ -92,7 +103,7 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
     if (o.peakDb > 0.0)
         add(Level::Bad, 95, "over", "Se pasa del tope", "Llega a " + decibels(o.peakDb) + ": al exportarla sonaría rota.",
             {{"mixer.master_volume", number(double(p.masterVolumeDb) - o.peakDb - 1), "Bajar el volumen general " + positive(o.peakDb + 1)}});
-    else o.good.push_back("no se rompe");
+    else if (std::none_of(takes.begin(), takes.end(), [](const auto& t) { return t.second.ok && t.second.clipEvents > 2; })) o.good.push_back("no se rompe");
 
     // ---- La voz ----
     if (s.sung) {
@@ -135,26 +146,35 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
         const Track* const t = p.findTrack(id);
         if (!t || !r.ok) continue;
         const std::string name = inQuotes(t->name);
-        const bool lead = t->role == TrackRole::LeadVocal, bare = t->inserts.empty() && t->sends.empty();
+        const bool lead = roleOf(*t) == TrackRole::LeadVocal, bare = chainOf(p, *t).empty() && t->sends.empty();
+        // Lo que ya se le ha limpiado no se ofrece otra vez: más no da.
+        const auto cleaned = [&, t = t](bool ClipRestore::*what) {
+            return std::all_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) { return c.muted || (!c.restore.empty() && c.restore.active && c.restore.*what); });
+        };
         if (lead && bare)
             add(Level::Warn, 60, "dry", name + " está sin tratar", "Suena como salió del micrófono: sin compresor, sin brillo y sin reverb.", on(id, {"vocal.chain", "urbano", "Ponerle a " + name + " efectos a su medida"}), {}, id);
         for (const vocal::Issue& i : r.issues) {
             std::vector<Moment> where;
             for (const vocal::TimeRange& w : i.where) where.push_back({w.start, w.end});
             const auto say = [&](Level level, double weight, std::string title, std::string why, ProducerStep fix) { add(level, weight, i.code, std::move(title), std::move(why), on(id, std::move(fix)), where, id); };
-            if (i.code == "clip" && r.clipEvents > 2) {
+            if (i.code == "clip" && r.clipEvents > 2 && cleaned(&ClipRestore::declip)) {
+                add(Level::Note, 20, i.code, name + " se grabó demasiado fuerte", "Ya está reparado lo que se puede. Si aún molesta, solo queda grabarla otra vez, más bajo.", {}, where, id);
+            } else if (i.code == "clip" && r.clipEvents > 2) {
                 say(r.clipEvents > 20 ? Level::Bad : Level::Warn, 80, name + " se grabó demasiado fuerte", "Se rompe en " + std::to_string(r.clipEvents) + " sitios.", {"track.repair", "picos", "Reparar los golpes rotos de " + name});
-            } else if (i.code == "noise" && r.snrDb < 25) {
+            } else if (i.code == "noise" && r.snrDb < 25 && !cleaned(&ClipRestore::noise)) {
                 where.clear();
                 say(r.snrDb < 18 ? Level::Warn : Level::Note, 55, "Hay ruido de fondo en " + name, "En los huecos se oye un soplido, solo " + positive(r.snrDb) + " por debajo de la voz.", {"track.repair", "ruido", "Quitarle el ruido a " + name});
             } else if (bare && lead) {
                 continue;   // lo demás ya lo arreglan sus efectos
-            } else if (i.code == "sibilance" && !has(*t, FxType::DeEsser)) {
+            } else if (i.code == "sibilance" && !has(p, *t, FxType::DeEsser)) {
                 say(i.severity == vocal::Severity::Problem ? Level::Warn : Level::Note, 45, "Las eses de " + name + " pinchan", "Molestan sobre todo con auriculares.", {"fx.add", "deesser", "Suavizar las eses de " + name});
-            } else if (i.code == "mud" && lead && !has(*t, FxType::Eq)) {
+            } else if (i.code == "mud" && lead && !has(p, *t, FxType::Eq)) {
                 say(Level::Note, 35, name + " suena a caja", "Tiene mucho cuerpo y poca claridad.", {"tone.shape", "caja -3", "Aclarar " + name});
-            } else if (i.code == "pitch" && lead && !has(*t, FxType::Tune)) {
-                say(Level::Note, 40, name + " no va del todo afinada", "Las notas se apartan " + spoken(r.meanDetuneCents) + " centésimas de media. Si es rap, déjalo así.", {"fx.add", "tune", "Ponerle autotune a " + name});
+            } else if (i.code == "pitch" && lead && r.sungRatio >= 0.45 && !has(p, *t, FxType::Tune)) {   // hablando o rapeando no hay notas que afinar
+                const bool heard = !keyed && r.keyOk;   // la canción no tiene la tonalidad puesta: la de lo que canta
+                say(Level::Note, 40, name + " no va del todo afinada", "Las notas se apartan " + spoken(r.meanDetuneCents) + " centésimas de media. Si es tu manera de cantar, déjalo así.",
+                    {"fx.add", heard ? "tune key=" + std::to_string(r.key) + " scale=" + std::to_string(r.scale) : "tune", "Ponerle autotune a " + name + (heard ? ", en " + r.keyText : std::string())});
+                o.findings.back().taste = true;
             }
         }
     }
@@ -172,28 +192,30 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
 
     // ---- Las partes: el estribillo tiene que levantar ----
     std::vector<Moment> hooks;
-    std::string hook;
+    std::vector<std::string> hookNames;
     double loud[2] = {}, time[2] = {};
     for (const Part& x : parts) {
         const bool up = named(x.name, {"estribillo", "coro", "hook", "gancho"}), verse = named(x.name, {"verso", "estrofa"});
         const double l = up || verse ? lufs(s.mix.power, x.from, x.to) : -200, len = x.to - x.from;
         if (l < -60 || len < 4) continue;
         loud[up] += l * len, time[up] += len;
-        if (up) hooks.push_back({x.from, x.to}), hook = hook.empty() ? x.name : hook;
+        if (up) hooks.push_back({x.from, x.to});
+        if (up && std::find(hookNames.begin(), hookNames.end(), x.name) == hookNames.end()) hookNames.push_back(x.name);
     }
     if (time[0] >= 8 && time[1] >= 8) {
         o.parted = true;
         o.lift = loud[1] / time[1] - loud[0] / time[0];
-        while (!hook.empty() && (std::isdigit((unsigned char)hook.back()) || hook.back() == ' ')) hook.pop_back();   // «Estribillo 1»: todos
-        const double by = std::clamp(half(1.5 - o.lift), 1.0, 3.0);
-        if (o.lift < 0.2) add(o.lift < -1 ? Level::Warn : Level::Note, 48, "lift", "El estribillo no levanta", o.lift < -0.2 ? "Suena " + positive(o.lift) + " más flojo que la estrofa." : "Suena igual de fuerte que la estrofa.", {{"section.gain_all", number(by) + " " + hook, "Subir el estribillo " + positive(by)}}, hooks);
+        std::string hook;   // «Estribillo 1|Estribillo 2»: todos
+        for (const std::string& x : hookNames) hook += (hook.empty() ? "" : "|") + x;
+        const double by = std::clamp(half(1.5 - o.lift), 1.0, 6.0);   // la curva de volumen no pasa de +6
+        if (o.lift < 0.2) add(o.lift < -1 ? Level::Warn : Level::Note, 48, "lift", "El estribillo no levanta", o.lift < -0.2 ? "Suena " + positive(o.lift) + " más flojo que la estrofa." : "Suena igual de fuerte que la estrofa.", {{"section.gain_all", number(by) + " " + hook, (hookNames.size() > 1 ? "Subir los estribillos " : "Subir el estribillo ") + positive(by)}}, hooks);
         else o.good.push_back("el estribillo levanta");
     }
 
     // ---- Cómo empieza, cómo acaba y los huecos ----
     const Edges e = edges(s.mix.power);
     const double end = double(p.contentEnd()) / p.sampleRate;
-    if (e.first > 1.0) add(Level::Warn, 42, "head", "Tarda " + spoken(e.first) + " segundos en empezar", "Antes de la primera nota no suena nada.", {{"song.trim_start", "", "Quitar el silencio del principio"}}, {{0, e.first}});
+    if (e.first > 1.0 && moves::headRoom(p, int64_t((e.first + 0.1) * p.sampleRate)) > 0) add(Level::Warn, 42, "head", "Tarda " + spoken(e.first) + " segundos en empezar", "Antes de la primera nota no suena nada.", {{"song.trim_start", "", "Quitar el silencio del principio"}}, {{0, e.first}});
     if (end - e.last > 4) add(Level::Note, 25, "tail", "Sobran " + spoken(std::round(end - e.last)) + " segundos al final", "Ya no suena nada, y la exportación saldría más larga.", {{"song.trim_end", "", "Quitar el silencio del final"}}, {{e.last, end}});
     if (!e.gaps.empty()) {
         double longest = 0;
@@ -214,13 +236,34 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
     else if (c.low < -17) add(Level::Note, 33, "thin", "Le faltan graves", "Suena delgada al lado de otras canciones.", {{"tone.master", "graves 3", "Darle graves"}});
     if (c.high < -12) add(Level::Note, 34, "dark", "Suena apagada", "Le faltan agudos, como si estuviera detrás de una puerta.", {{"tone.master", "brillo 3", "Darle brillo"}});
     else if (c.high > 8) add(Level::Note, 36, "harsh", "Tiene los agudos muy marcados", "Cansa el oído si se escucha alta.", {{"tone.master", "agudos -3", "Suavizar los agudos"}});
-    if (const double lost = lufs(s.mix.power) - lufs(s.mix.mono); lost > 3) add(Level::Warn, 58, "mono", "En un móvil se pierde parte de la música", "Al sonar por un solo altavoz desaparecen " + positive(lost) + ": alguna pista tiene los dos lados en contra.");
-    else o.good.push_back("en un móvil no se pierde nada");
+    o.bassOnPhone = s.bassOnPhone;
+    if (s.bassOnPhone > -150 && s.bassOnPhone < kBassOnPhone) {
+        Finding f{"phone", Level::Warn, "El bajo no se oye en un móvil", "Todo lo que tiene son graves, y un altavoz pequeño no los da. Con un poco de saturación le salen armónicos que sí, sin que suba.", {}, {}, "Que el bajo se oiga en un móvil", 57, {}};
+        for (const std::string& id : basses(p)) {
+            const Track& t = *p.findTrack(id);
+            const auto dirty = std::find_if(t.inserts.begin(), t.inserts.end(), [](const Effect& e) { return e.type == FxType::Saturation && e.enabled && e.params[fxp::SatDrive] >= 20; });
+            if (dirty != t.inserts.end()) {   // armónicos ya tiene: es que va bajo
+                f.why = "Ya lleva saturación, pero va bajo y lo demás lo tapa.";
+                f.steps.push_back({"track.nudge_volume", "2 " + id, "Subir " + inQuotes(t.name) + " 2 dB"});
+                continue;
+            }
+            const Grit g = grit(s.bassDb - double(t.volumeDb), s.bassHz, kBassOnPhone + 12 - s.bassOnPhone);   // lo que decae pierde armónicos: de más
+            f.steps.insert(f.steps.end(), {{"track.select", id, ""}, {"fx.add", "saturation drive=" + number(double(g.drive)) + " mix=" + number(double(kGritMix)) + " output=" + number(half(double(g.output))),
+                                                                       "Darle armónicos a " + inQuotes(t.name) + ", sin que suba"}});
+        }
+        o.phone.push_back(std::move(f));
+    }
+    if (const double lost = lufs(s.mix.power) - lufs(s.mix.mono); lost > 4) add(Level::Warn, 58, "mono", "En un móvil se pierde parte de la música", "Al sonar por un solo altavoz desaparecen " + positive(lost) + ": alguna pista tiene los dos lados en contra.");
+    else if (o.phone.empty()) o.good.push_back("en un móvil no se pierde nada");
 
     // ---- El volumen para publicarla ----
     if (p.mastering.active) {
-        const double target = double(p.mastering.targetLufs);
-        if (std::fabs(o.lufs - target) > 1.5) add(Level::Warn, 44, "stale", "El máster se ha quedado viejo", "Has cambiado la mezcla después: suena a " + spoken(o.lufs) + " LUFS y tenía que quedar en " + spoken(target) + ".", {{"master.auto", p.mastering.preset.empty() ? "streaming" : p.mastering.preset, "Volver a masterizarla"}});
+        // Una mezcla muy floja no llega ni con el máster: se compara con lo que quedó, no con lo que se pidió.
+        const double target = double(p.mastering.targetLufs), left = p.mastering.lufsAfter > -100 ? p.mastering.lufsAfter : target;
+        const bool off = !p.mastering.fxIds.empty() && std::none_of(p.masterInserts.begin(), p.masterInserts.end(), [&](const Effect& e) { return e.enabled && std::find(p.mastering.fxIds.begin(), p.mastering.fxIds.end(), e.id) != p.mastering.fxIds.end(); });
+        if (off) add(Level::Note, 44, "stale", "El máster está apagado", "Suena a " + spoken(o.lufs) + " LUFS, sin él. Si la exportas así, sale sin masterizar: enciéndelo en Mastering.");
+        else if (std::fabs(o.lufs - left) <= 1.5 && left < target - 1.5) add(Level::Note, 44, "stale", "Ni con el máster llega al volumen de las demás", "Se queda en " + spoken(o.lufs) + " LUFS y tenía que llegar a " + spoken(target) + ": está grabada muy floja. Sube las pistas y masterízala otra vez.");
+        else if (std::fabs(o.lufs - left) > 1.5) add(Level::Warn, 44, "stale", "El máster se ha quedado viejo", "Has cambiado la mezcla después: suena a " + spoken(o.lufs) + " LUFS y tenía que quedar en " + spoken(target) + ".", {{"master.auto", p.mastering.preset.empty() ? "streaming" : p.mastering.preset, "Volver a masterizarla"}});
         else o.good.push_back("el volumen es el que toca");
     } else if (o.lufs < -15.5 || o.lufs > -12.5 || s.level.truePeakDb > -0.5) {
         add(Level::Note, 44, "loud", "Falta masterizarla", o.lufs < -15.5 ? "Suena a " + spoken(o.lufs) + " LUFS y las de Spotify van a -14: al lado de otra se oiría floja." : "Así, Spotify le cambiaría el volumen a su manera.", {{"master.auto", "streaming", "Masterizarla para Spotify"}});
@@ -240,7 +283,7 @@ std::vector<ProducerStep> everything(const Project& p, const Opinion& o) {
     std::vector<ProducerStep> out, last;
     bool mix = false;
     for (const Finding& f : o.findings)
-        for (const ProducerStep& x : f.steps) {
+        for (const ProducerStep& x : f.taste ? std::vector<ProducerStep>() : f.steps) {
             if (x.command == "master.auto") {
                 last = {x};
             } else {
@@ -273,7 +316,9 @@ Opinion about(Opinion o, const std::string& topic) {
     } else if (topic == "recortes") {
         o.verdict = keep({"over", "clip"}) ? "No se rompe nada: lo más alto llega a " + decibels(o.peakDb) + "." : "Sí, esto se rompe:";
     } else if (topic == "movil") {
-        o.verdict = keep({"mono", "thin"}) ? "En un móvil se oye todo: al sonar por un solo altavoz no se pierde nada." : "En un móvil no sonaría igual:";
+        o.findings.insert(o.findings.end(), o.phone.begin(), o.phone.end());
+        if (!keep({"mono", "thin", "phone"})) o.verdict = "En un móvil no sonaría igual:";
+        else o.verdict = std::string("En un móvil se oye todo") + (o.bassOnPhone > -150 ? ", también el bajo" : "") + ": al sonar por un solo altavoz no se pierde nada.";
     }
     return o;
 }
@@ -282,13 +327,15 @@ std::string change(const Opinion& a, const Opinion& b) {
     std::vector<std::string> v;
     if (a.clarity >= 0 && b.clarity - a.clarity > 0.03) v.push_back("la voz se entiende mejor (de " + std::to_string(percent(a.clarity)) + " a " + std::to_string(percent(b.clarity)) + " sobre 100)");
     if (a.peakDb > 0 && b.peakDb <= 0) v.push_back("ya no se pasa del tope");
-    if (a.parted && b.parted && b.lift - a.lift > 0.5) v.push_back("el estribillo levanta " + positive(b.lift));
+    if (a.parted && b.parted && b.lift - a.lift > 0.5) v.push_back(b.lift > 0.2 ? "el estribillo levanta " + positive(b.lift) : b.lift > -0.2 ? "el estribillo ya suena como la estrofa" : "el estribillo ya no suena tan flojo");
+    if (a.bassOnPhone > -150 && a.bassOnPhone < kBassOnPhone && b.bassOnPhone >= kBassOnPhone) v.push_back("el bajo ya se oye en un móvil");
     const auto published = [](double l) { return l >= -15.5 && l <= -12.5; };
     if (published(b.lufs) && !published(a.lufs)) v.push_back("queda al volumen de Spotify (" + spoken(b.lufs) + " LUFS)");
     else if (std::fabs(b.lufs - a.lufs) > 1) v.push_back(std::string("suena más ") + (b.lufs > a.lufs ? "fuerte" : "floja") + " (de " + spoken(a.lufs) + " a " + spoken(b.lufs) + " LUFS)");
     if (!v.empty()) return "La he vuelto a escuchar: " + joined(v) + ".";
-    const bool less = b.findings.size() < a.findings.size();
-    return less ? "La he vuelto a escuchar y ya está arreglado." : "La he vuelto a escuchar y sigue igual.";
+    const auto still = [&](const Finding& f) { return std::any_of(b.findings.begin(), b.findings.end(), [&](const Finding& g) { return g.code == f.code && g.track == f.track; }); };
+    const size_t left = size_t(std::count_if(a.findings.begin(), a.findings.end(), still));
+    return left == 0 ? "La he vuelto a escuchar y ya está arreglado." : left < a.findings.size() ? "La he vuelto a escuchar: una parte ya está arreglada." : "La he vuelto a escuchar y sigue igual.";
 }
 
 }  // namespace surge::ear

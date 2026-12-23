@@ -310,7 +310,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                 for (const TuneNote& n : tu.notes) notes.push_back(json::array({n.first, n.last, n.center, n.target}));
                 clips.back()["tune"] = {{"source", tu.sourceMediaId},   {"tuned", tu.tunedMediaId},
                                         {"sourceOffset", tu.sourceOffset}, {"length", tu.length},
-                                        {"active", tu.active},          {"key", tu.key},
+                                        {"active", tu.active},          {"pending", tu.pending}, {"key", tu.key},
                                         {"scale", tu.scale},            {"amount", tu.amount},
                                         {"flatten", tu.flatten},        {"transitionMs", tu.transitionMs},
                                         {"notes", notes}};
@@ -326,7 +326,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
                 const ClipRestore& r = c.restore;
                 clips.back()["restore"] = {{"source", r.sourceMediaId},
                                            {"restored", r.restoredMediaId},
-                                           {"active", r.active},
+                                           {"active", r.active},          {"pending", r.pending},
                                            {"noise", r.noise},
                                            {"noiseDb", r.noiseDb},
                                            {"noiseSensitivity", r.noiseSensitivity},
@@ -402,7 +402,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
 }
 
 bool deserializeProject(const std::string& text, const fs::path& projectDir, Project& out,
-                        std::vector<MediaRef>& media, std::string& error) {
+                        std::vector<MediaRef>& media, std::string& error, bool* damaged) {
+    if (damaged) *damaged = true;
     json j;
     try {
         j = json::parse(text);
@@ -419,6 +420,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
         int version = j.value("version", 0);
         if (version < 1 || version > Project::kFormatVersion) {
             error = version < 1 ? "El archivo está dañado" : "Está hecho con una versión más nueva de SURGE STUDIO AI: actualiza el programa";
+            if (damaged) *damaged = version < 1;
             return false;
         }
         Project p;
@@ -509,6 +511,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                     tu.sourceOffset = std::max<int64_t>(0, ju.value("sourceOffset", int64_t(0)));
                     tu.length = std::max<int64_t>(0, ju.value("length", int64_t(0)));
                     tu.active = ju.value("active", true);
+                    tu.pending = ju.value("pending", false);
                     tu.key = std::clamp(ju.value("key", 9), 0, 11);
                     tu.scale = std::clamp(ju.value("scale", 2), 0, 5);
                     tu.amount = std::clamp(ju.value("amount", 1.0f), 0.0f, 1.0f);
@@ -552,6 +555,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                     r.sourceMediaId = jr.value("source", "");
                     r.restoredMediaId = jr.value("restored", "");
                     r.active = jr.value("active", true);
+                    r.pending = jr.value("pending", false);
                     r.noise = jr.value("noise", false);
                     r.noiseDb = std::clamp(jr.value("noiseDb", 12.0f), 0.0f, 40.0f);
                     r.noiseSensitivity = std::clamp(jr.value("noiseSensitivity", 1.0f), 0.1f, 5.0f);
@@ -818,10 +822,11 @@ bool saveProjectFile(const fs::path& file, const Project& p, const MediaPool& po
     return writeFileAtomic(file, text, error);
 }
 
-bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& media, std::string& error) {
+bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& media, std::string& error, bool* damaged) {
+    if (damaged) *damaged = false;  // si no se deja leer ahora, no se sabe
     std::string text;
     if (!readFileToString(file, text, error)) return false;
-    return deserializeProject(text, file.parent_path(), out, media, error);
+    return deserializeProject(text, file.parent_path(), out, media, error, damaged);
 }
 
 fs::path lastGoodBackup(const fs::path& file) {

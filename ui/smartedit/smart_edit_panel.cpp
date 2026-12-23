@@ -158,7 +158,7 @@ void App::smartPreview(const std::string& clipId) {
 bool App::smartStripSilence(std::string& error, std::string& done) {
     const auto ids = smartTargets(error);
     if (ids.empty()) return false;
-    beginEdit("Quitar silencios");
+    const Project before = project_;   // si no hay nada que hacer, no queda ni el paso de deshacer
     size_t pieces = 0, touched = 0;
     double removedSec = 0;
     for (const auto& id : ids) {
@@ -176,11 +176,11 @@ bool App::smartStripSilence(std::string& error, std::string& done) {
         pieces += out.size();
         ++touched;
     }
-    endEdit();
     if (touched == 0) {
         error = "No hay silencios que quitar con estos ajustes";
         return false;
     }
+    endEdit(before, "Quitar silencios");
     char b[200];
     std::snprintf(b, sizeof b, "Silencios quitados: %.1f s en %s (quedan %s)", removedSec,
                   plural(touched, "clip", "clips").c_str(), plural(pieces, "trozo", "trozos").c_str());
@@ -249,10 +249,11 @@ bool App::smartBreaths(float db, bool remove, std::string& error, const std::vec
         auto fail = [&](const std::string& e) {
             say(*this, e, kYellow);
             if (fromCmd) producerSay("No pude tocar las respiraciones: " + e, kRed);
+            if (fromCmd && cancel->load()) producerMissed();   // si no las había, lo demás se puede hacer igual
         };
         if (!hasProject_ || project_.id != pid || cancel->load()) return fail("Cancelado");
         size_t total = 0, changed = 0;
-        beginEdit(remove ? "Quitar respiraciones" : "Bajar respiraciones");
+        const Project before = project_;
         for (size_t i = 0; i < found.size() && i < items->size(); ++i) {
             const auto& it = (*items)[i];
             const Clip* c = project_.findClip(it.id);
@@ -261,8 +262,8 @@ bool App::smartBreaths(float db, bool remove, std::string& error, const std::vec
             total += found[i].size();
             changed += size_t(smartedit::attenuateRanges(project_, it.id, found[i], db, remove, int64_t(0.01 * it.sr)));
         }
-        endEdit();
         if (changed == 0) return fail(total ? "Los clips han cambiado mientras se buscaba" : "No se han encontrado respiraciones");
+        endEdit(before, remove ? "Quitar respiraciones" : "Bajar respiraciones");
         char b[160];
         if (remove)
             std::snprintf(b, sizeof b, "%s quitadas", plural(changed, "respiración", "respiraciones").c_str());
@@ -271,7 +272,7 @@ bool App::smartBreaths(float db, bool remove, std::string& error, const std::vec
         say(*this, b, kGreen);
         if (fromCmd) producerSay(b, kGreen);
         if (!smart_.previewClip.empty()) smartPreview(smart_.previewClip);
-    }, [this](const std::string&) { smart_.running = false; });
+    }, [this](const std::string&) { smart_.running = false, producerMissed(); });
     return true;
 }
 
@@ -283,7 +284,7 @@ bool App::smartSplit(bool quantize, std::string& error, std::string& done) {
         error = "Elige una rejilla (Ajuste) para cuantizar";
         return false;
     }
-    beginEdit(quantize ? "Dividir por golpes y cuantizar" : "Dividir por golpes");
+    const Project before = project_;
     size_t hits = 0, clips = 0;
     int moved = 0;
     for (const auto& id : ids) {
@@ -305,11 +306,11 @@ bool App::smartSplit(bool quantize, std::string& error, std::string& done) {
                                                int64_t(0.002 * sr));
         }
     }
-    endEdit();
     if (clips == 0) {
         error = "No se han encontrado golpes (sube la sensibilidad)";
         return false;
     }
+    endEdit(before, quantize ? "Dividir por golpes y cuantizar" : "Dividir por golpes");
     done = plural(hits, "golpe", "golpes") + " en " + plural(clips, "clip", "clips") +
            (quantize ? ", " + std::to_string(moved) + " movidos a la rejilla" : "");
     if (!smart_.previewClip.empty() && project_.findClip(smart_.previewClip)) smartPreview(smart_.previewClip);
@@ -319,7 +320,7 @@ bool App::smartSplit(bool quantize, std::string& error, std::string& done) {
 bool App::smartTrimStart(std::string& error, std::string& done) {
     const auto ids = smartTargets(error);
     if (ids.empty()) return false;
-    beginEdit("Recortar hasta el primer golpe");
+    const Project before = project_;
     int n = 0;
     for (const auto& id : ids) {
         const Clip* c = project_.findClip(id);
@@ -331,11 +332,11 @@ bool App::smartTrimStart(std::string& error, std::string& done) {
         if (tr.empty() || tr.front() <= pre) continue;
         if (edit::trimClipStart(project_, id, c->start + tr.front() - pre, mediaFramesOf(*this, c->mediaId))) ++n;
     }
-    endEdit();
     if (n == 0) {
         error = "Nada que recortar: los clips ya empiezan en su primer golpe";
         return false;
     }
+    endEdit(before, "Recortar hasta el primer golpe");
     done = plural(size_t(n), "clip recortado", "clips recortados") + " hasta su primer golpe";
     return true;
 }
@@ -458,11 +459,11 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
             } next{this};
             auto fail = [&](const std::string& e) {
                 say(*this, e, kYellow);
-                if (fromCmd) producerSay("No pude alinear: " + e, kRed);
+                if (fromCmd) producerSay("No pude alinear: " + e, kRed), producerMissed();
             };
             if (!hasProject_ || project_.id != pid || cancel->load()) return fail("Cancelado");
             if (outs->empty()) return fail(err->empty() ? "No se ha alineado nada" : *err);
-            beginEdit("Alinear dobles");
+            const Project before = project_;
             double b = 0, a = 0;
             size_t n = 0;
             for (const auto& o : *outs) {
@@ -490,16 +491,16 @@ bool App::smartAlign(const std::string& guideTrackId, std::string& error, const 
                 a += o.after;
                 ++n;
             }
-            endEdit();
-            platform::persistStorage();
             if (n == 0) return fail("Los clips han cambiado mientras se alineaban");
+            endEdit(before, "Alinear dobles");
+            platform::persistStorage();
             char msg[220];
             std::snprintf(msg, sizeof msg, "%s con '%s': desfase medio %.0f ms -> %.0f ms", plural(n, "clip alineado", "clips alineados").c_str(),
                           guideName.c_str(), b / double(n), a / double(n));
             say(*this, msg, kGreen);
             if (fromCmd) producerSay(msg, kGreen);
         };
-    }, [this](const std::string&) { smart_.running = false; });
+    }, [this](const std::string&) { smart_.running = false, producerMissed(); });
     return true;
 }
 

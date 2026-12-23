@@ -2,6 +2,9 @@
 
 #include <algorithm>
 
+#include "services/restore/clip_restore.h"
+#include "services/tune/clip_tune.h"
+
 namespace surge {
 
 Unready unready(const Project& p, const MediaPool& pool, int64_t start, int64_t end) {
@@ -30,8 +33,8 @@ Unready unready(const Project& p, const MediaPool& pool, int64_t start, int64_t 
             look(c.mediaId, from, c.name);
             // Y lo que se esta calculando para el, aunque de momento suene como antes.
             if (!c.stretch.empty()) look(c.stretch.stretchedMediaId, c.stretch.sourceMediaId, c.name);
-            if (!c.tune.empty()) look(c.tune.tunedMediaId, c.tune.sourceMediaId, c.name);
-            if (!c.restore.empty()) look(c.restore.restoredMediaId, c.restore.sourceMediaId, c.name);
+            if (!c.tune.empty()) look(tune::tuneMediaId(c.tune), c.tune.sourceMediaId, c.name);
+            if (!c.restore.empty()) look(restore::restoreMediaId(c.restore), c.restore.sourceMediaId, c.name);
         }
         if (sounds && t.isInstrument() && t.instrument.type == InstrumentType::Sampler) look(t.instrument.sampleMediaId, "", t.name);
     }

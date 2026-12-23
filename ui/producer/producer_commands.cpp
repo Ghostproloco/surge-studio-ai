@@ -160,8 +160,33 @@ static bool level(App& app, const std::string& arg, std::string& r) {
     return r = "Midiendo...", true;
 }
 
+// Cuál suena más fuerte: todas las que suenan, de más a menos.
+static bool ranking(App& app, std::string& r) {
+    Strs ids;
+    const bool solo = std::any_of(app.project_.tracks.begin(), app.project_.tracks.end(), [](const Track& t) { return t.solo; });
+    for (const Track& t : app.project_.tracks)
+        if (!t.clips.empty() && !t.mute && (!solo || t.solo)) ids.push_back(t.id);
+    if (!app.producerMeasure("Midiendo las pistas", app.project_, ids, [&app, ids](const App::Measured& m) {
+            std::vector<std::pair<double, std::string>> loud;
+            for (const std::string& id : ids)
+                if (const Track* t = app.project_.findTrack(id); t && m.count(id) && m.at(id).integratedLufs > -70) loud.push_back({m.at(id).integratedLufs + double(t->volumeDb), "«" + t->name + "»"});
+            if (loud.empty()) return app.producerSay("No suena ninguna pista.", kYellow);
+            std::stable_sort(loud.begin(), loud.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            Strs lines;
+            for (size_t i = 0; i < std::min<size_t>(loud.size(), 8); ++i) {
+                const std::string v = dB(loud[i].first);
+                lines.push_back(loud[i].second + ": " + v.substr(0, v.size() - 3) + " LUFS");
+            }
+            if (loud.size() > 8) lines.push_back("Y " + std::to_string(loud.size() - 8) + " más, por debajo");
+            app.producerSay(loud.size() == 1 ? "Solo suena " + loud[0].second + "." : "La que más fuerte suena es " + loud[0].second + ". De más a menos:", 0, lines);
+        }))
+        return r = "No suena ninguna pista", false;
+    return r = "Midiendo...", true;
+}
+
 // Lo que se contesta con una medida suelta: en qué tono está, a qué tempo va, a cuánto suena una pista. La canción entera la escucha producerListen.
 static bool listen(App& app, const std::string& topic, std::string& r) {
+    if (topic == "pistas") return ranking(app, r);
     const Track* t = topic == "pista" ? app.project_.findTrack(app.selectedTrack_) : nullptr;
     if (topic == "tono" || topic == "tempo") {
         struct Work {
@@ -237,7 +262,7 @@ void App::producerCommands() {
         commands_.push_back({name, label, hint, [=, this](const std::string& a, std::string& r) { return needTrack(r) && apply(step, r, [&] { return f(selectedTrack_, a); }); }});
     };
     const auto onProject = [=, this](const char* name, const char* label, const char* hint, const char* step, std::function<moves::Result(const std::string&)> f) {
-        commands_.push_back({name, label, hint, [=, this](const std::string& a, std::string& r) { return needProject(r) && apply(step, r, [&] { return f(a); }); }});
+        commands_.push_back({name, label, hint, [=](const std::string& a, std::string& r) { return needProject(r) && apply(step, r, [&] { return f(a); }); }});
     };
     const auto say = [](bool ok, const std::string& text) { return moves::Result{ok, text}; };
 
@@ -286,14 +311,21 @@ void App::producerCommands() {
         if (!what) return say(false, "Escribe qué quitar: ruido, clics o picos");
         const Track t = *project_.findTrack(id);
         int n = 0;
+        std::string lost;   // sin su audio no hay nada que limpiar
         for (const Clip& c : t.clips) {
             if (c.mediaId.empty() || !c.tune.empty()) continue;
+            const auto m = pool_.get(c.restore.empty() ? edit::stretchSource(c) : c.restore.sourceMediaId);
+            if (!m || (m->missing && !m->buffer)) {
+                lost = c.name;
+                continue;
+            }
             ClipRestore d = c.restore;
             d.*what = true;
             restoreSet(c.id, d);
             ++n;
         }
-        return say(n > 0, n ? "Limpiando «" + t.name + "»" : "No hay nada que limpiar en «" + t.name + "»: es de un instrumento, o ya está afinada nota a nota");
+        if (!lost.empty()) toast("«" + lost + "» no se puede limpiar: no se encuentra su audio.", kYellow, 8);
+        return say(n > 0, n ? "Limpiando «" + t.name + "»" : !lost.empty() ? "No encuentro el audio de «" + t.name + "»" : "No hay nada que limpiar en «" + t.name + "»: es de un instrumento, o ya está afinada nota a nota");
     });
     onTrack("track.sidechain", "Que la pista (u otras) baje cada vez que suene otra", "Bombo [id|id]", "Apartar una pista de otra", [=, this](auto& id, auto& a) {
         for (const Track& t : project_.tracks) {
@@ -524,15 +556,13 @@ void App::producerCommands() {
     commands_.push_back({"project.save_as", "Guardar la canción con otro nombre (en otra carpeta; la de antes se queda)", "nombre", [=, this](const std::string& a, std::string& r) {
         if (!needProject(r)) return false;
         if (a.empty()) return r = "Falta el nombre", false;
-        const std::string was = project_.name;
-        project_.name = a;
-        if (!saveProjectAs(settings_.projectsDir, a)) return project_.name = was, r = "No se ha podido guardar", false;
+        if (!saveProjectAs(settings_.projectsDir, a)) return r = "No se ha podido guardar", false;
         return r = "Guardada como «" + a + "»", true;
     }});
 
     // ---- Medir y escuchar ----
     commands_.push_back({"producer.level", "Poner varias pistas igual de fuertes, midiéndolas", "id|id", [=, this](const std::string& a, std::string& r) { return needProject(r) && level(*this, a, r); }});
-    commands_.push_back({"producer.listen", "Escuchar la canción y decir qué está bien y qué no", "todo|voz|volumen|recortes|movil|tono|tempo|pista", [=, this](const std::string& a, std::string& r) {
+    commands_.push_back({"producer.listen", "Escuchar la canción y decir qué está bien y qué no", "todo|voz|volumen|recortes|movil|tono|tempo|pista|pistas", [=, this](const std::string& a, std::string& r) {
         if (!needProject(r)) return false;
         if (!producer_.stepping) {   // desde el buscador: como si se le pidiera en la conversación, que es donde contesta
             if (producer_.running || producer_.thinking) return r = "El asistente todavía está con otra cosa", false;
@@ -542,8 +572,8 @@ void App::producerCommands() {
             return r = "Escuchando...", true;
         }
         const Track* const t = a == "pista" ? project_.findTrack(selectedTrack_) : nullptr;
-        const bool voice = t && isVocalRole(t->role) && !t->isInstrument();
-        if (a == "tono" || a == "tempo" || (a == "pista" && !voice)) return listen(*this, a, r);
+        const bool voice = t && isVocalRole(ear::roleOf(*t)) && !t->isInstrument();
+        if (a == "tono" || a == "tempo" || a == "pistas" || (a == "pista" && !voice)) return listen(*this, a, r);
         r = "Escuchando...";
         return producerListen(voice ? "voz" : a.empty() ? "todo" : a, r);
     }});

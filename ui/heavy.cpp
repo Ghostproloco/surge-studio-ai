@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "services/export/exporter.h"
+#include "services/util/failure.h"
 #include "ui/app.h"
 #include "ui/platform/file_dialogs.h"
 
@@ -12,7 +13,7 @@ namespace surge::heavy {
 namespace {
 
 #ifdef SURGE_NO_THREADS
-bool g_none = false;  // en este navegador no hay trabajadores: todo aqui
+double g_later = 0;  // el ultimo no llego a arrancar: hasta entonces, todo aqui
 
 // Un encargo en marcha. look() mira como va, una vez por fotograma; falso cuando ya no hay nada que esperar.
 struct Errand {
@@ -22,6 +23,7 @@ struct Errand {
     double from = 0;  // por donde va la barra cuando empieza
     remote::Pack answer;
     bool stopped = false, never = false;  // despedido a medias; no ha llegado a arrancar
+    ~Errand() { platform::workStop(id); }  // por si se rompe a medias; si ya se habia ido, nada
 
     bool look(Job& job) {
         if (job.cancel.load() && cancel) cancel->store(true);
@@ -41,17 +43,18 @@ struct Errand {
                 return true;
             case 1: platform::workTake(id, answer.text, answer.audio); return false;
             case -2:
-                g_none = never = true;
+                never = true;
+                g_later = ImGui::GetTime() + 60;
                 platform::workStop(id);
                 return false;
-            default: platform::workStop(id); throw std::runtime_error(why);
+            default: platform::workStop(id); throw Told(why);
         }
     }
 };
 using ErrandPtr = std::shared_ptr<Errand>;
 
 ErrandPtr send(const std::string& kind, const std::string& text, int rate, Cancel cancel, std::function<void(double)> tell) {
-    const int id = g_none ? 0 : platform::workStart(kind, text, rate);
+    const int id = ImGui::GetTime() < g_later ? 0 : platform::workStart(kind, text, rate);
     if (!id) return nullptr;
     const auto e = std::make_shared<Errand>();
     e->id = id;
@@ -66,29 +69,38 @@ std::function<void(double)> into(std::shared_ptr<std::atomic<float>> p) {
     return [p](double v) { if (p) p->store(float(v)); };
 }
 void feed(const Errand& e, const AudioBuffer& b) {
-    platform::workFeed(e.id, b.channels[0].data(), b.channels.size() > 1 ? b.channels[1].data() : nullptr, int(b.frames));
+    if (!platform::workFeed(e.id, b.channels[0].data(), b.channels.size() > 1 ? b.channels[1].data() : nullptr, int(b.frames))) throw std::bad_alloc();
 }
+using Audio = std::function<std::shared_ptr<const AudioBuffer>()>;
 
 // Lo de siempre: se manda el audio y se espera. 'back' recibe la respuesta, o nada si se ha cancelado; 'here' lo hace aqui, si el
-// trabajador no llega a arrancar.
-void wait(App& app, const std::string& label, ErrandPtr e, const AudioBuffer* audio, std::function<void(const remote::Pack*)> back, std::function<void()> here, JobManager::Failed failed) {
-    if (audio) feed(*e, *audio);
-    platform::workGo(e->id);
-    app.jobs_.submitSteps(label, [e](Job& job) { return e->look(job); }, [e, back = std::move(back), here = std::move(here)] {
+// trabajador no llega a arrancar. El audio se prepara ya dentro del trabajo: si no cabe, falla el y no quien lo pide.
+void wait(App& app, const std::string& label, ErrandPtr e, Audio audio, std::function<void(const remote::Pack*)> back, std::function<void()> here, JobManager::Failed failed) {
+    app.jobs_.submitSteps(label, [e, audio = std::move(audio), sent = false](Job& job) mutable {
+        if (sent) return e->look(job);
+        if (audio) feed(*e, *audio());
+        platform::workGo(e->id);
+        return job.idle = sent = true;
+    }, [e, back = std::move(back), here = std::move(here)] {
         if (e->never) here();
         else back(e->stopped ? nullptr : &e->answer);
-    }, std::move(failed));
+    }, std::move(failed), true);
 }
 
 // La mezcla de un tramo, a ratos: entre bloque y bloque se atiende la pantalla.
 struct SlowMix {
     std::shared_ptr<RenderGraph> graph;
-    OfflineMix source;
+    int64_t from = 0, to = 0;
+    std::unique_ptr<OfflineMix> source;
     std::shared_ptr<AudioBuffer> audio = std::make_shared<AudioBuffer>();
     int64_t at = 0;
-    SlowMix(std::shared_ptr<RenderGraph> g, int64_t from, int64_t to) : graph(std::move(g)), source(*graph, from, to) { audio->allocate(2, std::max<int64_t>(0, to - from), graph->sampleRate); }
+    SlowMix(std::shared_ptr<RenderGraph> g, int64_t a, int64_t b) : graph(std::move(g)), from(a), to(b) {}
     bool step() {
-        const int n = at < audio->frames ? source.read(audio->channels[0].data() + at, audio->channels[1].data() + at) : 0;
+        if (!source) {
+            source = std::make_unique<OfflineMix>(*graph, from, to);
+            audio->allocate(2, std::max<int64_t>(0, to - from), graph->sampleRate);
+        }
+        const int n = at < audio->frames ? source->read(audio->channels[0].data() + at, audio->channels[1].data() + at) : 0;
         at += n;
         return n > 0;
     }
@@ -184,7 +196,7 @@ void master(App& app, const std::string& label, std::shared_ptr<RenderGraph> gra
 void tempo(App& app, const std::string& label, std::shared_ptr<AudioBuffer> mono, bool wantKey, std::function<void(const remote::Heard&)> done, JobManager::Failed failed) {
 #ifdef SURGE_NO_THREADS
     if (const auto e = send("tempo", remote::tempoOrder(wantKey), mono->sampleRate, nullptr, nullptr)) {
-        return wait(app, label, e, mono.get(), [=](const remote::Pack* answer) {
+        return wait(app, label, e, [mono] { return mono; }, [=](const remote::Pack* answer) {
             remote::Heard h;
             if (answer) remote::tempoAnswer(*answer, h);
             done(h);
@@ -211,7 +223,7 @@ void derived(App& app, const std::string& label, const remote::Recipe& how, Audi
              std::function<void(const remote::Derived&, std::shared_ptr<PeakCache>, bool cancelled)> done, JobManager::Failed failed) {
 #ifdef SURGE_NO_THREADS
     if (const auto e = source->channels.size() > 2 ? nullptr : send("derived", remote::derivedOrder(how), source->sampleRate, nullptr, into(progress))) {
-        return wait(app, label, e, source.get(), [=](const remote::Pack* answer) {
+        return wait(app, label, e, [source] { return source; }, [=](const remote::Pack* answer) {
             remote::Derived d;
             if (answer) remote::derivedAnswer(*answer, d);
             done(d, d.audio ? std::make_shared<PeakCache>(d.audio) : nullptr, answer == nullptr);
@@ -234,10 +246,12 @@ void notes(App& app, const std::string& label, AudioBufferPtr source, int64_t of
            std::function<void(std::shared_ptr<tune::Analysis>)> done, JobManager::Failed failed) {
 #ifdef SURGE_NO_THREADS
     if (const auto e = send("notes", "{}", source->sampleRate, nullptr, into(progress))) {
-        AudioBuffer mono;
-        mono.sampleRate = source->sampleRate, mono.frames = length;
-        mono.channels = {tune::monoRegion(*source, offset, length)};
-        return wait(app, label, e, &mono, [=](const remote::Pack* answer) {
+        return wait(app, label, e, [=] {
+            const auto mono = std::make_shared<AudioBuffer>();
+            mono->sampleRate = source->sampleRate, mono->frames = length;
+            mono->channels = {tune::monoRegion(*source, offset, length)};
+            return mono;
+        }, [=](const remote::Pack* answer) {
             auto a = std::make_shared<tune::Analysis>();
             done(answer && remote::notesAnswer(*answer, *a) ? a : nullptr);
         }, [=, &app] { notes(app, label, source, offset, length, progress, done, failed); }, failed);
@@ -257,22 +271,24 @@ void notes(App& app, const std::string& label, AudioBufferPtr source, int64_t of
 
 void breaths(App& app, const std::string& label, std::vector<std::vector<float>> voices, int sampleRate, Cancel cancel, Progress progress,
              std::function<void(const remote::Breaths&)> done, JobManager::Failed failed) {
-    const auto all = std::make_shared<AudioBuffer>();
     std::vector<int64_t> lengths;
-    all->sampleRate = sampleRate;
-    all->channels.resize(1);
-    for (const auto& v : voices) {
-        lengths.push_back(int64_t(v.size()));
-        all->channels[0].insert(all->channels[0].end(), v.begin(), v.end());
-    }
-    all->frames = int64_t(all->channels[0].size());
+    for (const auto& v : voices) lengths.push_back(int64_t(v.size()));
+    const auto each = std::make_shared<std::vector<std::vector<float>>>(std::move(voices));
+    const auto together = [each, sampleRate] {
+        const auto all = std::make_shared<AudioBuffer>();
+        all->sampleRate = sampleRate;
+        all->channels.resize(1);
+        for (const auto& v : *each) all->channels[0].insert(all->channels[0].end(), v.begin(), v.end());
+        all->frames = int64_t(all->channels[0].size());
+        return all;
+    };
 #ifdef SURGE_NO_THREADS
     if (const auto e = send("breaths", remote::breathsOrder(lengths), sampleRate, cancel, into(progress))) {
-        return wait(app, label, e, all.get(), [=](const remote::Pack* answer) {
+        return wait(app, label, e, together, [=](const remote::Pack* answer) {
             remote::Breaths b;
             if (answer) remote::breathsAnswer(*answer, b);
             done(b);
-        }, [=, &app] { breaths(app, label, voices, sampleRate, cancel, progress, done, failed); }, failed);
+        }, [=, &app] { breaths(app, label, *each, sampleRate, cancel, progress, done, failed); }, failed);
     }
 #endif
     app.jobs_.submit(label, [=](Job& job) -> std::function<void()> {
@@ -284,7 +300,7 @@ void breaths(App& app, const std::string& label, std::vector<std::vector<float>>
                 job.progress.store(p.load());
                 if (job.cancel.load() && cancel) cancel->store(true);
             });
-            b = remote::hearBreaths(*all, lengths, cancel ? cancel.get() : &job.cancel, &p);
+            b = remote::hearBreaths(*together(), lengths, cancel ? cancel.get() : &job.cancel, &p);
         }
         return [b, done] { done(b); };
     }, failed);
@@ -295,7 +311,7 @@ void voice(App& app, const std::string& label, std::shared_ptr<RenderGraph> grap
 #ifdef SURGE_NO_THREADS
     if (const auto e = send("voice", remote::voiceOrder(q), raw ? raw->sampleRate : graph->sampleRate, cancel, into(progress))) {
         const auto mix = raw ? nullptr : std::make_shared<SlowMix>(graph, from, to);
-        const auto audio = raw ? raw : mix->audio;
+        const auto audio = raw ? raw : mix->audio;   // el de la mezcla se va llenando
         const auto back = [=](const remote::Pack* answer) {
             const auto h = std::make_shared<remote::VoiceHeard>();
             if (q.known) h->report = *q.known;
@@ -303,7 +319,7 @@ void voice(App& app, const std::string& label, std::shared_ptr<RenderGraph> grap
             done(audio, answer ? h : nullptr);
         };
         const auto here = [=, &app] { voice(app, label, graph, from, to, raw, q, cancel, progress, done, failed); };
-        return raw ? wait(app, label, e, raw.get(), back, here, failed) : waitMix(app, label, e, mix, 0.25, [audio] { return audio; }, back, here, failed);
+        return raw ? wait(app, label, e, [raw] { return raw; }, back, here, failed) : waitMix(app, label, e, mix, 0.25, [audio] { return audio; }, back, here, failed);
     }
 #endif
     app.jobs_.submit(label, [=](Job& job) -> std::function<void()> {

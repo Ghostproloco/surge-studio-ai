@@ -8,7 +8,7 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
   «quita los primeros diez segundos». Todo en tu ordenador, sin internet.
 - **Es una conversación**: «un poco más», «te has pasado», «lo mismo en los coros», «no, mejor baja el beat», «deshaz». Lo que no entiende lo pregunta con botones, y lo dudoso lo confirma antes.
 - **Escuchar la canción**: la oye entera y te dice qué está bien y qué no, en qué segundo (se pulsa y se oye) y por qué importa. Si la voz se entiende, si se rompe, si el estribillo levanta, si hay ruido,
-  si el autotune va en otro tono, si en un móvil se pierde algo, si le falta masterizar.
+  si el autotune va en otro tono, si en un móvil se pierde algo o no se oye el 808, si le falta masterizar. También mide cuál es la pista que más suena.
 - **Cada cosa se arregla con su botón, y «Arreglar todo» las arregla de una vez**: después la vuelve a escuchar y cuenta qué ha cambiado («la voz se entiende mejor: de 25 a 53 sobre 100»). Todo se deshace.
 - La ventana es nueva: cada propuesta es una tarjeta con lo que va a hacer, cómo va y su «Deshacer». Se abre también desde el inicio, y en estrecho cabe entera.
 - También cambia el aspecto: «pon el tema oscuro», «las luces al ritmo de la música», «haz la letra más grande».
@@ -28,6 +28,30 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 ### Grabar
 - La lista de tomas ya no enseña trozos de un instante como si fueran tomas.
 - «Volver a intentarlo» de una toma que no cupo dice lo que dura, y no la mete en otra canción.
+
+### Guardar, recuperar y exportar
+- **Dos audios que se llaman igual ya no acaban en el mismo archivo** al guardar después de quitar el USB del que venían.
+- **Si al guardar no se puede escribir un audio, la canción sigue «sin guardar»** y al salir pregunta. «Guardar como» en otra carpeta se lo lleva todo, y si falla no le cambia el nombre a la de antes.
+- Un proyecto hecho con una versión más nueva del programa ya no se trata como dañado, ni se cambia por una copia vieja.
+- Si el disco de la canción no está conectado al recuperarla, lo dice y espera. La toma que quedó a medias en él no se olvida.
+- Al exportar pistas sueltas o un clip, avisa de los audios que faltan en lo que se exporta, y solo de esos.
+- Las notas copiadas a una canción de otra frecuencia (44,1 y 48 kHz) caen en su compás.
+- Con una pregunta delante, las teclas ya no tocan la canción de detrás. La copia interna de recuperación no sale en Recientes.
+- Exportar justo después de cambiar una afinación o una limpieza espera a que esté hecha.
+
+### También
+- **Las instrumentales con sub limpio (reggaetón romántico, trap melódico, R&B) se oyen también en un móvil**: el bajo lleva armónicos, con los mismos graves y el mismo volumen.
+- Lo que limpias o afinas suena en cuanto está calculado, aunque cierres antes de que acabe o cortes el clip mientras tanto.
+- La mezcla automática no pisa lo que cambies en una pista mientras mide: la deja como está y lo dice.
+- Los avisos que salen con la ventana minimizada siguen ahí al volver. Cerrar desde la barra de tareas enseña la pregunta.
+- «Quitar silencios», «Bajar respiraciones» y las demás no dejan un paso de deshacer si no había nada que hacer.
+- El autotune, sin la tonalidad puesta, corrige al semitono más cercano en vez de llevar la voz a La menor.
+- En «Voz inteligente», cambiar dos opciones seguidas propone la cadena de las dos.
+
+### Versión web
+- **Publicar una versión nueva ya no rompe las páginas abiertas**: siguen con la suya hasta que se recargan.
+- Si no hay memoria para un trabajo largo, falla ese trabajo y lo dice: el estudio sigue. Y se puede volver a pedir.
+- Un trabajo que espera ya no hace cola detrás de una exportación, y se puede cancelar. Exportar con la pestaña escondida no corta la música.
 
 ## 1.11.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
 Instrumentales a petición, canciones cantadas desde tu letra con una voz entrenada, y una versión web que ya no pierde trabajo.

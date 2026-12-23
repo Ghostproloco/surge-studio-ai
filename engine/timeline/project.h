@@ -53,6 +53,7 @@ struct ClipTune {
     int64_t sourceOffset = 0;   // inicio de la region afinada dentro del original
     int64_t length = 0;         // duracion de la region (= del medio afinado)
     bool active = true;         // suena la version afinada (falso = el original, para comparar)
+    bool pending = false;       // y en cuanto este calculada tiene que sonar ella
     int key = 9;                // 0 = Do
     int scale = 2;              // pitch::Scale
     float amount = 1.0f;        // 0..1
@@ -69,6 +70,7 @@ struct ClipRestore {
     std::string sourceMediaId;    // vacio = clip sin restaurar
     std::string restoredMediaId;
     bool active = true;           // suena lo restaurado (falso = el original, para comparar)
+    bool pending = false;         // y en cuanto este calculado tiene que sonar eso
     bool noise = false;
     float noiseDb = 12.0f;        // reduccion maxima
     float noiseSensitivity = 1.0f;
@@ -484,6 +486,8 @@ struct ClipClipboard {
     bool empty() const { return items.empty(); }
 };
 ClipClipboard copyClips(const Project& p, const std::vector<std::string>& clipIds);
+// Lo copiado en una cancion a 'from' Hz, para pegarlo en otra a 'to': las notas siguen durando lo mismo. Solo clips MIDI.
+ClipClipboard notesAtRate(ClipClipboard cb, int from, int to);
 // Pega en 'at' empezando en la pista 'firstTrackIndex'. Si faltan pistas por debajo
 // se crean. Devuelve los ids nuevos.
 std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int firstTrackIndex, int64_t at);

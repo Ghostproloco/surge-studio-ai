@@ -119,6 +119,7 @@ void tellBack(App& app, const std::string& text, unsigned color = kGreen) {
 void fail(App& app, const std::string& what) {
     app.sg_->error = what;
     app.toast(what, kRed, 10);
+    if (app.sg_->tell) app.producerMissed();
     tellBack(app, what, kRed);
 }
 
@@ -230,7 +231,11 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
         const beat::BeatBuild* const b = &made->build;
         auto& sg = *app.sg_;
         sg.stage = Stage::Idle;
-        if (cancel->load() || app.project_.id != projectId) return;   // cancelado, o se abrió otro proyecto
+        if (app.project_.id != projectId) return;   // se abrió otro proyecto
+        if (cancel->load()) {
+            if (sg.tell) app.producerMissed();
+            return tellBack(app, "La canción se ha quedado sin hacer: se canceló.", kYellow);
+        }
         if (!b->ok) return fail(app, b->error.empty() ? "La instrumental no ha salido. Vuelve a intentarlo." : b->error);
         Song next = s;
         if (!fresh) {   // si mientras tanto se ha tocado la canción, el cambio se hace sobre lo que hay ahora
@@ -449,6 +454,7 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
                     const int left = sg.now.has ? int(sg.now.pending.size()) : 0;
                     const std::string text = left ? "He dejado de cantar. " + std::string(left == 1 ? "Queda 1 verso" : "Quedan " + std::to_string(left) + " versos") + " por cantar." : std::string("He dejado de cantar. No ha cambiado nada en tu canción.");
                     app.toast(text, kText2, 6);
+                    if (sg.tell) app.producerMissed();
                     tellBack(app, text, kYellow);
                 } else {
                     sg.tools = {};  // puede que falte una pieza que antes estaba: se vuelve a mirar, y el siguiente «Cantar» la pone
@@ -503,6 +509,7 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
         discard(*t);
         app.sg_->stage = Stage::Idle;
         app.sg_->queue.clear();
+        if (std::exchange(app.sg_->tell, false)) app.producerMissed();
     });
 }
 
@@ -850,7 +857,7 @@ void sing(App& app, std::vector<std::string> lines) {
 
 void again(App& app, const std::string& line, bool melody) {
     auto& sg = *app.sg_;
-    if (sg.stage == Stage::Singing || sg.stage == Stage::Mixing) {   // se hace en cuanto acabe
+    if (sg.stage == Stage::Guide || sg.stage == Stage::Singing || sg.stage == Stage::Mixing) {   // se hace en cuanto acabe
         for (SongUi::Ask& a : sg.queue)
             if (a.line == line) {
                 a.melody = a.melody || melody;

@@ -88,6 +88,7 @@ TrackRole guessRoleFromName(const std::string& name);
 
 struct AutoMixPrep {
     Project planned;                    // copia con la estructura nueva (cadenas, bus, envios)
+    Project before;                     // y como estaba: lo que se cambie mientras se mide no se pisa
     std::vector<std::string> measure;   // pistas que hay que medir
     std::vector<std::string> notes;
     std::string error;
@@ -102,10 +103,11 @@ AutoMixPrep prepareAutoMix(const Project& p);
 Project autoMixSoloProject(const Project& planned, const std::string& trackId);
 
 // Ajusta los faders de 'prep.planned' con lo medido (LUFS de cada pista sola con el fader a 0 dB).
-void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs);
+// 'now': el proyecto como está al acabar de medir; de las pistas que se hayan tocado mientras tanto no se cuenta un volumen que no se les va a poner.
+void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs, const Project* now = nullptr);
 
 // Lleva a 'dst' lo planificado (efectos, volumen, panorama y envíos de cada pista y los buses nuevos).
 // Las pistas que ya no existen se ignoran.
-void applyAutoMix(Project& dst, const Project& planned);
+std::vector<std::string> applyAutoMix(Project& dst, const AutoMixPrep& prep);
 
 }  // namespace surge

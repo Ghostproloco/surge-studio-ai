@@ -129,6 +129,38 @@ TEST(toma_a_medias_vuelve_a_su_sitio) {
     voice.close(err), room.close(err);
 }
 
+TEST(recuperacion_con_el_disco_sin_conectar) {
+    const fs::path d = tempDir("disco_fuera"), rec = d / "Recovery", usb = d / "USB" / "Tema", away = d / "USB guardado";
+    std::string err;
+    std::error_code ec;
+    fs::create_directories(usb, ec);
+    put(usb / "Tema.surge", "{}");
+    WavStreamWriter w;
+    CHECK(w.open(usb / "Voz.wav", 1, 48000, err));
+    const std::vector<float> block(48000, 0.25f);
+    for (int i = 0; i < 3; ++i) CHECK(w.append(block.data(), 48000));
+    w.close(err);
+    recovery::Take t;
+    t.project = pathToUtf8(usb / "Tema.surge"), t.song = "Tema", t.start = 0;
+    t.lanes = {{"id1", "Voz", pathToUtf8(usb / "Voz.wav")}};
+    CHECK(recovery::writeTake(rec, t, err) && recovery::write(rec, "{}", t.project, "Tema", err));
+    // Sin el disco no se ofrece la toma, pero su nota espera, y la copia sabe que su canción está fuera.
+    fs::rename(d / "USB", away, ec);
+    recovery::Take r = recovery::findTake(rec);
+    CHECK(r.lanes.empty() && r.away && fs::exists(rec / "toma.json"));
+    recovery::Copy c = recovery::find(rec);
+    CHECK(c.ok && c.away && c.project.empty() && c.name == "Tema");
+    // Recuperada la canción sin ella, la nota se queda para cuando esté el disco.
+    recovery::clear(rec, r.away);
+    CHECK(!recovery::find(rec).ok && fs::exists(rec / "toma.json"));
+    fs::rename(away, d / "USB", ec);
+    r = recovery::findTake(rec);
+    CHECK(r.lanes.size() == 1 && !r.away && r.lanes[0].seconds > 2.5 && r.project == t.project);
+    // Si la carpeta está y el archivo no, es que se ha borrado: se acabó.
+    fs::remove(usb / "Voz.wav", ec);
+    CHECK(recovery::findTake(rec).lanes.empty() && !fs::exists(rec / "toma.json"));
+}
+
 TEST(recuperacion_lo_pendiente_no_lo_pisa_nadie) {
     const fs::path cfg = tempDir("mesa");
     std::string err;

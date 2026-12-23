@@ -221,24 +221,6 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
     std::vector<double> pRumble = blockPower(bandSignal(x, sr, 0, 100, 2), block, nb);
     prog(0.32);
 
-    // Ruido de fondo y nivel de la voz
-    std::vector<double> nonSilent;
-    for (double d : dbTot)
-        if (d > kSilentDb) nonSilent.push_back(d);
-    r.floorDb = percentile(nonSilent, 0.10);
-    r.activeDb = percentile(nonSilent, 0.95);
-    r.snrDb = r.activeDb - r.floorDb;
-    const double voiceGate = std::max(r.floorDb + 10.0, r.activeDb - 40.0);
-    std::vector<double> voiceBlocks;
-    std::vector<char> isVoice(nb, 0);
-    for (size_t k = 0; k < nb; ++k)
-        if (dbTot[k] > voiceGate) {
-            isVoice[k] = 1;
-            voiceBlocks.push_back(dbTot[k]);
-        }
-    r.voiceRatio = double(voiceBlocks.size()) / double(nb);
-
-
     // Tono (YIN de SURGE TUNE)
     pitch::Track tr = pitch::analyze(x.data(), int64_t(x.size()), sr, [&](float f) {
         prog(0.32 + 0.4 * f);
@@ -254,6 +236,34 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
         if (b < nb) voiced[b] = 1;
     }
     r.voicedRatio = tr.size() ? double(midis.size()) / double(tr.size()) : 0.0;
+
+    // Ruido de fondo y nivel de la voz
+    std::vector<double> nonSilent;
+    for (double d : dbTot)
+        if (d > kSilentDb) nonSilent.push_back(d);
+    r.floorDb = percentile(nonSilent, 0.10);
+    r.activeDb = percentile(nonSilent, 0.95);
+    // El ruido se oye cuando la voz calla: ratos seguidos, flojos y sin tono. Quien casi no calla los tiene mas bajos que ese
+    // percentil, que ahi ya es su propia voz. Si no hay ninguno, no se sabe.
+    std::vector<double> hush;
+    for (size_t k = 0, from = 0; k <= nb; ++k) {
+        if (k < nb && !voiced[k] && dbTot[k] > kSilentDb && dbTot[k] < r.floorDb + 4.0) continue;
+        if (k - from >= 5) hush.insert(hush.end(), dbTot.begin() + ptrdiff_t(from), dbTot.begin() + ptrdiff_t(k));
+        from = k + 1;
+    }
+    const bool noiseSeen = double(hush.size()) * double(block) / sr >= 0.25;
+    if (!hush.empty()) r.floorDb = std::min(r.floorDb, percentile(hush, 0.50));
+    r.snrDb = r.activeDb - r.floorDb;
+    const double voiceGate = std::max(r.floorDb + 10.0, r.activeDb - 40.0);
+    std::vector<double> voiceBlocks;
+    std::vector<char> isVoice(nb, 0);
+    for (size_t k = 0; k < nb; ++k)
+        if (dbTot[k] > voiceGate) {
+            isVoice[k] = 1;
+            voiceBlocks.push_back(dbTot[k]);
+        }
+    r.voiceRatio = double(voiceBlocks.size()) / double(nb);
+
     {
         // Picos de las partes cantadas (sin eses, golpes ni recortes sueltos): lo que debe comprimir el compresor.
         std::vector<double> pk = blockPeakDb(x, block, nb), vp, all;
@@ -292,6 +302,18 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
             w += n.frames();
         }
         r.meanDetuneCents = w > 0 ? acc / w : 0.0;
+        // Una nota que dura y no se va, aunque vibre, es cantada; al hablar, el tono no para de moverse.
+        double held = 0;
+        const double seconds = double(tr.hop) / sr;
+        for (const auto& n : notes) {
+            std::vector<double> m;
+            for (int k = n.first; k <= n.last; ++k)
+                if (tr.voiced(size_t(k))) m.push_back(tr.midi[size_t(k)]);
+            if (double(m.size()) * seconds < 0.3) continue;
+            const auto half = m.begin() + long(m.size() / 2);
+            if (std::fabs(percentile({m.begin(), half}, 0.5) - percentile({half, m.end()}, 0.5)) <= 0.4 && percentile(m, 0.85) - percentile(m, 0.15) <= 1.8) held += double(m.size());
+        }
+        r.sungRatio = held / double(midis.size());
     }
     prog(0.75);
 
@@ -395,7 +417,7 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
     if (r.activeDb < -40.0)
         add(Severity::Warning, "low", fmt("Toma muy baja: la voz ronda %.0f dBFS.", r.activeDb),
             "Sube la ganancia de la interfaz al grabar (no el fader): así el ruido queda más lejos.");
-    if (r.snrDb < 30.0)
+    if (r.snrDb < 30.0 && noiseSeen)
         add(r.snrDb < 20.0 ? Severity::Problem : Severity::Warning, "noise",
             fmt2("Ruido de fondo alto: %.0f dBFS (la voz está solo %.0f dB por encima).", r.floorDb, r.snrDb),
             "Usa Restaurar audio > Reducir ruido antes de comprimir (la compresión sube el ruido). La cadena "

@@ -133,6 +133,7 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
 std::vector<std::string> commandOptions(const std::string& argHint) {
     std::string s = argHint;
     if (s.size() > 2 && s.front() == '[' && s.back() == ']') s = s.substr(1, s.size() - 2);
+    if (const size_t k = s.find(" ["); k != std::string::npos) s.resize(k);  // "eq|reverb [cuánto]": se elige y ya
     if (s.find('|') == std::string::npos) return {};
     for (unsigned char c : s)
         if (!(std::islower(c) || std::isdigit(c) || c == '|' || c == '_' || c == '-')) return {};

@@ -160,10 +160,10 @@ void App::producerAnswer(const lang::Reply& r, const std::string& request, bool 
     if (r.kind == lang::Reply::Kind::No) {
         producerDrop();
         if (!r.plan.reply.empty()) producerSay(r.plan.reply, 0);
-        return;
+        return producerLater();
     }
     ProducerPlan plan = r.plan;
-    if (const ProducerMsg* m = producerCard(); m && plan.steps.size() == 1 && plan.steps[0].command == "history.undo" && m->undoSteps > 1 && m->undoMark == history_.undoCount())
+    if (const ProducerMsg* m = producerCard(); m && plan.steps.size() == 1 && plan.steps[0].command == "history.undo" && m->undoSteps > 1 && m->undoTop && m->undoTop == history_.topId())
         plan.steps[0].arg = std::to_string(m->undoSteps);   // «deshaz» deshace entero lo último que se hizo
     const std::vector<ProducerStep>& steps = plan.steps;
     std::vector<std::string> warnings = r.plan.problems;
@@ -214,7 +214,7 @@ void App::producerDrop() {
 void App::producerExecute() {
     auto& P = producer_;
     if (!P.hasPending || P.running) return;
-    P.hasPending = P.failed = false;
+    P.hasPending = P.failed = P.missed = false;
     P.doing = -1;
     P.queue.clear();
     int line = 0, edits = 0;
@@ -245,10 +245,17 @@ void App::producerHalt() {
     P.failed = true;
 }
 
-void App::producerStop() {
+// Lo que estaba en marcha se ha cancelado o no ha salido. Si lo hacía el asistente, ahí se para: lo siguiente contaba con ello. Los
+// arreglos de una escucha no dependen unos de otros: se sigue con los demás.
+void App::producerMissed() {
+    if (!producer_.running) return;
+    producer_.missed = true;
+    if (producer_.fixing.second >= 0) producerHalt();
+}
+
+// Cancela los trabajos largos que haya puesto en marcha.
+void App::producerCancelJobs() {
     auto& P = producer_;
-    producerHalt();
-    P.later.clear();
     const auto stop = [](bool on, const std::shared_ptr<std::atomic<bool>>& c) {
         if (on && c) c->store(true);
     };
@@ -256,18 +263,49 @@ void App::producerStop() {
     stop(smart_.running, smart_.cancel), stop(bt_->changing, bt_->changeCancel);
     if (export_.running && export_.progress) export_.progress->cancel.store(true);
     if (songui::busy(*sg_)) songui::cancel(*this);
+    for (Track& t : project_.tracks)
+        for (Clip& c : t.clips) c.restore.pending = false;   // lo que se estaba limpiando se queda como estaba
+}
+
+void App::producerStop() {
+    producerHalt();
+    producer_.later.clear();
+    producerCancelJobs();
     producerSay("Vale, lo dejo aquí.", kText2);
+}
+
+// Se cambia de canción. Lo que el asistente tuviera a medias era de la otra, salvo que la cambie uno de sus pasos.
+void App::producerLeave() {
+    auto& P = producer_;
+    for (ProducerMsg& m : P.log) m.undoTop = 0, m.undoSteps = 0;   // esos pasos de deshacer ya no están
+    if (P.stepping) {
+        if (std::exchange(P.grouped, false)) editGroup_ = std::max(0, editGroup_ - 1);
+        P.undoBefore = 0;
+        return;
+    }
+    if (P.running || P.hasPending)
+        if (ProducerMsg* m = producerCard()) {
+            m->text = P.running ? "Se ha quedado a medias: has cambiado de canción." : m->text;
+            m->card = P.running ? Card::Stopped : Card::Dropped, m->height = 0;
+            std::replace(m->ticks.begin(), m->ticks.end(), char(3), char(2));   // lo que se estaba haciendo
+        }
+    if (P.running) producerCancelJobs(), P.talk.dropped();
+    if (P.grouped) editGroup_ = std::max(0, editGroup_ - 1);
+    P.queue.clear(), P.later.clear();
+    P.running = P.grouped = P.hasPending = P.failed = P.missed = false;
+    P.doing = -1;
+    P.heard = 0, P.fixing = {0, 0}, P.before = nullptr;
 }
 
 void App::producerTick() {
     auto& P = producer_;
     if (!P.running) return;
     // Los pasos que van en segundo plano se esperan.
-    const auto busy = [&] { return P.autoRunning || master_.running || export_.running || export_.waiting || vocal_.running || vocal_.partsRunning || smart_.running || bt_->changing || songui::busy(*sg_) || restoring(); };
+    const auto busy = [&] { return P.autoRunning || master_.running || export_.running || export_.waiting || vocal_.running || vocal_.partsRunning || smart_.running || bt_->changing || songui::busy(*sg_) || (restoring() && !P.failed); };
     const auto mark = [&](int line, char how) {
         if (ProducerMsg* m = producerCard(); m && line >= 0 && size_t(line) < m->ticks.size()) m->ticks[size_t(line)] = how, m->height = 0;
     };
-    if (P.doing >= 0 && !busy()) mark(P.doing, P.failed ? 2 : 1), P.doing = -1;
+    if (P.doing >= 0 && !busy()) mark(P.doing, P.failed || P.missed ? 2 : 1), P.doing = -1, P.missed = false;
     while (!P.queue.empty() && !busy()) {
         const auto [step, line] = P.queue.front();
         P.queue.erase(P.queue.begin());
@@ -280,10 +318,11 @@ void App::producerTick() {
             if (ok && busy()) P.doing = line;
         }
         if (!ok) {
-            producerHalt();
+            // Lo demás se hace igual, salvo que haya que publicar o guardar lo que no ha salido.
+            if (P.fixing.second >= 0 && std::any_of(P.queue.begin(), P.queue.end(), [](const auto& q) { return oneOf(q.first, {"producer.auto", "project.save", "project.save_as"}) || starts(q.first.command, "render.") || starts(q.first.command, "master."); })) producerHalt();
             if (!result.empty() && std::string(".!?").find(result.back()) == std::string::npos) result += ".";
             producerSay(result.empty() ? "Eso no se ha podido hacer." : result, kYellow);
-            if (starts(step.command, "song.") && !platform::kIsWeb && !songui::blocked(*this).empty()) P.log.back().options = {{"Mis voces", "abre mis voces"}, {"Entrenar mi voz", "entrena mi voz"}};
+            if (oneOf(step, {"song.sing", "song.again", "song.voice"}) && !platform::kIsWeb && !songui::blocked(*this).empty()) P.log.back().options = {{"Mis voces", "abre mis voces"}, {"Entrenar mi voz", "entrena mi voz"}};
             continue;
         }
         if (step.command == "audio.analyze") producerSay(result, 0);   // aquí el resultado es la respuesta
@@ -291,29 +330,49 @@ void App::producerTick() {
         P.scrollDown = 2;
     }
     if (!P.queue.empty() || busy()) return;
+    ProducerMsg* m = producerCard();
+    const bool any = !m || std::find(m->ticks.begin(), m->ticks.end(), 1) != m->ticks.end();
     if (P.grouped) {
         P.grouped = false;
         editGroup_ = std::max(0, editGroup_ - 1);
-        endEdit();
+        if (any) endEdit();
+        else if (history_.undoCount() > P.undoBefore) history_.cancelLast(project_), republish();   // no ha cambiado nada: que no quede el paso
     }
     P.running = false;
-    ProducerMsg* m = producerCard();
-    const bool any = !m || std::find(m->ticks.begin(), m->ticks.end(), 1) != m->ticks.end();
-    any ? P.talk.done() : P.talk.dropped();
+    const bool talked = !P.fixing.first && !P.pendingRequest.empty();   // lo que se ha hecho es lo que se venía hablando
+    if (talked) any ? P.talk.done() : P.talk.dropped();
     if (m) {
         m->card = P.failed && !any ? Card::Stopped : Card::Done;
         if (m->text == kProposal) m->text = any ? "Hecho:" : "No ha podido ser:";
         m->undoSteps = history_.undoCount() - std::min(history_.undoCount(), P.undoBefore);
-        m->undoMark = m->undoSteps ? history_.undoCount() : 0;
-        m->options = P.failed ? std::vector<lang::Option>() : P.talk.next();
+        m->undoTop = m->undoSteps ? history_.topId() : 0;
+        m->options = P.failed || !talked ? std::vector<lang::Option>() : P.talk.next();
         m->height = 0;
     }
     if (P.fixing.first) producerFixed();
-    if (!P.later.empty()) {
-        const std::string next = P.later.front();
-        P.later.erase(P.later.begin());
-        producerRules(next);
-    }
+    producerLater();
+}
+
+// Lo que se pidió mientras hacía otra cosa, de uno en uno.
+void App::producerLater() {
+    auto& P = producer_;
+    if (P.running || P.thinking || P.hasPending || P.later.empty()) return;
+    const std::string next = P.later.front();
+    P.later.erase(P.later.begin());
+    producerRules(next);
+}
+
+// Deshacer con un plan a medias lo para: lo que viniera detrás se haría ya fuera de su paso de deshacer.
+void App::producerBreak() {
+    auto& P = producer_;
+    if (!P.running || !P.grouped) return;
+    producerHalt();
+    P.later.clear();
+    producerCancelJobs();
+    P.grouped = false;
+    editGroup_ = std::max(0, editGroup_ - 1);
+    if (ProducerMsg* m = producerCard()) m->ticks.assign(m->ticks.size(), 0), m->text = "Lo has deshecho antes de que acabara.", m->height = 0;
+    P.doing = -1;
 }
 
 bool App::producerAutoStart(const std::string& preset, std::string& error) {
@@ -327,10 +386,11 @@ bool App::producerAutoStart(const std::string& preset, std::string& error) {
     const bool ok = producerMeasure("Mezclando", prep->planned, prep->measure, [this, prep, preset](const Measured& m) {
         std::map<std::string, double> lufs;
         for (const auto& [id, x] : m) lufs[id] = x.integratedLufs;
-        finishAutoMix(*prep, lufs);
+        finishAutoMix(*prep, lufs, &project_);
         beginEdit("Mezcla automática");
-        applyAutoMix(project_, prep->planned);
+        const std::vector<std::string> kept = applyAutoMix(project_, *prep);
         endEdit();
+        prep->notes.insert(prep->notes.end(), kept.begin(), kept.end());
         producerSay("Mezclada:", kGreen, prep->notes);
         if (preset == "none") return;
         std::string err;
@@ -560,7 +620,7 @@ void findings(App& app, App::ProducerMsg& m, float x, float w, float s, std::str
         ImGui::SetItemTooltip("Hace todos los arreglos y la vuelve a escuchar. Se deshace de una vez");
         if (some) ImGui::SameLine(0, 8 * s);
     }
-    if (some && sideButton("Escuchar otra vez")) ask = "escucha la canción otra vez";
+    if (some && sideButton("Escuchar otra vez")) ask = "vuelve a escuchar la canción";
     ImGui::EndDisabled();
 }
 
@@ -573,7 +633,7 @@ void bubble(App& app, App::ProducerMsg& m, bool fresh, float s, std::string& ask
     if (m.height > 0 && m.width == full && !ImGui::IsRectVisible(ImVec2(full, m.height))) return ImGui::Dummy(ImVec2(full, m.height));
     ImGui::PushID(m.id);
     const bool card = m.card != Card::None, gone = m.card == Card::Dropped, buttons = !m.options.empty() && fresh && !P.running, heard = !m.project.empty();
-    const bool undoable = m.card == Card::Done && m.undoMark && m.undoMark == app.history_.undoCount() && !P.running;
+    const bool undoable = m.card == Card::Done && m.undoTop && m.undoTop == app.history_.topId() && !P.running;
     const float most = std::min((full - av) * (m.user ? 0.84f : 1.0f), 660 * s) - 2 * padX, ind = 22 * s;
     float w = ImGui::CalcTextSize(folded(m.text, most).c_str(), nullptr, false, most).x;
     for (const auto* v : {&m.lines, &m.warnings})

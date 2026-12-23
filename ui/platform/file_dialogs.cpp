@@ -389,11 +389,17 @@ bool webStorageAtRisk() {
 int workStart(const std::string& kind, const std::string& text, int rate) {
     return EM_ASM_INT({ const w = window.surgeWeb && window.surgeWeb.work; return w ? w.start(UTF8ToString($0), UTF8ToString($1), $2) : 0; }, kind.c_str(), text.c_str(), rate);
 }
-void workFeed(int id, const float* l, const float* r, int frames) {
-    EM_ASM({
-        const trozo = Array.of($1, $2).filter((p) => p).map((p) => HEAPF32.slice(p >> 2, (p >> 2) + $3));
-        window.surgeWeb.work.feed($0, trozo);
-    }, id, l, r, frames);
+bool workFeed(int id, const float* l, const float* r, int frames) {
+    return EM_ASM_INT({
+        try {
+            const trozo = Array.of($1, $2).filter((p) => p).map((p) => HEAPF32.slice(p >> 2, (p >> 2) + $3));
+            window.surgeWeb.work.feed($0, trozo);
+            return 1;
+        } catch (e) {   // no hay sitio para la copia: que falle este trabajo y no el estudio
+            console.warn(e);
+            return 0;
+        }
+    }, id, l, r, frames) != 0;
 }
 void workGo(int id) { EM_ASM({ window.surgeWeb.work.go($0); }, id); }
 void workStop(int id) { EM_ASM({ window.surgeWeb.work.stop($0); }, id); }
@@ -659,7 +665,7 @@ void webPickProject() {}
 void webDownloadFile(const std::string&, const std::string&) {}
 int persistStorage(bool) { return 0; }
 int workStart(const std::string&, const std::string&, int) { return 0; }
-void workFeed(int, const float*, const float*, int) {}
+bool workFeed(int, const float*, const float*, int) { return false; }
 void workGo(int) {}
 int workState(int, double&, std::string&) { return -2; }
 void workTake(int, std::string&, std::shared_ptr<const AudioBuffer>&) {}

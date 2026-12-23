@@ -65,10 +65,21 @@ struct Colour {
 };
 Colour colour(const Heard& h);
 
+// Lo fuerte que sale una señal por el altavoz de un móvil, en dB: por debajo de 200 Hz no da casi nada.
+double onPhone(const Heard& h);
+// La saturación que hace falta para que un bajo se oiga ahí sin que suba: le salen armónicos y su nota se queda igual de fuerte.
+struct Grit {
+    float drive = 0, output = 0;   // dB; con la mezcla al 45 %
+};
+constexpr float kGritMix = 45;
+Grit grit(double peakDb, double hz, double need);   // el pico de su nota al llegar a la saturación, y los dB que tiene que ganar en el móvil
+
 struct Song {
     Heard mix, voice, rest;     // la mezcla como va a salir; la voz y lo demás, sin el máster
     LevelReport level;          // de la mezcla
     bool sung = false;          // hay voz
+    double bassOnPhone = -200;  // lo que se oye del bajo en un móvil, respecto a todo lo demás; -200: no hay bajo
+    double bassDb = -200, bassHz = 50;   // el pico de sus notas, de media (como si el panorama no quitara nada), y por dónde andan
 };
 
 // Oye la canción entera, a pasos cortos. Los solos no cuentan: se escucha todo.
@@ -84,8 +95,11 @@ private:
     struct State;
     std::unique_ptr<State> s_;
 };
-// Las pistas de voz grabada (o cantada) que suenan.
+// Lo que es una pista: lo que pone en ella o, si no pone nada, lo que dice su nombre.
+TrackRole roleOf(const Track& t);
+// Las pistas de voz grabada (o cantada) que suenan, y las de bajo.
 std::vector<std::string> voices(const Project& p);
+std::vector<std::string> basses(const Project& p);
 
 // ---- Qué está bien y qué no ----
 
@@ -99,6 +113,7 @@ struct Finding {
     std::string fix;                   // y lo que dice su botón
     double weight = 0;
     std::string track;
+    bool taste = false;                // va en gustos: tiene su botón, pero «Arreglar todo» no lo toca
 };
 struct Opinion {
     std::string verdict;
@@ -106,6 +121,8 @@ struct Opinion {
     std::vector<Finding> findings;     // lo más importante, primero
     double lufs = -200, peakDb = -200, clarity = -1, lift = 0;
     bool parted = false;               // hay estrofa y estribillo que comparar ('lift')
+    double bassOnPhone = -200;         // como en Song
+    std::vector<Finding> phone;        // lo que solo importa en un móvil: se dice si se pregunta por él
 };
 struct Part {
     std::string name;

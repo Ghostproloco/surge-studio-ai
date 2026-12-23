@@ -719,8 +719,11 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
         for (const std::string& n : m.notes) out.notes.push_back(part.name + ": " + n);
         if (m.musicDb > -0.05f) return;
         lowerMusic(p, m.musicDb);
+        // De la que hace el programa no hay nada que contar: es su mezcla.
+        const auto ours = [](const std::vector<std::pair<std::string, std::string>>& v, const std::string& id) { return std::any_of(v.begin(), v.end(), [&](const auto& x) { return x.second == id; }); };
+        if (std::none_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return !t.clips.empty() && t.id != p.song.melodyId && !ours(p.song.tracks, t.id) && !ours(p.beat.tracks, t.id); })) return;
         char say[160];
-        std::snprintf(say, sizeof say, "Tu música estaba muy fuerte: la he bajado %.0f dB para que se oiga la voz. El volumen final lo pone el máster.", double(-m.musicDb));
+        std::snprintf(say, sizeof say, "La música estaba muy fuerte para esta voz: la he bajado %.0f dB. El volumen final lo pone el máster.", double(-m.musicDb));
         out.tell.push_back(say);
     };
     int place = 0;

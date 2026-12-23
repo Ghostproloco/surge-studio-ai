@@ -18,7 +18,7 @@ namespace surge::vocal {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TimeRange, start, end)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Issue, severity, code, text, suggestion, where)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Report, ok, error, seconds, sampleRate, samplePeakDb, truePeakDb, lufs, activeDb, activePeakDb, floorDb, snrDb, dynamicsDb, dcOffset, clipEvents, voiceRatio, voicedRatio, pitchOk,
-                                   lowMidi, highMidi, medianMidi, keyOk, key, scale, keyText, meanDetuneCents, sibilantEvents, sibilantsPerMin, sibilanceDb, sibFreqHz, sibPeakP75Db, voicedHfP90Db, breaths, plosives, bandDb,
+                                   lowMidi, highMidi, medianMidi, keyOk, key, scale, keyText, meanDetuneCents, sungRatio, sibilantEvents, sibilantsPerMin, sibilanceDb, sibFreqHz, sibPeakP75Db, voicedHfP90Db, breaths, plosives, bandDb,
                                    issues, blockFrames, voicedBlocks, sibBlocks, breathRanges, plosiveTimes, clipTimes, sibilantRanges, breathAll)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ChainOptions, style, autotune, gate)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PartOptions, key, scale, keyKnown)

@@ -121,12 +121,22 @@ TEST(producer_mezcla_automatica_niveles_por_papel) {
     // Aplicar al proyecto real: lo planificado llega; una pista borrada mientras tanto se ignora.
     Project real = p;
     real.tracks.erase(real.tracks.begin() + 3);
-    applyAutoMix(real, prep.planned);
+    CHECK(applyAutoMix(real, prep).empty());
     CHECK(real.buses.size() == 1);
     CHECK(real.findTrack(tv)->inserts.size() == 4);
     CHECK_NEAR(real.findTrack(tv)->volumeDb, prep.planned.findTrack(tv)->volumeDb, 1e-6);
     CHECK(real.findTrack(tv)->sends.size() == 1 && real.findBus(real.findTrack(tv)->sends[0].busId));
     CHECK(real.tracks.size() == 3);
+
+    // Lo que se cambia mientras se mide no se pisa: esa pista se queda como la ha dejado la persona, y se dice.
+    Project touched = p;
+    edit::addEffect(touched.findTrack(tb)->inserts, FxType::Delay);
+    touched.findTrack(tb)->pan = 0.4f;
+    touched.masterVolumeDb = -3;
+    const auto kept = applyAutoMix(touched, prep);
+    CHECK(kept.size() == 1 && kept[0].find(touched.findTrack(tb)->name) != std::string::npos);
+    CHECK(touched.findTrack(tb)->inserts.size() == 1 && touched.findTrack(tb)->pan == 0.4f && touched.masterVolumeDb == -3);
+    CHECK(touched.findTrack(tv)->inserts.size() == 4);
 }
 
 TEST(producer_papel_deducido_del_nombre) {
@@ -147,7 +157,7 @@ TEST(producer_papel_deducido_del_nombre) {
     AutoMixPrep prep = prepareAutoMix(p);
     CHECK(prep.ok && prep.planned.findTrack(id)->role == TrackRole::LeadVocal);
     CHECK(prep.planned.findTrack(id)->inserts.size() == 4);
-    applyAutoMix(p, prep.planned);
+    applyAutoMix(p, prep);
     CHECK(p.findTrack(id)->role == TrackRole::LeadVocal);
 }
 

@@ -81,7 +81,7 @@ int persistStorage(bool again = false);
 
 // Un trabajador del navegador (web/obrero.js) para un calculo largo. Lo usa ui/heavy.
 int workStart(const std::string& kind, const std::string& text, int rate);  // 0 = este navegador no puede
-void workFeed(int id, const float* l, const float* r, int frames);          // el audio del encargo, por trozos; 'r' nulo = mono
+bool workFeed(int id, const float* l, const float* r, int frames);          // el audio del encargo, por trozos; 'r' nulo = mono. Falso: no cabe
 void workGo(int id);                                                        // ya lo tiene todo
 int workState(int id, double& progress, std::string& why);                  // 0 en marcha, 1 hecho, -1 ha fallado, -2 no ha arrancado
 void workTake(int id, std::string& text, std::shared_ptr<const AudioBuffer>& audio);  // recoge el resultado y lo despide

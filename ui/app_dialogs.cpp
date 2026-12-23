@@ -53,6 +53,7 @@ void App::drawDialogs() {
     centreNext(520);
     if (ImGui::BeginPopupModal("Quedó algo sin guardar", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
         const std::string song = recovery_.ok ? recovery_.name : lostTake_.song;
+        const bool away = recovery_.away || lostTake_.away;
         ImGui::PushFont(fonts().semibold);
         ImGui::TextWrapped("%s", (song.empty() ? std::string("Una canción sin nombre") : "«" + song + "»").c_str());
         ImGui::PopFont();
@@ -67,6 +68,8 @@ void App::drawDialogs() {
         if (recovery_.ok) ImGui::TextWrapped("Última copia automática: %s.", recovery::when(recovery_.made).c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
         if (recovery_.saved) ImGui::TextWrapped("Guardaste la canción por última vez %s. Ese archivo no cambia hasta que guardes.", recovery::when(recovery_.saved).c_str());
+        else if (away) ImGui::TextWrapped("%s no están donde estaban. Si es un disco que no está conectado, pulsa «Luego», conéctalo y vuelve a abrir el programa.",
+                                          recovery_.ok && recovery_.away ? "La canción y sus audios" : "El archivo de la canción y la grabación");
         else if (recovery_.ok ? recovery_.project.empty() : lostTake_.project.empty()) ImGui::TextWrapped("Esta canción no llegó a guardarse. Al recuperarla, guárdala.");
         ImGui::PopStyleColor();
         ImGui::Spacing();
@@ -83,6 +86,7 @@ void App::drawDialogs() {
                     dirty_ = true;
                     // Lo apartado se queda hasta que haya otra copia (o se guarde), y con la toma, hasta que este en su sitio.
                     fromPending_ = take.lanes.empty();
+                    takeAway_ = take.away;
                     if (fromPending_) autosaveTick(true);
                     if (take.lanes.empty()) toast("Recuperada. Guárdala para que quede a salvo.", kGreen, 8);
                 } else {
@@ -107,6 +111,14 @@ void App::drawDialogs() {
             recovery_ = {};
             lostTake_ = {};
             ImGui::CloseCurrentPopup();
+        }
+        if (away) {  // no se toca nada: la proxima vez se vuelve a ofrecer
+            ImGui::SameLine();
+            if (sideButton("Luego", 100 * s)) {
+                recovery_ = {};
+                lostTake_ = {};
+                ImGui::CloseCurrentPopup();
+            }
         }
         ImGui::EndPopup();
     }
@@ -554,7 +566,7 @@ void App::registerCommands() {
              r = "Nuevo proyecto";
              return true;
          }},
-        {"project.open", "Abrir un proyecto ('ultimo': el último que se guardó)", "ultimo", [this](const std::string& a, std::string& r) {
+        {"project.open", "Abrir un proyecto ('ultimo': el último que se guardó)", "[ultimo]", [this](const std::string& a, std::string& r) {
              r = "Abrir un proyecto";
              if (a != "ultimo") return requestOpenProject(), true;
              for (const std::string& file : settings_.recentProjects)
@@ -1043,11 +1055,20 @@ void App::registerCommands() {
              r = lat_.running ? "Midiendo (unos 3 s)..." : "No se pudo medir: revisa la entrada";
              return lat_.running;
          }},
-        {"fx.add", "Añadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune [-1: poco, 2: mucho]",
+        {"fx.add", "Añadir un efecto SURGE a la pista seleccionada", "eq|compressor|deesser|gate|reverb|delay|saturation|limiter|tune [-1: poco, 2: mucho; o sus ajustes: drive=12 mix=45]",
          [this, needProject](const std::string& full, std::string& r) {
-             const std::string arg = full.substr(0, full.find(' '));
+             std::istringstream words(full);
+             std::string arg;
+             words >> arg;
              float much = 0;
-             if (arg.size() < full.size()) parseFloat(full.substr(arg.size() + 1), much);
+             std::vector<std::pair<std::string, float>> knobs;
+             for (std::string w; words >> w;) {
+                 float v = 0;
+                 const size_t k = w.find('=');
+                 if (!parseFloat(w.substr(k == std::string::npos ? 0 : k + 1), v)) return r = "No entiendo «" + w + "»", false;
+                 if (k == std::string::npos) much = v;
+                 else knobs.push_back({w.substr(0, k), v});
+             }
              if (!needProject(r)) return false;
              Track* t = project_.findTrack(selectedTrack_);
              FxType type;
@@ -1063,11 +1084,17 @@ void App::registerCommands() {
              const std::string id = edit::addEffect(t->inserts, type);
              int key = 0;
              pitch::Scale scale = pitch::Scale::Minor;
-             if (!id.empty() && type == FxType::Tune && pitch::parseKey(project_.key, key, scale)) {   // en el tono de la canción
-                 t->inserts.back().params[fxp::TuneKey] = float(key);
-                 t->inserts.back().params[fxp::TuneScale] = float(int(scale));
+             std::string how;
+             if (!id.empty() && type == FxType::Tune && std::none_of(knobs.begin(), knobs.end(), [](const auto& k) { return k.first == "scale"; })) {
+                 // En el tono de la canción. Si no se sabe, al semitono más cercano: así no lleva la voz a notas que no son.
+                 const bool known = pitch::parseKey(project_.key, key, scale);
+                 if (known) t->inserts.back().params[fxp::TuneKey] = float(key);
+                 t->inserts.back().params[fxp::TuneScale] = float(int(known ? scale : pitch::Scale::Chromatic));
+                 if (!known) how = "La canción no tiene puesta la tonalidad: el autotune corrige al semitono más cercano. Si me dices en qué tono va, lo afino a sus notas.";
              }
              if (!id.empty() && much != 0) moves::nudgeFx(project_, t->id, arg, std::clamp(much, -3.0f, 3.0f));
+             if (!id.empty())
+                 for (const auto& [knob, v] : knobs) moves::setFx(project_, t->id, arg, knob, v);
              endEdit();
              if (id.empty()) {
                  r = "La cadena de la pista está llena";
@@ -1076,6 +1103,7 @@ void App::registerCommands() {
              selectedFx_ = id;
              if (!producer_.stepping) showFxEditor_ = focusFxEditor_ = true;   // el asistente no le quita el sitio a la conversación
              r = std::string(fxInfo(type).name) + " añadido a " + t->name;
+             if (!how.empty()) producer_.stepping ? producerSay(how, 0) : void(r += ". " + how);
              return true;
          }},
         {"fx.vocal_chain", "Añadir la cadena de voz básica a la pista seleccionada", "",
@@ -1737,7 +1765,7 @@ void App::registerCommands() {
              r = "Master: " + formatDb(v) + " dB";
              return true;
          }},
-        {"history.undo", "Deshacer", "veces", [this](const std::string& a, std::string& r) {
+        {"history.undo", "Deshacer", "[veces]", [this](const std::string& a, std::string& r) {
              bool can = history_.canUndo();
              for (int n = std::clamp(std::atoi(a.c_str()), 1, 20); n > 0 && history_.canUndo(); --n) undo();
              r = can ? "Deshecho" : "Nada que deshacer";
@@ -2263,6 +2291,7 @@ void App::drawQuitConfirm() {
         ImGui::SameLine();
         if (sideButton("Cancelar", 110 * s)) {
             leaveThen_ = {};
+            exportQuit_ = false;  // se queda: si vuelve a cerrar con algo a medias, se le pregunta otra vez
             if (const auto cancelled = std::exchange(leaveCancelled_, {})) cancelled();
             ImGui::CloseCurrentPopup();
         }

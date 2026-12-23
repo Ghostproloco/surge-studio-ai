@@ -12,6 +12,7 @@ namespace {
 
 struct Hearing {
     std::string projectId, topic;
+    uint64_t top = 0;                // el último paso de deshacer al empezar
     ear::Song song;
     std::map<std::string, vocal::Report> takes;
     std::vector<std::string> left;   // las tomas que faltan por mirar, la última primero
@@ -30,6 +31,8 @@ void conclude(App& app, const Hearing& h) {
     App::ProducerMsg& m = app.producer_.log.back();
     app.producer_.heard = m.id;
     m.project = h.projectId;
+    m.topic = h.topic;
+    m.heardTop = h.top;
     m.fixed.assign(o.findings.size(), 0);
     m.opinion = std::move(o);
 }
@@ -76,6 +79,7 @@ bool App::producerListen(const std::string& topic, std::string& error) {
     const auto h = std::make_shared<Hearing>();
     h->projectId = project_.id;
     h->topic = topic;
+    h->top = history_.topId();
     h->cancel = P.cancel = std::make_shared<std::atomic<bool>>(false);
     h->before = std::exchange(P.before, nullptr);
     if (topic != "volumen" && topic != "movil") {
@@ -83,7 +87,7 @@ bool App::producerListen(const std::string& topic, std::string& error) {
             const bool ours = std::any_of(project_.song.tracks.begin(), project_.song.tracks.end(), [&](const auto& x) { return x.second == id; });
             if (!ours) h->left.push_back(id);
         }
-        std::stable_partition(h->left.begin(), h->left.end(), [&](const std::string& id) { return project_.findTrack(id)->role == TrackRole::LeadVocal; });
+        std::stable_partition(h->left.begin(), h->left.end(), [&](const std::string& id) { return ear::roleOf(*project_.findTrack(id)) == TrackRole::LeadVocal; });
         if (h->left.size() > 3) h->left.resize(3);   // la principal y dos más: con veinte coros no acabaría nunca
         std::reverse(h->left.begin(), h->left.end());
     }
@@ -102,13 +106,20 @@ bool App::producerListen(const std::string& topic, std::string& error) {
 }
 
 // Si se deshace, vuelve a estar sin arreglar.
-bool App::producerDone(const ProducerMsg& m, size_t i) const { return m.fixed[i] != 0 && history_.undoCount() >= m.fixed[i]; }
+bool App::producerDone(const ProducerMsg& m, size_t i) const { return m.fixed[i] != 0 && history_.has(m.fixed[i]); }
 
 // El botón de un hallazgo, o el de arreglarlo todo ('which' < 0). Se hace al momento: se deshace igual que lo demás.
 void App::producerFix(int id, int which) {
     auto& P = producer_;
     const auto m = std::find_if(P.log.begin(), P.log.end(), [&](const ProducerMsg& x) { return x.id == id; });
     if (m == P.log.end() || P.running || P.thinking || !hasProject_ || m->project != project_.id || which >= int(m->opinion.findings.size())) return;
+    producerDrop();   // lo que estuviera propuesto se queda sin hacer
+    // Las cuentas son de cuando la escuchó: si se ha tocado algo más que sus propios arreglos, ya no valen.
+    if (const uint64_t top = history_.topId(); top != m->heardTop && std::find(m->fixed.begin(), m->fixed.end(), top) == m->fixed.end()) {
+        const std::string topic = m->topic;
+        producerSay("La canción ha cambiado desde que la escuché. La escucho otra vez antes de tocar nada.", 0);
+        return producerPropose({{{"producer.listen", topic, "Escuchar la canción"}}, {}, {}}, "", "", {}, false, true);
+    }
     ProducerPlan plan;
     if (which >= 0) {
         plan.steps = m->opinion.findings[size_t(which)].steps;
@@ -141,16 +152,36 @@ bool App::producerFixAsked(const std::string& request) {
     return true;
 }
 
-// Lo que se pidió arreglar ya está, o no ha podido ser. Después de arreglarlo todo se vuelve a escuchar, para decir qué ha cambiado.
+// Lo que se pidió arreglar ya está, o no ha podido ser. Se apunta lo que sí, aunque se haya quedado a medias: si no, se haría dos veces.
+// Después de arreglarlo todo se vuelve a escuchar, para decir qué ha cambiado.
 void App::producerFixed() {
     auto& P = producer_;
     const auto [id, which] = std::exchange(P.fixing, {0, 0});
     const auto m = std::find_if(P.log.begin(), P.log.end(), [&, id = id](const ProducerMsg& x) { return x.id == id; });
-    if (!id || m == P.log.end() || P.failed) return;
-    for (size_t i = 0; i < m->fixed.size(); ++i)
-        if (which < 0 ? !m->opinion.findings[i].steps.empty() && !producerDone(*m, i) : int(i) == which) m->fixed[i] = std::max<size_t>(1, history_.undoCount());
+    const ProducerMsg* const card = producerCard();
+    if (!id || m == P.log.end() || !card) return;
+    // Los pasos de la tarjeta que han salido bien, en su orden.
+    std::vector<const ProducerStep*> made;
+    size_t line = 0;
+    for (const ProducerStep& s : P.pending.steps) {
+        if (s.command == "track.select" || s.command == "track.select_clips") continue;
+        if (line < card->ticks.size() && card->ticks[line] == 1) made.push_back(&s);
+        ++line;
+    }
+    const uint64_t top = history_.topId();
+    const bool mastered = std::any_of(made.begin(), made.end(), [](const ProducerStep* s) { return s->command == "master.auto"; });
+    size_t done = 0;
+    for (size_t i = 0; i < m->fixed.size(); ++i) {
+        const std::vector<ProducerStep>& steps = m->opinion.findings[i].steps;
+        if (steps.empty() || producerDone(*m, i) || (which >= 0 && int(i) != which)) continue;
+        const bool all = std::all_of(steps.begin(), steps.end(), [&](const ProducerStep& s) {
+            if (s.command == "track.select" || (s.command == "mixer.master_volume" && mastered)) return true;   // el tope ya lo pone el máster
+            return std::any_of(made.begin(), made.end(), [&](const ProducerStep* x) { return x->command == s.command && x->arg == s.arg && x->text == s.text; });
+        });
+        if (all && top) m->fixed[i] = top, ++done;
+    }
     m->height = 0;
-    if (which >= 0) return;
+    if (which >= 0 || !done || P.failed) return;
     P.before = std::make_shared<ear::Opinion>(m->opinion);
     producerPropose({{{"producer.listen", "todo", "Volver a escuchar la canción"}}, {}, {}}, "", "", {}, false, true);
 }

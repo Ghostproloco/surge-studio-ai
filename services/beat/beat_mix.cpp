@@ -49,6 +49,8 @@ void chainOf(Ctx& c, PartPlan& p) {
         case Part::Bass: {
             const bool guitar = isBassGuitar(p);
             p.chain = {fx(FxType::Eq, {{EqHpf, guitar ? 34.0f : 26.0f}, {EqP1F, 260}, {EqP1G, guitar ? -1.0f : -1.5f}, {EqP1Q, 0.9f}, {EqP2F, 900}, {EqP2G, guitar ? 1.5f : 0.0f}})};
+            // Un sub limpio no existe en el altavoz de un móvil. Con saturación en paralelo le salen armónicos que sí, y sigue igual de hondo.
+            if (p.preset == "sub_redondo" || p.preset == "808_limpio") p.chain.push_back(fx(FxType::Saturation, {{SatDrive, 24}, {SatOut, -12}, {SatMix, 45}}));
             if (guitar || p.type == InstrumentType::Lead)
                 p.chain.push_back(fx(FxType::Compressor, {{CompThr, -24}, {CompRatio, 3.0f}, {CompAtk, 18}, {CompRel, 140}, {CompMakeup, 3.0f}}));
             if (g.mix.duck > 0 && hasPart(c.plan, Part::Kick)) p.chain.push_back(duck(g.mix.duck, std::clamp(beatMs * 0.22f, 70.0f, 170.0f)));

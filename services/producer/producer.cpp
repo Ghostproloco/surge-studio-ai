@@ -147,7 +147,7 @@ float sendLevelFor(TrackRole r) {
 
 AutoMixPrep prepareAutoMix(const Project& p) {
     AutoMixPrep prep;
-    prep.planned = p;
+    prep.planned = prep.before = p;
     Project& P = prep.planned;
     bool any = false;
     for (const Track& t : P.tracks) any = any || (!t.clips.empty() && !t.mute);
@@ -236,7 +236,19 @@ Project autoMixSoloProject(const Project& planned, const std::string& trackId) {
     return s;
 }
 
-void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs) {
+// Los mismos mandos: efectos, volumen, panorama y envíos.
+static bool sameMix(const Track& a, const Track& b) {
+    return a.role == b.role && a.volumeDb == b.volumeDb && a.pan == b.pan &&
+           std::equal(a.inserts.begin(), a.inserts.end(), b.inserts.begin(), b.inserts.end(),
+                      [](const Effect& x, const Effect& y) { return x.id == y.id && x.type == y.type && x.enabled == y.enabled && x.params == y.params && x.sidechain == y.sidechain; }) &&
+           std::equal(a.sends.begin(), a.sends.end(), b.sends.begin(), b.sends.end(), [](const Send& x, const Send& y) { return x.busId == y.busId && x.levelDb == y.levelDb && x.preFader == y.preFader; });
+}
+static bool touched(const AutoMixPrep& prep, const Track& now) {
+    const Track* was = prep.before.findTrack(now.id);
+    return was && !sameMix(*was, now);
+}
+
+void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs, const Project* now) {
     // Ganancia que necesita cada pista para llegar a su objetivo.
     std::map<std::string, double> gain;
     for (Track& t : prep.planned.tracks) {
@@ -259,6 +271,7 @@ void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs)
         if (it == gain.end()) continue;
         // La automatización de volumen se respeta: el fader solo desplaza toda la curva.
         t.volumeDb = float(std::round(std::clamp(it->second + shift, -40.0, 6.0) * 10.0) / 10.0);
+        if (const Track* n = now ? now->findTrack(t.id) : nullptr; n && touched(prep, *n)) continue;
         char b[32];
         std::snprintf(b, sizeof b, " %+.1f dB", double(t.volumeDb));
         for (char& c : b)
@@ -269,12 +282,18 @@ void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs)
     prep.planned.masterVolumeDb = 0.0f;
 }
 
-void applyAutoMix(Project& dst, const Project& planned) {
+std::vector<std::string> applyAutoMix(Project& dst, const AutoMixPrep& prep) {
+    const Project& planned = prep.planned;
+    std::vector<std::string> kept;
     for (const Bus& b : planned.buses)
-        if (!dst.findBus(b.id)) dst.buses.push_back(b);
+        if (!dst.findBus(b.id) && !prep.before.findBus(b.id)) dst.buses.push_back(b);   // el que se ha borrado mientras tanto no vuelve
     for (Track& t : dst.tracks) {
         const Track* src = planned.findTrack(t.id);
         if (!src) continue;
+        if (touched(prep, t)) {
+            kept.push_back("«" + t.name + "» la has cambiado mientras medía: la dejo como está.");
+            continue;
+        }
         t.inserts = src->inserts;
         t.role = src->role;
         t.volumeDb = src->volumeDb;
@@ -283,7 +302,8 @@ void applyAutoMix(Project& dst, const Project& planned) {
         for (const Send& s : src->sends)
             if (dst.findBus(s.busId)) t.sends.push_back(s);
     }
-    dst.masterVolumeDb = planned.masterVolumeDb;
+    if (dst.masterVolumeDb == prep.before.masterVolumeDb) dst.masterVolumeDb = planned.masterVolumeDb;
+    return kept;
 }
 
 }  // namespace surge

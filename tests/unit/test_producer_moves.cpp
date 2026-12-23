@@ -230,6 +230,18 @@ TEST(producer_arreglos_principio_y_final) {
     g.p.findClip(clip)->notes.push_back({0, kRate, 60, 100});
     CHECK(moves::trimStart(g.p, g.pool).ok);
     CHECK(g.p.findClip(clip)->start == 2 * kRate);
+
+    // Y con el beat, en audio, puesto justo en el compás 3, aunque la voz entre un poco antes: el beat no se sale de su compás.
+    Song h;
+    h.add("Voz", TrackRole::LeadVocal, quiet());
+    const std::string beat = h.add("Beat", TrackRole::Instrumental, sine(1, 6 * kRate, kRate, 220, 0.3f));
+    h.p.findTrack(beat)->clips[0].start = 4 * kRate;
+    CHECK(moves::headRoom(h.p, int64_t(3.3 * kRate)) == 2 * kRate);
+    CHECK(moves::trimStart(h.p, h.pool).ok && h.p.findTrack(beat)->clips[0].start == 2 * kRate);
+    // Menos de un compás no se quita, y dice por qué.
+    CHECK(moves::headRoom(h.p, int64_t(1.3 * kRate)) == 0);
+    const moves::Result no = moves::trimStart(h.p, h.pool);
+    CHECK(!no.ok && no.text.find("compás") != std::string::npos);
 }
 
 // "El beat se acaba antes que la voz": se repite a compás y acaba donde las demás.

@@ -3,9 +3,15 @@
 // sigue por donde se pueda.
 
 #include <functional>
+#include <stdexcept>
 #include <string>
 
 namespace surge {
+
+// Un motivo que ya es una frase entera para la persona: attempt() lo devuelve tal cual.
+struct Told : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 // Hace 'work' y devuelve "" si ha ido bien; si salta una excepcion, por que ("No hay memoria suficiente."...). Es una frase
 // entera, para poner detras de otra.

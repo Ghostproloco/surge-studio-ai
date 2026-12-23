@@ -31,8 +31,9 @@ struct MediaRef {
 std::vector<std::string> mediaInUse(const Project& p);
 
 std::string serializeProject(const Project& p, const MediaPool& pool, const fs::path& projectDir);
+// 'damaged', si falla: el texto no es un proyecto entero. No lo esta el que ha hecho una version mas nueva.
 bool deserializeProject(const std::string& json, const fs::path& projectDir, Project& out,
-                        std::vector<MediaRef>& media, std::string& error);
+                        std::vector<MediaRef>& media, std::string& error, bool* damaged = nullptr);
 
 // Crea la estructura de carpetas. Devuelve la ruta del archivo .surge.
 fs::path createProjectFolder(const fs::path& parentDir, const std::string& name, std::string& error);
@@ -43,7 +44,7 @@ int consolidateMedia(MediaPool& pool, const fs::path& projectDir, std::string& e
 
 bool saveProjectFile(const fs::path& file, const Project& p, const MediaPool& pool, std::string& error,
                      int keepBackups = 20);
-bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& media, std::string& error);
+bool loadProjectFile(const fs::path& file, Project& out, std::vector<MediaRef>& media, std::string& error, bool* damaged = nullptr);
 
 // La copia de seguridad mas reciente que se deja leer de un proyecto que no se abre; vacia si no hay ninguna.
 fs::path lastGoodBackup(const fs::path& file);

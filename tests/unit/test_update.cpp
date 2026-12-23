@@ -100,7 +100,13 @@ TEST(recientes_sin_el_autoguardado_de_recuperacion) {
     s.addRecent("/home/x/Proyectos/Cancion/Cancion.surge");
     s.addRecent((configDirectory() / "Recovery" / "autosave.surge").string());
     s.addRecent("/otra/Recovery/autosave.surge");
+    s.addRecent((configDirectory() / "Recovery" / "pendiente" / "autosave.surge").string());
+    s.addRecent((configDirectory() / "Recovery-2" / "pendiente" / "autosave.surge").string());
+    s.addRecent((configDirectory() / "Recovery-3" / "autosave.surge").string());
     CHECK(s.recentProjects.size() == 1);
+    s.addRecent("/home/x/Proyectos/autosave/autosave.surge");   // la canción de alguien que la llama así
+    CHECK(s.recentProjects.size() == 2);
+    s.recentProjects = {"/home/x/Proyectos/Cancion/Cancion.surge"};
     s.addRecent("/home/x/Proyectos/Cancion/Cancion.surge");
     CHECK(s.recentProjects.size() == 1);
 }

@@ -151,13 +151,61 @@ Colour colour(const Heard& h) {
     return {(level(0) + level(1)) / 2 - middle, (level(6) + level(7)) / 2 - middle};
 }
 
+static constexpr double kSpeaker[kOctaves] = {-60, -34, -12, -3, 0, 0, 0, 0, -3};   // un altavoz pequeño, por octavas
+
+Grit grit(double peakDb, double hz, double need) {
+    // Se satura una vuelta de la nota y se mira qué armónicos le salen: impares, 3, 5, 7...
+    constexpr int kPoints = 256;
+    const double a = std::pow(10.0, peakDb / 20), mix = double(kGritMix) / 100;
+    const auto phone = [&](double f) { return std::pow(10.0, kSpeaker[size_t(std::clamp(int(std::floor(std::log2(f / 63.0) + 0.5)), 0, kOctaves - 1))] / 10); };
+    Grit g;
+    for (g.drive = 6; g.drive <= 36; g.drive += 3) {
+        const double d = std::pow(10.0, double(g.drive) / 20);
+        double note = 0, heard = 0;
+        for (int h = 1; h <= 15; h += 2) {
+            double sum = 0;
+            for (int i = 0; i < kPoints; ++i) {
+                const double w = 2 * 3.14159265358979 * i / kPoints, x = a * std::sin(w);
+                sum += ((1 - mix) * x + mix * std::tanh(d * x)) * std::sin(w * h);
+            }
+            const double level = 2 * sum / kPoints;
+            if (h == 1) note = level;
+            heard += level * level * phone(hz * h);
+        }
+        g.output = float(20 * std::log10(a / std::max(note, 1e-9)));   // su nota, igual de fuerte que antes
+        if (powerDb(heard / (note * note)) - powerDb(phone(hz)) >= need) break;
+    }
+    g.drive = std::min(g.drive, 36.0f);
+    g.output = std::clamp(g.output, -24.0f, 0.0f);
+    return g;
+}
+
+double onPhone(const Heard& h) {
+    double e = 0;
+    for (size_t k = 0; k < size_t(kOctaves); ++k) {
+        double sum = 0;
+        for (const auto& b : h.band) sum += double(b[k]);
+        e += sum * std::pow(10.0, kSpeaker[k] / 10);
+    }
+    return powerDb(e);
+}
+
 // --------------------------------------------------------------------------------------------------------------- La canción entera
 
-std::vector<std::string> voices(const Project& p) {
+namespace {
+template <class F> std::vector<std::string> sounding(const Project& p, F which) {
     std::vector<std::string> out;
     for (const Track& t : p.tracks)
-        if (isVocalRole(t.role) && !t.isInstrument() && !t.mute && std::any_of(t.clips.begin(), t.clips.end(), [](const Clip& c) { return !c.muted; })) out.push_back(t.id);
+        if (which(t) && !t.mute && std::any_of(t.clips.begin(), t.clips.end(), [](const Clip& c) { return !c.muted; })) out.push_back(t.id);
     return out;
+}
+}  // namespace
+TrackRole roleOf(const Track& t) { return t.role == TrackRole::Other ? guessRoleFromName(t.name) : t.role; }
+std::vector<std::string> voices(const Project& p) {
+    return sounding(p, [](const Track& t) { return isVocalRole(roleOf(t)) && !t.isInstrument(); });
+}
+std::vector<std::string> basses(const Project& p) {
+    return sounding(p, [](const Track& t) { return roleOf(t) == TrackRole::Bass; });
 }
 
 struct Listener::State {
@@ -174,15 +222,16 @@ struct Listener::State {
         }
         int read() { return mix ? mix->read(l.data(), r.data()) : 0; }
     };
-    State(int rate, double bpm) : ctx{bpm}, mixEar(rate), voiceEar(rate), restEar(rate), meter(rate, 2) {}
-    Line plain, voice;
+    State(int rate, double bpm) : ctx{bpm}, mixEar(rate), voiceEar(rate), restEar(rate), bassEar(rate), plainEar(rate), meter(rate, 2) {}
+    Line plain, voice, bass;
     Line master;   // solo si el máster lleva un complemento de fuera
     // El máster se pone encima de lo que ya se está oyendo, para no hacer la mezcla dos veces.
     std::vector<std::pair<std::unique_ptr<FxProcessor>, FxParams>> chain;
     FxContext ctx;
     float gain = 1;
+    bool centred = false;   // el bajo es mono: en el centro pierde 3 dB por lado
     int64_t end = 0, at = 0;
-    Ear mixEar, voiceEar, restEar;
+    Ear mixEar, voiceEar, restEar, bassEar, plainEar;
     LevelMeter meter;
 };
 
@@ -194,19 +243,22 @@ Listener::Listener(const Project& p, const MediaPool& pool) : s_(new State(p.sam
     if (std::any_of(q.masterInserts.begin(), q.masterInserts.end(), [](const Effect& e) { return e.type == FxType::Plugin && e.enabled; })) {
         s.master.open(q, pool);
     } else {
-        for (const Effect& e : q.masterInserts)
-            if (auto fx = e.enabled ? createFxProcessor(e.type, p.sampleRate) : nullptr) fx->reset(), s.chain.emplace_back(std::move(fx), e.params);
+        for (const Effect& e : q.masterInserts)   // en el máster, uno que escucha a otra pista no recibe nada: no hace nada
+            if (auto fx = e.enabled && e.sidechain.empty() ? createFxProcessor(e.type, p.sampleRate) : nullptr) fx->reset(), s.chain.emplace_back(std::move(fx), e.params);
     }
     s.gain = float(std::pow(10.0, double(q.masterVolumeDb) / 20));
     q.masterInserts.clear();
     q.masterVolumeDb = 0;
     s.plain.open(q, pool);
-    if (const std::vector<std::string> v = voices(q); !v.empty()) {
-        for (Track& t : q.tracks) t.mute = std::find(v.begin(), v.end(), t.id) == v.end();
-        s.voice.open(q, pool);
+    const std::vector<std::string> sing = voices(q), low = basses(q);
+    for (const auto& [line, ids] : {std::pair{&s.voice, &sing}, std::pair{&s.bass, &low}}) {
+        if (ids->empty()) continue;
+        for (Track& t : q.tracks) t.mute = std::find(ids->begin(), ids->end(), t.id) == ids->end();
+        line->open(q, pool);
     }
+    if (s.bass.graph) s.centred = std::all_of(s.bass.graph->tracks.begin(), s.bass.graph->tracks.end(), [](const GTrack& t) { return !t.audible || t.monoSource; });
     s.end = p.contentEnd() + s.plain.graph->tailFrames;
-    for (State::Line* x : {&s.plain, &s.voice, &s.master}) x->start(s.end);
+    for (State::Line* x : {&s.plain, &s.voice, &s.bass, &s.master}) x->start(s.end);
 }
 Listener::~Listener() = default;
 
@@ -221,6 +273,11 @@ bool Listener::step() {
         s.voiceEar.hear(s.voice.l.data(), s.voice.r.data(), n);
         for (int i = 0; i < n; ++i) s.voice.l[size_t(i)] = s.plain.l[size_t(i)] - s.voice.l[size_t(i)], s.voice.r[size_t(i)] = s.plain.r[size_t(i)] - s.voice.r[size_t(i)];
         s.restEar.hear(s.voice.l.data(), s.voice.r.data(), n);
+    }
+    if (s.bass.mix) {
+        s.bass.read();
+        s.bassEar.hear(s.bass.l.data(), s.bass.r.data(), n);
+        s.plainEar.hear(s.plain.l.data(), s.plain.r.data(), n);
     }
     if (s.master.mix) {
         s.master.read();
@@ -244,6 +301,18 @@ Song Listener::finish() {
     out.mix = s.mixEar.finish();
     out.voice = s.voiceEar.finish();
     out.rest = s.restEar.finish();
+    if (s.bass.mix) {
+        const Heard low = s.bassEar.finish();
+        out.bassOnPhone = onPhone(low) - onPhone(s.plainEar.finish());
+        float top = 0;
+        for (const auto& b : low.band) top = std::max(top, b[0] + b[1]);
+        double deep = 0, high = 0;
+        int n = 0;
+        for (const auto& b : low.band)
+            if (b[0] + b[1] > top * 0.01f) deep += double(b[0]), high += double(b[1]), ++n;   // mientras suena
+        if (n) out.bassDb = powerDb((deep + high) / n / 0.75) + (s.centred ? 3 : 0);   // un tono de amplitud A en los dos lados deja 0,75 A² en su octava
+        out.bassHz = high > deep ? 100 : 50;
+    }
     return out;
 }
 

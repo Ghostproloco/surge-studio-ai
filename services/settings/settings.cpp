@@ -14,17 +14,16 @@ namespace surge {
 
 using nlohmann::json;
 
+// La copia automatica no es un proyecto de la persona: "Recovery/autosave.surge", "Recovery-2/pendiente/autosave.surge"...
+static bool ownCopy(const std::string& path) {
+    const fs::path p = pathFromUtf8(path);
+    if (p.filename() != "autosave.surge") return false;
+    const fs::path dir = p.parent_path();
+    return pathToUtf8((dir.filename() == "pendiente" ? dir.parent_path() : dir).filename()).rfind("Recovery", 0) == 0;
+}
+
 void Settings::addRecent(std::string path) {
-    // El autoguardado de recuperacion no es un proyecto de la persona: no va a recientes (1.9).
-    {
-        std::error_code ec;
-        const fs::path rec = configDirectory() / "Recovery";
-        const fs::path p = pathFromUtf8(path).parent_path();
-        if (!path.empty() && fs::equivalent(p, rec, ec)) return;
-        if (pathFromUtf8(path).parent_path().filename() == "Recovery" &&
-            pathFromUtf8(path).filename() == "autosave.surge")
-            return;
-    }
+    if (path.empty() || ownCopy(path)) return;
     recentProjects.erase(std::remove(recentProjects.begin(), recentProjects.end(), path), recentProjects.end());
     recentProjects.insert(recentProjects.begin(), path);
     if (recentProjects.size() > 12) recentProjects.resize(12);
@@ -105,14 +104,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.measuredLatencyKey = j.value("measuredLatencyKey", s.measuredLatencyKey);
         s.compensateLatency = j.value("compensateLatency", s.compensateLatency);
         s.recentProjects = j.value("recentProjects", s.recentProjects);
-        // Listas de versiones anteriores: sin el autoguardado de recuperacion.
-        s.recentProjects.erase(std::remove_if(s.recentProjects.begin(), s.recentProjects.end(),
-                                              [](const std::string& r) {
-                                                  const fs::path p = pathFromUtf8(r);
-                                                  return p.filename() == "autosave.surge" &&
-                                                         p.parent_path().filename() == "Recovery";
-                                              }),
-                               s.recentProjects.end());
+        std::erase_if(s.recentProjects, ownCopy);  // las listas de antes lo llevaban
         s.lastBrowseDir = j.value("lastBrowseDir", s.lastBrowseDir);
         s.libraryFolders = j.value("libraryFolders", s.libraryFolders);
         s.vst3Folders = j.value("vst3Folders", s.vst3Folders);

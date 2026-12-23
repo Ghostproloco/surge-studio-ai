@@ -117,7 +117,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
         vocal_.fromCommand = false;
         if (!hasProject_ || project_.id != projectId || cancel->load() || !raw || !heard) {
             vocal_.error = "Cancelado";
-            if (fromCmd) producerSay("Análisis de voz cancelado.", kYellow);
+            if (fromCmd) producerSay("Análisis de voz cancelado.", kYellow), producerMissed();
             return;
         }
         const auto report = std::make_shared<vocal::Report>(std::move(heard->report));
@@ -142,15 +142,16 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
         const std::string name = t ? t->name : "la pista";
         if (!report->ok) {
             vocal_.error = report->error;
-            if (fromCmd) producerSay("No pude analizar '" + name + "': " + report->error, kRed);
+            if (fromCmd) producerSay("No pude analizar '" + name + "': " + report->error, kRed), producerMissed();
             return;
         }
         if (fromCmd) producerSay("Análisis de la voz de '" + name + "':", kGreen, vocal::describe(*report));
+        if (std::string e; std::exchange(vocal_.replan, false) && !vocal_.applyWhenReady) vocalReplan(e);   // se han cambiado las opciones mientras tanto
         if (!std::exchange(vocal_.applyWhenReady, false)) return;
         std::string err;
         if (!vocalApply(err)) {
             vocal_.error = err;
-            if (fromCmd) producerSay("No pude poner la cadena: " + err, kRed);
+            if (fromCmd) producerSay("No pude poner la cadena: " + err, kRed), producerMissed();
         } else if (fromCmd && vocal_.plan) {
             std::vector<std::string> lines = vocal_.plan->notes;
             if (vocal_.plan->simulated)
@@ -158,7 +159,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
                                 num("%.0f dB.", vocal_.plan->dynamicsAfter));
             producerSay("Cadena puesta en '" + name + "':", kGreen, lines);
         }
-    }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why; });
+    }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why, producerMissed(); });
     return true;
 }
 
@@ -242,7 +243,7 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
         vocal_.partsFromCommand = false;
         auto fail = [&](const std::string& e) {
             vocal_.partsError = e;
-            if (fromCmd) producerSay("No pude crear las voces: " + e, kRed);
+            if (fromCmd) producerSay("No pude crear las voces: " + e, kRed), producerMissed();
         };
         if (!hasProject_ || project_.id != projectId || cancel->load()) return fail("Cancelado");
         if (!res->ok) return fail(res->error.empty() ? "Cancelado" : res->error);
@@ -283,7 +284,7 @@ bool App::vocalPartsStart(const std::string& trackId, const std::vector<vocal::P
         const std::string msg = (nNew == 1 ? std::string("1 voz nueva") : std::to_string(nNew) + " voces nuevas") + " debajo de '" + srcName + "'";
         toast(msg, kGreen, 6);
         if (fromCmd) producerSay(msg + ":", kGreen, vocal_.partsNotes);
-    }, [this](const std::string& why) { vocal_.partsRunning = false, vocal_.partsError = why; });
+    }, [this](const std::string& why) { vocal_.partsRunning = false, vocal_.partsError = why, producerMissed(); });
     return true;
 }
 
@@ -304,13 +305,15 @@ bool App::vocalReplan(std::string& error) {
     auto raw = vocal_.raw;
     auto cancel = vocal_.cancel = std::make_shared<std::atomic<bool>>(false);
     vocal_.progress = std::make_shared<std::atomic<double>>(0.5);
-    vocal_.running = true;
+    vocal_.running = vocal_.replanning = true;
     remote::VoiceAsk ask;
     ask.plan = true, ask.options = opt, ask.bpm = project_.bpm, ask.known = report;
     heavy::voice(*this, "Proponiendo la cadena de voz", nullptr, 0, 0, raw, ask, cancel, vocal_.progress, [this, cancel](std::shared_ptr<AudioBuffer>, std::shared_ptr<remote::VoiceHeard> heard) {
         vocal_.running = false;
         if (!cancel->load() && heard && heard->planned) vocal_.plan = std::make_shared<vocal::ChainPlan>(std::move(heard->plan));
-    }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why; });
+        vocal_.replanning = false;
+        if (std::string e; std::exchange(vocal_.replan, false)) vocalReplan(e);   // se han cambiado las opciones mientras tanto
+    }, [this](const std::string& why) { vocal_.running = vocal_.replanning = vocal_.replan = false, vocal_.error = why; });
     return true;
 }
 
@@ -515,7 +518,10 @@ void drawVocal(App& app) {
         changed |= ImGui::Checkbox("Afinación automática", &V.autotune);
         ImGui::SameLine();
         changed |= ImGui::Checkbox("Puerta si hay ruido", &V.gate);
-        if (changed && !V.running) {
+        if (changed && V.running) {
+            V.replan = true;
+            if (V.replanning && V.cancel) V.cancel->store(true);
+        } else if (changed) {
             std::string err;
             if (!app.vocalReplan(err)) app.toast(err, kYellow, 4);
         }

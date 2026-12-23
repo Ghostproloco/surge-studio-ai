@@ -1506,8 +1506,8 @@ TEST(cancion_la_musica_cede_y_master_con_voz) {
     SingJob job;
     std::string error;
     CHECK(makeSingJob(s, card(165, 233, 392), singTo("/salida"), job, error));
-    // Una «voz» que solo suena donde se canta.
-    const auto tone = sine(1, int64_t(job.seconds * p.sampleRate), p.sampleRate, 330, 0.2f);
+    // Una «voz» que solo suena donde se canta, con fuerza de sobra para ir por encima de la música.
+    const auto tone = sine(1, int64_t(job.seconds * p.sampleRate), p.sampleRate, 330, 0.9f);
     const double k = p.samplesPerBeat() / 960.0;
     const std::vector<SungLine>& lines = s.parts[0].lines;
     for (int64_t i = 0; i < tone->frames; ++i)

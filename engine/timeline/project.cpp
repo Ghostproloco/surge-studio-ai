@@ -781,6 +781,17 @@ ClipClipboard copyClips(const Project& p, const std::vector<std::string>& clipId
     return cb;
 }
 
+ClipClipboard notesAtRate(ClipClipboard cb, int from, int to) {
+    if (from <= 0 || to <= 0 || from == to) return cb;
+    const auto move = [&](int64_t& v) { v = std::llround(double(v) * to / from); };
+    for (auto& it : cb.items) {
+        if (!it.clip.midi) continue;
+        for (int64_t* v : {&it.clip.start, &it.clip.offset, &it.clip.length, &it.clip.fadeIn, &it.clip.fadeOut}) move(*v);
+        for (MidiNote& n : it.clip.notes) move(n.start), move(n.length);
+    }
+    return cb;
+}
+
 std::vector<std::string> pasteClips(Project& p, const ClipClipboard& cb, int firstTrackIndex, int64_t at) {
     std::vector<std::string> ids;
     if (cb.empty()) return ids;

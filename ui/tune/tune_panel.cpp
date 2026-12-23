@@ -141,8 +141,15 @@ void App::tuneAnalyze() {
         d.notes = tune::toTuneNotes(an->notes);
         tune_.draft = d;
         if (an->notes.empty()) tune_.error = "No se han encontrado notas con tono en este clip.";
-    }, [this, session](const std::string& why) {
-        if (session == tune_.session) tune_.analyzing = false, tune_.error = why;
+    }, [this, session, media, off, len](const std::string& why) {
+        if (session != tune_.session) return;
+        // Con el tramo apuntado no se vuelve a intentar solo: lo pide la persona.
+        tune_.analyzing = false;
+        tune_.error = "No se ha podido analizar. " + why;
+        tune_.anMedia = media, tune_.anOffset = off, tune_.anLength = len;
+        tune_.track = std::make_shared<const pitch::Track>();
+        tune_.detected.clear();
+        tune_.draft = ClipTune();
     });
 }
 
@@ -158,11 +165,11 @@ void App::tuneCommit(const ClipTune& next, const std::string& label) {
         t.sourceOffset = tune_.anOffset;
         t.length = tune_.anLength;
         t.active = false;
+        t.pending = true;
         t.tunedMediaId = tune::tuneMediaId(t);
         beginEdit(label);
         c = project_.findClip(tune_.clipId);
         c->tune = t;
-        tune_.activateOnRender.insert(c->id);
         endEdit();
         return;
     }
@@ -195,7 +202,7 @@ void App::tuneEnsureRendered() {
                 if (c.tune.active) c.mediaId = want;
                 changed = true;
             }
-            if (!c.tune.active && tune_.activateOnRender.erase(c.id) > 0) {
+            if (std::exchange(c.tune.pending, false) && !c.tune.active) {
                 edit::setClipTuneActive(project_, c.id, true);
                 changed = true;
             }
@@ -349,8 +356,8 @@ void drawTune(App& app) {
                        ImVec2(ImGui::CalcTextSize("A/B: original").x + 16 * s, ImGui::GetFrameHeight()),
                        "Compara la versión afinada con la original")) {
             app.beginEdit("Comparar afinación");
+            c->tune.pending = false;
             edit::setClipTuneActive(P, c->id, !c->tune.active);
-            T.activateOnRender.erase(c->id);
             app.endEdit();
             c = P.findClip(T.clipId);
         }
@@ -358,7 +365,6 @@ void drawTune(App& app) {
         if (ImGui::Button("Quitar afinación")) {
             app.beginEdit("Quitar afinación");
             edit::removeClipTune(P, c->id);
-            T.activateOnRender.erase(c->id);
             app.endEdit();
             ImGui::End();
             return;  // la region cambia: se vuelve a analizar
@@ -395,7 +401,13 @@ void drawTune(App& app) {
         "Rueda: subir/bajar. Mayus + rueda: desplazar. Ctrl + rueda: zoom. Clic en la regla: mover el cursor.\n"
         "Línea gris: altura cantada. Línea violeta: altura tras la corrección.\n"
         "El cálculo se hace en segundo plano; mientras tanto suena la versión anterior.");
-    if (!T.error.empty()) ImGui::TextColored(ImColor(col(kYellow)), "%s", T.error.c_str());
+    if (!T.error.empty()) {
+        ImGui::TextColored(ImColor(col(kYellow)), "%s", T.error.c_str());
+        if (T.track && T.track->size() == 0) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Volver a intentarlo")) T.track = nullptr;
+        }
+    }
 
     // ---- Lienzo ----
     ImVec2 avail = ImGui::GetContentRegionAvail();

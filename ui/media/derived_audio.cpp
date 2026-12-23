@@ -102,47 +102,65 @@ void App::stretchEnsureRendered() {
         }
 }
 
-// Un audio que ya no esta en su archivo (se ha cambiado de nombre la carpeta, se ha quitado el USB) pero sigue aqui: al guardar se
-// escribe otra vez, dentro de la cancion. Y en el navegador, lo que se ha quedado en la carpeta de paso, que no se guarda.
-void App::bringMediaBack(const std::string& projectDirUtf8) {
-    const fs::path dir = pathFromUtf8(projectDirUtf8) / "Audio" / "Originals";
+// El audio de la cancion que no esta en ningun archivo: una toma que no cupo al grabarla, o uno que ya no esta en su sitio (se ha cambiado de
+// nombre la carpeta, se ha quitado el USB) pero sigue en la memoria. Se escribe dentro de la cancion que se guarda, cada uno en su archivo.
+// Y en el navegador, lo que se ha quedado en la carpeta de paso, que no se guarda. Devuelve los que no se han podido escribir, y en 'why' por que.
+std::vector<std::string> App::bringMediaBack(const std::string& projectDirUtf8, std::string& why) {
     std::error_code ec;
+    const fs::path home = pathFromUtf8(projectDirUtf8), dir = home / "Audio" / "Originals", canonHome = fs::weakly_canonical(home, ec);
+    const auto inside = [&](const fs::path& p) {
+        const std::string rel = relativeGeneric(fs::weakly_canonical(p, ec), canonHome);
+        return !rel.empty() && rel.rfind("..", 0) != 0;
+    };
+    std::vector<std::string> homeless;
     size_t back = 0;
-    for (const std::string& id : mediaInUse(project_)) {
+    std::set<std::string> ids;
+    for (const std::string& id : mediaInUse(project_)) ids.insert(id);
+    for (const auto& [id, m] : pool_.items())
+        if (m->pendingWrite && !m->derived) ids.insert(id);
+    for (const std::string& id : ids) {
         const auto m = pool_.get(id);
-        if (!m || !m->buffer || m->pendingWrite || m->path.empty()) continue;
+        if (!m || !m->buffer || m->path.empty()) continue;
         const fs::path now = pathFromUtf8(m->path);
-        if (fs::exists(now, ec)) {
+        const bool there = fs::exists(now, ec);
+        if (m->derived) {  // derivedFlushPending lo escribe otra vez
+            if (!there) m->pendingWrite = true;
+            continue;
+        }
+        if (there && !m->pendingWrite) {
             if (!platform::kIsWeb || m->path.rfind(platform::kArrivals, 0) != 0) continue;
             fs::create_directories(dir, ec);
             const fs::path to = uniquePath(dir / now.filename());
             fs::rename(now, to, ec);
             if (!ec) m->path = pathToUtf8(to);
+            else homeless.push_back(m->name), why = ec.message();
             continue;
         }
-        m->pendingWrite = true;
-        ++back;
-        if (m->derived) continue;
-        fs::create_directories(dir, ec);
-        m->path = pathToUtf8(uniquePath(dir / pathFromUtf8(sanitizeFileName(pathToUtf8(now.stem())) + ".wav")));
+        // Una toma a medias sigue en su archivo si es de esta cancion. Lo demas, en uno libre: se escribe ya, para que el siguiente no elija el mismo.
+        const bool own = there && inside(now);
+        fs::create_directories(own ? now.parent_path() : dir, ec);
+        const fs::path to = own ? now : uniquePath(dir / pathFromUtf8(sanitizeFileName(pathToUtf8(now.stem())) + ".wav"));
+        std::string e;
+        if (!writeWav(to, *m->buffer, WavWriteOptions{WavFormat::Float32, false}, e)) {
+            homeless.push_back(m->name);
+            why = e;
+            continue;
+        }
+        back += m->pendingWrite ? 0 : 1;
+        m->path = pathToUtf8(to);
+        m->pendingWrite = false;
+        m->stamp = fileStamp(to);
     }
     if (back) toast((back == 1 ? std::string("Un audio ya no estaba en su sitio: se ha guardado otra vez") : std::to_string(back) + " audios ya no estaban en su sitio: se han guardado otra vez") + " con la canción.", kYellow, 10);
+    return homeless;
 }
 
-std::vector<std::string> App::derivedFlushPending(const std::string& projectDirUtf8) {
-    std::vector<std::string> homeless;
+void App::derivedFlushPending(const std::string& projectDirUtf8) {
     const auto used = referencedMedia(project_);
     const fs::path dir = pathFromUtf8(projectDirUtf8) / "Audio" / "Edited";
     bool made = false;
     for (auto& [id, m] : pool_.items()) {
-        if (!m->pendingWrite || !m->buffer) continue;
-        std::string why;
-        if (!m->derived) {  // una toma que no cupo entera en el disco: a su sitio
-            if (writeWav(pathFromUtf8(m->path), *m->buffer, WavWriteOptions{WavFormat::Float32, false}, why)) m->pendingWrite = false, m->stamp = fileStamp(pathFromUtf8(m->path));
-            else homeless.push_back(m->name);
-            continue;
-        }
-        if (!used.count(id)) continue;
+        if (!m->pendingWrite || !m->buffer || !m->derived || !used.count(id)) continue;
         std::error_code ec;
         if (!made) {
             fs::create_directories(dir, ec);
@@ -159,7 +177,6 @@ std::vector<std::string> App::derivedFlushPending(const std::string& projectDirU
             toast("No se pudo escribir " + m->name + ": " + err + ". Se volverá a calcular al abrir.", kYellow, 8);
         }
     }
-    return homeless;
 }
 
 }  // namespace surge

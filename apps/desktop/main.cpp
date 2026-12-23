@@ -307,6 +307,7 @@ struct MainLoop {
         if (ev.type == SDL_QUIT || (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE &&
                                     ev.window.windowID == SDL_GetWindowID(window))) {
             if (app->requestQuit()) running = false;
+            else if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window), SDL_RaiseWindow(window);   // que se vea la pregunta
         }
         // Varios archivos soltados a la vez llegan entre DROPBEGIN y
         // DROPCOMPLETE: se importan juntos para conservar su orden.
@@ -479,7 +480,7 @@ EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() {
 }
 // Se esta preparando un archivo para descargarlo: si se cierra la pagina, no llega.
 EMSCRIPTEN_KEEPALIVE int surge_web_exporting() {
-    return g_loop && !g_loop->broken && (g_loop->app->export_.running || g_loop->app->zipping_) ? 1 : 0;
+    return g_loop && !g_loop->broken && (g_loop->app->export_.running || g_loop->app->export_.waiting || g_loop->app->zipping_) ? 1 : 0;
 }
 // Trabajos en marcha: mientras los haya, la pagina no deja que el movil se duerma.
 EMSCRIPTEN_KEEPALIVE int surge_web_jobs() { return g_loop && !g_loop->broken ? int(g_loop->app->jobs_.active().size()) : 0; }
@@ -499,10 +500,17 @@ EMSCRIPTEN_KEEPALIVE int surge_web_autosave() {
 EMSCRIPTEN_KEEPALIVE void surge_web_tick() {
     if (!g_loop || g_loop->broken) return;
     g_loop->busyFrames = 2;
-    // Tapada, no hay a quien atender y el navegador solo despierta la pagina una vez por segundo: un trabajo largo usa casi todo.
-    g_loop->app->jobSlice_ = 0.8;
+    // Tapada, no hay a quien atender y el navegador solo despierta la pagina una vez por segundo: un trabajo largo usa casi todo. Si
+    // suena o se graba, no: el sonido sale de este mismo hilo.
+    g_loop->app->jobSlice_ = g_loop->app->engine_.isPlaying() || g_loop->app->rec_.active ? 0.02 : 0.8;
     g_loop->guard([] { g_loop->webStep(); });
     g_loop->app->jobSlice_ = 0.03;
+}
+// Un fotograma ya, para que un atajo se note al momento, sin dar mas tiempo a los trabajos.
+EMSCRIPTEN_KEEPALIVE void surge_web_frame() {
+    if (!g_loop || g_loop->broken) return;
+    g_loop->busyFrames = 2;
+    g_loop->guard([] { g_loop->webStep(); });
 }
 // El navegador ha terminado de guardar todo lo pedido hasta 'ticket' (0 bien, 1 no queda sitio, 2 otro fallo).
 EMSCRIPTEN_KEEPALIVE void surge_web_saved(int ticket, int code, const char* what) {

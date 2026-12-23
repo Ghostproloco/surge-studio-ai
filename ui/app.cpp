@@ -147,6 +147,9 @@ void App::init() {
     desk_.open(cfg);
     recovery_ = recovery::find(desk_.pending());
     lostTake_ = recovery::findTake(desk_.pending());
+    if (lostTake_.away && lostTake_.lanes.empty() && !recovery_.ok)
+        offer("La última vez se cerró mientras grababas en «" + lostTake_.song + "», y la grabación está en un disco que ahora no está conectado. Conéctalo y vuelve a abrir el programa para recuperarla.",
+              {{"Olvidarla", [this] { recovery::clearTake(desk_.pending()); }}}, kYellow, 60);
     jobs_.onFailure = [this](const std::string& label, const std::string& why) {
         editGroup_ = 0;
         keepSpareMemory();
@@ -213,7 +216,7 @@ void App::shutdown() {
 void App::pendingSafe() {
     if (!fromPending_) return;
     fromPending_ = false;
-    recovery::clear(desk_.pending());
+    recovery::clear(desk_.pending(), takeAway_);
 }
 
 // ---------------------------------------------------------------------------
@@ -274,7 +277,7 @@ void App::settle() {
 
 bool App::requestQuit() {
     settle();
-    if ((export_.running || zipping_ || songui::busy(*sg_)) && !exportQuit_) {
+    if ((export_.running || export_.waiting || zipping_ || songui::busy(*sg_)) && !exportQuit_) {
         askExportQuit_ = true;
         return false;
     }
@@ -383,6 +386,11 @@ void App::endEdit() {
     republish();
 }
 
+void App::endEdit(const Project& before, const std::string& label) {
+    if (editGroup_ == 0) history_.push(before, label);
+    endEdit();
+}
+
 static void validateSelection(App& a) {
     if (!a.selectedClip_.empty() && !a.project_.findClip(a.selectedClip_)) a.selectedClip_.clear();
     a.multiSel_.erase(std::remove_if(a.multiSel_.begin(), a.multiSel_.end(),
@@ -392,6 +400,7 @@ static void validateSelection(App& a) {
 }
 
 void App::undo() {
+    producerBreak();
     std::string label;
     if (history_.undo(project_, &label)) {
         validateSelection(*this);
@@ -541,7 +550,8 @@ void App::pasteClipboard() {
     std::vector<std::shared_ptr<MediaItem>> fresh;
     for (const auto& m : clipMedia_)
         if (!pool_.get(m->id)) fresh.push_back(m);
-    if (!fresh.empty() && clipRate_ != project_.sampleRate) {
+    const bool audio = std::any_of(clipboard_.items.begin(), clipboard_.items.end(), [](const edit::ClipClipboard::Item& i) { return !i.clip.midi; });
+    if ((audio || !fresh.empty()) && clipRate_ != project_.sampleRate) {
         toast("Esos clips son de una canción a " + std::to_string(clipRate_) + " Hz y esta va a " + std::to_string(project_.sampleRate) + ": importa su audio en vez de pegarlos.", kYellow, 9);
         return;
     }
@@ -550,7 +560,7 @@ void App::pasteClipboard() {
     for (size_t i = 0; i < project_.tracks.size(); ++i)
         if (project_.tracks[i].id == selectedTrack_) ti = int(i);
     beginEdit(clipboard_.items.size() > 1 ? "Pegar clips" : "Pegar clip");
-    auto ids = edit::pasteClips(project_, clipboard_, ti, engine_.position());
+    auto ids = edit::pasteClips(project_, edit::notesAtRate(clipboard_, clipRate_, project_.sampleRate), ti, engine_.position());
     setClipSelection(ids);
     endEdit();
 }
@@ -756,6 +766,7 @@ std::string App::projectDir() const {
 }
 
 static void resetSession(App& a) {
+    a.producerLeave();
     if (a.rec_.active) {  // la toma queda en disco aunque no llegue al proyecto
         a.engine_.setRecording(false);
         std::string err;
@@ -875,9 +886,11 @@ bool App::readableProject(const std::string& file) {
     std::vector<MediaRef> refs;
     std::string err;
     const fs::path path = pathFromUtf8(file);
-    if (loadProjectFile(path, p, refs, err)) return true;
+    bool damaged = false;
+    if (loadProjectFile(path, p, refs, err, &damaged)) return true;
     const std::string text = "No se ha podido abrir «" + pathToUtf8(path.stem()) + "». " + err + ".";
-    const fs::path copy = lastGoodBackup(path);
+    // Solo se pone una copia en lugar del que esta roto: el de una version mas nueva, o el que ahora no se deja leer, esta bien.
+    const fs::path copy = damaged ? lastGoodBackup(path) : fs::path();
     if (copy.empty()) {
         toast(text, kRed, 12);
         return false;
@@ -1000,21 +1013,24 @@ bool App::saveProject() {
     std::string err;
     if (projectFile_.empty()) return saveProjectAs(settings_.projectsDir, project_.name);
     fs::path file = pathFromUtf8(projectFile_);
-    bringMediaBack(pathToUtf8(file.parent_path()));
+    std::string why;
+    const std::vector<std::string> homeless = bringMediaBack(pathToUtf8(file.parent_path()), why);
     if (settings_.copyMediaIntoProject) {
         int n = consolidateMedia(pool_, file.parent_path(), err);
         if (!err.empty()) toast(err, kYellow, 8);
         if (n > 0) toast(std::to_string(n) + " archivo(s) copiados a Audio/Originals", kText2, 4);
     }
-    const std::vector<std::string> homeless = derivedFlushPending(pathToUtf8(file.parent_path()));  // audio que aun esta solo en memoria
+    derivedFlushPending(pathToUtf8(file.parent_path()));
     syncPluginStates(*this);
     if (!saveProjectFile(file, project_, pool_, err)) {
+        dirty_ = true;
         toast("ERROR al guardar: " + err + ". La versión anterior sigue intacta.", kRed, 12);
         return false;
     }
-    if (!homeless.empty()) {  // decir «Guardado» seria mentira: esa toma se perderia al cerrar
-        toast("La canción está guardada, pero no cabe en el disco la toma «" + homeless.front() + "»" + (homeless.size() > 1 ? " y " + std::to_string(homeless.size() - 1) + " más" : "") +
-                  ". Haz sitio y guarda otra vez antes de cerrar.", kRed, 30);
+    if (!homeless.empty()) {  // decir «Guardado» seria mentira: ese audio se perderia al cerrar
+        dirty_ = true;
+        toast("La canción está guardada, pero le falta «" + homeless.front() + "»" + (homeless.size() > 1 ? " y " + std::to_string(homeless.size() - 1) + " más" : "") +
+                  ", que solo está en la memoria. " + why + ". Haz sitio y guarda otra vez, o usa «Guardar como» en otra carpeta, antes de cerrar.", kRed, 30);
         return false;
     }
     dirty_ = false;
@@ -1073,17 +1089,28 @@ bool App::saveProjectAs(const std::string& parentDir, const std::string& name) {
         toast(err, kRed, 8);
         return false;
     }
-    // Si no se puede guardar ahi (un USB lleno), la cancion sigue siendo la que era, en su sitio.
-    const std::string before = projectFile_;
-    std::map<std::string, std::string> paths;
-    for (const auto& [id, m] : pool_.items()) paths[id] = m->path;
+    // Si no se puede guardar ahi (un USB lleno), la cancion sigue siendo la que era, en su sitio y con su nombre.
+    const std::string before = projectFile_, called = project_.name;
+    struct Place {
+        std::string path;
+        bool pending;
+        uint64_t stamp;
+    };
+    std::map<std::string, Place> places;
+    for (const auto& [id, m] : pool_.items()) places[id] = {m->path, m->pendingWrite, m->stamp};
     projectFile_ = pathToUtf8(file);
-    if (saveProject()) return true;
+    project_.name = name;
+    const bool changed = dirty_, saved = saveProject();
     std::error_code ec;
-    if (fs::exists(file, ec)) return false;  // guardada esta; lo que falta ya se ha dicho
+    if (saved || fs::exists(file, ec)) {  // guardada esta; si le falta algo, ya se ha dicho
+        history_.setName(name);
+        return saved;
+    }
     projectFile_ = before;
+    project_.name = called;
+    dirty_ = changed;
     for (const auto& [id, m] : pool_.items())
-        if (const auto it = paths.find(id); it != paths.end()) m->path = it->second;
+        if (const auto it = places.find(id); it != places.end()) m->path = it->second.path, m->pendingWrite = it->second.pending, m->stamp = it->second.stamp;
     fs::remove_all(file.parent_path(), ec);  // la acabamos de crear
     return false;
 }
@@ -1406,14 +1433,37 @@ void App::startExport() {
         toast("No hay nada que exportar en el rango elegido", kYellow, 6);
         return;
     }
-    // Un clip sin su audio sonaria en silencio, y la comprobacion lo daria por bueno.
-    const Unready lack = unready(project_, pool_, start, end);
+    // Una pista sola, o uno solo de sus clips, con los efectos de la pista y los del master.
+    const auto alone = [&](const std::string& trackId, const Clip* only) {
+        Project solo = project_;
+        for (auto& o : solo.tracks) {
+            o.solo = false;
+            o.mute = o.id != trackId;
+            if (!only || o.mute) continue;
+            std::erase_if(o.clips, [&](const Clip& c) { return c.id != only->id; });
+            for (Clip& c : o.clips) c.muted = false;
+        }
+        return solo;
+    };
+    const auto holds = [&](const Track& t) { return clip ? std::any_of(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return c.id == clip->id; }) : !t.clips.empty(); };
+    // Un clip sin su audio sonaria en silencio, y la comprobacion lo daria por bueno. Se mira lo que se va a exportar: una pista en silencio tambien sale suelta.
+    Unready lack;
+    const auto look = [&](const Project& p) {
+        const Unready u = unready(p, pool_, start, end);
+        for (const auto& [from, to] : {std::pair{&u.coming, &lack.coming}, std::pair{&u.gone, &lack.gone}})
+            for (const std::string& name : *from)
+                if (std::find(to->begin(), to->end(), name) == to->end()) to->push_back(name);
+    };
+    if (clip || stems) {
+        for (const Track& t : project_.tracks)
+            if (holds(t)) look(alone(t.id, clip));
+    } else look(project_);
     if (!lack.coming.empty() && jobs_.busy()) {
         if (!export_.waiting) toast("Falta por prepararse " + (lack.coming.size() == 1 ? "«" + lack.coming[0] + "»" : std::to_string(lack.coming.size()) + " audios") + ". La exportación empieza sola en cuanto esté.", kCyan, 8);
         export_.waiting = true;
         return;
     }
-    export_.waiting = false;
+    export_.waiting = exportQuit_ = false;
     export_.lacks = lack.gone;
     export_.lacks.insert(export_.lacks.end(), lack.coming.begin(), lack.coming.end());
     // En la web lo exportado no se guarda en el navegador: se descarga.
@@ -1450,28 +1500,13 @@ void App::startExport() {
             if (taken.insert(low).second) return p;
         }
     };
-    // Una pista sola, o uno solo de sus clips, con los efectos de la pista y los del master.
-    const auto alone = [&](const std::string& trackId, const Clip* only) {
-        Project solo = project_;
-        for (auto& o : solo.tracks) {
-            o.solo = false;
-            o.mute = o.id != trackId;
-            if (!only || o.mute) continue;
-            std::erase_if(o.clips, [&](const Clip& c) { return c.id != only->id; });
-            for (Clip& c : o.clips) c.muted = false;
+    if (!clip && !stems) items->push_back({buildRenderGraph(project_, pool_, slots_), fileFor(base)});
+    else
+        for (const Track& t : project_.tracks) {
+            if (!holds(t)) continue;
+            TrackSlots tmp;
+            items->push_back({buildRenderGraph(alone(t.id, clip), pool_, tmp), fileFor(clip ? base : base + " - " + sanitizeFileName(t.name))});
         }
-        TrackSlots tmp;
-        return buildRenderGraph(solo, pool_, tmp);
-    };
-    if (clip) {
-        for (const Track& t : project_.tracks)
-            if (std::any_of(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return c.id == clip->id; })) items->push_back({alone(t.id, clip), fileFor(base)});
-    } else if (!stems) {
-        items->push_back({buildRenderGraph(project_, pool_, slots_), fileFor(base)});
-    } else {
-        for (const Track& t : project_.tracks)
-            if (!t.clips.empty()) items->push_back({alone(t.id, nullptr), fileFor(base + " - " + sanitizeFileName(t.name))});
-    }
     if (items->empty()) {
         toast("Ninguna pista tiene nada que exportar", kYellow, 6);
         return;
@@ -1552,6 +1587,7 @@ void App::startExport() {
             for (const ExportResult& r : w->results)
                 if (r.ok) fs::remove(r.path, gone);
             toast("Exportación cancelada", kYellow, 4);
+            producerMissed();
             return;
         }
         export_.results = w->results;
@@ -1568,8 +1604,8 @@ void App::startExport() {
         else if (fine)
             toast("Exportación terminada y verificada", kGreen, 5);
         else
-            toast("La exportación no ha salido bien. En la ventana «Exportar» pone por qué", kRed, 8);
-    }, [this](const std::string&) { export_.running = false; });
+            toast("La exportación no ha salido bien. En la ventana «Exportar» pone por qué", kRed, 8), producerMissed();
+    }, [this](const std::string&) { export_.running = false, producerMissed(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -1661,9 +1697,10 @@ void App::handleShortcuts() {
     const bool ctrl = io.KeyCtrl || ImGui::IsKeyReleased(ImGuiKey_LeftCtrl) || ImGui::IsKeyReleased(ImGuiKey_RightCtrl);
     const bool shift = io.KeyShift;
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
+    const bool asked = ImGui::GetTopMostPopupModal() != nullptr;  // con una pregunta delante, la cancion de detras no se toca
     // Deshacer/rehacer y guardar: reglas comunes (ui/shortcut_policy.h). Con un campo de texto activo,
     // Ctrl+Z es del texto; Ctrl+Alt+Z deshace siempre el proyecto.
-    if (hasProject_) {
+    if (hasProject_ && !asked) {
         ui::KeyState ks{io.WantTextInput, ctrl, shift, io.KeyAlt, pressed(ImGuiKey_Z), pressed(ImGuiKey_Y)};
         switch (ui::historyShortcut(ks)) {
             case ui::HistoryAction::Undo: undo(); break;
@@ -1673,15 +1710,18 @@ void App::handleShortcuts() {
         if (ui::saveShortcut(ctrl, shift, io.KeyAlt, pressed(ImGuiKey_S))) saveProject();
     }
     if (io.WantTextInput) return;
-    if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
-    if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
-    if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
-    if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
+    if (!asked) {
+        if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
+        if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
+        if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
+        if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
+    }
     // Con una idea de instrumental sonando, el espacio la para (y no arranca la cancion encima).
     const bool idea = previewPath_.rfind("idea:", 0) == 0 && engine_.previewActive();
     if (idea && pressed(ImGuiKey_Space)) return stopPreview();
     if (!hasProject_) return;
     if (pressed(ImGuiKey_Space) && !(io.NavVisible && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) togglePlay();
+    if (asked) return;
     // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
     if (pianoFocused_) {
         if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
@@ -1699,8 +1739,8 @@ void App::handleShortcuts() {
     // Con el boton del raton pulsado, Esc cancela lo que se esta arrastrando.
     if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
         clearClipSelection();
-    if (!ctrl && !tuneFocused_ && !selectedClipIds().empty()) {
-        // Flechas: empujar la seleccion un paso de la cuadricula (Mayus: un compas).
+    if (!ctrl && !tuneFocused_ && !io.NavVisible && !selectedClipIds().empty()) {
+        // Flechas: empujar la seleccion un paso de la cuadricula (Mayus: un compas). Con el recuadro del teclado a la vista son de los botones.
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) nudgeSelection(-1, shift);
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) nudgeSelection(1, shift);
     }
@@ -1847,7 +1887,7 @@ void App::settingsTick(bool now) {
 void App::windowsNeedSong() {
     std::vector<bool*> all;
     for (auto& [key, open] : panels()) all.push_back(open);
-    for (bool* open : {&showLinks_, &showBeat_, &showSong_, &showPrompter_, &showMaster_, &showVocal_, &showProducer_, &showCompose_, &showSmartEdit_, &showLyrics_}) all.push_back(open);
+    for (bool* open : {&showLinks_, &showBeat_, &showSong_, &showPrompter_, &showMaster_, &showVocal_, &showCompose_, &showSmartEdit_, &showLyrics_}) all.push_back(open);   // SURGE PRODUCER no: tambien vive en el inicio
     std::string now;
     for (const bool* open : all) now += *open ? '1' : '0';
     std::vector<bool*> asked;
@@ -1948,6 +1988,11 @@ void App::beginLights() {
 void App::drawToasts() {
     toastsDrawn_ = true;
     const double now = ImGui::GetTime();
+    // Minimizada, o con la pestaña escondida, nadie los ve: ese rato no cuenta.
+    if (const double away = now - toastsSeen_; away > 0.5)
+        for (Toast& t : toasts_)
+            if (t.until > toastsSeen_) t.until += away;
+    toastsSeen_ = now;
     // Cada aviso caduca por su cuenta (uno largo no retiene a los demas).
     toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(), [&](const Toast& t) { return t.until < now; }),
                   toasts_.end());

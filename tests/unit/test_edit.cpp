@@ -70,6 +70,28 @@ TEST(copiar_y_pegar_clips_en_otra_posicion) {
     CHECK((f.p.findClip(ids[0])->mediaId) == (f.m->id));
 }
 
+TEST(pegar_notas_en_una_cancion_a_otra_frecuencia) {
+    // Un compás de cuatro negras a 120 BPM, de una canción a 44,1 kHz a otra a 48 kHz.
+    Project a;
+    a.sampleRate = 44100, a.bpm = 120;
+    const std::string synth = edit::addInstrumentTrack(a, "Sinte", InstrumentType::Synth).id;
+    Clip c;
+    c.id = "notas", c.midi = true, c.start = 88200, c.length = 88200;
+    for (int i = 0; i < 4; ++i) c.notes.push_back({int64_t(i) * 22050, 11025, 60 + i, 100});
+    a.findTrack(synth)->clips.push_back(c);
+    Project b;
+    b.sampleRate = 48000, b.bpm = 120;
+    edit::addInstrumentTrack(b, "Sinte", InstrumentType::Synth);
+    const auto ids = edit::pasteClips(b, edit::notesAtRate(edit::copyClips(a, {"notas"}), a.sampleRate, b.sampleRate), 0, 0);
+    CHECK(ids.size() == 1);
+    if (ids.empty()) return;
+    const Clip* const d = b.findClip(ids[0]);
+    CHECK(d->length == 96000);
+    for (int i = 0; i < 4; ++i) CHECK(d->notes[size_t(i)].start == int64_t(i) * 24000 && d->notes[size_t(i)].length == 12000);
+    // En la misma, no cambia nada.
+    CHECK(edit::notesAtRate(edit::copyClips(a, {"notas"}), 44100, 44100).items[0].clip.length == 88200);
+}
+
 TEST(pegar_portapapeles_vacio_no_hace_nada) {
     Fixture f;
     edit::ClipClipboard cb;

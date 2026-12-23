@@ -52,7 +52,7 @@ struct Report {
     double samplePeakDb = -200, truePeakDb = -200, lufs = -200;
     double activeDb = -200;     // percentil 95 de bloques de 20 ms (dBFS RMS)
     double activePeakDb = -200; // percentil 90 del pico de los bloques con voz: lo que ve el detector del compresor
-    double floorDb = -200;      // ruido de fondo (percentil 10)
+    double floorDb = -200;      // ruido de fondo: lo que suena cuando la voz calla
     double snrDb = 0;
     double dynamicsDb = 0;      // percentil 95 - percentil 20 de los bloques cantados (con tono)
     double dcOffset = 0;
@@ -66,7 +66,8 @@ struct Report {
     int key = 0;
     int scale = 0;              // pitch::Scale
     std::string keyText;
-    double meanDetuneCents = 0; // |centro de cada nota - semitono mas cercano|, media ponderada
+    double meanDetuneCents = 0; // |centro de cada nota - semitono mas cercano|, media ponderada (al hablar, unos 25: es el azar)
+    double sungRatio = 0;       // fraccion del tiempo con tono en notas que se sostienen: hablando, casi nada; cantando, desde 0,45
     // Consonantes y ruidos de boca
     int sibilantEvents = 0;
     double sibilantsPerMin = 0;

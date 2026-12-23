@@ -1,12 +1,15 @@
 // SURGE PRODUCER: escuchar la canción. Una canción sana, y la misma con un fallo puesto a propósito cada vez: hay que encontrarlo, y no inventar otros.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
+#include <sstream>
 
 #include "dsp/effects/biquad.h"
 #include "dsp/effects/fx_params.h"
 #include "services/export/exporter.h"
 #include "services/producer/ear.h"
+#include "services/producer/mix_moves.h"
 #include "test_framework.h"
 #include "test_helpers.h"
 
@@ -268,6 +271,161 @@ TEST(producer_escucha_encuentra_lo_grabado) {
         if (o.findings.size() > 1) std::printf("  con «%s» salen: %s\n", c.code, codes(o).c_str());
         CHECK(o.findings.size() <= (std::string(c.code) == "harsh" ? 3 : 2));   // un fallo así puede traer otro detrás: con tantos agudos, también pinchan las eses
         if (x && std::string(c.code) == "gap") CHECK(x->where.size() == 1 && std::fabs(x->where[0].from - 4) < 0.3 && std::fabs(x->where[0].to - 8) < 0.3);
+    }
+}
+
+TEST(producer_escucha_y_no_se_equivoca) {
+    // Lo que una revisión encontró: avisos que no eran verdad, y arreglos que no arreglaban o que no se habían pedido.
+    Fault weak;
+    weak.hook = -3;
+    Tune t(weak);
+    t.master();
+    ear::Listener ears(t.p, t.pool);
+    while (ears.step()) {}
+    const ear::Song song = ears.finish();
+    // Varios estribillos: se suben todos, cada uno por su nombre.
+    const ear::Opinion hooks = ear::judge(t.p, song, {}, {{"Verso", 0, 10}, {"Estribillo 1", 10, 15}, {"Estribillo 2", 15, 20}});
+    const ear::Finding* lift = find(hooks, "lift");
+    CHECK(lift && lift->steps[0].arg.find(" Estribillo 1|Estribillo 2") != std::string::npos && lift->fix.find("los estribillos") != std::string::npos);
+    // Y si mejora pero sigue flojo, no se dice que levanta.
+    ear::Opinion better = hooks;
+    better.lift = hooks.lift + 1;
+    CHECK(better.lift < -0.2 && ear::change(hooks, better).find("ya no suena tan flojo") != std::string::npos);
+
+    // Afinar va en gustos: tiene su botón, pero «Arreglar todo» no lo hace. Y a quien habla no se le propone.
+    Fault off;
+    off.sour = 0.38;
+    Tune sour(off);
+    sour.p.key.clear();
+    const ear::Opinion o = sour.hear();
+    const ear::Finding* pitch = find(o, "pitch");
+    CHECK(pitch && pitch->taste && pitch->steps.back().arg.rfind("tune key=", 0) == 0);   // la canción no tiene tonalidad: la de lo que canta
+    for (const ProducerStep& s : ear::everything(sour.p, o)) CHECK(s.command != "fx.add");
+    std::map<std::string, vocal::Report> takes;
+    vocal::Report spoken;
+    spoken.ok = true, spoken.meanDetuneCents = 28, spoken.sungRatio = 0.1;
+    spoken.issues.push_back({vocal::Severity::Info, "pitch", "", "", {}});
+    takes[sour.voice] = spoken;
+    CHECK(!find(ear::judge(sour.p, song, takes, {}), "pitch"));
+    takes[sour.voice].sungRatio = 0.8;
+    CHECK(find(ear::judge(sour.p, song, takes, {}), "pitch"));
+
+    // Lo que ya se ha reparado no se ofrece otra vez.
+    vocal::Report cracked;
+    cracked.ok = true, cracked.clipEvents = 9;
+    cracked.issues.push_back({vocal::Severity::Problem, "clip", "", "", {}});
+    takes[sour.voice] = cracked;
+    const ear::Opinion raw = ear::judge(sour.p, song, takes, {});
+    CHECK(find(raw, "clip") && !find(raw, "clip")->steps.empty());
+    CHECK(std::none_of(raw.good.begin(), raw.good.end(), [](const std::string& g) { return g == "no se rompe"; }));   // y no a la vez que se rompe en nueve sitios
+    ClipRestore done;
+    done.sourceMediaId = "x", done.declip = true;
+    sour.p.findTrack(sour.voice)->clips[0].restore = done;
+    const ear::Opinion again = ear::judge(sour.p, song, takes, {});
+    CHECK(find(again, "clip") && find(again, "clip")->steps.empty());
+
+    // Una voz en una pista cualquiera, si su nombre lo dice; y con su cadena en el bus, no está sin tratar.
+    Tune plain;
+    plain.p.findTrack(plain.voice)->role = TrackRole::Other;
+    plain.p.findTrack(plain.voice)->name = "Mi voz";
+    CHECK(ear::voices(plain.p).size() == 1 && ear::roleOf(*plain.p.findTrack(plain.voice)) == TrackRole::LeadVocal);
+    plain.p.findTrack(plain.voice)->inserts.clear();
+    CHECK(find(plain.hear(), "dry"));
+    const std::string bus = edit::addBus(plain.p, "Voces");
+    edit::addEffect(plain.p.findBus(bus)->inserts, FxType::Compressor);
+    plain.p.findTrack(plain.voice)->outputBus = bus;
+    CHECK(!find(plain.hear(), "dry"));
+
+    // Un sonido por un solo lado no son «los dos lados en contra».
+    Tune side;
+    const auto left = std::make_shared<AudioBuffer>(*beat({}));
+    std::fill(left->channels[1].begin(), left->channels[1].end(), 0.0f);
+    side.p.findTrack(side.music)->clips.clear();
+    side.p.findTrack(side.voice)->mute = true;
+    side.add("Guitarra", TrackRole::Other, left);
+    CHECK(!find(side.hear(), "mono"));
+
+    // El máster apagado no es un máster viejo.
+    Tune bypass;
+    bypass.master();
+    bypass.p.mastering.fxIds = {bypass.p.masterInserts.back().id};
+    bypass.p.mastering.lufsAfter = -14;
+    bypass.p.masterInserts.back().enabled = false;
+    const ear::Opinion quiet = bypass.hear();
+    CHECK(find(quiet, "stale") && find(quiet, "stale")->title.find("apagado") != std::string::npos && find(quiet, "stale")->steps.empty());
+}
+
+TEST(producer_escucha_distingue_el_ruido_de_la_voz) {
+    // Quien canta sin parar no deja huecos: lo más flojo es su propia voz. Con pausas y soplido, el ruido sí se oye.
+    const auto take = [](double pauses, double hiss) {   // cuánto calla de cada dos segundos
+        AudioBuffer a;
+        a.allocate(1, 8 * kRate, kRate);
+        Noise noise;
+        double phase = 0;
+        for (int64_t i = 0; i < a.frames; ++i) {
+            const double t = double(i) / kRate, in = std::fmod(t, 2.0);
+            phase += 2 * kPi * (200 + 30 * std::sin(t)) / kRate;
+            const double level = in > 2.0 - pauses ? 0 : std::pow(10, (-7 + 7 * std::sin(t * 9)) / 20);   // sube y baja 14 dB
+            double v = 0;
+            for (int h = 1; h < 12; ++h) v += std::sin(phase * h) / h;
+            a.channels[0][size_t(i)] = float(0.15 * level * v + hiss * double(noise()));
+        }
+        const vocal::Report r = vocal::analyze(a);
+        return std::any_of(r.issues.begin(), r.issues.end(), [](const vocal::Issue& i) { return i.code == "noise"; });
+    };
+    CHECK(!take(0, 0));
+    CHECK(!take(0, 0.0001));
+    CHECK(take(0.6, 0.02));
+    CHECK(!take(0.6, 0.0001));
+    CHECK(take(0.15, 0.02));      // apenas calla: se oye en esos huecos
+    CHECK(!take(0.15, 0.0001));   // y si ahí no suena nada, está limpia
+}
+
+TEST(producer_escucha_el_bajo_en_un_movil) {
+    // Un 808 limpio son solo graves: en un móvil no está. Con saturación sí. Y si nadie pregunta por el móvil, no se dice.
+    const auto low = [](bool dirty) {
+        auto a = std::make_shared<AudioBuffer>();
+        a->allocate(1, int64_t(kLong * kRate), kRate);
+        for (int64_t i = 0; i < a->frames; ++i) {
+            const double t = double(i) / kRate, in = std::fmod(t, 1.0), v = std::sin(2 * kPi * (int(t / 2) % 2 ? 49.0 : 41.2) * in) * std::exp(-in * 2);
+            a->channels[0][size_t(i)] = float((dirty ? 0.6 * std::tanh(5 * v) : 0.6 * v) * std::min(1.0, (kLong - t) / 1.5));
+        }
+        return a;
+    };
+    for (const bool dirty : {false, true}) {
+        Tune t;
+        const std::string id = t.add("808", TrackRole::Bass, low(dirty));
+        const ear::Opinion all = t.hear(), phone = ear::about(all, "movil");
+        std::printf("  [info] 808 %s: %+.1f dB en un móvil\n", dirty ? "saturado" : "limpio", all.bassOnPhone);
+        CHECK(!find(all, "phone") && (find(phone, "phone") != nullptr) == !dirty);
+        CHECK((phone.verdict.find("también el bajo") != std::string::npos) == dirty);
+        if (dirty || phone.findings.empty()) continue;
+        CHECK(only(phone, "phone") && phone.findings[0].steps.size() == 2 && phone.findings[0].steps[0].arg == id && phone.findings[0].steps[1].command == "fx.add");
+        const auto rumble = [&] {   // lo fuerte que suena el bajo en unos altavoces buenos
+            Project q = t.p;
+            for (Track& x : q.tracks) x.mute = x.id != id;
+            TrackSlots slots;
+            const auto g = buildRenderGraph(q, t.pool, slots);
+            const auto a = renderOffline(*g, 0, q.contentEnd());
+            double sum = 0;
+            for (const float v : a->channels[0]) sum += double(v) * double(v);
+            return 10 * std::log10(sum);
+        };
+        const double before = rumble();
+        // «fx.add saturation drive=24 mix=45 output=-12»
+        std::istringstream words(phone.findings[0].steps[1].arg);
+        std::string word;
+        words >> word;
+        edit::addEffect(t.p.findTrack(id)->inserts, FxType::Saturation);
+        while (words >> word) CHECK(moves::setFx(t.p, id, "saturation", word.substr(0, word.find('=')), float(std::atof(word.c_str() + word.find('=') + 1))).ok);
+        const ear::Opinion after = t.hear();
+        std::printf("  [info] con %s: %+.1f dB en un móvil, y %+.1f dB en total\n", phone.findings[0].steps[1].arg.c_str(), after.bassOnPhone, rumble() - before);
+        CHECK(ear::about(after, "movil").findings.empty() && ear::change(phone, after).find("el bajo ya se oye en un móvil") != std::string::npos);
+        CHECK(std::fabs(rumble() - before) < 2);   // sin que suba
+        // Y si aun así va bajo, no se le pone otra encima: se sube.
+        t.p.findTrack(id)->volumeDb = -12;
+        const ear::Opinion low = ear::about(t.hear(), "movil");
+        CHECK(only(low, "phone") && low.findings[0].steps.size() == 1 && low.findings[0].steps[0].command == "track.nudge_volume");
     }
 }
 

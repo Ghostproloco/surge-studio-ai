@@ -242,6 +242,7 @@ public:
     void republish();                      // reconstruye y publica el grafo
     void beginEdit(const std::string& label);  // guarda estado para deshacer
     void endEdit();                        // marca sucio y republica
+    void endEdit(const Project& before, const std::string& label);  // lo mismo, si el paso solo se apunta cuando se sabe que algo ha cambiado
     void undo();
     void redo();
 
@@ -453,6 +454,7 @@ public:
     recovery::Copy recovery_;
     recovery::Take lostTake_;
     bool fromPending_ = false;  // la cancion abierta es la recuperada: lo apartado se borra cuando este a salvo
+    bool takeAway_ = false;     // menos la nota de una toma cuyo disco no esta puesto: esa espera
     void pendingSafe();
     std::string pendingIni_;
     std::string iniPath_;
@@ -737,7 +739,6 @@ public:
         std::vector<float> curve;
         // Calculo de versiones afinadas.
         DerivedAudio audio;
-        std::set<std::string> activateOnRender;
     } tune_;
     bool showTune_ = false, tuneFocused_ = false;
     void tuneOpen(const std::string& clipId, bool show = true);
@@ -755,7 +756,6 @@ public:
         ClipRestore draft;      // ajustes de la ventana (se aplican con el boton)
         bool detecting = false;
         DerivedAudio audio;
-        std::set<std::string> activateOnRender;
         std::map<std::string, restore::Report> reports;  // por medio restaurado
     } restore_;
     bool showRestore_ = false;
@@ -768,8 +768,8 @@ public:
     bool derivedReady(DerivedAudio& d, struct DerivedRequest q);  // ui/media/derived_request.h
     // Al guardar: escribe en disco lo que aun esta solo en memoria (lo calculado que se usa y las tomas que no cupieron). Devuelve
     // las tomas que siguen sin caber.
-    std::vector<std::string> derivedFlushPending(const std::string& projectDir);
-    void bringMediaBack(const std::string& projectDir);  // lo que ya no esta en su archivo pero sigue en la memoria
+    void derivedFlushPending(const std::string& projectDir);
+    std::vector<std::string> bringMediaBack(const std::string& projectDir, std::string& why);  // lo que solo esta en la memoria; devuelve lo que no se ha podido escribir
     void stretchEnsureRendered();                             // cada fotograma
 
     // Letras (fase 8): editor, sincronizacion y apuntador.
@@ -864,6 +864,7 @@ public:
         int style = 1;         // vocal::Style (Pop)
         bool autotune = false, gate = true, replace = true;
         bool running = false;
+        bool replanning = false, replan = false;  // solo se rehace la cadena; y hay que rehacerla otra vez: han cambiado las opciones
         bool fromCommand = false;  // el resultado se cuenta en SURGE PRODUCER
         bool applyWhenReady = false;
         std::string error;
@@ -914,11 +915,12 @@ public:
         std::vector<lang::Option> options;  // botones: lo que se lee y lo que se pide al pulsarlos
         Card card = Card::None;
         std::vector<char> ticks;            // cada paso: 0 por hacer, 1 hecho, 2 no se ha podido, 3 haciéndose
-        size_t undoMark = 0;                // cuántos pasos de deshacer había al acabar; 0: nada que deshacer
+        uint64_t undoTop = 0;               // el último paso de deshacer que dejó; 0: nada que deshacer
         size_t undoSteps = 0;               // y cuántos son suyos: mezclar y masterizar son dos
         ear::Opinion opinion;               // lo que ha encontrado al escuchar la canción
-        std::vector<size_t> fixed;          // de cada hallazgo, los pasos de deshacer que había al arreglarlo; 0: sin arreglar
-        std::string project;                // y de qué canción habla
+        std::vector<uint64_t> fixed;        // de cada hallazgo, el paso de deshacer que lo arregló; 0: sin arreglar
+        std::string project, topic;         // y de qué canción habla, y qué se había preguntado
+        uint64_t heardTop = 0;              // el último paso de deshacer cuando la escuchó: si ahora es otro, la canción ha cambiado
         float width = 0, height = 0;        // lo que ocupó la última vez que se dibujó
     };
     struct ProducerUi {
@@ -934,7 +936,8 @@ public:
         std::vector<std::pair<ProducerStep, int>> queue;  // lo que queda por hacer, y su línea en la tarjeta
         bool running = false;               // haciendo lo que se ha pedido
         bool grouped = false;               // en un solo paso de deshacer
-        bool failed = false;
+        bool failed = false;                // se ha parado: lo que quede no se hace
+        bool missed = false;                // lo que se estaba esperando no ha salido
         int doing = -1;                     // la línea del paso que se está esperando
         bool inSong = false;                // si ya había una canción abierta: al abrirse una, sus ventanas se pondrían delante
         int front = 0;                      // fotogramas que le quedan para ponerse delante
@@ -1038,6 +1041,11 @@ public:
     void producerDrop();   // no hacer lo propuesto
     void producerStop();
     void producerHalt();   // parar lo que está haciendo
+    void producerMissed();       // un trabajo largo ha fallado o se ha cancelado: si era suyo, no sigue
+    void producerCancelJobs();
+    void producerLeave();        // se cambia de canción
+    void producerLater();        // lo que se pidió mientras hacía otra cosa
+    void producerBreak();        // se deshace con un plan a medias
     void producerTick();   // cada fotograma: sigue con lo que queda
     ProducerMsg* producerCard();
     void producerSay(const std::string& text, unsigned color, std::vector<std::string> lines = {});
@@ -1093,6 +1101,7 @@ private:
     void drawFrame();
     void closeWindows();
     bool toastsDrawn_ = false;
+    double toastsSeen_ = 0;  // cuando se vieron por ultima vez
     int failures_ = 0, failLevel_ = 0, goodFrames_ = 0;  // fallos seguidos y lo que se ha hecho ya por ellos
     std::string testFail_;              // solo con SURGE_UI_CHECK: que fallo provocar en el fotograma siguiente
     bool fontRebuild_ = false;

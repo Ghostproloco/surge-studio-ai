@@ -326,7 +326,7 @@ TEST(cancion_sobre_una_base_fuerte_se_oye_la_voz) {
     CHECK(placeVoices(t.p, now, job, files, loud, r, error));
     for (const Track& x : t.p.tracks)
         if (was.count(x.id) && x.id != t.p.song.melodyId) CHECK_NEAR(double(was[x.id] + loud[0].musicDb), double(x.volumeDb), 0.01);
-    CHECK(r.tell.size() == 1 && r.tell[0].find("Tu música") != std::string::npos);
+    CHECK(r.tell.size() == 1 && r.tell[0].find("La música estaba muy fuerte") != std::string::npos);
 }
 
 TEST(cancion_la_instrumental_borrada_no_vuelve) {

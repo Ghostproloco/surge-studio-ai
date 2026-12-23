@@ -987,12 +987,12 @@ void App::createBeat(const std::string& text) {
         const BeatBuild& b = made->build;
         bt_->changing = false;
         if (cancel->load() || project_.id != projectId) {  // cancelado, o se abrió otro proyecto
-            if (tell) producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow);
+            if (tell) producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow), producerMissed();
             return;
         }
         const bool playing = engine_.isPlaying();
         if (!place(*this, b, ao, has ? "Cambiar instrumental" : "Crear instrumental")) {
-            if (tell) producerSay("No he podido ponerla: " + (b.error.empty() ? std::string("mira el aviso de abajo.") : b.error), kRed);
+            if (tell) producerSay("No he podido ponerla: " + (b.error.empty() ? std::string("mira el aviso de abajo.") : b.error), kRed), producerMissed();
             return;
         }
         backupSoon();
@@ -1003,7 +1003,7 @@ void App::createBeat(const std::string& text) {
         }
     }, [this, tell](const std::string& why) {
         bt_->changing = false;
-        if (tell) producerSay("La instrumental se ha quedado sin hacer. " + why, kRed);
+        if (tell) producerSay("La instrumental se ha quedado sin hacer. " + why, kRed), producerMissed();
     });
 }
 

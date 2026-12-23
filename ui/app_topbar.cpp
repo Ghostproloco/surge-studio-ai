@@ -516,16 +516,10 @@ void App::drawTopBar() {
                 pathPromptName_ = true;
                 std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
                 pathPromptCallback_ = [this](const std::string& name) {
-                    std::string dir = settings_.projectsDir;
+                    const std::string dir = settings_.projectsDir;
                     const auto r = platform::pickFolder("Carpeta donde guardar «" + name + "»", dir);
                     if (r.available && (!r.accepted || r.paths.empty())) return;
-                    if (r.available) dir = r.paths[0];
-                    if (name != project_.name) {
-                        beginEdit("Renombrar proyecto");
-                        project_.name = name;
-                        endEdit();
-                    }
-                    saveProjectAs(dir, name);
+                    saveProjectAs(r.available ? r.paths[0] : dir, name);
                 };
                 showPathPrompt_ = true;
             }

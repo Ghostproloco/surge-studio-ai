@@ -75,7 +75,8 @@ public:
     int submit(const std::string& label, Work work, Failed failed = nullptr);
     // Un trabajo largo a pasos cortos: 'step' hace un trozo y devuelve false cuando no queda nada (si ve 'cancel', tambien).
     using Step = std::function<bool(Job&)>;
-    int submitSteps(const std::string& label, Step step, std::function<void()> done, Failed failed = nullptr);
+    // 'waits': solo espera a algo de fuera (un trabajador). Asi, sin hilos, no hace cola con los que calculan.
+    int submitSteps(const std::string& label, Step step, std::function<void()> done, Failed failed = nullptr, bool waits = false);
     // Un trabajo roto se cuenta siempre: que se ha quedado sin hacer y por que.
     std::function<void(const std::string& label, const std::string& why)> onFailure;
     // Ejecuta las continuaciones de los trabajos terminados (hilo de interfaz). Sin hilos, tambien trabaja: los que van a pasos

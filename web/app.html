@@ -370,12 +370,20 @@
   // Crear una instrumental o un master son muchos segundos de calculo. Los hace un trabajador con su propia copia del estudio (obrero.js): la
   // pagina sigue viva, cancelar es inmediato y, al despedirlo, el navegador recupera toda la memoria que ha gastado.
   let modulo = null, ultimoObrero = 0;  // 'modulo': el programa ya compilado, para no volver a bajarlo
+  let programa = '', obrero = '';       // surge.js y obrero.js tal como llegaron al abrir: si se publica otra version, la pagina sigue con la suya
+  const trae = async (que) => {
+    const r = await fetch(que + '?v=' + V);
+    if (!r.ok) throw new Error(que + ': ' + r.status);
+    return URL.createObjectURL(new Blob([await r.text()], { type: 'text/javascript' }));
+  };
+  const buscaObrero = () => trae('obrero.js').then((u) => { obrero = u; }, (e) => console.warn('Sin trabajador:', e));
   const obreros = new Map();
   const work = {
     start(clase, texto, frecuencia) {
       if (!modulo || !window.Worker) return 0;
+      if (!obrero) { buscaObrero(); return 0; }   // no llego: esta vez se hace aqui, y a la siguiente estara
       const o = { w: null, estado: 0, va: 0, porque: '', texto: '', audio: [], frecuencia: 0 };
-      try { o.w = new Worker('obrero.js?v=' + V); o.w.postMessage({ modulo, v: V, clase, texto, frecuencia }); }
+      try { o.w = new Worker(obrero); o.w.postMessage({ modulo, programa, v: V, clase, texto, frecuencia }); }
       catch (e) { console.warn('Sin trabajador:', e); if (o.w) o.w.terminate(); return 0; }
       const acaba = (estado, datos) => { if (o.estado) return; Object.assign(o, datos); o.estado = estado; o.w.terminate(); o.w = null; estudio('wake'); };
       o.w.onmessage = (e) => {
@@ -417,9 +425,11 @@
       dicho = true;
       let copia = 0;
       try { copia = FS.stat(CONFIG + '/Recovery/autosave.surge').mtime.getTime(); } catch (e) {}
+      const antes = !copia && ['autosave.surge', 'toma.json'].some((n) => esta(CONFIG + '/Recovery/pendiente/' + n));  // lo de la vez anterior, que aun no se ha resuelto
       const hace = Math.round((Date.now() - copia) / 1000), toma = !!leeToma();
       let t = inicio;
       if (r.codigo) t += 'Y no se ha podido guardar en el navegador' + (r.codigo === 1 ? ': no queda sitio' : '') + '. Antes de recargar, descarga una copia.';
+      else if (antes) t += 'Lo que quedó sin guardar la vez anterior sigue a salvo: al recargar te lo ofrecerá otra vez.';
       else if (!sucio) t += 'Todo lo que tenías estaba guardado.';
       else if (copia && (copiado || hace < 5)) t += 'Lo que tenías sin guardar está a salvo' + (toma ? ', también lo que estabas grabando' : '') + ': al recargar te lo ofrecerá.';
       else if (copia) t += 'Al recargar te ofrecerá ' + (toma ? 'lo que estabas grabando y ' : '') + 'la copia automática de hace ' + (hace < 90 ? hace + ' segundos' : Math.round(hace / 60) + ' minutos') + '. Los cambios que hiciste después se han perdido.';
@@ -427,11 +437,11 @@
       else t += 'Lo que no habías guardado se ha perdido.';
       if (memoria) t += ' Para que quepa: menos pistas o más cortas, cierra otras pestañas, o trabájala en la app de PC.';
       $('paTexto').textContent = t;
-      const antes = r.codigo ? $('paBaja') : $('paRecarga');  // lo que hay que pulsar primero
+      const primero = r.codigo ? $('paBaja') : $('paRecarga');  // lo que hay que pulsar
       $('paBaja').hidden = !r.codigo;
       $('paRecarga').hidden = false;
-      for (const b of [$('paBaja'), $('paRecarga')]) { b.classList.toggle('flojo', b !== antes); b.style.order = b === antes ? 0 : 1; }
-      antes.focus();
+      for (const b of [$('paBaja'), $('paRecarga')]) { b.classList.toggle('flojo', b !== primero); b.style.order = b === primero ? 0 : 1; }
+      primero.focus();
     };
     // Lo ultimo que se guarda es lo que hay en la carpeta: los audios importados, las tomas y la copia automatica.
     const ya = guardando || Promise.resolve();
@@ -445,10 +455,12 @@
   };
 
   const esta = (r) => { try { return FS.isFile(FS.stat(r).mode); } catch (e) { return false; } };
+  // Lo que no esta guardado: lo de ahora o, si no hay, lo que quedo de la vez anterior.
+  const sinGuardar = (n) => ['/Recovery/', '/Recovery/pendiente/'].map((d) => CONFIG + d + n).find(esta) || '';
   // La toma que se estaba grabando: sus WAV y donde iban.
   function leeToma() {
     try {
-      const t = JSON.parse(FS.readFile(CONFIG + '/Recovery/toma.json', { encoding: 'utf8' }));
+      const t = JSON.parse(FS.readFile(sinGuardar('toma.json'), { encoding: 'utf8' }));
       t.lanes = t.lanes.filter((l) => esta(l.file) && FS.stat(l.file).size > 10000);
       return t.lanes.length ? t : null;
     } catch (e) { return null; }
@@ -464,7 +476,7 @@
       partes.push([carpeta + n, nodo.contents.subarray(0, nodo.usedBytes)]);
       return n;
     };
-    let de = CONFIG + '/Recovery/autosave.surge';
+    let de = sinGuardar('autosave.surge');
     if (!esta(de) && toma) de = toma.project || '';  // y no la ultima que se guardo, que puede ser otra
     else if (!esta(de)) {
       let nueva = 0;
@@ -762,7 +774,7 @@
     window.addEventListener('keydown', (e) => {
       if (parado || !e.isTrusted || e.target === kbd || !(e.ctrlKey || e.metaKey)) return;
       if (e.metaKey && e.key.length === 1) tecla('keyup', e.code, e.key, { n: e.keyCode, meta: true });
-      if (/^[cx]$/i.test(e.key)) { estudio('tick'); estudio('tick'); }
+      if (/^[cx]$/i.test(e.key)) { estudio('frame'); estudio('frame'); }
     });
   }
   function copied(texto) {
@@ -961,8 +973,10 @@
       printErr: (t) => console.warn(t),
       onAbort: (que) => { abierto ? parada(String(que), false) : noArranca('No se ha podido abrir: ' + que, true); }
     };
+    try { programa = await trae('surge.js'); } catch (e) { return sinRed(e); }
+    buscaObrero();
     const s = document.createElement('script');
-    s.src = 'surge.js?v=' + V;
+    s.src = programa;
     s.onerror = () => sinRed(new Error('falta surge.js'));
     document.body.appendChild(s);
   }

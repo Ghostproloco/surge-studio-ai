@@ -1,5 +1,6 @@
 // Pruebas del formato de proyecto, rutas e historial.
 #include <chrono>
+#include <map>
 
 #include "engine/audio/media_decoder.h"
 #include "engine/timeline/history.h"
@@ -146,6 +147,12 @@ TEST(proyecto_danado_da_error_comprensible) {
     err.clear();
     CHECK(!loadProjectFile(base / "z.surge", q, media, err));
     CHECK(err.find("más nueva") != std::string::npos);
+    // Solo están rotos los dos primeros: el de una versión más nueva está bien, y del que no se deja leer no se sabe.
+    for (const auto& [f, broken] : std::map<const char*, bool>{{"x.surge", true}, {"y.surge", true}, {"z.surge", false}, {"no-existe.surge", false}}) {
+        bool damaged = !broken;
+        CHECK(!loadProjectFile(base / f, q, media, err, &damaged));
+        CHECK(damaged == broken);
+    }
     for (const char* f : {"x.surge", "y.surge", "z.surge"}) {  // nada de jerga ni en ingles
         err.clear();
         loadProjectFile(base / f, q, media, err);
@@ -206,6 +213,26 @@ TEST(consolidar_copia_medios_sin_tocar_originales) {
     auto m = pool.items().begin()->second;
     CHECK(m->path.find("Originals") != std::string::npos);
     CHECK(consolidateMedia(pool, file.parent_path(), err) == 0);  // idempotente
+}
+
+TEST(historial_guardada_con_otro_nombre) {
+    // «Guardar como» no es una edición: deshacer lo de antes no le devuelve el nombre de la otra canción.
+    Project p;
+    p.name = "Tema";
+    History h;
+    h.push(p, "Subir el tempo");
+    p.bpm = 140;
+    p.name = "Tema corto";
+    h.setName("Tema corto");
+    const uint64_t step = h.topId();
+    CHECK(step && h.has(step));
+    CHECK(h.undo(p) && p.name == "Tema corto" && p.bpm != 140);
+    CHECK(!h.has(step) && h.topId() == 0);   // cada paso tiene su número, y solo cuenta mientras está hecho
+    CHECK(h.redo(p) && p.name == "Tema corto" && p.bpm == 140);
+    CHECK(h.has(step) && h.topId() == step);
+    h.clear();
+    h.push(p, "Otra cosa");
+    CHECK(h.topId() != step && !h.has(step));   // y no se repite, tampoco en otra canción
 }
 
 TEST(historial_deshacer_rehacer) {

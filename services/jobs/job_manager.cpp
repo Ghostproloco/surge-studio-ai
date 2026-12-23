@@ -35,7 +35,7 @@ int JobManager::submit(const std::string& label, Work work, Failed failed) {
     return raw->id;
 }
 
-int JobManager::submitSteps(const std::string& label, Step step, std::function<void()> done, Failed failed) {
+int JobManager::submitSteps(const std::string& label, Step step, std::function<void()> done, Failed failed, [[maybe_unused]] bool waits) {
 #ifndef SURGE_NO_THREADS
     return submit(label, [step = std::move(step), done = std::move(done)](Job& job) {
         while (step(job)) {}
@@ -45,6 +45,7 @@ int JobManager::submitSteps(const std::string& label, Step step, std::function<v
     const int id = submit(label, nullptr, std::move(failed));
     std::lock_guard<std::mutex> lk(mutex_);
     jobs_.back()->step = std::move(step);
+    jobs_.back()->idle = waits;
     jobs_.back()->onUi = std::move(done);
     return id;
 #endif

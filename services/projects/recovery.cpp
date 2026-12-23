@@ -83,6 +83,7 @@ Copy find(const fs::path& dir) {
         const fs::path p = pathFromUtf8(c.project);
         if (c.name.empty()) c.name = pathToUtf8(p.stem());
         if (!fs::exists(p, ec)) {
+            c.away = !fs::exists(p.parent_path(), ec);
             c.project.clear();
         } else {
             c.saved = dateOf(p);
@@ -127,7 +128,13 @@ Take findTake(const fs::path& dir) {
         for (const json& l : j.at("lanes")) {
             Take::Lane lane{l.at("track"), l.at("name"), l.at("file"), 0};
             if (const fs::path file = pathFromUtf8(lane.file); file.is_relative()) lane.file = pathToUtf8(dir / file);
-            const MediaInfo info = probeMedia(pathFromUtf8(lane.file));
+            const fs::path wav = pathFromUtf8(lane.file);
+            std::error_code ec;
+            if (!fs::exists(wav.parent_path(), ec)) {
+                t.away = true;
+                continue;
+            }
+            const MediaInfo info = probeMedia(wav);
             if (!info.ok || info.frames < info.sampleRate / 10) continue;  // no llego a grabar nada
             lane.seconds = info.durationSeconds();
             t.made = std::max(t.made, dateOf(pathFromUtf8(lane.file)));
@@ -136,9 +143,10 @@ Take findTake(const fs::path& dir) {
         if (t.start < 0 || t.sampleRate < 8000) t.lanes.clear();
     } catch (const std::exception&) {
         t.lanes.clear();
+        t.away = false;
     }
     std::error_code ec;
-    if (t.lanes.empty()) clearTake(dir);
+    if (t.lanes.empty() && !t.away) clearTake(dir);
     else if (!t.project.empty() && !fs::exists(pathFromUtf8(t.project), ec)) t.project.clear();
     return t;
 }

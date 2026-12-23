@@ -112,10 +112,12 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
         if (!hasProject_ || project_.id != projectId) return;
         if (!plan) {
             master_.error = "Cancelado";
+            producerMissed();
             return;
         }
         if (!plan->ok) {
             master_.error = plan->error;
+            producerMissed();
             tell ? producerSay("No he podido masterizar. " + plan->error, kYellow) : toast("Mastering: " + plan->error, kYellow, 6);
             return;
         }
@@ -153,7 +155,7 @@ bool App::masteringStart(const std::string& presetKey, std::string& error) {
         std::replace(text.begin(), text.end() - 1, '.', ',');
         producerSay("Masterizada para " + lang::presetText(key) + text, kGreen);
         producer_.log.back().options = {{"Ver los detalles", "abre el mastering"}};
-    }, [this](const std::string& why) { master_.running = master_.tell = false, master_.error = why; });
+    }, [this](const std::string& why) { master_.running = master_.tell = false, master_.error = why, producerMissed(); });
     return true;
 }
 

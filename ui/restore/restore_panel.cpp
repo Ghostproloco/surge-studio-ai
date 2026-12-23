@@ -57,6 +57,7 @@ void App::restoreSet(const std::string& clipId, ClipRestore d) {
     const bool first = c->restore.empty();
     d.sourceMediaId = first ? edit::stretchSource(*c) : c->restore.sourceMediaId;
     d.active = !first && c->restore.active;
+    d.pending = !d.active;
     // Hasta que acabe el calculo sigue sonando lo de antes.
     if (!first) {
         d.restoredMediaId = c->restore.restoredMediaId;
@@ -65,7 +66,6 @@ void App::restoreSet(const std::string& clipId, ClipRestore d) {
         d.restoredMediaId = restore::restoreMediaId(d);
         edit::applyClipRestore(project_, clipId, d);
     }
-    if (!d.active) restore_.activateOnRender.insert(clipId);
 }
 
 void App::restoreApply() {
@@ -77,10 +77,15 @@ void App::restoreApply() {
 }
 
 bool App::restoring() const {
-    return std::any_of(restore_.activateOnRender.begin(), restore_.activateOnRender.end(), [&](const std::string& id) {
-        const Clip* const c = project_.findClip(id);
-        return c && !c->restore.empty() && !restore_.audio.failed.count(restore::restoreMediaId(c->restore));
-    });
+    for (const Track& t : project_.tracks)
+        for (const Clip& c : t.clips) {
+            if (c.restore.empty()) continue;
+            const std::string want = restore::restoreMediaId(c.restore);
+            if (!c.restore.pending && (c.restore.restoredMediaId == want || !c.tune.empty())) continue;   // ya suena lo pedido
+            const auto m = pool_.get(c.restore.sourceMediaId);
+            if (m && (m->buffer || !m->missing) && !restore_.audio.failed.count(want)) return true;   // sin su audio no acabaria nunca
+        }
+    return false;
 }
 
 void App::restoreEnsureRendered() {
@@ -99,7 +104,7 @@ void App::restoreEnsureRendered() {
                 if (c.restore.active) edit::setBaseMedia(c, want);
                 changed = true;
             }
-            if (!c.restore.active && restore_.activateOnRender.erase(c.id) > 0) {
+            if (std::exchange(c.restore.pending, false) && !c.restore.active) {
                 edit::setClipRestoreActive(project_, c.id, true);
                 changed = true;
             }
@@ -276,8 +281,8 @@ void drawRestore(App& app) {
                        ImVec2(ImGui::CalcTextSize("A/B: restaurado").x + 16 * s, ImGui::GetFrameHeight()),
                        "Compara la versión restaurada con la original")) {
             app.beginEdit("Comparar restauración");
+            c->restore.pending = false;
             edit::setClipRestoreActive(P, c->id, !c->restore.active);
-            R.activateOnRender.erase(c->id);
             app.endEdit();
             c = P.findClip(R.clipId);
         }
@@ -285,7 +290,6 @@ void drawRestore(App& app) {
         if (ImGui::Button("Quitar restauración")) {
             app.beginEdit("Quitar restauración");
             edit::removeClipRestore(P, c->id);
-            R.activateOnRender.erase(c->id);
             app.endEdit();
             c = P.findClip(R.clipId);
         }

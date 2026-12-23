@@ -376,15 +376,23 @@ Span audible(const Project& p, const MediaPool& pool) {
     return all.to > all.from ? all : Span{};
 }
 
+int64_t headRoom(const Project& p, int64_t firstSound) {
+    const double bar = p.samplesPerBar(), slack = 0.06 * p.sampleRate;
+    const int64_t grid = int64_t(std::llround(std::floor((double(firstSound) + slack) / bar) * bar));
+    // Va por compases si tiene notas o algo empieza justo en uno: quitando compases enteros, la cuadrícula sigue valiendo.
+    const auto onBar = [&](int64_t at) { return at > 0 && std::fabs(double(at) - std::round(double(at) / bar) * bar) < slack; };
+    const bool barred = onBar(firstSound) || std::any_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) {
+        return (t.isInstrument() && !t.clips.empty()) || std::any_of(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return !c.muted && onBar(c.start); });
+    });
+    const int64_t cut = barred ? grid : firstSound;
+    return double(cut) < slack ? 0 : cut;
+}
+
 Result trimStart(Project& p, const MediaPool& pool) {
     const Span s = audible(p, pool);
     if (s.to <= s.from) return {false, "En la canción no suena nada."};
-    // Si lo primero cae en un compás, o hay notas, se quitan compases enteros: la cuadrícula sigue valiendo.
-    const double bar = p.samplesPerBar(), slack = 0.06 * p.sampleRate;
-    const int64_t grid = int64_t(std::llround(std::floor((double(s.from) + slack) / bar) * bar));
-    const bool notes = std::any_of(p.tracks.begin(), p.tracks.end(), [](const Track& t) { return t.isInstrument() && !t.clips.empty(); });
-    const int64_t cut = notes || std::fabs(double(s.from - grid)) < slack ? grid : s.from;
-    if (double(cut) < slack) return {false, "La canción ya empieza sin silencio."};
+    const int64_t cut = headRoom(p, s.from);
+    if (cut <= 0) return {false, double(s.from) < 0.5 * p.sampleRate ? "La canción ya empieza sin silencio." : "El silencio del principio no llega a un compás: si lo quito, la música se sale de sus compases."};
     if (!edit::deleteTime(p, 0, cut)) return {false, "No se ha podido quitar."};
     return {true, "Quitados " + spoken(double(cut) / p.sampleRate) + " segundos de silencio del principio."};
 }
@@ -400,7 +408,12 @@ Result trimEnd(Project& p, const MediaPool& pool) {
     for (const std::string& id : cut) edit::trimClipEnd(p, id, s.to, INT64_MAX / 4);
     for (const std::string& id : gone) edit::removeClip(p, id);
     const double less = double(before - p.contentEnd()) / p.sampleRate;
-    if (less < 0.05) return {false, "La canción ya acaba sin silencio."};
+    if (less < 0.05) {
+        for (const Track& t : p.tracks)
+            for (const Clip& c : t.clips)
+                if (const auto m = c.midi || c.end() < p.contentEnd() ? nullptr : pool.get(c.mediaId); m && !m->buffer) return {false, "Lo último es «" + c.name + "», y no se encuentra su audio: búscalo o quítalo."};
+        return {false, "La canción ya acaba sin silencio."};
+    }
     return {true, "Quitados " + spoken(less) + " segundos de silencio del final: acaba en " + clock(double(p.contentEnd()) / p.sampleRate) + "."};
 }
 
