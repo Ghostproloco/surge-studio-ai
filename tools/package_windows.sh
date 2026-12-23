@@ -24,6 +24,11 @@ cp "$BUILD/ai_worker/voice_worker.py" "$BUILD/ai_worker/requirements.txt" "$OUT/
 cp "$BUILD/ai_worker/requirements-enlaces.txt" "$OUT/ai_worker/"
 # Canciones cantadas: solo la lista con sus huellas. La voz guia y sus paquetes los baja la persona si pulsa instalar.
 cp "$BUILD/ai_worker/requirements-guia.txt" "$OUT/ai_worker/"
+# IA de musica: su programa y sus listas. La red (6 GB) y los paquetes los baja la persona si pulsa instalar.
+cp "$BUILD/ai_worker/music_worker.py" "$BUILD/ai_worker/requirements-music.txt" "$BUILD/ai_worker/requirements-music-torch.txt" \
+   "$BUILD/ai_worker/requirements-music-cuda.txt" "$OUT/ai_worker/"
+mkdir -p "$OUT/ai_worker/surge_music"
+cp "$BUILD"/ai_worker/surge_music/*.py "$OUT/ai_worker/surge_music/"
 mkdir -p "$OUT/ai_worker/surge_voice"
 cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
 # Codigo de Demucs (MIT) para separar pistas, con su licencia. Sin pesos de modelos.

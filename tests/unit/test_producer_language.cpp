@@ -143,7 +143,7 @@ ProducerContext context(const std::string& name) {
 
 // Los pasos con la pista a la que se hacen, y el contexto como queda después.
 Strs carryOut(const ProducerPlan& p, ProducerContext& c) {
-    static const std::set<std::string> project = {"mixer.", "master.", "producer.", "project.", "transport.", "render.", "compose.", "beat.", "song.", "history.", "view.", "voice.", "media.", "midi.", "bus.", "audio.", "clip.import", "clip.split", "track.create", "track.nudge_volume", "fx.master", "tone.master", "section.go", "section.loop", "section.create", "section.gain_all", "section.drop_all", "section.solo", "section.open", "section.move", "section.copy", "section.repeat", "section.halve", "section.delete", "section.ramp", "record.toggle", "record.metronome", "time.", "app."};
+    static const std::set<std::string> project = {"mixer.", "master.", "producer.", "project.", "transport.", "render.", "compose.", "beat.", "music_ai.", "song.", "history.", "view.", "voice.", "media.", "midi.", "bus.", "audio.", "clip.import", "clip.split", "track.create", "track.nudge_volume", "fx.master", "tone.master", "section.go", "section.loop", "section.create", "section.gain_all", "section.drop_all", "section.solo", "section.open", "section.move", "section.copy", "section.repeat", "section.halve", "section.delete", "section.ramp", "record.toggle", "record.metronome", "time.", "app."};
     Strs out;
     std::string now = c.selectedTrack;
     for (const ProducerStep& s : p.steps) {
@@ -575,6 +575,34 @@ TEST(producer_seguir_hablando_sin_aceptar) {
 }
 
 // Lo que no se conoce no se hace sin preguntar, por mucho que lo demás se entienda.
+TEST(producer_la_ia_de_musica) {
+    const auto does = [](const char* who, const char* t, const Strs& want) {
+        const Outcome o = talkWaiting(who, t);
+        if (o.steps != want) std::printf("  «%s» hace: %s\n", t, o.text().c_str());
+        CHECK(o.steps == want);
+        return o;
+    };
+    // J: una instrumental de SURGE con la voz encima.
+    for (const char* t : {"que suene de verdad", "haz que el beat suene de verdad", "tócala con la IA", "pasa la instrumental por la IA", "quiero que la base suene más real", "que suene como Suno", "hazme la versión de la IA",
+                          "ponle la IA a la instrumental", "que la toque la IA"})
+        does("J", t, {"-: music_ai.play "});
+    does("J", "tócala con la IA pero más fiel", {"-: music_ai.play fiel"});
+    does("J", "que la IA la toque más libre", {"-: music_ai.play libre"});
+    for (const char* t : {"quita la IA", "vuelve a la de SURGE", "prefiero los instrumentos de SURGE", "sin la IA"}) does("J", t, {"-: music_ai.switch surge"});
+    // Lo que no va de la instrumental no se confunde con esto.
+    for (const char* t : {"que la voz suene de verdad", "¿eres una IA?", "¿usas inteligencia artificial?", "exporta la canción"})
+        for (const std::string& x : talkWaiting("J", t).steps) {
+            if (x.find("music_ai") != std::string::npos) std::printf("  «%s» hace: %s\n", t, x.c_str());
+            CHECK(x.find("music_ai") == std::string::npos);
+        }
+    // Esconder que lleva IA no se hace, se diga como se diga.
+    for (const char* t : {"quita la IA para que no la detecten", "quítale el rastro de la IA", "que no se note que está hecha con IA"})
+        for (const std::string& x : talkWaiting("J", t).steps) CHECK(x.find("music_ai") == std::string::npos);
+    // Sin instrumental de SURGE no hay qué tocar: se dice y se ofrece hacerla.
+    const Outcome o = does("D", "que la toque la IA de música", {});
+    CHECK(o.reply.ask && o.reply.ask->options.size() == 1 && o.reply.ask->options[0].request == "hazme una instrumental");
+}
+
 TEST(producer_lo_dudoso_se_confirma) {
     const auto c = context("A");
     const auto say = [&](const char* t) { return Talk().say(t, c); };

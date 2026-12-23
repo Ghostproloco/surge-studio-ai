@@ -112,7 +112,7 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
                                           r.result.erase("event");
                                           gotResult = true;
                                       } else if (ev.event == "error") {
-                                          r.error = ev.message.empty() ? "Error en el motor de voz" : ev.message;
+                                          r.error = ev.message.empty() ? "Error en el " + p.who : ev.message;
                                       } else if (onProgress) {
                                           onProgress(ev);  // progress, step, epoch...
                                       }
@@ -125,7 +125,7 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
     fs::remove(req, ec);
     for (auto& l : tail) r.log += l + "\n";
     if (!launched) {
-        r.error = "No se pudo iniciar el motor de voz (falta el entorno de Python: reinstálalo).";
+        r.error = "No se pudo iniciar el " + p.who + " (falta el entorno de Python: reinstálalo).";
         return r;
     }
     if (cancel && cancel->load()) {
@@ -138,8 +138,8 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
         return r;
     }
     if (r.error.empty())
-        r.error = code == -1 ? "El motor de voz se detuvo (tiempo agotado o cerrado a la fuerza)."
-                             : "El motor de voz terminó con el código " + std::to_string(code) + ".";
+        r.error = code == -1 ? "El " + p.who + " se detuvo (tiempo agotado o cerrado a la fuerza)."
+                             : "El " + p.who + " terminó con el código " + std::to_string(code) + ".";
     return r;
 }
 
@@ -207,7 +207,7 @@ bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<st
     error = (cancel && cancel->load()) ? "Cancelado"
             : full    ? "No queda sitio en el disco. Libera espacio y vuelve a intentarlo."
             : offline ? "No se ha podido conectar con pypi.org. Comprueba internet y vuelve a intentarlo."
-            : denied  ? "El sistema no deja escribir en la carpeta del motor de voz. Cierra otras ventanas de SURGE y vuelve a intentarlo."
+            : denied  ? "El sistema no deja escribir en la carpeta del " + p.who + ". Cierra otras ventanas de SURGE y vuelve a intentarlo."
                       : last;
     return false;
 }
@@ -293,7 +293,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
 bool uninstallEngine(const Paths& p, std::string& error) {
     // Proteccion: solo se borra una carpeta que se llama como la del motor.
     const std::string name = pathToUtf8(p.root.filename());
-    if (name != "VoiceEngine" && name != "voice-engine") {
+    if (name != "VoiceEngine" && name != "voice-engine" && name != "MusicEngine" && name != "music-engine") {
         error = "Carpeta inesperada; no se borra nada.";
         return false;
     }

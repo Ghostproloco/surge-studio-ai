@@ -1,5 +1,20 @@
 # Cambios
 
+## 1.14.0-alpha.1 (en desarrollo)
+Tus instrumentales, con sonido de producción.
+
+### IA de música («Que suene de verdad»)
+- **La IA toca lo que compone SURGE.** En «Crear una instrumental», cada idea tiene el botón «Que suene de verdad»: una red neuronal la vuelve a tocar en tu PC, con el mismo tempo, los mismos acordes
+  y las mismas partes. Hace dos versiones (o las que digas), las escucha y te enseña primero la que mejor sigue la base.
+- **Compáralas sin trampas**: «SURGE», «IA 1», «IA 2»... cambian en el mismo punto de la canción, al mismo volumen y con el mismo máster.
+- **Sigues mandando tú.** Al usarla entra en su pista y las de SURGE se quedan debajo, calladas, con sus notas. Puedes volver a ellas, pedir otra versión, que toque otra vez solo el estribillo, o cada familia
+  (batería, bajo y música) en su pista. Si después cambias la instrumental, suenan las notas nuevas y te avisa de que la versión de la IA es de antes.
+- **Fiel, equilibrada o libre**: cuánto se aleja de la base.
+- **Se instala aparte de las voces**, solo si lo pides, desde «Ventanas > IA de música»: dice qué tarjeta tienes y si va a ir bien, cuánto se baja y con qué licencia. No sube nada a internet. Con una tarjeta
+  NVIDIA de 6 GB o más va suelta; sin ella funciona, pero tarda minutos.
+- El asistente lo entiende: «que suene de verdad», «tócala con la IA, más libre», «vuelve a la de SURGE».
+- Si publicas la canción, hay que decir que lleva IA. La ventana lo recuerda.
+
 ## 1.13.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0)
 SURGE en el teléfono, con una pantalla hecha para el dedo.
 

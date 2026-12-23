@@ -1,0 +1,294 @@
+"""Hace musica con ACE-Step 1.5 (RICJURAM STUDIOS).
+
+Trabaja por etapas y con una sola red cargada cada vez: las palabras, el audio de partida, la musica y el sonido. Asi cabe en
+una tarjeta de 6 GB y, sin tarjeta, en un ordenador con 16 GB de memoria.
+
+Tres maneras de pedirla:
+- con palabras, desde cero;
+- sobre una base (la que hace SURGE con sus notas): se le echa ruido encima y la red la vuelve a tocar. 'strength' dice cuanto:
+  con 0,6 se parece mucho; con 0,9 solo quedan el ritmo y los acordes;
+- rehacer un trozo de un audio y dejar lo demas como esta."""
+import contextlib
+import ctypes
+import gc
+import math
+import os
+import sys
+
+RATE = 48000
+HOP = 1920  # muestras por paso de la red: 25 pasos por segundo
+STEPS, SHIFT = 8, 3.0
+WINDOW, EDGE = 256, 24  # trozos de unos 10 segundos con uno de margen a cada lado
+SHORTEST, LONGEST = 5.0, 600.0
+
+# Asi son las piezas (los config.json oficiales, sin tener que bajarlos).
+_LAYER = {"attention_bias": False, "attention_dropout": 0.0, "head_dim": 128, "hidden_size": 2048, "intermediate_size": 6144,
+          "num_attention_heads": 16, "num_key_value_heads": 8, "rms_norm_eps": 1e-6, "rope_theta": 1000000, "sliding_window": 128}
+WORDS = dict(_LAYER, num_lyric_encoder_hidden_layers=8, num_timbre_encoder_hidden_layers=4, text_hidden_dim=1024, timbre_hidden_dim=64)
+MUSIC = dict(_LAYER, audio_acoustic_hidden_dim=64, encoder_hidden_size=2048, in_channels=192, is_turbo=True, model_version="turbo",
+             num_hidden_layers=24, patch_size=2)
+LARGE = dict(MUSIC, hidden_size=2560, intermediate_size=9728, num_attention_heads=32, num_hidden_layers=32)
+TOKENS = dict(_LAYER, audio_acoustic_hidden_dim=64, num_attention_pooler_hidden_layers=2, pool_window_size=5)
+SOUND = {"audio_channels": 2, "channel_multiples": [1, 2, 4, 8, 16], "decoder_channels": 128, "decoder_input_channels": 64,
+         "downsampling_ratios": [2, 4, 4, 6, 10], "encoder_hidden_size": 128, "sampling_rate": RATE}
+TEXT = {"hidden_size": 1024, "intermediate_size": 3072, "num_hidden_layers": 28, "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 128,
+        "vocab_size": 151669, "max_position_embeddings": 32768, "rms_norm_eps": 1e-6, "tie_word_embeddings": True, "attention_bias": False,
+        "bos_token_id": 151643, "eos_token_id": 151643}
+
+# Los nombres de los pesos oficiales no son los de la biblioteca.
+RENAMES = [(".self_attn.k_norm.", ".self_attn.norm_k."), (".self_attn.q_norm.", ".self_attn.norm_q."), (".cross_attn.k_norm.", ".cross_attn.norm_k."),
+           (".cross_attn.q_norm.", ".cross_attn.norm_q."), (".k_proj.", ".to_k."), (".q_proj.", ".to_q."), (".v_proj.", ".to_v."),
+           (".o_proj.", ".to_out.0."), ("proj_in.1.", "proj_in_conv."), ("proj_out.1.", "proj_out_conv.")]
+
+# Lo primero que lee la red: que tiene que hacer.
+ORDER = {"make": "Fill the audio semantic mask based on the given conditions:", "part": "Repaint the mask area based on the given conditions:",
+         "score": "Generate audio semantic tokens based on the given conditions:"}
+
+
+def rename(key):
+    for a, b in RENAMES:
+        key = key.replace(a, b)
+    return key
+
+
+def steps_from(strength, steps=STEPS, shift=SHIFT):
+    """Los pasos que quedan por dar cuando se parte de un audio con esa cantidad de ruido (1 = desde cero)."""
+    grid = [1 - i / steps for i in range(steps)]
+    grid = [shift * t / (1 + (shift - 1) * t) for t in grid]
+    if strength >= 1:
+        return grid
+    s = max(0.05, float(strength))
+    return [s] + [t for t in grid if t < s - 0.04]  # un paso diminuto no aporta nada y tarda como los demas
+
+
+def memory():
+    """GB de memoria del ordenador (0: no se sabe)."""
+    with contextlib.suppress(OSError, AttributeError, ValueError):
+        if os.name != "nt":
+            return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+
+        class Status(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ("total", "free", "page", "page_free", "virtual", "virtual_free", "extended")]
+
+        s = Status(size=ctypes.sizeof(Status))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+            return s.total / 2**30
+    return 0
+
+
+def frames_of(seconds):
+    return int(math.ceil(min(LONGEST, max(SHORTEST, float(seconds))) * RATE / HOP))
+
+
+def asked(order, caption, seconds, bpm=0, key="", meter=""):
+    """La peticion escrita como la aprendio la red."""
+    data = "- bpm: %s\n- timesignature: %s\n- keyscale: %s\n- duration: %d seconds\n" % (int(round(bpm)) if bpm else "N/A", meter or "N/A", key or "N/A", int(seconds))
+    return "# Instruction\n%s\n\n# Caption\n%s\n\n# Metas\n%s<|endoftext|>\n" % (order, caption, data)
+
+
+def sung(tags):
+    return "# Languages\nunknown\n\n# Lyric\n%s<|endoftext|>" % (tags or "[Instrumental]")
+
+
+def windows(n):
+    """Los trozos en que se pasa de sonido a red y al reves: (desde, hasta) que se queda y (desde, hasta) que se calcula. Entero, medio
+    minuto pide mas de 13 GB. Lo de fuera del borde no se nota: es mas de lo que cada muestra tiene en cuenta."""
+    step, at = WINDOW - 2 * EDGE, 0
+    while at < n:
+        end = n if at + step + EDGE >= n else at + step
+        yield at, end, max(0, at - EDGE), min(n, end + EDGE)
+        at = end
+
+
+class Engine:
+    def __init__(self, folder, model="normal", device="cpu"):
+        import torch
+
+        self.torch, self.folder, self.model, self.device = torch, folder, model, torch.device(device)
+        # Sin tarjeta, la normal va mas del doble de rapida con 32 bits, pero pide 7 GB libres. La grande no cabe asi en casi ningun ordenador.
+        small = 0 < memory() < 12
+        self.dtype = torch.bfloat16 if self.device.type == "cuda" or model == "large" or small else torch.float32
+
+    # ------------------------------------------------------------ cargar
+    def path(self, name):
+        return os.path.join(self.folder, *name.split("/"))
+
+    def free(self):
+        """Lo que ocupaba la red que se acaba de soltar, de vuelta al sistema antes de cargar la siguiente."""
+        gc.collect()
+        if self.device.type == "cuda":
+            self.torch.cuda.empty_cache()
+        if sys.platform.startswith("linux"):
+            with contextlib.suppress(OSError, AttributeError):
+                ctypes.CDLL(None).malloc_trim(0)
+
+    def fill(self, make, files, prefix="", into="", skip=(), dtype=None):
+        """Crea una pieza y le pone sus pesos. Si falta algo, no es el modelo que se espera y no se usa. Se crea vacia: inventarse primero unos pesos
+        al azar, para tirarlos despues, tarda mas que todo lo demas."""
+        from safetensors import safe_open
+        from transformers.initialization import no_init_weights
+
+        with no_init_weights():
+            net = make()
+        want, state = {k: v.shape for k, v in net.state_dict().items()}, {}
+        for file in [files] if isinstance(files, str) else files:
+            with safe_open(self.path(file), framework="pt", device="cpu") as f:
+                for k in f.keys():
+                    if not k.startswith(prefix):
+                        continue
+                    n = into + k[len(prefix):]
+                    n = n if n in want else into + rename(k[len(prefix):])
+                    if n in want:
+                        state[n] = f.get_tensor(k).to(self.device, dtype or self.dtype)
+        lost = sorted(k for k in want if k not in skip and (k not in state or state[k].shape != want[k]))
+        if lost and not (len(lost) == 1 and lost[0] == "lm_head.weight"):  # esa es la misma que la de entrada
+            raise ValueError("Al modelo de música le faltan piezas (%s...). Repáralo desde «IA de música»." % lost[0])
+        net.load_state_dict(state, strict=False, assign=True)
+        if lost:
+            net.tie_weights()
+        return net.to(self.device).eval()
+
+    def _silence(self):
+        z = self.torch.load(self.path("silence.pt"), map_location="cpu", weights_only=True)
+        return z.transpose(1, 2) if z.shape[1] == 64 else z
+
+    def _words_net(self):
+        from diffusers.pipelines.ace_step.modeling_ace_step import AceStepConditionEncoder
+
+        files, prefix = ("large-words.safetensors", "") if self.model == "large" else ("normal.safetensors", "encoder.")
+        return self.fill(lambda: AceStepConditionEncoder(**WORDS), files, prefix, skip=("silence_latent", "null_condition_emb"))
+
+    def _music_net(self):
+        from diffusers import AceStepTransformer1DModel
+
+        if self.model == "large":
+            return self.fill(lambda: AceStepTransformer1DModel(**LARGE), ["large-1.safetensors", "large-2.safetensors"])
+        return self.fill(lambda: AceStepTransformer1DModel(**MUSIC), "normal.safetensors", "decoder.")
+
+    def _sound_net(self):
+        from diffusers import AutoencoderOobleck
+
+        return self.fill(lambda: AutoencoderOobleck(**SOUND), "sound.safetensors", dtype=self.torch.float32)
+
+    def _score_net(self, kind):
+        """Lo que lee y escribe la partitura (cinco codigos por segundo). Es la misma en los dos modelos."""
+        from diffusers.pipelines.ace_step import modeling_ace_step as m
+
+        files, prefix = ("large-%s.safetensors" % kind, "") if self.model == "large" else ("normal.safetensors", kind + ".")
+        if kind == "tokenizer":
+            return self.fill(lambda: m.AceStepAudioTokenizer(fsq_dim=TOKENS["hidden_size"], fsq_input_levels=[8, 8, 8, 5, 5, 5], fsq_input_num_quantizers=1, **TOKENS), files, prefix)
+        return self.fill(lambda: m.AceStepAudioTokenDetokenizer(**TOKENS), files, prefix)
+
+    # ------------------------------------------------------------ etapas
+    def read(self, prompt, tags):
+        """Lee la peticion y las partes de la cancion."""
+        torch = self.torch
+        from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3Model
+
+        net = self.fill(lambda: Qwen3Model(Qwen3Config(rope_theta=1000000, **TEXT)), "text/model.safetensors")
+        tok = PreTrainedTokenizerFast(tokenizer_file=self.path("text/tokenizer.json"))
+        a = tok(prompt, truncation=True, max_length=256, return_tensors="pt").input_ids.to(self.device)
+        b = tok(sung(tags), truncation=True, max_length=2048, return_tensors="pt").input_ids.to(self.device)
+        text, words = net(input_ids=a).last_hidden_state.cpu(), net.get_input_embeddings()(b).cpu()
+        del net
+        self.free()
+        return text, words
+
+    def listen(self, audio, told=None):
+        """Un audio (canales, muestras) como lo entiende la red: (1, pasos, 64)."""
+        torch, net, out = self.torch, self._sound_net(), []
+        n = audio.shape[1] // HOP
+        for a, b, lo, hi in windows(n):
+            h = net.encoder(torch.from_numpy(audio[:, lo * HOP:hi * HOP].copy()).unsqueeze(0).to(self.device))
+            out.append(h.chunk(2, dim=1)[0][:, :, a - lo:b - lo].float().cpu())
+            if told:
+                told(b / n)
+        del net
+        self.free()
+        return torch.cat(out, 2).transpose(1, 2)
+
+    def score(self, z=None, codes=None):
+        """La partitura que sigue la red: la de un audio (z, lo que devuelve 'listen') o la que ha escrito el planificador (codes)."""
+        torch, net = self.torch, self._score_net("tokenizer")
+        if codes is not None:
+            got = net.quantizer.get_output_from_indices(torch.tensor([codes], device=self.device).unsqueeze(-1))
+        else:
+            got = net.tokenize(z.to(self.device, self.dtype), self._silence())[0]
+        del net
+        self.free()
+        net = self._score_net("detokenizer")
+        out = net(got.to(self.device, self.dtype)).float().cpu()
+        del net
+        self.free()
+        return out
+
+    def compose(self, text, words, length, seeds, start=None, strength=1.0, part=None, like=None, scores=(), told=None):
+        """Los pasos de ruido a musica. Devuelve una pieza por semilla.
+        start: el audio de partida; part: (desde, hasta) en pasos, si solo se rehace un trozo; like: un audio al que parecerse en el timbre;
+        scores: la partitura que tiene que seguir (de 'score'): una para todas o una por semilla."""
+        torch, dev, dt = self.torch, self.device, self.dtype
+        quiet, net = self._silence(), self._words_net()
+        timbre = (like if like is not None else quiet)[:, :750].to(dev, dt)
+        yes = lambda x: torch.ones(x.shape[:2], dtype=torch.bool, device=dev)
+        text, words = text.to(dev, dt), words.to(dev, dt)
+        known, mask = net(text_hidden_states=text, text_attention_mask=yes(text), lyric_hidden_states=words, lyric_attention_mask=yes(words),
+                          refer_audio_acoustic_hidden_states_packed=timbre, refer_audio_order_mask=torch.zeros(1, dtype=torch.long, device=dev))
+        del net
+        self.free()
+        ground = quiet.repeat(1, length // quiet.shape[1] + 1, 1)[:, :length].clone()
+        make = torch.ones(1, length, 1)
+        if part:
+            a, b = part
+            make[:] = 0
+            make[:, a:b] = 1
+            ground = torch.where(make > 0.5, ground, start[:, :length])
+        net, grid, out = self._music_net(), steps_from(1.0 if part or start is None else strength), []
+        for n, seed in enumerate(seeds):
+            if scores:
+                follow = scores[min(n, len(scores) - 1)][:, :length]
+                ground[:, :follow.shape[1]] = follow
+            context = torch.cat([ground, make.expand(-1, -1, 64)], -1).to(dev, dt)
+            noise = torch.randn((1, length, 64), generator=torch.Generator().manual_seed(int(seed)))
+            x = noise if grid[0] >= 1 else grid[0] * noise + (1 - grid[0]) * start[:, :length]
+            x = x.to(dev, dt)
+            for i, t in enumerate(grid):
+                when = torch.full((1,), t, device=dev, dtype=dt)
+                v = net(hidden_states=x, timestep=when, timestep_r=when, encoder_hidden_states=known, context_latents=context, return_dict=False)[0]
+                x = (x.float() + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v.float()).to(dt)
+                if told:
+                    told((n + (i + 1) / len(grid)) / len(seeds))
+            if not torch.isfinite(x).all():
+                raise ValueError("La tarjeta ha dado números que no valen. Prueba otra vez o elige «Procesador».")
+            out.append(x.float().cpu())
+        del net
+        self.free()
+        return out
+
+    def play(self, pieces, told=None):
+        """De la red al sonido: un audio (canales, muestras) por pieza."""
+        torch, net, out = self.torch, self._sound_net(), []
+        for i, z in enumerate(pieces):
+            n, parts = z.shape[1], []
+            for a, b, lo, hi in windows(n):
+                x = net.decoder(z[:, lo:hi].to(self.device).transpose(1, 2))
+                parts.append(x[0, :, (a - lo) * HOP:(b - lo) * HOP].float().cpu())
+                if told:
+                    told((i + b / n) / len(pieces))
+            out.append(torch.cat(parts, 1).numpy())
+        del net
+        self.free()
+        return out
+
+
+@contextlib.contextmanager
+def quietly():
+    """Las bibliotecas escriben barras y avisos por la salida que lee el programa: fuera. Y ninguna se conecta a nada."""
+    import logging
+    import warnings
+
+    for k in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY", "DO_NOT_TRACK"):
+        os.environ[k] = "1"
+    logging.disable(logging.WARNING)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield

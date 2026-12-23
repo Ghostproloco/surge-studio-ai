@@ -209,9 +209,9 @@ def _ours(r, have, size):
     return r.headers.get_content_type() != "text/html" and length in (None, str(size - have if r.status == 206 else size))
 
 
-def fetch(url, dest, size, sha, told):
+def fetch(url, dest, size, sha, told, what="la voz guía"):
     """Baja un archivo. Si se corta, sigue por donde iba; solo se llama como debe cuando está entero y es el oficial.
-    told(bytes, aviso="") cuenta cómo va."""
+    told(bytes, aviso="") cuenta cómo va; 'what' es lo que se está bajando, para los mensajes."""
     part, failed, last = dest + ".part", None, 0.0
     with _saving():
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -231,7 +231,7 @@ def fetch(url, dest, size, sha, told):
         try:
             with urllib.request.urlopen(ask, timeout=30, context=_context() if url.startswith("https") else None) as r:
                 if not _ours(r, have, size):  # antes de tocar lo que ya se llevaba bajado
-                    raise UserError("En vez de la voz guía ha llegado otra cosa. " + PORTAL)
+                    raise UserError("En vez de %s ha llegado otra cosa. " % what + PORTAL)
                 more = r.status == 206  # si el servidor no sabe seguir, manda el archivo desde el principio
                 have = have if more else 0
                 with _saving():  # directo al disco, sin guardar nada en memoria: al cancelar, el programa se cierra de golpe
@@ -250,20 +250,20 @@ def fetch(url, dest, size, sha, told):
                 break
         except (http.client.HTTPException, OSError) as e:
             if isinstance(getattr(e, "reason", e), ssl.SSLCertVerificationError):
-                raise UserError("Quien contesta no es el servidor de la voz guía. Mira que la fecha del ordenador esté bien. "
+                raise UserError("Quien contesta no es el servidor de %s. Mira que la fecha del ordenador esté bien. " % what
                                 + PORTAL) from e
             failed = e
     if not os.path.isfile(part) or os.path.getsize(part) != size:
         why = "se ha cortado la conexión"
         if isinstance(failed, urllib.error.HTTPError):
             why = "el servidor ha respondido con el error %d" % failed.code
-        raise UserError("No se ha podido descargar la voz guía: %s. Comprueba internet y vuelve a intentarlo: seguirá por "
-                        "donde iba." % why) from failed
+        raise UserError("No se ha podido descargar %s: %s. Comprueba internet y vuelve a intentarlo: seguirá por "
+                        "donde iba." % (what, why)) from failed
     with open(part, "rb") as f:
         same = hashlib.file_digest(f, "sha256").hexdigest() == sha
     if not same:
         os.remove(part)
-        raise UserError("La voz guía ha llegado dañada o no es la oficial, así que se ha borrado. Vuelve a intentarlo.")
+        raise UserError("Lo que ha llegado (%s) está dañado o no es lo oficial, así que se ha borrado. Vuelve a intentarlo." % what)
     with _saving():
         replace(part, dest)
 

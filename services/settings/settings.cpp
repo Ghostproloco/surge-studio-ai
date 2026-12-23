@@ -52,18 +52,22 @@ fs::path configDirectory() {
 #endif
 }
 
-fs::path voiceEngineDirectory() {
+static fs::path engineDirectory(const char* windows, const char* other) {
 #ifdef _WIN32
     fs::path base = knownFolder(FOLDERID_LocalAppData);
     if (base.empty()) base = fs::temp_directory_path();
-    return base / "SURGERAPS" / "SurgeStudioAI" / "VoiceEngine";
+    (void)other;
+    return base / "SURGERAPS" / "SurgeStudioAI" / windows;
 #else
+    (void)windows;
     const char* xdg = std::getenv("XDG_DATA_HOME");
-    if (xdg && *xdg) return fs::path(xdg) / "surge-studio-ai" / "voice-engine";
+    if (xdg && *xdg) return fs::path(xdg) / "surge-studio-ai" / other;
     const char* home = std::getenv("HOME");
-    return fs::path(home ? home : "/tmp") / ".local" / "share" / "surge-studio-ai" / "voice-engine";
+    return fs::path(home ? home : "/tmp") / ".local" / "share" / "surge-studio-ai" / other;
 #endif
 }
+fs::path voiceEngineDirectory() { return engineDirectory("VoiceEngine", "voice-engine"); }
+fs::path musicEngineDirectory() { return engineDirectory("MusicEngine", "music-engine"); }
 
 fs::path defaultDocumentsDirectory() {
 #ifdef _WIN32
@@ -128,6 +132,15 @@ bool loadSettings(Settings& s, std::string& error) {
         s.voicePrecision = j.value("voicePrecision", s.voicePrecision);
         if (s.voicePrecision != "fp32" && s.voicePrecision != "fp16" && s.voicePrecision != "bf16") s.voicePrecision = "auto";
         s.voiceVramPercent = std::clamp(j.value("voiceVramPercent", s.voiceVramPercent), 10, 100);
+        s.musicDevice = j.value("musicDevice", s.musicDevice);
+        if (s.musicDevice != "cpu" && s.musicDevice != "cuda") s.musicDevice = "auto";
+        s.musicModel = j.value("musicModel", s.musicModel);
+        if (s.musicModel != "normal" && s.musicModel != "large") s.musicModel = "auto";
+        s.musicCount = std::clamp(j.value("musicCount", s.musicCount), 1, 4);
+        s.musicFreedom = std::clamp(j.value("musicFreedom", s.musicFreedom), 0, 2);
+        s.musicStems = j.value("musicStems", s.musicStems);
+        s.musicAuto = j.value("musicAuto", s.musicAuto);
+        s.musicPerSecond = std::clamp(j.value("musicPerSecond", s.musicPerSecond), 0.0, 100.0);
         s.linksFolder = j.value("linksFolder", s.linksFolder);
         s.linksMp3 = j.value("linksMp3", s.linksMp3);
         s.linksMaxMinutes = std::clamp(j.value("linksMaxMinutes", s.linksMaxMinutes), 1, 600);
@@ -187,6 +200,13 @@ std::string settingsText(const Settings& s) {
     j["voiceDevice"] = s.voiceDevice;
     j["voicePrecision"] = s.voicePrecision;
     j["voiceVramPercent"] = s.voiceVramPercent;
+    j["musicDevice"] = s.musicDevice;
+    j["musicModel"] = s.musicModel;
+    j["musicCount"] = s.musicCount;
+    j["musicFreedom"] = s.musicFreedom;
+    j["musicStems"] = s.musicStems;
+    j["musicAuto"] = s.musicAuto;
+    j["musicPerSecond"] = s.musicPerSecond;
     j["linksFolder"] = s.linksFolder;
     j["linksMp3"] = s.linksMp3;
     j["linksMaxMinutes"] = s.linksMaxMinutes;

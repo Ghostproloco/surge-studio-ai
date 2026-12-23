@@ -1,0 +1,126 @@
+// La version de la IA de musica dentro del proyecto: ver «La version de la IA» en beat.h.
+#include <algorithm>
+
+#include "engine/rendering/render_graph.h"
+#include "engine/timeline/project.h"
+#include "services/beat/beat.h"
+#include "services/util/paths.h"
+
+namespace surge::beat {
+
+namespace {
+
+// Las partes de SURGE a las que sustituye cada pista de la IA.
+bool covers(const std::string& ai, const std::string& part) {
+    if (ai == "ia") return true;
+    const auto is = [&](std::initializer_list<Part> l) { return std::any_of(l.begin(), l.end(), [&](Part q) { return part == partKey(q); }); };
+    if (ai == "ia_bateria") return is({Part::Kick, Part::Snare, Part::Hats, Part::Perc});
+    if (ai == "ia_bajo") return is({Part::Bass});
+    return ai == "ia_musica" && is({Part::Chords, Part::Pad, Part::Arp, Part::Lead, Part::Counter});
+}
+template <class F>
+void each(Project& p, bool ai, F f) {
+    for (const auto& [part, id] : p.beat.tracks)
+        if (isAiPart(part) == ai)
+            if (Track* const t = p.findTrack(id)) f(part, *t);
+}
+
+}  // namespace
+
+bool isAiPart(const std::string& part) { return part.rfind("ia", 0) == 0 && (part.size() == 2 || part[2] == '_'); }
+
+bool hasAi(const Project& p) {
+    return std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return isAiPart(x.first) && p.findTrack(x.second); });
+}
+bool aiSounds(const Project& p) {
+    return std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) {
+        const Track* const t = isAiPart(x.first) ? p.findTrack(x.second) : nullptr;
+        return t && !t->mute;
+    });
+}
+bool aiOld(const Project& p) {
+    if (!hasAi(p)) return false;
+    // Los niveles apuntados en la receta no cambian lo que se toca.
+    BeatRequest now, then;
+    return !requestFromText(p.beat.recipe, now) || !requestFromText(p.beat.aiRecipe, then) || !(now == then);
+}
+
+void soundAi(Project& p, bool ai) {
+    std::vector<std::string> mine;
+    each(p, true, [&](const std::string& part, Track& t) {
+        t.mute = !ai;
+        mine.push_back(part);
+    });
+    if (mine.empty()) return;
+    if (!ai) {   // vuelven las que callo ella; las que ya habia callado la persona, no
+        for (const std::string& id : p.beat.hushed)
+            if (Track* const t = p.findTrack(id)) t->mute = false;
+        p.beat.hushed.clear();
+        return;
+    }
+    each(p, false, [&](const std::string& part, Track& t) {
+        if (t.mute || std::none_of(mine.begin(), mine.end(), [&](const std::string& a) { return covers(a, part); })) return;
+        t.mute = true;
+        p.beat.hushed.push_back(t.id);
+    });
+}
+
+void removeAi(Project& p) {
+    soundAi(p, false);
+    std::vector<std::string> gone;
+    for (const auto& [part, id] : p.beat.tracks)
+        if (isAiPart(part)) gone.push_back(id);
+    for (const std::string& id : gone) edit::removeTrack(p, id);
+    std::erase_if(p.beat.tracks, [](const auto& x) { return isAiPart(x.first); });
+    p.beat.aiRecipe.clear();
+}
+
+bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error) {
+    if (dst.beat.empty() || audio.empty()) {
+        error = "No hay ninguna instrumental de SURGE en la canción a la que ponerle la versión de la IA.";
+        return false;
+    }
+    Project p = dst;
+    // Con otra en su sitio, lo que se le haya hecho a su pista (volumen, efectos) vale para la nueva.
+    std::vector<std::pair<std::string, Track>> old;
+    each(p, true, [&](const std::string& part, Track& t) { old.emplace_back(part, t); });
+    removeAi(p);
+    if (p.tracks.size() + audio.size() > size_t(kMaxTracks)) {
+        error = "No caben más pistas en el proyecto. Quita alguna que no uses y vuelve a intentarlo.";
+        return false;
+    }
+    size_t where = p.tracks.size();
+    for (size_t k = 0; k < p.tracks.size() && where == p.tracks.size(); ++k)
+        if (std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == p.tracks[k].id; })) where = k;
+    BeatRequest r;
+    const int64_t whole = requestFromText(p.beat.recipe, r) ? int64_t(double(compose(r).bars()) * p.samplesPerBar() + 0.5) : INT64_MAX;
+    std::vector<std::pair<std::string, std::string>> mine;
+    for (const AiAudio& a : audio) {
+        const auto was = std::find_if(old.begin(), old.end(), [&](const auto& x) { return x.first == a.part; });
+        Track t = was != old.end() ? was->second : Track();
+        if (was == old.end()) {
+            t.id = newId();
+            t.name = a.name;
+            t.role = a.part == "ia_bateria" ? TrackRole::Drums : a.part == "ia_bajo" ? TrackRole::Bass : TrackRole::Instrumental;
+            t.color = 0x8A6BFF;
+        }
+        t.mute = false;
+        t.solo = false;
+        Clip c;
+        c.id = newId();
+        c.mediaId = a.mediaId;
+        c.name = a.name;
+        c.start = p.beat.start;
+        c.length = std::min(a.frames, whole);
+        t.clips = {c};
+        mine.emplace_back(a.part, t.id);
+        p.tracks.insert(p.tracks.begin() + long(where++), std::move(t));
+    }
+    p.beat.tracks.insert(p.beat.tracks.begin(), mine.begin(), mine.end());
+    p.beat.aiRecipe = p.beat.recipe;
+    soundAi(p, true);
+    dst = std::move(p);
+    return true;
+}
+
+}  // namespace surge::beat

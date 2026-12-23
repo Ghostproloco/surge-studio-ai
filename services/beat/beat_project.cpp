@@ -881,6 +881,7 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
         if (!p.key.empty() && pitch::parseKey(p.key, key, scale) && projectKey(key, scale) != b.project.key)
             out.notes.push_back("La instrumental está en " + b.plan.keyText() + " y el proyecto en otra tonalidad (" + p.key + "). Pídela en esa si quieres que casen.");
     }
+    if (hasAi(p)) soundAi(p, false);   // su audio es de la de antes: suenan las notas nuevas
     BeatRequest recipe;
     Stands parts;   // las que hay ahora en la canción
     const bool read = again && requestFromText(p.beat.recipe, recipe), stands = read && adoptForm(dst, recipe, parts);
@@ -1112,6 +1113,7 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
             if (!e.sidechain.empty()) now.faders.threshold = e.params[CompThr];
     info.recipe = requestToText(now);
     info.start = start;
+    if (std::any_of(info.tracks.begin(), info.tracks.end(), [](const auto& x) { return isAiPart(x.first); })) info.aiRecipe = p.beat.aiRecipe;
     p.beat = std::move(info);
     dst = std::move(p);
     return true;
@@ -1119,8 +1121,10 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
 
 bool retime(Project& p, double bpm) {
     BeatRequest r;
+    const bool same = !aiOld(p);   // su audio se mueve con lo demas (y se estira fuera): sigue siendo esta
     if (!currentRequest(p, r) || !edit::scaleTempo(p, bpm)) return false;
     p.beat.recipe = requestToText(atTempo(r, bpm));
+    if (hasAi(p) && same) p.beat.aiRecipe = p.beat.recipe;
     return true;
 }
 
@@ -1161,6 +1165,7 @@ bool rekey(Project& p, int key, int mode, int by) {
             for (MidiNote& n : c.notes) n.pitch = std::clamp(n.pitch + way + octave + (turn ? turnStep(n.pitch - was.key, chordAbove(c.start - c.offset + n.start), major) : 0), 0, 127);
     }
     p.beat.recipe = requestToText(to);
+    if (hasAi(p)) soundAi(p, false);   // las notas cambian de tono; el audio, no
     p.key = projectKey(to.key, major ? pitch::Scale::Major : pitch::Scale::Minor);
     return true;
 }
@@ -1280,7 +1285,9 @@ bool fitToVoice(Project& p, int64_t to, std::string& text) {
             n += now.bars[i];
         }
         now.markers = p.beat.markerIds;   // la de «Bucle» se va
+        const bool same = hasAi(p) && !aiOld(p);   // su audio se corta y se repite con lo demas
         p.beat.recipe = requestToText(r);
+        if (same) p.beat.aiRecipe = p.beat.recipe;
         p.loopEnabled = false;
     }
     numberCopies(q, now.markers);

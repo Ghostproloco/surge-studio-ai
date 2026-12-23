@@ -48,7 +48,7 @@ bool* App::phoneTool() {
     auto& open = phone::state().open;
     std::erase_if(open, [](const bool* b) { return !*b; });
     for (bool* b : {&showProducer_, &showSong_, &showBeat_, &showCompose_, &showVocal_, &showSmartEdit_, &showMaster_, &showFxEditor_, &showTune_, &showRestore_, &showStems_, &showPianoRoll_, &showLyrics_,
-                    &showPrompter_, &showInspector_, &showBrowser_, &showHistory_, &showMonitor_, &showVoiceLab_, &showLinks_, &showAppearance_, &showAudioSettings_, &showExport_})
+                    &showPrompter_, &showInspector_, &showBrowser_, &showHistory_, &showMonitor_, &showVoiceLab_, &showLinks_, &showMusicAi_, &showAppearance_, &showAudioSettings_, &showExport_})
         if (*b && std::find(open.begin(), open.end(), b) == open.end()) open.push_back(b);
     return open.empty() ? nullptr : open.back();
 }
@@ -89,7 +89,7 @@ void App::drawPhone() {
                  {&showRestore_, [this] { drawRestore(*this); }},         {&showStems_, [this] { drawStems(*this); }},          {&showPianoRoll_, [this] { drawPianoRoll(*this); }},
                  {&showLyrics_, [this] { drawLyrics(*this); }},           {&showPrompter_, [this] { drawPrompter(*this); }},    {&showInspector_, [this] { drawInspector(*this); }},
                  {&showBrowser_, [this] { drawBrowser(*this); }},         {&showHistory_, [this] { drawHistoryPanel(); }},      {&showMonitor_, [this] { drawMonitor(); }},
-                 {&showVoiceLab_, [this] { drawVoiceLab(*this); }},       {&showLinks_, [this] { linksui::window(*this); }},    {&showAppearance_, [this] { drawAppearance(); }},
+                 {&showVoiceLab_, [this] { drawVoiceLab(*this); }},       {&showLinks_, [this] { linksui::window(*this); }},    {&showMusicAi_, [this] { beatui::ai::window(*this); }},    {&showAppearance_, [this] { drawAppearance(); }},
                  {&showAudioSettings_, [this] { drawAudioSettings(); }},  {&showExport_, [this] { drawExportDialog(); }}};
     if (tool != &showAudioSettings_ && !showAudioSettings_) drawAudioSettings();  // al cerrarla guarda lo cambiado
     if (tool != &showTune_) tuneFocused_ = false;

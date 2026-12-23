@@ -246,6 +246,7 @@ void start(App& app, BeatIdea& d) {
             x->heard = b->heard;
             x->wave = b->wave;
             x->state = b->build.ok ? State::Ready : State::Failed;
+            if (b->build.ok && app.settings_.musicAuto && beatui::ai::ready(app)) beatui::ai::play(app, id);
         }
         next(app);
     }, [&app, id](const std::string& why) {
@@ -283,7 +284,7 @@ bool inSong(const App& app, const BeatIdea& d) {
 void trim(App& app) {
     auto& ideas = app.bt_->ideas;
     for (size_t k = ideas.size(); k-- > 0 && ideas.size() > kMaxIdeas;) {
-        if (ideas[k].state == State::Making || app.previewPath_ == beatui::tagOf(ideas[k])) continue;
+        if (ideas[k].state == State::Making || ideas[k].ai.making || ideas[k].ai.asked || app.previewPath_ == beatui::tagOf(ideas[k])) continue;
         BeatIdea old = ideas[k];
         const bool keep = old.state == State::Ready && !inSong(app, old);
         ideas.erase(ideas.begin() + long(k));
@@ -293,6 +294,8 @@ void trim(App& app) {
         old.build.reset();
         old.heard.reset();
         old.wave.clear();
+        old.takes.clear();
+        old.take = -1;
         old.lookAt = 0;
         old.progress = std::make_shared<std::atomic<double>>(0.0);
         old.cancel = std::make_shared<std::atomic<bool>>(false);
@@ -667,10 +670,12 @@ void useIdea(App& app, int id) {
     // Hecha al tempo de la canción no hay nada que cambiarle; al de una voz que no lo tenía puesto, sí.
     o.setTempoAndKey = !(hasOwnMaterial(app.project_) && d->toSong && std::fabs(d->plan.bpm - app.project_.bpm) < 0.01);
     if (!place(app, *d->build, o, "Crear instrumental", d->toSong ? besideVoice(app, d->build->plan, bt.atCursor) : Along())) return;
+    const bool played = d->take >= 0 && d->take < int(d->takes.size()) && beatui::ai::use(app, d->takes[size_t(d->take)], "Con el sonido de la IA");
+    if (played) bt.ai.songTakes = d->takes, bt.ai.songTake = d->take, bt.ai.songOf = app.project_.id + "\n" + app.project_.beat.recipe;
     app.backupSoon();
     app.seek(app.project_.beat.start);
     app.fitPending_ = true;
-    app.toast("Dentro, con cada instrumento en su pista. Dale a reproducir, graba encima (Ctrl+R) o pídele cambios aquí.", kGreen, 9);
+    app.toast(played ? "Dentro, tocada por la IA. Debajo tienes cada instrumento de SURGE en su pista, callado, por si quieres cambiar algo." : "Dentro, con cada instrumento en su pista. Dale a reproducir, graba encima (Ctrl+R) o pídele cambios aquí.", kGreen, 9);
 }
 
 // ---- Piezas de dibujo ----
@@ -729,7 +734,8 @@ float ideaWave(App& app, BeatIdea& d, ImVec2 size, bool playing) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float hit = -1;
     ImGui::InvisibleButton("##onda", size);
-    const bool can = d.state == State::Ready && d.heard;
+    const bool can = d.state == State::Ready && d.sound();
+    const std::vector<float>& wave = d.shown();
     if (can && ImGui::IsItemClicked()) hit = std::clamp((ImGui::GetIO().MousePos.x - a.x) / size.x, 0.0f, 1.0f);
     const bool over = can && ImGui::IsItemHovered();
     if (over) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -745,7 +751,7 @@ float ideaWave(App& app, BeatIdea& d, ImVec2 size, bool playing) {
         const double t = (k + 0.5) / kColumns;
         while (sec + 1 < d.plan.sections.size() && double(d.plan.sections[sec + 1].firstBar) / bars <= t) ++sec;
         const unsigned c = d.plan.sections.empty() ? kViolet : sectionColor(d.plan.sections[sec].kind);
-        const float shape = d.shape.empty() ? 0.1f : d.shape[size_t(k)], real = d.wave.size() == size_t(kColumns) ? d.wave[size_t(k)] : shape;
+        const float shape = d.shape.empty() ? 0.1f : d.shape[size_t(k)], real = wave.size() == size_t(kColumns) ? wave[size_t(k)] : shape;
         const float v = std::max(0.03f, shape + (real - shape) * ease);
         const bool past = (playing || d.lookAt > 0) && t <= at;
         float alpha = can ? (past ? 1.0f : 0.42f) : 0.16f;
@@ -789,9 +795,9 @@ enum class Act { None, Use, Again };
 Act ideaCard(App& app, BeatIdea& d, float w) {
     Act act = Act::None;
     const bool ph = phone::on();  // más alta: los botones, abajo, y el nombre con todo el ancho
-    const float s = app.uiScale(), h = (ph ? 184 : 126) * s, r = 12 * s, pad = 12 * s;
+    const float s = app.uiScale(), extra = beatui::ai::rowHeight(app, d), body = (ph ? 184 : 126) * s, h = body + extra, r = 12 * s, pad = 12 * s;
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
-    const bool playing = app.previewPath_ == beatui::tagOf(d) && app.engine_.previewActive(), can = d.state == State::Ready && d.heard;
+    const bool playing = app.previewPath_ == beatui::tagOf(d) && app.engine_.previewActive(), can = d.state == State::Ready && d.sound();
     ImGui::PushID(d.id);
     ImGui::SetNextItemAllowOverlap();
     ImGui::Dummy(ImVec2(w, h));
@@ -807,7 +813,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     const ImVec2 o(a.x + pad + d0 * 0.5f, a.y + pad + d0 * 0.5f);
     const auto listen = [&](double from) {
         app.engine_.pause();
-        app.previewBuffer(d.heard, beatui::tagOf(d), d.plan.request.loop, from);
+        app.previewBuffer(d.sound(), beatui::tagOf(d), d.plan.request.loop, from);
     };
     if (can) {
         ImGui::SetCursorScreenPos(ImVec2(o.x - d0 * 0.5f, o.y - d0 * 0.5f));
@@ -829,12 +835,12 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     }
 
     // Botones de la derecha.
-    const float likeW = ph ? buttonWidth("Otra parecida") : 0, bh = (ph ? 44 : 30) * s, use = ph ? w - 2 * pad - 8 * s - likeW : 98 * s, by = ph ? b.y - pad - bh : a.y + pad + 3 * s;
+    const float likeW = ph ? buttonWidth("Otra parecida") : 0, bh = (ph ? 44 : 30) * s, use = ph ? w - 2 * pad - 8 * s - likeW : 98 * s, by = ph ? a.y + body - pad - bh : a.y + pad + 3 * s;
     float right = b.x - pad;
     if (can) {
         ImGui::SetCursorScreenPos(ImVec2(right - use, by));
         // Aquí mismo estaba la ✕ de cancelar: quien iba a pulsarla justo al acabar no quiere esto.
-        if (primaryButton(used ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
+        if (primaryButton(used && d.take < 0 ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
         ImGui::SetItemTooltip("%s", app.hasProject_ && !app.project_.beat.empty() ? "La mete en la canción en lugar de la instrumental que hay. Se puede deshacer."
                                                                                 : "La mete en la canción con cada instrumento en su pista.");
         ImGui::SameLine(0, 0);
@@ -867,12 +873,16 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     if (d.state != State::Failed && !chords.empty()) dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.86f, ImVec2(x, a.y + pad + 5 * s + 2 * lh), col(kTextOff), fitText(chords.c_str(), tw).c_str());
 
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + (ph ? 70 : 68) * s));
-    if (const float at = ideaWave(app, d, ImVec2(w - 2 * pad, ph ? 50 * s : h - 68 * s - 9 * s), playing); at >= 0) {
+    if (const float at = ideaWave(app, d, ImVec2(w - 2 * pad, ph ? 50 * s : body - 68 * s - 9 * s), playing); at >= 0) {
         d.lookAt = at;
         if (playing) app.engine_.seekPreview(at);
         else listen(at);
     }
     if (playing && app.previewPath_ == beatui::tagOf(d)) d.lookAt = app.engine_.previewProgress();  // recién pausada, se queda donde estaba
+    if (extra > 0) {
+        ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + body - 2 * s));
+        beatui::ai::row(app, d, w - 2 * pad);
+    }
     ImGui::SetCursorScreenPos(a);
     ImGui::Dummy(ImVec2(w, h));
     ImGui::PopID();
@@ -1166,6 +1176,7 @@ void changing(App& app, float width) {
         }
         ImGui::Dummy(ImVec2(0, 1 * s));
     }
+    beatui::ai::songBox(app);
     heading("Probar otra cosa solo en");
     bool first = true;
     for (const Quick& q : kRedo) {
@@ -1588,6 +1599,7 @@ bool beatui::lastAsVoice(App& app, std::string& said) {
 }
 
 void beatui::tick(App& app) {
+    ai::tick(app);
     auto& bt = *app.bt_;
     if (bt.waiting.empty() || bt.changing) return;
     const std::string text = std::move(bt.waiting);

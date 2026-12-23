@@ -7,6 +7,7 @@
 #include "services/projects/templates.h"
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
 #include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
@@ -372,20 +373,18 @@ void App::drawHome() {
         unsigned color;
         bool pcOnly;
         std::function<void()> go;
+        const char* group = nullptr;   // la primera de cada grupo dice cómo se llama
     };
     const Card cards[] = {
-        {"new", Icon::Plus, "Nuevo proyecto", "Con su carpeta, listo para producir", kViolet, false, [this] { showNewProject_ = true; }},
+        {"new", Icon::Plus, "Nuevo proyecto", "Con su carpeta, listo para producir", kViolet, false, [this] { showNewProject_ = true; }, "Empezar"},
         {"open", Icon::Folder, "Abrir proyecto", platform::kIsWeb ? "Los guardados en este navegador" : "Abre un archivo .surge", kBlue, false, [this] { requestOpenProject(); }},
         {"import", Icon::Wave, "Importar audio", "Canciones, bucles, carpetas o ZIP", kGreen, false,
          [this] {
              newUntitledProject();
              requestImportDialog();
          }},
-        {"links", Icon::Download, "Audio desde enlaces", "Tus vídeos en WAV o MP3", kCyan, true,
-         [this] {
-             if (!hasProject_) newUntitledProject();
-             showLinks_ = true;
-         }},
+        {"train", Icon::Spark, "Entrenar una voz", "Con vídeos, archivos o grabaciones", kVioletHi, true, [voiceLab] { voiceLab("entrenar"); }, "Voces"},
+        {"conv", Icon::Copy, "Cambiar la voz", "Tu toma con otra voz que puedas usar", 0xE36BD4, true, [voiceLab] { voiceLab("convertir"); }},
         {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metrónomo y tomas", kRed, false,
          [this] {
              if (!voiceReady()) return;
@@ -394,8 +393,11 @@ void App::drawHome() {
                        (platform::kIsWeb ? " El navegador te pedirá permiso para el micrófono." : ""),
                    kGreen, 8);
          }},
-        {"train", Icon::Spark, "Entrenar una voz", "Con vídeos, archivos o grabaciones", kVioletHi, true, [voiceLab] { voiceLab("entrenar"); }},
-        {"conv", Icon::Copy, "Cambiar la voz", "Tu toma con otra voz que puedas usar", 0xE36BD4, true, [voiceLab] { voiceLab("convertir"); }},
+        {"links", Icon::Download, "Audio desde enlaces", "Tus vídeos en WAV o MP3", kCyan, true,
+         [this] {
+             if (!hasProject_) newUntitledProject();
+             showLinks_ = true;
+         }, "Audio y mezcla"},
         {"split", Icon::Scissors, "Separar una canción", "Voz, batería, bajo y lo demás", kYellow, true,
          [this] {
              if (!hasProject_) newUntitledProject();
@@ -409,13 +411,24 @@ void App::drawHome() {
              producerAsk("Mezcla y masteriza la canción");   // si no hay ninguna abierta, él mismo lo dice y ofrece por dónde empezar
          }},
     };
-    constexpr int kCards = IM_ARRAYSIZE(cards);
-    for (int i = 0; i < kCards; ++i) {
-        const Card& c = cards[i];
-        ImGui::SetCursorPos(ImVec2(x0 + (i % cols) * (card.x + gap), y0 + (i / cols) * (card.y + gap)));
+    // Las voces van en su sitio, aparte de la música.
+    float y = y0;
+    int at = 0;
+    for (const Card& c : cards) {
+        if (c.group) {
+            if (at > 0) y += float((at + cols - 1) / cols) * (card.y + gap);
+            ImGui::SetCursorPos(ImVec2(x0, y));
+            ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+            ImGui::TextUnformatted(c.group);
+            ImGui::PopStyleColor();
+            y = ImGui::GetCursorPosY();
+            at = 0;
+        }
+        ImGui::SetCursorPos(ImVec2(x0 + float(at % cols) * (card.x + gap), y + float(at / cols) * (card.y + gap)));
         if (actionCard(c.id, c.icon, c.title, c.text, card, c.color, platform::kIsWeb && c.pcOnly ? "Solo en la app de PC" : nullptr)) c.go();
+        ++at;
     }
-    ImGui::SetCursorPos(ImVec2(x0, y0 + ((kCards + cols - 1) / cols) * (card.y + gap) + 4 * s));
+    ImGui::SetCursorPos(ImVec2(x0, y + float((at + cols - 1) / cols) * (card.y + gap) + 4 * s));
 
     // Plantillas.
     {
@@ -555,11 +568,11 @@ void App::drawHome() {
         const SystemInfo si = querySystemInfo();
         row("CPU y RAM", std::to_string(si.cpuThreads) + " hilos, " + formatBytes(si.totalRamBytes), kText2);
         if (!platform::kIsWeb && !vl_.installRead) voiceRefreshInstall();
-        if (vl_.install.installed)
-            row("Motor de IA", std::string(vl_.install.flavor == "cuda" ? "GPU (CUDA)" : "CPU") + ", PyTorch " + vl_.install.torch,
-                kText2);
-        else
-            row("Motor de IA", "No instalado (Voice Lab lo instala; necesita Python 3.12-3.14)", kText2);
+        row("Voces (RVC)", vl_.install.installed ? std::string(vl_.install.flavor == "cuda" ? "Motor instalado, con tarjeta NVIDIA" : "Motor instalado, con el procesador") : "Sin instalar: se hace en Voice Lab", kText2);
+        if (beatui::ai::look(*this)) {
+            const auto& ai = bt_->ai.state;
+            row("IA de música", ai.installed ? ai.device == "cuda" ? "Instalada, con tarjeta NVIDIA" : "Instalada, con el procesador" : "Sin instalar: se hace en su ventana", kText2);
+        }
     }
     {
         std::error_code ec;

@@ -1,0 +1,5 @@
+# PyTorch para el motor de musica de SURGE STUDIO AI con tarjeta NVIDIA en Windows (CUDA 13.2). Python 3.12, 3.13 o 3.14.
+# Admite tarjetas con capacidad CUDA 7.5 o superior (GTX 16xx, RTX 20xx y posteriores).
+--extra-index-url https://download.pytorch.org/whl/cu132
+torch==2.16.0+cu132
+numpy==2.5.5

@@ -947,6 +947,33 @@ void App::producerCommands() {
         return rec_.active || asking;
     }});
 
+    // ---- La IA de música ----
+    commands_.push_back({"music_ai.play", "Que suene de verdad: la IA de música toca la instrumental, en tu PC", "fiel, equilibrada o libre; opcional", [=, this](const std::string& a, std::string& r) {
+        if (platform::kIsWeb) return r = "La IA de música va en la app de PC, no en el navegador", false;
+        beat::BeatRequest now;
+        if (!needProject(r)) return false;
+        if (!beat::currentRequest(project_, now)) return r = "Primero hace falta una instrumental de SURGE: pídele una, y luego que suene de verdad", false;
+        int how = -1;
+        for (size_t k = 0; k < musicai::freedoms().size(); ++k)
+            if (a == musicai::freedoms()[k].key) how = int(k);
+        const bool ready = beatui::ai::ready(*this);
+        beatui::ai::play(*this, 0, how);
+        r = ready ? "La IA la está tocando. Te aviso cuando esté; mientras, puedes seguir" : "Falta instalar la IA de música: en esa ventana dice qué se baja y si tu equipo va a ir bien. Al terminar, la toca sola";
+        return true;
+    }});
+    commands_.push_back({"music_ai.switch", "Elegir quién suena: la IA o los instrumentos de SURGE", "ia | surge", [=, this](const std::string& a, std::string& r) {
+        if (!needProject(r)) return false;
+        if (!beat::hasAi(project_)) return r = "La instrumental no tiene versión de la IA todavía. Pídeme «que suene de verdad»", false;
+        const bool on = a.empty() ? !beat::aiSounds(project_) : a == "ia";
+        if (on == beat::aiSounds(project_)) return r = on ? "Ya suena la de la IA" : "Ya suenan los instrumentos de SURGE", true;
+        beginEdit(on ? "Que suene la IA" : "Que suenen los instrumentos de SURGE");
+        beat::soundAi(project_, on);
+        endEdit();
+        r = on ? "Suena la versión de la IA; las pistas de SURGE, calladas debajo" : "Suenan los instrumentos de SURGE; la versión de la IA se queda callada";
+        return true;
+    }});
+    commands_.push_back({"view.music_ai", "IA de música: instalarla y elegir cómo toca", "", [this](const std::string&, std::string& r) { return openWindow(&showMusicAi_), r = "Aquí la tienes", true; }});
+
     // ---- La voz y su base ----
     commands_.push_back({"beat.fit_voice", "Que la base dure lo mismo que la voz: quita lo que sobra detrás, o repite lo que falta", "", [this](const std::string&, std::string& r) { return beatui::lastAsVoice(*this, r); }});
     commands_.push_back({"voice.nudge", "Mover la voz un pelo: una semicorchea antes o después", "-1|1", [=, this](const std::string& a, std::string& r) {

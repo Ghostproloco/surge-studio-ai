@@ -345,6 +345,24 @@ bool fitToVoice(Project& p, int64_t to, std::string& text);
 // La cancion entera a otro tempo: la instrumental, con sus partes y sus compases, y todo lo demas en su sitio del compas. El audio grabado se mueve pero no
 // se estira: eso va aparte (clips::scaleAudio). false si no hay instrumental o el tempo no vale.
 bool retime(Project& p, double bpm);
+
+// ---- La version de la IA de musica ----
+// La instrumental tocada por la IA (services/music_ai) es audio: entra en pistas propias, al lado de las de SURGE, que se quedan calladas debajo con sus notas.
+// Se puede volver a ellas cuando se quiera, y si cambia la receta suenan ellas: el audio es de la de antes.
+struct AiAudio {
+    std::string mediaId, name;      // el audio, ya en el proyecto (MediaPool), y como se llama la pista
+    std::string part = "ia";        // "ia" (entera), "ia_bateria", "ia_bajo", "ia_musica"
+    int64_t frames = 0;             // lo que dura, a la frecuencia del proyecto
+};
+// Pone esas pistas (quitando las que hubiera) y calla las de SURGE de las mismas partes. false si no hay instrumental o no caben.
+bool putAi(Project& p, const std::vector<AiAudio>& audio, std::string& error);
+bool isAiPart(const std::string& part);
+bool hasAi(const Project& p);        // hay una version de la IA
+bool aiSounds(const Project& p);     // y es la que suena
+bool aiOld(const Project& p);        // la receta ha cambiado desde que la toco
+void soundAi(Project& p, bool ai);   // que suene ella (true) o la de SURGE
+void removeAi(Project& p);
+
 // Que partes cambian entre dos peticiones (para ApplyOptions::only). Vacio: hay que cambiarlo todo.
 std::vector<Part> changedParts(const BeatRequest& before, const BeatRequest& after);
 // Si con las dos sale exactamente la misma: no hay nada que cambiar.

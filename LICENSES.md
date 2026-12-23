@@ -107,6 +107,40 @@ Ninguna de esas licencias impide vender las canciones ni obliga a nombrar a nadi
 instalador, van con ella su `LICENSE` y su `THIRD_PARTY_NOTICES.md`. Su autor dice que la entrenó «sobre todo con voz sintética»; no dice de quién
 es el canto del que aprendió a cantar.
 
+## IA de música (v1.14)
+Código propio en `ai_worker/music_worker.py` y `ai_worker/surge_music/`. La red y los paquetes **no van en el programa, el instalador ni el
+repositorio**: se bajan al equipo de la persona, solo si pulsa instalar, con su huella SHA-256 fijada en `ai_worker/surge_music/weights.py` y en
+`ai_worker/requirements-music.txt`. Más en `docs/MUSIC_AI.md`.
+
+| Componente | Versión | Origen | Uso | Licencia |
+|---|---|---|---|---|
+| ACE-Step 1.5 (redes normal, grande y planificador) | revisiones `19671f4`, `200ba99` y `4bf7b60` | Hugging Face `ACE-Music` | Tocar la instrumental | MIT |
+| Qwen3-Embedding-0.6B, dentro de lo anterior | — | el mismo | Leer la petición | Apache-2.0 |
+| PyTorch | 2.16.0 | PyPI, o `download.pytorch.org` con NVIDIA | Calcular | BSD-3-Clause; las bibliotecas de NVIDIA que trae, con su licencia |
+| diffusers | 0.43.0 | PyPI | Las piezas de la red y su orden de trabajo | Apache-2.0 |
+| huggingface-hub | 2.8.0 | PyPI | Lo piden los dos primeros; SURGE lo deja sin conexión | Apache-2.0 |
+| safetensors | 0.8.0 | PyPI | Leer los pesos | Apache-2.0 |
+| tokenizers | 0.23.3 | PyPI | Partir el texto | Apache-2.0 |
+| transformers | 5.27.1 | PyPI | Leer la petición y el planificador | Apache-2.0 |
+
+Los demás paquetes que piden esos, también de PyPI:
+- Apache-2.0: hf-xet 1.8.2, importlib-metadata 10.2.0, kernels 0.19.3, lazy-importer 0.1.0, requests 2.34.2.
+- Apache-2.0 AND CNRI-Python: regex 2026.11.19.
+- Apache-2.0 OR BSD-2-Clause: packaging 26.4.
+- BSD-2-Clause: pygments 2.21.1.
+- BSD-3-Clause: click 8.5.1, colorama 0.4.6 (solo Windows), fsspec 2026.9.0, httpcore2 2.18.2, httpx2 2.18.2, idna 3.22.
+- BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0: numpy 2.5.5.
+- ISC: shellingham 1.5.4.
+- MIT: annotated-doc 0.0.7, annotated-types 0.8.0, anyio 4.16.0, charset-normalizer 3.5.3, filelock 4.7.0, h11 0.16.0, markdown-it-py 4.4.0, mdurl 0.1.2, pydantic 2.14.4, pydantic-core 2.50.5, pyyaml 6.0.5, rich 15.0.0, tomlkit 0.15.3, truststore 0.10.5, typer 0.29.5, typing-inspection 0.4.5, urllib3 2.8.1, zipp 4.1.2.
+- MIT-CMU: pillow 13.0.0.
+- MPL-2.0: certifi 2026.11.20.
+- MPL-2.0 AND MIT: tqdm 4.70.2.
+- PSF-2.0: typing-extensions 4.16.0.
+
+Ninguna de esas licencias impide vender lo que se hace con ellas ni obliga a nombrar a nadie. Los autores de ACE-Step dicen que la entrenaron con
+música con licencia, de dominio público y sintética, y que su uso comercial está permitido; SURGE no lo ha comprobado por su cuenta. Las tiendas y
+distribuidoras (DistroKid, Spotify...) preguntan si una canción lleva IA: hay que decirlo, y la ventana lo recuerda.
+
 ## Separación de pistas (v0.8)
 - **Código de Demucs 4.0.1** (Meta Platforms, Inc.), incluido reducido en `ai_worker/surge_voice/demucs/`:
   MIT, texto en `licenses/Demucs-MIT.txt` (y `LICENSE` en esa carpeta).

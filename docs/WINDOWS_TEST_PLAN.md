@@ -191,6 +191,20 @@ Con una GTX 10 o anterior, "Volver a detectar" debe decir que es demasiado antig
 
 **Una inferencia en CPU no demuestra la GPU**: el informe y "Comprobar entorno" deben decir CUDA.
 
+### IA de música (1.14)
+Hace falta Python 3.12, 3.13 o 3.14 y unos 10 GB libres (15 con la red grande).
+1. «Ventanas > IA de música». Tiene que decir qué tarjeta hay y cuánta memoria. Apúntalo.
+2. «Instalar». Mientras baja, seguir usando SURGE. Cortar internet a mitad y volver a pulsar: tiene que seguir por donde iba.
+3. Al terminar tiene que poner «Instalada: va con» y el nombre de la tarjeta. Si pone «va con el procesador», copiar el aviso de debajo.
+4. «Crear una instrumental», «trap a 140, 1 minuto», una idea. «Que suene de verdad». Apuntar cuánto tarda la primera vez y la segunda.
+5. En la tarjeta de la idea, con la música sonando, cambiar entre «SURGE», «IA 1» e «IA 2»: siguen en el mismo punto y al mismo volumen.
+6. «Usar esta» con «IA 1» elegida. En la canción suena la IA y las pistas de SURGE están debajo, calladas. Deshacer una vez: suenan las de SURGE.
+7. «Cambiar la que hay»: «SURGE | IA», «Otra versión», y rehacer solo una parte. Lo demás tiene que quedar igual.
+8. Una canción de 2 minutos y medio de principio a fin. Apuntar cuánto tarda y si la tarjeta se queda sin memoria.
+9. En la misma ventana, «Cada familia en su pista». Tres pistas nuevas: batería, bajo y música.
+10. Desinstalar la IA de música: las voces de Voice Lab siguen funcionando.
+11. Lo importante: oír la misma idea con SURGE y con la IA, sin mirar cuál es cuál, y decir cuál suena mejor y por qué.
+
 ## 6. Canción real "DA OTRA VUELTA"
 
 Solo en tu ordenador, con una copia. Separar, afinar, mezclar automáticamente, masterizar para streaming y exportar.

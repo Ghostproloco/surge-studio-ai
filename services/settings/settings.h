@@ -63,6 +63,14 @@ struct Settings {
     std::string voiceDevice = "auto";     // auto | cpu | cuda
     std::string voicePrecision = "auto";  // auto | fp32 | fp16 | bf16
     int voiceVramPercent = 90;            // maximo de VRAM para el motor (100 = sin limite)
+    // IA de musica (ui/beat/beat_ai_panel.cpp). Va aparte de la de voz.
+    std::string musicDevice = "auto";     // auto | cpu | cuda
+    std::string musicModel = "auto";      // auto | normal | large
+    int musicCount = 2;                   // versiones por idea
+    int musicFreedom = 1;                 // cuanto se aleja de la base (musicai::freedoms)
+    bool musicStems = false;              // cada familia de instrumentos en su pista
+    bool musicAuto = false;               // toca sola cada idea nueva
+    double musicPerSecond = 0;            // segundos de calculo por segundo de musica, medidos la ultima vez
     // Audio desde enlaces.
     std::string linksFolder;              // vacio = Documentos/SURGE STUDIO AI/Audio de enlaces
     bool linksMp3 = false;
@@ -89,6 +97,7 @@ fs::path defaultDocumentsDirectory();
 // Carpeta local (no itinerante) del motor de Voice Lab: entorno de Python y
 // modelos base, varios GB.
 fs::path voiceEngineDirectory();
+fs::path musicEngineDirectory();  // y la de la IA de musica, aparte: quitar una no toca la otra
 bool loadSettings(Settings& s, std::string& error);
 std::string settingsText(const Settings& s);  // lo que se guarda, para saber si algo ha cambiado
 bool saveSettings(const Settings& s, std::string& error);

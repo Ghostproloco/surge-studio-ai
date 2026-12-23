@@ -10,9 +10,34 @@
 #include <vector>
 
 #include "services/beat/beat.h"
+#include "services/music_ai/music_engine.h"
+#include "services/music_ai/music_judge.h"
 #include "ui/app.h"
 
 namespace surge {
+
+// Una version de la instrumental tocada por la IA de musica.
+struct AiTake {
+    uint32_t seed = 0;
+    int freedom = 1;                     // musicai::freedoms()
+    std::string model;
+    musicai::Verdict verdict;
+    struct Piece {
+        std::string part;                // "ia", o una por familia: "ia_bateria", "ia_bajo", "ia_musica"
+        std::string file;                // WAV al nivel de la mezcla de SURGE, lista para la cancion
+    };
+    std::vector<Piece> pieces;
+    AudioBufferPtr heard;                // por el master: como suena en la cancion
+    std::vector<float> wave;
+};
+
+// Lo que se le ha pedido y como va.
+struct AiState {
+    bool asked = false, making = false;
+    std::string stage, error;
+    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
+};
 
 // Una idea. Su forma se ve en cuanto se pide; se oye cuando termina de hacerse.
 struct BeatIdea {
@@ -31,9 +56,50 @@ struct BeatIdea {
     std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
     std::string error;
+    // ---- Tocada por la IA ----
+    std::vector<AiTake> takes;           // la mejor, primero
+    int take = -1;                       // la que se oye y se usa (-1: la de SURGE)
+    AiState ai;
+    const AudioBufferPtr& sound() const { return take >= 0 && take < int(takes.size()) ? takes[size_t(take)].heard : heard; }
+    const std::vector<float>& shown() const { return take >= 0 && take < int(takes.size()) ? takes[size_t(take)].wave : wave; }
+};
+
+// «IA de música»: lo que hay instalado y lo que se le ha pedido.
+struct MusicAiUi {
+    bool read = false;                   // ya se ha mirado que hay
+    voice::Paths paths;
+    musicai::State state;
+    bool pythonChecking = false, pythonChecked = false;
+    voice::PythonFound python;
+    // Instalar
+    bool installing = false;
+    std::shared_ptr<App::VoiceProgress> prog;
+    std::shared_ptr<std::atomic<bool>> cancel;
+    std::string error;
+    int cuda = -1;                       // -1: segun la tarjeta que haya
+    bool large = false, sureRemove = false;
+    std::string card;                    // la tarjeta NVIDIA que ve el sistema, y su memoria
+    double cardGb = 0;
+    // Tocar
+    struct Ask {
+        int idea = 0;                    // 0: la que hay en la cancion
+        int count = 2, freedom = 1;
+        bool stems = false;
+        double from = -1, to = -1;       // solo ese trozo de la version que hay
+        std::string part;                // como se llama ese trozo
+    };
+    std::vector<Ask> queue;              // de una en una
+    std::vector<Ask> waiting;            // lo que se pidio antes de tenerla instalada
+    int busy = -1;                       // la idea que esta tocando (-1: ninguna)
+    // ---- La que hay en la cancion ----
+    AiState song;
+    std::vector<AiTake> songTakes;       // las que se han hecho para ella
+    int songTake = -1;
+    std::string songOf;                  // para que receta de que proyecto
 };
 
 struct BeatUi {
+    MusicAiUi ai;
     // ---- Crear ----
     std::string text;                    // la frase: los botones escriben en ella
     std::string readText = "?";          // la última que se leyó, y lo que se entendió
@@ -105,6 +171,24 @@ bool lastAsVoice(App& app, std::string& said);
 bool waiting(const std::string& what, float s);
 // Lo que se está oyendo: "idea:<n>".
 std::string tagOf(const BeatIdea& d);
+
+// ---- La IA de musica (beat_ai_panel.cpp) ----
+namespace ai {
+// Mira que hay instalado (solo la primera vez). false si aqui no puede haberla (en el navegador).
+bool look(App& app);
+bool ready(App& app);
+bool busy(const App& app);
+// «Que suene de verdad»: la toca la IA. Sin instalar, abre la ventana que lo explica y lo hace al terminar. id 0: la que hay en la cancion.
+void play(App& app, int id, int freedom = -1, int count = 0);
+void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)
+float rowHeight(App& app, const BeatIdea& d);                             // lo que ocupa bajo una idea
+void row(App& app, BeatIdea& d, float width);                             // versiones y boton
+void songBox(App& app);                                                   // en «Cambiar la que hay»
+void window(App& app);                                                    // «IA de música»
+void tick(App& app);
+bool use(App& app, const AiTake& t, const std::string& label);            // la pone en la cancion, junto a las pistas de SURGE
+std::string describe(App& app);                                           // una frase: que hay y si va a ir bien
+}  // namespace ai
 
 // ---- Piezas que comparte con «Canción desde la letra» ----
 const char* genreName(beat::Genre g);

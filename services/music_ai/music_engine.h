@@ -1,0 +1,79 @@
+#pragma once
+// El motor de musica: una red neuronal que corre en el ordenador de la persona y vuelve a tocar lo que compone SURGE.
+//
+// Va aparte del de voz: otra carpeta (MusicEngine), otro entorno de Python y otros archivos. Comparte con el la manera de lanzar el proceso
+// (services/voice/voice_engine.h): una peticion en un archivo y eventos JSON por la salida.
+//
+// Este modulo no dibuja nada ni decide cuando se instala: solo se baja algo cuando la persona lo pide.
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "json.hpp"
+#include "services/music_ai/music_prompt.h"
+#include "services/util/paths.h"
+#include "services/voice/voice_engine.h"
+
+namespace surge::musicai {
+
+// La red que se usa. Las dos son de ACE-Step 1.5 (licencia MIT); la grande suena mejor y pide mas tarjeta.
+struct Model {
+    const char *key, *name, *about;
+    double gigabytes;      // lo que se baja
+    double vramGb;         // memoria de tarjeta con la que va suelta
+};
+const std::vector<Model>& models();
+const Model* findModel(const std::string& key);
+constexpr double kPlannerGb = 3.7;            // el que escribe la cancion desde cero: aparte, solo si se pide
+constexpr double kPackagesGb[2] = {0.4, 3.2}; // PyTorch y lo demas: procesador y tarjeta NVIDIA
+constexpr const char* kLicenseUrl = "https://huggingface.co/ACE-Music/Ace-Step1.5";
+
+voice::Paths makePaths(const fs::path& dataRoot, const fs::path& appDir);
+
+struct State {
+    bool installed = false;
+    bool outdated = false;           // instalado con otra lista de paquetes: hay que repararlo
+    std::string torch, python, device, gpu, why;
+    double vramGb = 0;
+    std::string flavor = "cpu";      // cpu | cuda
+    std::vector<std::string> models; // las redes que ya estan bajadas y enteras: "normal", "large", "planner"
+    bool has(const std::string& model) const;
+};
+// Lee lo que quedo apuntado y mira que los archivos sigan ahi. No lanza procesos.
+State readState(const voice::Paths& p);
+// Si hay tarjeta y cabe, la grande; si no, la normal. De las que esten bajadas.
+std::string bestModel(const State& s);
+
+using StepSink = std::function<void(int step, const std::string& text, double fraction, const std::string& line)>;
+// Instala o repara: entorno de Python, paquetes fijados con su huella y la red pedida. 'onStep' recibe el paso (1..4). Bloquea: en un hilo de trabajo.
+bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::ProcessRunner& run, const std::string& model, const StepSink& onStep,
+             const std::atomic<bool>* cancel, std::string& error, const std::string& flavor = "cpu");
+// Baja otra red con el motor ya instalado. 'onStep' recibe el paso 3.
+bool addModel(const voice::Paths& p, const voice::ProcessRunner& run, const std::string& model, const StepSink& onStep, const std::atomic<bool>* cancel, std::string& error);
+
+// ---- Pedirle musica ----
+struct Order {
+    std::string model = "normal";
+    std::string device = "auto";     // auto | cpu | cuda
+    std::string caption, tags, key, meter;
+    double bpm = 0, seconds = 0;
+    std::vector<uint32_t> seeds;     // una version por semilla
+    std::string base;                // la instrumental de SURGE a 48 kHz (WAV); vacio: desde cero
+    double strength = 0.8;           // cuanto se aleja de ella (ver Freedom)
+    bool follow = false;             // ademas, siguiendo su partitura
+    double from = -1, to = -1;       // solo ese trozo, en segundos (hace falta 'base')
+    bool write = false;              // desde cero, escribiendola antes con el planificador
+};
+Order orderFor(const beat::BeatPlan& plan, Stem stem = Stem::All);
+nlohmann::json makeRequest(const voice::Paths& p, const Order& o, const fs::path& outDir, const std::string& name);
+struct Made {
+    std::string path;
+    uint32_t seed = 0;
+};
+bool parseMade(const nlohmann::json& result, std::vector<Made>& out);
+// Segundos que tardara, con lo que tardo la ultima vez en este equipo ('perSecond': segundos de calculo por segundo de musica; 0: no se sabe).
+double estimate(const Order& o, bool gpu, double perSecond);
+
+}  // namespace surge::musicai

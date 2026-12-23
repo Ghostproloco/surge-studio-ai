@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.13.0
+    VERSION 1.14.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -135,6 +135,10 @@ add_library(surge_core STATIC
     services/beat/beat_compose.cpp
     services/beat/beat_mix.cpp
     services/beat/beat_project.cpp
+    services/beat/beat_ai.cpp
+    services/music_ai/music_prompt.cpp
+    services/music_ai/music_judge.cpp
+    services/music_ai/music_engine.cpp
     services/song/song_spanish.cpp
     services/song/song_words.cpp
     services/song/song_accents.cpp
@@ -297,6 +301,7 @@ if(SURGE_BUILD_APP)
         ui/import/import_panel.cpp
         ui/links/links_panel.cpp
         ui/beat/beat_panel.cpp
+        ui/beat/beat_ai_panel.cpp
         ui/heavy.cpp
         ui/song/song_run.cpp
         ui/song/song_panel.cpp
@@ -389,6 +394,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_main.cpp
         tests/unit/test_renderer.cpp
         tests/unit/test_wav.cpp
+        tests/unit/test_music_ai.cpp
         tests/unit/test_project.cpp
         tests/unit/test_peaks.cpp
         tests/unit/test_engine.cpp

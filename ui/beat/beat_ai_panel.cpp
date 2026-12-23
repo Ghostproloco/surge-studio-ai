@@ -1,0 +1,827 @@
+// IA de música: la instrumental que compone SURGE, tocada por una red neuronal en el ordenador de la persona. SURGE pone el tempo, los acordes, las partes y el
+// máster; la IA, el sonido. Lo que devuelve se mide contra la base (services/music_ai/music_judge.h) y se enseña primero lo que mejor la sigue.
+//
+// Se instala aparte de las voces (ui/voice_lab), solo cuando la persona lo pide, y no manda nada a internet.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+#include "dsp/analysis/loudness.h"
+#include "engine/audio/media_decoder.h"
+#include "engine/rendering/render_graph.h"
+#include "imgui.h"
+#include "imgui_internal.h"
+#include "services/export/exporter.h"
+#include "services/mastering/mastering.h"
+#include "services/projects/project_io.h"
+#include "services/settings/settings.h"
+#include "services/util/gpu_detect.h"
+#include "services/util/paths.h"
+#include "services/util/sysinfo.h"
+#include "services/voice/voice_compute.h"
+#include "ui/beat/beat_ui.h"
+#include "ui/components/widgets.h"
+#include "ui/fx/fx.h"
+#include "ui/mobile/phone.h"
+#include "ui/platform/file_dialogs.h"
+#include "ui/theme/theme.h"
+#include "ui/voice_lab/voice_ui.h"
+
+namespace surge {
+
+using namespace ui;
+using namespace theme;
+using beat::BeatPlan;
+using beat::BeatRequest;
+using musicai::Stem;
+
+namespace {
+
+constexpr int kWave = 170;          // columnas de la onda de una tarjeta
+constexpr int kNetRate = 48000;     // la frecuencia de la red
+constexpr size_t kTakes = 4;        // las que se guardan de cada idea: una de dos minutos y medio ocupa unos 60 MB
+
+const char* partOf(Stem s) {
+    constexpr const char* k[] = {"ia", "ia_bateria", "ia_bajo", "ia_musica"};
+    return k[size_t(s)];
+}
+std::string trackName(const std::string& part) {
+    for (int k = 0; k < int(Stem::Count); ++k)
+        if (part == partOf(Stem(k))) return std::string(k ? musicai::stemName(Stem(k)) : "Instrumental") + " · IA";
+    return "Instrumental · IA";
+}
+
+// Todo lo que necesita el hilo de trabajo, sin tocar nada de la aplicación.
+struct Turn {
+    MusicAiUi::Ask ask;
+    std::string projectId, recipe, title, model, device;
+    BeatPlan plan;
+    int rate = 48000;
+    int64_t from = 0, frames = 0;
+    std::shared_ptr<RenderGraph> mix;                                      // la de SURGE, sin máster
+    std::vector<std::pair<Stem, std::shared_ptr<RenderGraph>>> stems;      // cada familia sola
+    std::shared_ptr<RenderGraph> rest;                                     // lo que no se vuelve a tocar (efectos y ambiente)
+    std::vector<Effect> master;
+    AudioBufferPtr old;                                                    // la versión que hay, para rehacer un trozo
+    voice::Paths paths;
+    std::vector<AiTake> made;
+    std::string error;
+    double perSecond = 0;
+};
+
+std::shared_ptr<AudioBuffer> render(const RenderGraph& g, int64_t from, int64_t frames, const std::atomic<bool>& cancel, const std::function<void(double)>& told) {
+    ExportProgress ep;
+    std::shared_ptr<AudioBuffer> out;
+    {
+        const ProgressMirror mirror([&] {
+            if (cancel.load()) ep.cancel.store(true);
+            told(std::min(1.0, ep.fraction.load() / 0.8));
+        });
+        out = renderOffline(g, from, from + frames, &ep);
+    }
+    return cancel.load() ? nullptr : out;
+}
+
+void toStereo(AudioBuffer& b, int64_t frames) {
+    if (b.channels.size() == 1) b.channels.push_back(b.channels[0]);
+    b.channels.resize(2);
+    for (auto& ch : b.channels) ch.resize(size_t(frames), 0.0f);
+    b.frames = frames;
+}
+
+// Lo que tarda: la base, la red y volver a dejarla al nivel de la canción.
+void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std::string&, double)>& told) {
+    const auto fail = [&](const std::string& why) { t.error = cancel.load() ? "Cancelado" : why; };
+    std::error_code ec;
+    const fs::path in = t.paths.tmp / ("ia_" + newId()), out = t.paths.root / "tomas";
+    fs::create_directories(in, ec);
+    fs::create_directories(out, ec);
+    struct Clean {
+        fs::path dir;
+        ~Clean() {
+            std::error_code e;
+            fs::remove_all(dir, e);
+        }
+    } const clean{in};
+
+    told("Preparando la base", 0.0);
+    const auto mix = render(*t.mix, t.from, t.frames, cancel, [&](double v) { told("Preparando la base", 0.06 * v); });
+    if (!mix) return fail("No hay memoria para mezclar la base.");
+    const std::shared_ptr<AudioBuffer> base = applyChain(*mix, t.master, t.plan.bpm, nullptr, &cancel);
+    if (!base || cancel.load()) return fail("No se ha podido preparar la base.");
+
+    std::vector<std::pair<Stem, std::shared_ptr<AudioBuffer>>> parts;   // lo que se le da a la red y contra lo que se mide
+    if (t.stems.empty()) parts.emplace_back(Stem::All, base);
+    for (const auto& [stem, graph] : t.stems) {
+        const auto one = render(*graph, t.from, t.frames, cancel, [&](double v) { told("Preparando la base", 0.06 + 0.02 * v); });
+        if (!one) return fail("No hay memoria para mezclar la base.");
+        parts.emplace_back(stem, one);
+    }
+    const auto rest = t.rest ? render(*t.rest, t.from, t.frames, cancel, [](double) {}) : nullptr;
+
+    WavWriteOptions wo;
+    wo.format = WavFormat::Float32;
+    std::vector<uint32_t> seeds;
+    for (int k = 0; k < t.ask.count; ++k) seeds.push_back((uint32_t(std::hash<std::string>{}(newId())) & 0x7FFFFFFFu) | 1u);
+    const bool part = t.ask.from >= 0 && t.old, loop = t.plan.request.loop && !part;
+    std::vector<std::vector<musicai::Made>> made;
+    double took = 0;
+    for (size_t k = 0; k < parts.size(); ++k) {
+        const auto& [stem, sound] = parts[k];
+        const AudioBufferPtr net = atRate(part ? t.old : loop ? AudioBufferPtr(musicai::loopTwice(*sound)) : AudioBufferPtr(sound), kNetRate);
+        const fs::path file = in / (std::string(musicai::stemKey(stem)) + ".wav");
+        std::string why;
+        if (!net || !writeWav(file, *net, wo, why)) return fail("No se ha podido preparar la base: " + why);
+        musicai::Order o = musicai::orderFor(t.plan, stem);
+        o.model = t.model;
+        o.device = t.device;
+        o.seeds = seeds;
+        o.base = pathToUtf8(file);
+        o.strength = musicai::freedoms()[size_t(t.ask.freedom)].strength;
+        o.follow = true;
+        o.seconds = double(t.frames) / t.rate * (loop ? 2 : 1);
+        if (part) o.from = t.ask.from, o.to = t.ask.to;
+        const double lo = 0.1 + 0.82 * double(k) / double(parts.size()), hi = 0.1 + 0.82 * double(k + 1) / double(parts.size());
+        const std::string what = parts.size() > 1 ? std::string(musicai::stemName(stem)) + " (" + std::to_string(k + 1) + " de " + std::to_string(parts.size()) + ")" : "";
+        const auto r = voice::runWorker(t.paths, voiceui::processRunner(), "make", musicai::makeRequest(t.paths, o, in, std::string("salida_") + musicai::stemKey(stem)),
+                                        [&](const voice::WorkerEvent& ev) {
+                                            if (ev.event == "progress") told(what.empty() ? ev.stage : what + ": " + ev.stage, lo + (hi - lo) * ev.value);
+                                        },
+                                        &cancel);
+        std::vector<musicai::Made> got;
+        if (!r.ok) return fail(r.error);
+        if (!musicai::parseMade(r.result, got) || got.size() != seeds.size()) return fail("La IA no ha devuelto todas las versiones.");
+        made.push_back(got);
+        if (r.result.contains("took") && r.result["took"].is_number()) took += r.result["took"].get<double>();
+    }
+    t.perSecond = std::max(0.0, took - 15) / std::max(1.0, double(t.frames) / t.rate * double(seeds.size() * parts.size()));
+
+    // Cada versión: al nivel de lo que sustituye, y por el máster de la canción para oírla como va a sonar.
+    for (size_t n = 0; n < seeds.size(); ++n) {
+        told("Escuchando lo que ha tocado", 0.92 + 0.08 * double(n) / double(seeds.size()));
+        AiTake take;
+        take.seed = seeds[n];
+        take.freedom = t.ask.freedom;
+        take.model = t.model;
+        AudioBuffer sum;
+        sum.allocate(2, t.frames, t.rate);
+        for (size_t k = 0; k < parts.size(); ++k) {
+            std::string why;
+            const auto raw = decodeMedia(pathFromUtf8(made[k][n].path), t.rate, why);
+            if (!raw || cancel.load()) return fail("No se puede leer lo que ha tocado la IA: " + why);
+            toStereo(*raw, loop ? t.frames * 2 : t.frames);
+            if (loop) musicai::loopOnce(*raw, t.frames);
+            musicai::matchLevel(*raw, parts[k].first == Stem::All ? *mix : *parts[k].second, 0.0);
+            for (size_t c = 0; c < 2; ++c)
+                for (int64_t i = 0; i < t.frames; ++i) sum.channels[c][size_t(i)] += raw->channels[c][size_t(i)];
+            const fs::path file = out / (t.title + " " + std::to_string(take.seed) + " " + partOf(parts[k].first) + ".wav");
+            WavWriteOptions keep;
+            keep.format = WavFormat::Float32;
+            if (!writeWav(file, *raw, keep, why)) return fail("No se ha podido guardar: " + why);
+            take.pieces.push_back({partOf(parts[k].first), pathToUtf8(file)});
+        }
+        for (size_t c = 0; rest && c < 2; ++c)
+            for (int64_t i = 0; i < std::min(t.frames, rest->frames); ++i) sum.channels[c][size_t(i)] += rest->channels[c][size_t(i)];
+        const auto heard = applyChain(sum, t.master, t.plan.bpm, nullptr, &cancel);
+        if (!heard || cancel.load()) return fail("No se ha podido masterizar la versión.");
+        take.verdict = musicai::judge(*heard, *base, t.plan);
+        take.wave = beat::wavePeaks(*heard, kWave);
+        take.heard = heard;
+        t.made.push_back(std::move(take));
+    }
+    std::stable_sort(t.made.begin(), t.made.end(), [](const AiTake& a, const AiTake& b) { return a.verdict.score > b.verdict.score; });
+    told("Lista", 1.0);
+}
+
+// Las pistas de SURGE de ese proyecto, sin nada más: lo que la IA vuelve a tocar.
+Project onlyBeat(const Project& whole) {
+    Project p = whole;
+    if (beat::hasAi(p)) beat::soundAi(p, false);
+    p.song = {};
+    for (Track& t : p.tracks) {
+        t.solo = false;
+        const bool ours = std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == t.id && !beat::isAiPart(x.first); });
+        if (!ours) t.clips.clear(), t.volumeAuto.clear(), t.paramAuto.clear(), t.mute = true;
+    }
+    p.masterInserts.clear();
+    p.masterVolumeDb = 0;
+    return p;
+}
+
+std::shared_ptr<RenderGraph> graphOf(const Project& p, const MediaPool& pool) {
+    TrackSlots slots;
+    return buildRenderGraph(p, pool, slots);
+}
+// Solo esas partes. 'none': las que no son de ninguna familia.
+std::shared_ptr<RenderGraph> stemGraph(Project p, const MediaPool& pool, Stem s, bool none = false) {
+    for (Track& t : p.tracks)
+        for (const auto& [key, id] : p.beat.tracks) {
+            if (id != t.id) continue;
+            bool in = false, any = false;
+            for (int k = 0; k < int(beat::Part::Count); ++k)
+                if (key == beat::partKey(beat::Part(k))) {
+                    in = musicai::inStem(beat::Part(k), s);
+                    for (const Stem x : {Stem::Drums, Stem::Bass, Stem::Music}) any = any || musicai::inStem(beat::Part(k), x);
+                }
+            if (none ? any : !in) t.mute = true;
+        }
+    return graphOf(p, pool);
+}
+
+std::string modelFor(App& app) {
+    const auto& m = app.bt_->ai;
+    return app.settings_.musicModel != "auto" && m.state.has(app.settings_.musicModel) ? app.settings_.musicModel : musicai::bestModel(m.state);
+}
+bool onCard(App& app) { return app.bt_->ai.state.device == "cuda" && app.settings_.musicDevice != "cpu"; }
+
+// "6,3 GB"
+std::string gb(double v, int decimals = 1) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%.*f GB", decimals, v);
+    std::replace(b, b + std::strlen(b), '.', ',');
+    return b;
+}
+std::string about(double seconds) {
+    if (seconds < 75) return "menos de un minuto";
+    const int m = int(std::ceil(seconds / 60));
+    return m < 60 ? "unos " + std::to_string(m) + " minutos" : "más de una hora";
+}
+
+std::string songKey(const App& app) { return app.project_.id + "\n" + app.project_.beat.recipe; }
+
+void next(App& app);
+
+void launch(App& app, const MusicAiUi::Ask& ask) {
+    auto& bt = *app.bt_;
+    auto& m = bt.ai;
+    const auto t = std::make_shared<Turn>();
+    t->ask = ask;
+    t->paths = m.paths;
+    t->model = modelFor(app);
+    t->device = app.settings_.musicDevice;
+    t->projectId = app.project_.id;
+    AiState* state = nullptr;
+    Project source;
+    if (ask.idea) {
+        BeatIdea* const d = bt.find(ask.idea);
+        if (!d || !d->build) return next(app);
+        state = &d->ai;
+        source = d->build->project;
+        t->plan = d->build->plan;
+        t->title = d->plan.title;
+        source.bpm = t->plan.bpm;
+    } else {
+        BeatRequest now;
+        if (!app.hasProject_ || !beat::currentRequest(app.project_, now)) return next(app);
+        state = &m.song;
+        syncPluginStates(app);
+        source = app.project_;
+        t->plan = beat::compose(now);
+        t->title = t->plan.title;
+        t->recipe = app.project_.beat.recipe;
+        if (ask.from >= 0)   // un trozo de la versión que hay: hace falta su audio
+            for (const auto& [part, id] : app.project_.beat.tracks)
+                if (const Track* const tr = beat::isAiPart(part) ? app.project_.findTrack(id) : nullptr; tr && tr->clips.size() == 1)
+                    if (const auto media = app.pool_.get(tr->clips[0].mediaId)) t->old = media->buffer;
+    }
+    t->rate = source.sampleRate;
+    t->master = source.masterInserts;
+    t->from = source.beat.start;
+    t->frames = int64_t(double(t->plan.bars()) * t->plan.barTicks() / beat::kTicksPerBeat * 60.0 / t->plan.bpm * t->rate + 0.5);
+    const Project mine = onlyBeat(source);
+    t->mix = graphOf(mine, app.pool_);
+    if (ask.stems && ask.from < 0) {
+        for (const Stem s : {Stem::Drums, Stem::Bass, Stem::Music})
+            if (musicai::hasStem(t->plan, s)) t->stems.emplace_back(s, stemGraph(mine, app.pool_, s));
+        t->rest = stemGraph(mine, app.pool_, Stem::All, true);
+    }
+    t->title = pathToUtf8(pathFromUtf8(sanitizeFileName(t->title)));
+    *state = AiState();
+    state->making = true;
+    state->stage = "Preparando la base";
+    m.busy = ask.idea;
+    const auto cancel = state->cancel;
+    const auto progress = state->progress;
+    const auto stage = std::make_shared<App::VoiceProgress>();
+    m.prog = stage;
+    const auto stop = [&app, ask](const std::string& why) {
+        auto& ui = app.bt_->ai;
+        ui.busy = -1;
+        ui.prog.reset();
+        AiState* const s = ask.idea ? (app.bt_->find(ask.idea) ? &app.bt_->find(ask.idea)->ai : nullptr) : &ui.song;
+        if (s) *s = AiState(), s->error = why == "Cancelado" ? "" : why;
+        if (!why.empty() && why != "Cancelado") app.toast("La IA no ha podido tocarla: " + why, kRed, 12);
+        next(app);
+    };
+    app.jobs_.submit("La IA está tocando «" + t->plan.title + "»", [=, &app](Job& job) -> std::function<void()> {
+        const ProgressMirror mirror([&] {   // al cerrar SURGE no se espera a que la red diga algo
+            if (job.cancel.load()) cancel->store(true);
+        });
+        work(*t, *cancel, [&](const std::string& what, double v) {
+            progress->store(v);
+            job.progress.store(v);
+            std::lock_guard<std::mutex> lk(stage->m);
+            stage->text = what;
+        });
+        return [=, &app] {
+            stop(t->error);
+            if (!t->error.empty()) return;
+            if (t->perSecond > 0) {
+                app.settings_.musicPerSecond = t->perSecond;
+                std::string err;
+                saveSettings(app.settings_, err);
+            }
+            const std::string best = std::to_string(t->made.size()) + (t->made.size() == 1 ? " versión" : " versiones");
+            if (t->ask.idea) {
+                BeatIdea* const d = app.bt_->find(t->ask.idea);
+                if (!d) return;
+                const bool playing = app.previewPath_ == beatui::tagOf(*d) && app.engine_.previewActive();
+                d->takes.insert(d->takes.begin(), t->made.begin(), t->made.end());
+                if (d->takes.size() > kTakes) d->takes.resize(kTakes);
+                d->take = 0;
+                if (playing) app.previewBuffer(d->sound(), beatui::tagOf(*d), d->plan.request.loop, app.engine_.previewProgress());
+                return app.toast("«" + d->plan.title + "» ya está tocada por la IA: " + best + ". Compárala con la de SURGE en su tarjeta.", kGreen, 9);
+            }
+            auto& ui = app.bt_->ai;
+            if (app.project_.id != t->projectId || app.project_.beat.recipe != t->recipe) return app.toast("La IA ya ha terminado, pero la instrumental ha cambiado mientras tocaba. Vuelve a pedírsela.", kYellow, 10);
+            if (ui.songOf != songKey(app)) ui.songTakes.clear(), ui.songOf = songKey(app);
+            ui.songTakes.insert(ui.songTakes.begin(), t->made.begin(), t->made.end());
+            if (ui.songTakes.size() > kTakes) ui.songTakes.resize(kTakes);
+            ui.songTake = 0;
+            if (!beatui::ai::use(app, ui.songTakes[0], t->ask.from >= 0 ? "Rehacer un trozo con la IA" : "Que suene de verdad")) return;
+            app.toast(t->ask.from >= 0 ? "Rehecho «" + t->ask.part + "»: lo demás está igual. Si no te gusta, deshaz o pídele otro." : "Ya suena tocada por la IA. Las pistas de SURGE están debajo, calladas, con sus notas.", kGreen, 9);
+        };
+    }, stop);
+}
+
+void next(App& app) {
+    auto& m = app.bt_->ai;
+    if (m.busy >= 0 || m.queue.empty()) return;
+    const MusicAiUi::Ask a = m.queue.front();
+    m.queue.erase(m.queue.begin());
+    launch(app, a);
+}
+
+void checkPython(App& app) {
+    auto& m = app.bt_->ai;
+    if (m.pythonChecking || m.pythonChecked) return;
+    m.pythonChecking = true;
+    app.jobs_.submit("Buscando Python", [&app](Job&) -> std::function<void()> {
+        const voice::PythonFound py = voice::findSystemPython(voiceui::processRunner());
+        return [&app, py] {
+            auto& ui = app.bt_->ai;
+            ui.python = py;
+            ui.pythonChecked = true;
+            ui.pythonChecking = false;
+        };
+    }, [&app](const std::string&) { app.bt_->ai.pythonChecking = false, app.bt_->ai.pythonChecked = true; });
+}
+
+void afterInstall(App& app, bool ok, const std::string& error) {
+    auto& m = app.bt_->ai;
+    m.installing = false;
+    m.prog.reset();
+    m.state = musicai::readState(m.paths);
+    m.error = error == "Cancelado" ? "" : error;
+    if (!ok) return app.toast(error == "Cancelado" ? "Instalación cancelada. Lo que ya se había bajado se guarda para la próxima." : "No se ha podido instalar la IA de música: " + error, error == "Cancelado" ? kText2 : kRed, 12);
+    app.toast("IA de música instalada.", kGreen, 7);
+    for (const auto& a : std::exchange(m.waiting, {})) m.queue.push_back(a);
+    if (!m.queue.empty()) app.openWindow(&app.showBeat_);
+    next(app);
+}
+
+// Todo, o solo otra red ('only') con lo demás ya puesto.
+void install(App& app, const std::string& model, bool only) {
+    auto& m = app.bt_->ai;
+    if (m.installing || m.busy >= 0) return;
+    m.installing = true;
+    m.error.clear();
+    m.prog = std::make_shared<App::VoiceProgress>();
+    m.cancel = std::make_shared<std::atomic<bool>>(false);
+    const auto prog = m.prog;
+    const auto cancel = m.cancel;
+    const voice::Paths paths = m.paths;
+    const voice::PythonFound py = m.python;
+    const std::string flavor = m.cuda == 1 ? "cuda" : "cpu";
+    app.jobs_.submit("Instalando la IA de música", [=, &app](Job& job) -> std::function<void()> {
+        const auto told = [&](int step, const std::string& text, double fraction, const std::string& line) {
+            std::lock_guard<std::mutex> lk(prog->m);
+            prog->step = step;
+            prog->text = text;
+            prog->line = line;
+            prog->frac = fraction;
+            job.progress.store(fraction);
+        };
+        const ProgressMirror mirror([&] {
+            if (job.cancel.load()) cancel->store(true);
+        });
+        std::string error;
+        const bool ok = only ? musicai::addModel(paths, voiceui::processRunner(), model, told, cancel.get(), error)
+                             : musicai::install(paths, py, voiceui::processRunner(), model, told, cancel.get(), error, flavor);
+        return [=, &app] { afterInstall(app, ok, error); };
+    }, [&app](const std::string& why) { afterInstall(app, false, why); });
+}
+
+void progressOf(App& app, const AiState& s) {
+    std::string text = s.stage;
+    if (const auto& prog = app.bt_->ai.prog) {
+        std::lock_guard<std::mutex> lk(prog->m);
+        if (!prog->text.empty()) text = prog->text;
+    }
+    voiceui::progress(text, s.progress->load());
+}
+
+// "IA 1 · A tempo; Mismos acordes"
+std::string verdictText(const AiTake& t) {
+    std::string s = "Se parece a la base un " + std::to_string(t.verdict.score) + " %";
+    for (const std::string& n : t.verdict.notes) s += "\n" + n;
+    return s + "\n" + musicai::freedoms()[size_t(t.freedom)].name + (t.model == "large" ? " · red grande" : "");
+}
+
+}  // namespace
+
+namespace beatui::ai {
+
+bool look(App& app) {
+    if (platform::kIsWeb) return false;
+    auto& m = app.bt_->ai;
+    if (m.read) return true;
+    m.read = true;
+    m.paths = musicai::makePaths(musicEngineDirectory(), pathFromUtf8(app.baseDir_));
+    m.state = musicai::readState(m.paths);
+    for (const GpuAdapter& g : listGpuAdapters())
+        if (isNvidia(g) && (m.card.empty() || double(g.dedicatedVramBytes) / 1073741824.0 > m.cardGb)) m.card = g.name, m.cardGb = double(g.dedicatedVramBytes) / 1073741824.0;
+    // Lo que tocó y no se usó. Lo que está en una canción tiene su copia en la carpeta de la canción.
+    std::error_code ec;
+    std::vector<fs::path> stale;
+    for (const auto& e : fs::directory_iterator(m.paths.root / "tomas", ec))
+        if (e.path().extension() == ".wav" && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(72)) stale.push_back(e.path());
+    for (const fs::path& f : stale) fs::remove(f, ec);
+    m.cuda = m.card.empty() ? 0 : 1;
+    m.large = m.cardGb > 11;
+    return true;
+}
+
+bool ready(App& app) { return look(app) && app.bt_->ai.state.installed && !app.bt_->ai.state.outdated; }
+bool busy(const App& app) { return app.bt_->ai.busy >= 0 || app.bt_->ai.installing; }
+
+std::string describe(App& app) {
+    if (!look(app)) return "La IA de música va en la app de PC.";
+    const auto& m = app.bt_->ai;
+    if (m.card.empty()) return "Este equipo no tiene tarjeta NVIDIA: funciona, pero un minuto de música puede tardar 5 o 10 minutos.";
+    const std::string card = m.card + (m.cardGb > 0.5 ? " (" + std::to_string(int(std::lround(m.cardGb))) + " GB)" : "");
+    if (m.cardGb > 11) return card + ": sobrada, también para la red grande.";
+    if (m.cardGb > 5.5 || m.cardGb < 0.5) return card + ": va bien con la red normal.";
+    return card + ": va justa de memoria. Si no cabe, elige «Procesador».";
+}
+
+void play(App& app, int id, int freedom, int count) {
+    if (!look(app)) return app.toast("La IA de música funciona en la app de PC, no en el navegador.", kYellow, 7);
+    auto& bt = *app.bt_;
+    MusicAiUi::Ask a;
+    a.idea = id;
+    a.freedom = std::clamp(freedom < 0 ? app.settings_.musicFreedom : freedom, 0, int(musicai::freedoms().size()) - 1);
+    a.count = std::clamp(count <= 0 ? app.settings_.musicCount : count, 1, 4);
+    a.stems = app.settings_.musicStems;
+    AiState* const s = id ? (bt.find(id) ? &bt.find(id)->ai : nullptr) : &bt.ai.song;
+    if (!s || s->making || s->asked) return;
+    if (!ready(app)) {
+        bt.ai.waiting = {a};
+        return app.openWindow(&app.showMusicAi_);
+    }
+    s->asked = true;
+    s->error.clear();
+    bt.ai.queue.push_back(a);
+    next(app);
+}
+
+void replay(App& app, double from, double to, const std::string& name) {
+    auto& m = app.bt_->ai;
+    if (!ready(app) || m.song.making || m.song.asked || to <= from) return;
+    MusicAiUi::Ask a;
+    a.count = 1;
+    a.freedom = app.settings_.musicFreedom;
+    a.from = from, a.to = to, a.part = name;
+    m.song.asked = true;
+    m.queue.push_back(a);
+    next(app);
+}
+
+bool use(App& app, const AiTake& t, const std::string& label) {
+    std::error_code ec;
+    const fs::path dir = !app.projectDir().empty() ? pathFromUtf8(app.projectDir()) / "Audio" / "Instrumental IA"
+                                                   : (app.settings_.projectsDir.empty() ? defaultDocumentsDirectory() : pathFromUtf8(app.settings_.projectsDir)) / "Instrumentales IA";
+    fs::create_directories(dir, ec);
+    std::vector<beat::AiAudio> audio;
+    std::vector<std::shared_ptr<MediaItem>> media;
+    std::string error;
+    for (const AiTake::Piece& p : t.pieces) {
+        const fs::path from = pathFromUtf8(p.file), to = dir / from.filename();
+        if (!fs::exists(to, ec) && !fs::copy_file(from, to, ec)) return app.toast("No se ha podido guardar en " + pathToUtf8(dir) + ". Mira si queda sitio en el disco.", kRed, 9), false;
+        const auto m = std::make_shared<MediaItem>();
+        m->id = newId();
+        m->path = pathToUtf8(to);
+        m->name = pathToUtf8(to.filename());
+        m->buffer = decodeMedia(pathFromUtf8(m->path), app.project_.sampleRate, error, nullptr, &m->info);
+        if (!m->buffer) return app.toast("No se puede leer la versión de la IA: " + error, kRed, 9), false;
+        m->peaks = std::make_shared<PeakCache>(m->buffer);
+        audio.push_back({m->id, trackName(p.part), p.part, m->buffer->frames});
+        media.push_back(m);
+    }
+    Project copy = app.project_;
+    if (!beat::putAi(copy, audio, error)) return app.toast(error, kRed, 9), false;
+    for (const auto& m : media) app.pool_.add(m);
+    app.beginEdit(label);
+    app.project_ = std::move(copy);
+    app.endEdit();
+    platform::persistStorage();
+    app.backupSoon();
+    return true;
+}
+
+float rowHeight(App& app, const BeatIdea& d) {
+    if (platform::kIsWeb || d.state != BeatIdea::State::Ready || !d.build) return 0;
+    return 40 * app.uiScale();
+}
+
+void row(App& app, BeatIdea& d, float width) {
+    const float s = app.uiScale(), h = 30 * s, x0 = ImGui::GetCursorScreenPos().x, y = ImGui::GetCursorScreenPos().y;
+    look(app);
+    if (d.ai.making || d.ai.asked) {
+        const float bw = h;
+        ImGui::BeginChild("##ia", ImVec2(width - bw - 8 * s, h + 6 * s), 0, ImGuiWindowFlags_NoScrollbar);
+        if (d.ai.making) progressOf(app, d.ai);
+        else ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("En cola para la IA...");
+        ImGui::EndChild();
+        ImGui::SameLine(0, 8 * s);
+        if (iconButton("parar", Icon::Cross, bw, false, false, "Que no la toque")) {
+            d.ai.cancel->store(true);
+            if (!d.ai.making) {
+                std::erase_if(app.bt_->ai.queue, [&](const auto& a) { return a.idea == d.id; });
+                d.ai.asked = false;
+            }
+        }
+        return;
+    }
+    const auto pick = [&](int k) {
+        if (d.take == k) return;
+        const bool playing = app.previewPath_ == tagOf(d) && app.engine_.previewActive();
+        const double at = playing ? app.engine_.previewProgress() : d.lookAt;
+        d.take = k;
+        if (playing) app.previewBuffer(d.sound(), tagOf(d), d.plan.request.loop, at);   // en el mismo punto: así se comparan de verdad
+    };
+    if (!d.takes.empty()) {
+        if (chip("SURGE", d.take < 0, kText2, s, "Con los instrumentos de SURGE: cada nota se puede tocar.")) pick(-1);
+        for (size_t k = 0; k < d.takes.size(); ++k) {
+            ImGui::PushID(int(k));
+            const std::string name = "IA " + std::to_string(k + 1);
+            if (ImGui::GetItemRectMax().x + chipWidth(name.c_str(), s) + 6 * s < x0 + width - 140 * s || k == 0) {
+                ImGui::SameLine(0, 6 * s);
+                if (chip(name.c_str(), d.take == int(k), kViolet, s, verdictText(d.takes[k]).c_str())) pick(int(k));
+            }
+            ImGui::PopID();
+        }
+    }
+    const char* const label = d.takes.empty() ? "Que suene de verdad" : "Otra más";
+    const float bw = ImGui::CalcTextSize(label).x + 44 * s;
+    ImGui::SetCursorScreenPos(ImVec2(x0 + width - bw, y));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * s);
+    ImGui::PushStyleColor(ImGuiCol_Button, vec(kViolet, 0.22f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, vec(kViolet, 0.42f));
+    if (ImGui::Button((std::string("     ") + label + "##tocar").c_str(), ImVec2(bw, h))) play(app, d.id);
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
+    drawIcon(ImGui::GetWindowDrawList(), Icon::Spark, ImVec2(x0 + width - bw + 17 * s, y + h * 0.5f), 15 * s, col(kVioletHi));
+    if (ImGui::IsItemHovered()) {
+        const musicai::Order o = musicai::orderFor(d.plan);
+        std::string tip = "La IA de música la vuelve a tocar con sonido de producción: mismo tempo, mismos acordes, mismas partes.\nSe hace en tu PC";
+        if (ready(app)) {
+            musicai::Order n = o;
+            n.seeds.assign(size_t(app.settings_.musicCount), 1);
+            tip += ": " + about(musicai::estimate(n, onCard(app), app.settings_.musicPerSecond) * (app.settings_.musicStems ? 3 : 1)) + " para " + std::to_string(app.settings_.musicCount) +
+                   (app.settings_.musicCount == 1 ? " versión." : " versiones.") + "\nClic derecho: cómo la toca.";
+        } else {
+            tip += ". Se instala una vez.";
+        }
+        ImGui::SetTooltip("%s", tip.c_str());
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) app.openWindow(&app.showMusicAi_);
+    }
+    if (!d.ai.error.empty() && d.takes.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(x0, y + (h - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::TextColored(vec(kYellow), "%s", fitText(d.ai.error.c_str(), width - bw - 10 * s).c_str());
+    }
+}
+
+void songBox(App& app) {
+    auto& bt = *app.bt_;
+    auto& m = bt.ai;
+    const float s = app.uiScale();
+    if (platform::kIsWeb) return;
+    look(app);
+    heading("Tocada por la IA");
+    Project& p = app.project_;
+    if (m.song.making || m.song.asked) {
+        if (m.song.making) progressOf(app, m.song);
+        else ImGui::TextDisabled("En cola para la IA...");
+        if (ImGui::Button("Cancelar##ia")) {
+            m.song.cancel->store(true);
+            if (!m.song.making) std::erase_if(m.queue, [](const auto& a) { return a.idea == 0; }), m.song.asked = false;
+        }
+        ImGui::Spacing();
+        return;
+    }
+    if (!beat::hasAi(p)) {
+        if (primaryButton("Que suene de verdad", ImVec2(190 * s, 34 * s))) play(app, 0);
+        ImGui::SetItemTooltip("La IA de música la vuelve a tocar con sonido de producción, tal como la tienes ahora, con lo que hayas retocado.\nTus pistas se quedan debajo, calladas.");
+        ImGui::SameLine(0, 10 * s);
+        if (sideButton("Cómo la toca...")) app.openWindow(&app.showMusicAi_);
+        ImGui::Spacing();
+        return;
+    }
+    const bool old = beat::aiOld(p);
+    int which = beat::aiSounds(p) ? 1 : 0;
+    const char* const both[] = {"SURGE", "IA"};
+    if (segmented("quien", &which, both, 2, 170 * s)) {
+        app.beginEdit(which ? "Que suene la IA" : "Que suenen los instrumentos de SURGE");
+        beat::soundAi(p, which == 1);
+        app.endEdit();
+    }
+    ImGui::SetItemTooltip("Cuál de las dos suena. La otra se queda callada, sin perder nada.");
+    ImGui::SameLine(0, 10 * s);
+    if (ImGui::Button(old ? "Volver a tocarla" : "Otra versión", ImVec2(0, tap(30 * s)))) play(app, 0);
+    ImGui::SameLine(0, 6 * s);
+    if (ImGui::Button("Quitar##ia", ImVec2(0, tap(30 * s)))) {
+        app.beginEdit("Quitar la versión de la IA");
+        beat::removeAi(p);
+        app.endEdit();
+    }
+    if (old) voiceui::note(kYellow, "Has cambiado la instrumental después: la IA toca la de antes.");
+    if (m.songOf == songKey(app) && m.songTakes.size() > 1) {
+        for (size_t k = 0; k < m.songTakes.size(); ++k) {
+            const std::string name = "IA " + std::to_string(k + 1);
+            if (k) flow(chipWidth(name.c_str(), s), 6 * s);
+            if (chip(name.c_str(), m.songTake == int(k), kViolet, s, verdictText(m.songTakes[k]).c_str()) && m.songTake != int(k))
+                if (use(app, m.songTakes[k], "Elegir otra versión de la IA")) m.songTake = int(k);
+        }
+    }
+    // Un trozo: solo si su audio está entero y en su sitio.
+    int whole = 0, pieces = 0;
+    for (const auto& [part, id] : p.beat.tracks)
+        if (beat::isAiPart(part))
+            if (const Track* const t = p.findTrack(id)) ++pieces, whole += part == "ia" && t->clips.size() == 1 && t->clips[0].offset == 0 && t->clips[0].start == p.beat.start;
+    if (!old && pieces == 1 && whole == 1 && bt.plan.sections.size() > 1) {
+        dimText("Que toque otra vez solo:");
+        const double bar = double(bt.plan.barTicks()) / beat::kTicksPerBeat * 60.0 / bt.plan.bpm;
+        bool first = true;
+        for (const beat::SectionPlan& x : bt.plan.sections) {
+            if (!first) flow(chipWidth(x.name.c_str(), s), 6 * s);
+            first = false;
+            if (chip((x.name + "##" + std::to_string(x.firstBar)).c_str(), false, sectionColor(x.kind), s, "Rehace esta parte y deja las demás como están.")) replay(app, x.firstBar * bar, (x.firstBar + x.bars) * bar, x.name);
+        }
+    }
+    ImGui::Spacing();
+}
+
+void tick(App& app) {
+    if (!app.bt_->ai.queue.empty() && app.bt_->ai.busy < 0 && !app.bt_->ai.installing) next(app);
+}
+
+void window(App& app) {
+    auto& m = app.bt_->ai;
+    const float s = app.uiScale();
+    if (!beginTool("IA de música", &app.showMusicAi_, ImVec2(620 * s, 520 * s), Icon::Spark)) {
+        ImGui::End();
+        return;
+    }
+    if (!look(app)) {
+        ImGui::TextWrapped("La IA de música toca tus instrumentales con sonido de producción. Es una red de varios gigas que necesita la memoria y la tarjeta de un PC, así que va en la app de Windows, no en el navegador.");
+        return ImGui::End();
+    }
+    ImGui::TextWrapped("SURGE compone: el tempo, los acordes, las partes y la melodía. La IA lo toca con sonido de producción. Todo en tu PC: no se sube nada y no hay cuotas.");
+    ImGui::Spacing();
+    if (m.installing) {
+        std::string text, line;
+        double frac = 0;
+        int step = 0;
+        if (m.prog) {
+            std::lock_guard<std::mutex> lk(m.prog->m);
+            text = m.prog->text, line = m.prog->line, frac = m.prog->frac, step = m.prog->step;
+        }
+        voiceui::progress((step > 0 ? "Paso " + std::to_string(step) + " de 4: " : std::string()) + (text.empty() ? "Instalando" : text), frac, line);
+        if (ImGui::Button("Cancelar la instalación")) m.cancel->store(true);
+        dimText("Puedes seguir usando SURGE mientras tanto. Si se corta, sigue por donde iba.");
+        return ImGui::End();
+    }
+    Settings& st = app.settings_;
+    const Settings before = st;
+    if (m.state.installed && !m.state.outdated) {
+        voiceui::status(true, kYellow, m.state.device == "cuda" ? "Instalada: va con " + (m.state.gpu.empty() ? std::string("tu tarjeta NVIDIA") : m.state.gpu) + "."
+                                                              : "Instalada: va con el procesador, sin tarjeta. Tarda bastante más.");
+        if (!m.state.why.empty() && m.state.device != "cuda" && !m.card.empty()) voiceui::note(kYellow, m.state.why);
+        voiceui::title("Cómo toca");
+        std::vector<const char*> names;
+        for (const auto& f : musicai::freedoms()) names.push_back(f.name);
+        segmented("libertad", &st.musicFreedom, names.data(), int(names.size()));
+        dimText("%s", musicai::freedoms()[size_t(st.musicFreedom)].about);
+        int count = st.musicCount - 1;
+        const char* const counts[] = {"1 versión", "2 versiones", "3 versiones", "4 versiones"};
+        if (segmented("cuantas", &count, counts, 4)) st.musicCount = count + 1;
+        dimText("Cada una sale distinta. Se miden contra la base y la que mejor la sigue sale la primera.");
+        checkbox("Tocar sola cada idea nueva", &st.musicAuto);
+        dimText("Al pulsar «Crear», la IA se pone con cada idea en cuanto SURGE la compone.");
+        checkbox("Cada familia en su pista (batería, bajo y música)", &st.musicStems);
+        dimText("Para mezclarlas tú. Tarda el triple y suena menos a grupo que tocándolo todo junto.");
+        voiceui::title("La red");
+        std::vector<const char*> nets = {"Automática"};
+        std::vector<std::string> keys = {"auto"};
+        for (const auto& x : musicai::models())
+            if (m.state.has(x.key)) nets.push_back(x.name), keys.push_back(x.key);
+        if (keys.size() > 2) {
+            int which = 0;
+            for (size_t k = 0; k < keys.size(); ++k)
+                if (keys[k] == st.musicModel) which = int(k);
+            if (segmented("red", &which, nets.data(), int(nets.size()))) st.musicModel = keys[size_t(which)];
+        }
+        for (const auto& x : musicai::models())
+            if (!m.state.has(x.key)) {
+                const std::string b = std::string("Bajar la red ") + (x.key == std::string("large") ? "grande" : "normal") + " (" + gb(x.gigabytes) + ")";
+                if (ImGui::Button(b.c_str(), ImVec2(0, tap(30 * s)))) install(app, x.key, true);
+                dimText("%s", x.about);
+            }
+        const char* const devices[] = {"Automático", "Procesador", "Tarjeta NVIDIA"};
+        int dev = st.musicDevice == "cpu" ? 1 : st.musicDevice == "cuda" ? 2 : 0;
+        if (segmented("donde", &dev, devices, 3)) st.musicDevice = dev == 1 ? "cpu" : dev == 2 ? "cuda" : "auto";
+        ImGui::Spacing();
+        if (ui::smallButton("Reparar")) install(app, m.state.has("normal") ? "normal" : "large", false);
+        ImGui::SetItemTooltip("Vuelve a comprobar los paquetes y los archivos de la red, y baja lo que falte.");
+        ImGui::SameLine();
+        if (ui::smallButton("Desinstalar")) m.sureRemove = true;
+        ImGui::SameLine();
+        if (ui::smallButton("Abrir su carpeta")) platform::revealInFileManager(pathToUtf8(m.paths.root));
+        checkPython(app);
+    } else {
+        checkPython(app);
+        if (m.state.outdated) voiceui::status(false, kYellow, "La que hay es de otra versión de SURGE: hay que actualizarla. La red ya bajada se aprovecha.");
+        voiceui::status(!m.card.empty() && (m.cardGb > 5.5 || m.cardGb < 0.5), kYellow, describe(app));
+        if (!m.python.ok && m.pythonChecked) {
+            voiceui::status(false, kYellow, m.python.error);
+            ImGui::TextWrapped("Instala Python 3.13 desde python.org (es gratis; marca \"Add python.exe to PATH\") y vuelve a comprobar.");
+            if (primaryButton("Abrir python.org")) platform::openUrl("https://www.python.org/downloads/");
+            ImGui::SameLine();
+            if (sideButton("Volver a comprobar")) m.pythonChecked = false;
+            return ImGui::End();
+        }
+        voiceui::title("Qué se baja");
+        if (m.cardGb > 9 || m.large) {
+            int big = m.large ? 1 : 0;
+            const char* const nets[] = {"Normal (6,3 GB)", "Grande (11,5 GB)"};
+            if (segmented("cual", &big, nets, 2)) m.large = big == 1;
+            dimText("%s", musicai::models()[size_t(big)].about);
+        }
+        const musicai::Model& net = *musicai::findModel(m.large ? "large" : "normal");
+        const double packages = musicai::kPackagesGb[m.cuda == 1 ? 1 : 0], free = double(freeDiskBytes(m.paths.root)) / 1e9;
+        ImGui::Bullet();
+        ImGui::TextWrapped("La red ACE-Step 1.5 (%s), de la página de sus autores y con la huella de cada archivo comprobada.", gb(net.gigabytes).c_str());
+        ImGui::Bullet();
+        ImGui::TextWrapped("PyTorch%s y sus paquetes (unos %s), en versiones fijadas y con un Python propio que no toca el tuyo.", m.cuda == 1 ? " para tarjetas NVIDIA" : "", gb(packages).c_str());
+        dimText("Va aparte de las voces: se instala y se quita sin tocarlas. Carpeta: %s", pathToUtf8(m.paths.root).c_str());
+        voiceui::title("De quién es lo que hace");
+        ImGui::TextWrapped("ACE-Step 1.5 tiene licencia MIT: puedes usar y vender lo que toque. Sus autores dicen que la entrenaron con música con licencia, de dominio público y hecha por ordenador.");
+        if (ui::smallButton("Ver la página oficial")) platform::openUrl(musicai::kLicenseUrl);
+        ImGui::Spacing();
+        const bool fits = free <= 0 || free > net.gigabytes + packages * 2.2;
+        if (!fits) voiceui::note(kYellow, "En ese disco quedan " + std::to_string(int(free)) + " GB y hacen falta unos " + std::to_string(int(std::ceil(net.gigabytes + packages * 2.2))) + ".");
+        ImGui::BeginDisabled(!m.pythonChecked || !fits);
+        if (primaryButton(((m.state.outdated ? "Actualizar (" : "Instalar (") + gb(net.gigabytes + packages, 0) + ")").c_str(), ImVec2(190 * s, 36 * s))) install(app, net.key, false);
+        ImGui::EndDisabled();
+        if (!m.pythonChecked) ImGui::SameLine(), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Buscando Python...");
+    }
+    if (!m.error.empty()) voiceui::note(kRed, m.error);
+    ImGui::Spacing();
+    dimText("Si publicas la canción, di que lleva IA: DistroKid, Spotify y otras lo preguntan al subirla.");
+    if (settingsText(before) != settingsText(st)) {
+        std::string err;
+        saveSettings(st, err);
+    }
+    if (m.sureRemove) ImGui::OpenPopup("Desinstalar la IA de música"), m.sureRemove = false;
+    if (ImGui::BeginPopupModal("Desinstalar la IA de música", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Se borra su carpeta: la red y su Python.");
+        ImGui::TextUnformatted("Tus canciones, con lo que ya ha tocado, y las voces no se tocan.");
+        if (sideButton("Desinstalar", 120 * s)) {
+            std::string err;
+            if (voice::uninstallEngine(m.paths, err)) app.toast("IA de música desinstalada", kText2, 5);
+            else app.toast(err, kRed, 8);
+            m.state = musicai::readState(m.paths);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(120 * s, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::End();
+}
+
+}  // namespace beatui::ai
+
+}  // namespace surge

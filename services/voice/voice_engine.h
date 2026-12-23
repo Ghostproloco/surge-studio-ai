@@ -38,6 +38,7 @@ struct Paths {
     fs::path tmp;           // peticiones y audio temporal
     fs::path worker;        // ai_worker/voice_worker.py
     fs::path requirements;  // ai_worker/requirements.txt
+    std::string who = "motor de voz";  // para los mensajes: el motor de musica usa esto mismo con sus carpetas
     fs::path marker() const { return root / "engine.json"; }
 };
 // 'dataRoot': carpeta de datos local del usuario; 'appDir': carpeta del programa.
@@ -103,7 +104,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
                    const std::function<void(int step, const std::string& text, double fraction, const std::string& line)>& onStep,
                    const std::atomic<bool>* cancel, std::string& error, const std::string& flavor = "cpu");
 
-// Borra la carpeta del motor (solo si es la carpeta esperada).
+// Borra la carpeta del motor, de voz o de musica (solo si es la carpeta esperada).
 bool uninstallEngine(const Paths& p, std::string& error);
 
 // Como se decide el tono de la conversion.

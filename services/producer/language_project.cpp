@@ -2117,7 +2117,10 @@ bool Reader::cannot(Clause& c) {
         return no("Solo trabajo con el sonido: ni vídeos ni portadas. La canción sí te la dejo lista.", {{"Mezclar y masterizar", "deja la canción lista"}});
     if ((c.verb({Do::Search}) && !c.any({"fallo", "fallos", "error", "errores", "problema", "problemas", "ruido", "mejor"})) || (c.any({"internet", "google"}) && c.verb({Do::Export, Do::Take, Do::Add, Do::Down, Do::Want, Do::Import})))
         return no("No busco nada en internet. Si tienes el enlace, pégamelo y lo abro en «Audio desde enlaces». Y si quieres una base, te la hago yo.", {{"Hazme una instrumental", "hazme una instrumental"}});
-    if (c.any({"detector", "detecten", "detecte", "que es ia", "hecha con ia", "hecho con ia", "la ia"}) && c.any({"no", "sin que", "quita", "ocultar", "esconder", "que no"}))
+    // "quita la IA", sin más y con una instrumental: la versión que ha tocado la IA. Lo que no se hace es esconder que la hay.
+    if (!ctx_.beat.empty() && c.size() <= 4 && c.any({"la ia"}) && c.verb({Do::Remove}) && !c.has("no") && !(next() && next()->any({"no", "sin que", "detecten", "detecte", "detector", "note", "noten", "distrokid", "spotify"})) && aiMusic(c)) return true;
+    const bool made = c.any({"ia", "inteligencia artificial", "suno"}), trace = c.any({"rastro", "rastros", "huella", "huellas", "marca de agua", "note", "noten", "descubran", "descubra", "pillen", "pille", "disimula", "disimular", "camufla", "camuflar"});
+    if ((made && trace) || (c.any({"detector", "detecten", "detecte", "que es ia", "hecha con ia", "hecho con ia", "la ia"}) && c.any({"no", "sin que", "quita", "quitale", "borra", "ocultar", "esconder", "que no"})))
         return no("Eso no lo hago. Al publicar una canción con una voz hecha por ordenador hay que decirlo: las plataformas lo preguntan.");
     if (c.any({"vinilo", "vinilos"}) && !c.verb({Do::Remove}) && !c.has("pista")) return no("El ruido de vinilo se toca en una pista, como un instrumento. O puedo darle un color antiguo a todo.", {{"Una pista de vinilo", "crea una pista de ruido de vinilo"}, {"Como una radio antigua", "que suene como una radio antigua"}, {"Más cálido", "más cuerpo en la mezcla"}});
     if (c.any({"automatiza", "automatizar", "automatizame", "automatizacion"})) {

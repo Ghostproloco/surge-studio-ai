@@ -256,7 +256,7 @@ void App::pendingSafe() {
 void App::closeWindows() {
     for (auto& [key, open] : panels())
         if (std::strcmp(key, "playlist") != 0) *open = false;
-    for (bool* open : {&showLinks_, &showBeat_, &showSong_, &showPrompter_, &showFxEditor_, &showMaster_, &showVocal_, &showProducer_, &showCompose_,
+    for (bool* open : {&showLinks_, &showBeat_, &showMusicAi_, &showSong_, &showPrompter_, &showFxEditor_, &showMaster_, &showVocal_, &showProducer_, &showCompose_,
                        &showSmartEdit_, &showAppearance_, &showAudioSettings_, &showExport_, &showNewProject_, &showCommandPalette_, &showAbout_,
                        &showFirstRun_, &showSaveWorkspace_, &showPathPrompt_, &showProjectList_})
         *open = false;
@@ -271,7 +271,7 @@ static ImGuiID windowId(const App& a, const bool* open) {
         {&a.showHistory_, "###history"},      {&a.showMonitor_, "###monitor"},   {&a.showTune_, "###tune"},           {&a.showPianoRoll_, "###pianoroll"}, {&a.showRestore_, "###restore"},
         {&a.showLyrics_, "###lyrics"},        {&a.showStems_, "###stems"},       {&a.showFxEditor_, "###fxeditor"},   {&a.showLinks_, "###enlaces"},       {&a.showMaster_, "###mastering"},
         {&a.showVocal_, "###vocal"},          {&a.showProducer_, "###producer"}, {&a.showCompose_, "###compose"},     {&a.showSmartEdit_, "###smartedit"}, {&a.showPrompter_, "###prompter"},
-        {&a.showSong_, "Canción desde la letra"}, {&a.showBeat_, "Crear una instrumental"}, {&a.showAppearance_, "###appearance"}};
+        {&a.showSong_, "Canción desde la letra"}, {&a.showBeat_, "Crear una instrumental"}, {&a.showMusicAi_, "IA de música"}, {&a.showAppearance_, "###appearance"}};
     for (const auto& [flag, name] : all)
         if (flag == open) return ImHashStr(name);
     return 0;
@@ -2162,7 +2162,7 @@ void App::settingsTick(bool now) {
 void App::windowsNeedSong() {
     std::vector<bool*> all;
     for (auto& [key, open] : panels()) all.push_back(open);
-    for (bool* open : {&showLinks_, &showBeat_, &showSong_, &showPrompter_, &showMaster_, &showVocal_, &showCompose_, &showSmartEdit_, &showLyrics_}) all.push_back(open);   // SURGE PRODUCER no: tambien vive en el inicio
+    for (bool* open : {&showLinks_, &showBeat_, &showMusicAi_, &showSong_, &showPrompter_, &showMaster_, &showVocal_, &showCompose_, &showSmartEdit_, &showLyrics_}) all.push_back(open);   // SURGE PRODUCER no: tambien vive en el inicio
     std::string now;
     for (const bool* open : all) now += *open ? '1' : '0';
     std::vector<bool*> asked;
@@ -2498,6 +2498,7 @@ void App::drawDockspace() {
     if (showVoiceLab_) drawVoiceLab(*this);
     if (showLinks_) linksui::window(*this);
     if (showBeat_) beatui::window(*this);
+    if (showMusicAi_) beatui::ai::window(*this);
     if (showSong_) songui::window(*this);
     voiceui::rightsWindow(*this);  // se puede pedir desde cualquiera de las de arriba
     importui::window(*this);

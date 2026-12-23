@@ -1040,6 +1040,7 @@ public:
     // ---- Instrumentales a peticion (ui/beat/beat_panel.cpp) ----
     std::shared_ptr<BeatUi> bt_;
     bool showBeat_ = false;
+    bool showMusicAi_ = false;       // «IA de música»: instalarla y elegir como toca
     void openBeat();  // abre la ventana, con un proyecto nuevo si no hay ninguno
     // ---- Canción desde la letra (lo demás, en ui/song) ----
     std::shared_ptr<SongUi> sg_;

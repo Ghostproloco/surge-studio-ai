@@ -1,0 +1,389 @@
+"""El motor de musica: que archivos usa, como se le pide y que hace con lo que devuelve.
+
+Las redes de verdad pesan 6 GB: aqui se usan unas diminutas con las mismas piezas y sin entrenar, que hacen ruido pero pasan por todo el
+recorrido (peticion, base, partitura, pasos, sonido y archivo) en segundos. Lo que necesita PyTorch y diffusers se salta si no estan."""
+import contextlib
+import hashlib
+import http.server
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+WORKER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, WORKER)
+
+import voice_worker  # noqa: E402
+from surge_music import commands, engine, planner, weights  # noqa: E402
+
+try:
+    import diffusers  # noqa: F401
+    import numpy as np
+    import torch
+    import transformers  # noqa: F401
+except ImportError:
+    torch = None
+
+
+def run(order, req):
+    """Los eventos de una orden, como los lee el programa."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        commands.COMMANDS[order](voice_worker, req)
+    return [json.loads(x) for x in out.getvalue().splitlines()]
+
+
+class WeightsTest(unittest.TestCase):
+    def test_every_file_is_pinned(self):
+        """Direccion fija a una revision, tamano y huella: si cambian el archivo en su pagina, no se instala."""
+        seen = set()
+        for name in weights.MODELS:
+            for rel, (url, size, sha) in weights.files(name).items():
+                self.assertRegex(url, r"^https://huggingface\.co/ACE-Music/[\w.-]+/resolve/[0-9a-f]{40}/")
+                self.assertRegex(sha, r"^[0-9a-f]{64}$")
+                self.assertGreater(size, 1000000, rel)
+                self.assertNotIn("..", rel)
+                seen.add(sha)
+        self.assertEqual(len(seen), 12)
+        self.assertAlmostEqual(weights.megabytes("normal"), 6332, delta=1)
+        self.assertRaises(ValueError, weights.files, "otra")
+
+    def test_only_checked_files_count(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(weights.MODELS, {"planner": {"a/b.bin": ("https://x", 4, hashlib.sha256(b"hola").hexdigest())}}):
+            self.assertEqual(weights.missing(t, "planner"), ["a/b.bin"])
+            os.makedirs(os.path.join(t, "a"))
+            path = os.path.join(t, "a", "b.bin")
+            with open(path, "wb") as f:
+                f.write(b"hol")
+            self.assertEqual(weights.missing(t, "planner"), ["a/b.bin"])  # cortado
+            with open(path, "wb") as f:
+                f.write(b"hola")
+            self.assertEqual(weights.missing(t, "planner"), [])
+            self.assertEqual(weights.unverified(t, "planner"), ["a/b.bin"])  # esta entero, pero nadie ha mirado que sea el
+            weights.mark(t, "a/b.bin")
+            self.assertEqual(weights.unverified(t, "planner"), [])
+            os.utime(path, (1, 1))
+            self.assertEqual(weights.unverified(t, "planner"), ["a/b.bin"])  # lo han tocado despues
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    """La pagina de los autores, en pequeno. Corta la primera descarga a la mitad."""
+    data, cut, asked = b"", 0, []
+
+    def do_GET(self):
+        body, start = Site.data, 0
+        got = re.match(r"bytes=(\d+)-", self.headers.get("Range") or "")
+        if got:
+            start = int(got[1])
+        Site.asked.append(start)
+        self.send_response(206 if got else 200)
+        if got:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(body) - 1, len(body)))
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body) - start))
+        self.end_headers()
+        end = len(body)
+        if Site.cut:
+            end, Site.cut = Site.cut, 0
+        self.wfile.write(body[start:end])
+
+    def log_message(self, *a):
+        pass
+
+
+class GetTest(unittest.TestCase):
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        Site.data, Site.cut, Site.asked = os.urandom(900000), 0, []
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def files(self, sha=None):
+        url = "http://127.0.0.1:%d/peso" % self.server.server_port
+        return mock.patch.dict(weights.MODELS, {"planner": {"planner/peso.bin": (url, len(Site.data), sha or hashlib.sha256(Site.data).hexdigest())}})
+
+    def test_goes_on_where_it_stopped(self):
+        Site.cut = 400000
+        with self.files(), mock.patch("time.sleep"):
+            events = run("get", {"folder": self.dir.name, "model": "planner"})
+        self.assertEqual(events[-1]["event"], "result")
+        self.assertEqual(Site.asked, [0, 400000])
+        with open(os.path.join(self.dir.name, "planner", "peso.bin"), "rb") as f:
+            self.assertEqual(f.read(), Site.data)
+        with self.files():
+            self.assertEqual(weights.unverified(self.dir.name, "planner"), [])
+            Site.asked.clear()
+            run("get", {"folder": self.dir.name, "model": "planner"})
+        self.assertEqual(Site.asked, [])  # ya esta y comprobado: no se vuelve a bajar
+
+    def test_refuses_another_file(self):
+        with self.files(sha="0" * 64), mock.patch("time.sleep"):
+            with self.assertRaisesRegex(ValueError, "IA de música.*no es lo oficial"):
+                run("get", {"folder": self.dir.name, "model": "planner"})
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, "planner", "peso.bin")))
+
+    def test_says_when_it_does_not_fit(self):
+        with self.files(), mock.patch("shutil.disk_usage", return_value=mock.Mock(free=1000)):
+            with self.assertRaisesRegex(ValueError, "No cabe"):
+                run("get", {"folder": self.dir.name, "model": "planner"})
+        self.assertEqual(Site.asked, [])
+
+
+class AskTest(unittest.TestCase):
+    def test_words(self):
+        self.assertEqual(engine.asked("Haz esto:", "Dark trap", 34.3, 140, "G# minor", "4"),
+                         "# Instruction\nHaz esto:\n\n# Caption\nDark trap\n\n# Metas\n- bpm: 140\n- timesignature: 4\n- keyscale: G# minor\n- duration: 34 seconds\n<|endoftext|>\n")
+        self.assertIn("- bpm: N/A\n- timesignature: N/A\n- keyscale: N/A\n", engine.asked("x", "y", 10))
+        self.assertIn("[Instrumental]<|endoftext|>", engine.sung(""))
+
+    def test_same_words_as_the_official_program(self):
+        if torch is None:
+            self.skipTest("sin diffusers")
+        from diffusers import AceStepPipeline
+
+        pipe = AceStepPipeline.__new__(AceStepPipeline)
+        for facts in (("Dark trap", 34.3, 140, "G# minor", "4"), ("Vals", 22.8, 126, "D minor", "3")):
+            text, words = pipe._format_prompt(facts[0], "[Intro]", "unknown", facts[1], engine.ORDER["make"], *facts[2:])
+            self.assertEqual(engine.asked(engine.ORDER["make"], *facts), text)
+            self.assertEqual(engine.sung("[Intro]"), words)
+
+    def test_script(self):
+        t = planner.script("Dark trap", "[Intro]", 30, 140, "A minor", "4")
+        self.assertTrue(t.startswith("<|im_start|>system\n# Instruction\nGenerate audio semantic tokens"))
+        self.assertTrue(t.endswith("<think>\nbpm: 140\ncaption: Dark trap\nduration: 30\nkeyscale: A minor\nlanguage: unknown\ntimesignature: '4'\n</think>\n\n"))
+        self.assertNotIn("bpm", planner.script("x", "", 30))
+
+    def test_steps(self):
+        whole = engine.steps_from(1)
+        self.assertEqual(len(whole), 8)
+        self.assertEqual(whole[0], 1)
+        for strength in (0.4, 0.65, 0.8, 0.92):
+            s = engine.steps_from(strength)
+            self.assertAlmostEqual(s[0], strength)
+            self.assertTrue(all(a - b > 0.03 for a, b in zip(s, s[1:])), s)
+        self.assertGreater(len(engine.steps_from(0.92)), len(engine.steps_from(0.65)))
+
+    def test_windows(self):
+        """Los trozos cubren todo sin repetir ni saltarse nada, y ninguno pide mas memoria de la cuenta."""
+        for n in (1, 100, 232, 233, 256, 300, 857, 3750, 15000):
+            w = list(engine.windows(n))
+            self.assertEqual([w[0][0], w[-1][1]], [0, n])
+            self.assertTrue(all(a[1] == b[0] for a, b in zip(w, w[1:])))
+            for a, b, lo, hi in w:
+                self.assertLess(a, b)
+                self.assertLessEqual(hi - lo, engine.WINDOW + engine.EDGE)
+                self.assertTrue(lo == 0 or a - lo == engine.EDGE)
+                self.assertTrue(hi == n or hi - b == engine.EDGE)
+
+    def test_names(self):
+        self.assertEqual(engine.rename("layers.3.self_attn.k_norm.weight"), "layers.3.self_attn.norm_k.weight")
+        self.assertEqual(engine.rename("layers.3.cross_attn.o_proj.weight"), "layers.3.cross_attn.to_out.0.weight")
+        self.assertEqual(engine.rename("proj_in.1.bias"), "proj_in_conv.bias")
+        self.assertEqual(engine.rename("time_embed.linear_1.weight"), "time_embed.linear_1.weight")
+
+
+TINY = {"attention_bias": False, "attention_dropout": 0.0, "head_dim": 8, "hidden_size": 32, "intermediate_size": 48, "num_attention_heads": 4,
+        "num_key_value_heads": 2, "rms_norm_eps": 1e-6, "rope_theta": 1000000, "sliding_window": 16}
+
+
+@unittest.skipIf(torch is None, "sin PyTorch o sin diffusers")
+class WholeTest(unittest.TestCase):
+    """De la peticion al archivo, con redes diminutas guardadas igual que las oficiales."""
+
+    @classmethod
+    def setUpClass(cls):
+        from diffusers import AceStepTransformer1DModel, AutoencoderOobleck
+        from diffusers.pipelines.ace_step import modeling_ace_step as m
+        from safetensors.torch import save_file
+        from tokenizers import Tokenizer, models, pre_tokenizers
+        from transformers import Qwen3Config, Qwen3Model
+
+        cls.box = tempfile.TemporaryDirectory()
+        cls.dir = cls.box.name
+        e, p = engine, planner
+        cls.patches = [
+            mock.patch.object(e, "WORDS", dict(TINY, num_lyric_encoder_hidden_layers=1, num_timbre_encoder_hidden_layers=1, text_hidden_dim=32, timbre_hidden_dim=64)),
+            mock.patch.object(e, "MUSIC", dict(e.MUSIC, **TINY, encoder_hidden_size=32, num_hidden_layers=2)),
+            mock.patch.object(e, "TOKENS", dict(TINY, audio_acoustic_hidden_dim=64, num_attention_pooler_hidden_layers=1, pool_window_size=5)),
+            mock.patch.object(e, "SOUND", dict(e.SOUND, channel_multiples=[1, 1, 1, 1, 1], decoder_channels=8)),
+            mock.patch.object(e, "TEXT", dict(e.TEXT, hidden_size=32, intermediate_size=48, num_hidden_layers=1, num_attention_heads=4, num_key_value_heads=2, head_dim=8, vocab_size=300)),
+            mock.patch.object(p, "CONFIG", dict(p.CONFIG, hidden_size=16, intermediate_size=16, num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1, head_dim=8,
+                                                vocab_size=300 + p.CODES)),
+            mock.patch.object(p, "FIRST", 300),
+            mock.patch.object(e, "WINDOW", 80), mock.patch.object(e, "SHORTEST", 2.0)]  # corto y, aun asi, en mas de un trozo
+        for x in cls.patches:
+            x.start()
+        torch.manual_seed(1)
+
+        def official(net, prefix):
+            """Los nombres con los que publican los pesos, que no son los de la biblioteca."""
+            back = [(b, a) for a, b in e.RENAMES]
+            out = {}
+            for k, v in net.state_dict().items():
+                for a, b in back:
+                    k = k.replace(a, b)
+                out[prefix + k] = v.clone().to(torch.bfloat16)
+            return out
+
+        words = m.AceStepConditionEncoder(**e.WORDS)
+        quantizer = m.AceStepAudioTokenizer(fsq_dim=32, fsq_input_levels=[8, 8, 8, 5, 5, 5], fsq_input_num_quantizers=1, **e.TOKENS)
+        big = official(AceStepTransformer1DModel(**e.MUSIC), "decoder.")
+        big.update({k: v for k, v in official(words, "encoder.").items() if "silence_latent" not in k and "null_condition" not in k})
+        big.update(official(quantizer, "tokenizer."))
+        big.update(official(m.AceStepAudioTokenDetokenizer(**e.TOKENS), "detokenizer."))
+        for d in ("text", "planner"):
+            os.makedirs(os.path.join(cls.dir, d))
+        save_file(big, os.path.join(cls.dir, "normal.safetensors"))
+        save_file(AutoencoderOobleck(**e.SOUND).state_dict(), os.path.join(cls.dir, "sound.safetensors"))
+        save_file(Qwen3Model(Qwen3Config(rope_theta=1000000, **e.TEXT)).state_dict(), os.path.join(cls.dir, "text", "model.safetensors"))
+        save_file(Qwen3Model(Qwen3Config(rope_theta=1000000, **p.CONFIG)).state_dict(), os.path.join(cls.dir, "planner", "model.safetensors"))
+        torch.save(torch.randn(1, 64, 2000) * 0.1, os.path.join(cls.dir, "silence.pt"))
+        vocab = {"[?]": 0, **{chr(c): c - 31 for c in range(32, 127)}, "\n": 100}
+        for name, extra in (("text", {}), ("planner", {"<|audio_code_0|>": 300})):
+            t = Tokenizer(models.WordLevel(dict(vocab, **extra), unk_token="[?]"))
+            t.pre_tokenizer = pre_tokenizers.Split("", "isolated")
+            t.save(os.path.join(cls.dir, name, "tokenizer.json"))
+        rows = {n: {r: ("https://x", os.path.getsize(os.path.join(cls.dir, *r.split("/"))), "0" * 64) for r in rel} for n, rel in
+                (("normal", ["normal.safetensors"]), ("planner", ["planner/model.safetensors", "planner/tokenizer.json"]))}
+        common = {r: ("https://x", os.path.getsize(os.path.join(cls.dir, *r.split("/"))), "0" * 64) for r in weights.COMMON}
+        for x in (mock.patch.dict(weights.MODELS, rows), mock.patch.object(weights, "COMMON", common)):
+            x.start()
+            cls.patches.append(x)
+        for n in ("normal", "planner"):
+            for r in weights.files(n):
+                weights.mark(cls.dir, r)
+        from surge_voice.audio_io import write_wav_float
+
+        cls.base = os.path.join(cls.dir, "base.wav")
+        time = np.arange(48000 * 3) / 48000
+        cls.sound = np.stack([np.sin(2 * np.pi * 220 * time), np.sin(2 * np.pi * 330 * time)], 1).astype(np.float32) * 0.4
+        write_wav_float(cls.base, cls.sound, 48000)
+
+    @classmethod
+    def tearDownClass(cls):
+        for x in cls.patches:
+            x.stop()
+        cls.box.cleanup()
+
+    def make(self, **more):
+        req = dict({"folder": self.dir, "out": os.path.join(self.dir, "sale"), "seconds": 2.4, "bpm": 120, "key": "A minor", "meter": "4", "caption": "Trap", "tags": "[Intro]",
+                    "seeds": [3], "device": "cpu", "threads": 2}, **more)
+        events = run("make", req)
+        self.assertEqual(events[-1]["event"], "result")
+        values = [x["value"] for x in events[:-1]]
+        self.assertEqual(values, sorted(values))  # la barra no va hacia atras
+        self.assertGreater(len(values), 5)
+        return events[-1], [self.read(f["path"]) for f in events[-1]["files"]]
+
+    @staticmethod
+    def read(path):
+        from surge_voice.audio_io import read_wav
+
+        x, rate = read_wav(path)
+        assert rate == 48000
+        return x
+
+    def test_from_words(self):
+        r, (a, b) = self.make(seeds=[3, 4])
+        self.assertEqual([a.shape, b.shape], [(115200, 2)] * 2)  # justo lo que dura
+        self.assertTrue(np.isfinite(a).all() and np.abs(a).max() <= 0.981)
+        self.assertGreater(np.abs(a - b).mean(), 1e-5)  # otra semilla, otra version
+        _, (again,) = self.make(seeds=[3])
+        self.assertLess(np.abs(a - again).max(), 1e-4)  # y con la misma, la misma
+
+    def test_over_a_base(self):
+        _, (near,) = self.make(base={"path": self.base, "strength": 0.3})
+        _, (far,) = self.make(base={"path": self.base, "strength": 0.9})
+        _, (free,) = self.make()
+        self.assertLess(np.abs(free - far).mean(), np.abs(free - near).mean())  # cuanto mas libre, menos queda de la base
+        _, (score,) = self.make(base={"path": self.base, "strength": 0.9, "follow": True})
+        self.assertGreater(np.abs(score - far).mean(), 1e-6)
+
+    def test_only_a_part(self):
+        _, (x,) = self.make(base={"path": self.base}, part={"from": 0.8, "to": 1.6})
+        old = self.sound[:115200]
+        self.assertTrue(np.array_equal(x[:33600], old[:33600]))  # hasta 0,7 s
+        self.assertTrue(np.array_equal(x[81600:], old[81600:]))  # y desde 1,7
+        self.assertGreater(np.abs(x[48000:67200] - old[48000:67200]).mean(), 0.05)
+        with self.assertRaisesRegex(ValueError, "hace falta el audio"):
+            self.make(part={"from": 0.8, "to": 1.6})
+
+    def test_written_by_the_planner(self):
+        seen = []
+        pick = planner.pick
+        with mock.patch.object(planner, "pick", side_effect=lambda *a, **k: seen.append(pick(*a, **k)) or seen[-1]):
+            self.make(write=True, seconds=3)
+        self.assertEqual(len(seen), 15)
+        self.assertTrue(all(0 <= c < planner.CODES for c in seen))
+
+    def test_joins_are_not_heard(self):
+        """Por trozos sale lo mismo que entero: en las uniones no hay ni un salto."""
+        box = engine.Engine(self.dir)
+        with torch.no_grad():
+            z = torch.randn(1, 60, 64, generator=torch.Generator().manual_seed(1))
+            parts = box.play([z])[0]
+            back = box.listen(self.sound[:115200].T.copy())
+            with mock.patch.object(engine, "WINDOW", 4000):
+                whole, once = box.play([z])[0], box.listen(self.sound[:115200].T.copy())
+        self.assertEqual(parts.shape, (2, 115200))
+        self.assertEqual(tuple(back.shape), (1, 60, 64))
+        self.assertLess(np.abs(parts - whole).max(), 2e-3 * np.abs(whole).max())
+        self.assertLess(float((back - once).abs().max()), 2e-3 * float(once.abs().max()))
+
+    def test_does_not_guess(self):
+        with self.assertRaisesRegex(ValueError, "durar"):
+            self.make(seconds=1)
+        with self.assertRaisesRegex(ValueError, "Falta bajar"):
+            self.make(model="large")
+        with mock.patch.object(weights, "unverified", return_value=["normal.safetensors"]):
+            with self.assertRaisesRegex(ValueError, "no se han comprobado"):
+                self.make()
+
+    def test_a_model_with_missing_pieces(self):
+        box = engine.Engine(self.dir)
+        with mock.patch.object(engine, "MUSIC", dict(engine.MUSIC, num_hidden_layers=3)):
+            with self.assertRaisesRegex(ValueError, "faltan piezas"):
+                box._music_net()
+
+
+class PackageTest(unittest.TestCase):
+    def test_packages_have_fingerprints(self):
+        with open(os.path.join(WORKER, "requirements-music.txt"), encoding="utf-8") as f:
+            text = f.read()
+        blocks = re.findall(r"^([\w.-]+)==([\w.]+)[^\n]*\\\n((?:\s+--hash=sha256:[0-9a-f]{64}(?: \\)?\n)+)", text, re.M)
+        self.assertEqual(len(blocks), len(re.findall(r"^[\w.-]+==", text, re.M)))
+        names = {n: v for n, v, _ in blocks}
+        for need in ("diffusers", "transformers", "safetensors", "tokenizers", "huggingface-hub", "numpy", "pyyaml", "regex"):
+            self.assertIn(need, names)
+        self.assertNotIn("torch", names)
+        for other in ("requirements.txt", "requirements-music-torch.txt", "requirements-music-cuda.txt"):
+            with open(os.path.join(WORKER, other), encoding="utf-8") as f:
+                self.assertIn("numpy==" + names["numpy"], f.read())
+        with open(os.path.join(WORKER, "requirements.txt"), encoding="utf-8") as a, open(os.path.join(WORKER, "requirements-music-torch.txt"), encoding="utf-8") as b:
+            version = re.compile(r"^torch==([\w.]+)", re.M)
+            self.assertEqual(version.search(a.read())[1], version.search(b.read())[1])
+
+    def test_goes_in_the_installer(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(WORKER)), "tools", "package_windows.sh"), encoding="utf-8") as f:
+            script = f.read()
+        for name in ("music_worker.py", "surge_music", "requirements-music.txt", "requirements-music-torch.txt", "requirements-music-cuda.txt"):
+            self.assertIn(name, script)
+
+    def test_starts_without_torch(self):
+        """Arrancar y decir que falta algo no puede tardar lo que tarda PyTorch."""
+        code = "import sys; sys.path.insert(0, %r); import music_worker; print('torch' in sys.modules)" % WORKER
+        self.assertEqual(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60).stdout.strip(), "False")
+
+    def test_unknown_order(self):
+        r = subprocess.run([sys.executable, "-I", os.path.join(WORKER, "music_worker.py"), "canta", "x.json"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["event"], "error")

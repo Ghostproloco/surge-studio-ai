@@ -10,6 +10,9 @@
 //     --bits 16|24|32    24 por defecto (32 = coma flotante)
 //     --hilos N          hilos para medir las pistas (la mitad de los nucleos por defecto)
 //     --sin-master       la mezcla sin el master
+//     --para-ia CARPETA  lo que se le da a la IA de musica: la base entera y por grupos, y la peticion en ingles (pedido.json)
+//     --juzga ARCHIVO    puntua lo que ha devuelto la IA para esta misma peticion (se puede repetir). Con --solo-plan, la base es
+//                        el archivo de salida, que ya tiene que estar hecho
 //     --solo-plan        no escribe audio: ensena que se ha entendido y la forma
 #include <algorithm>
 #include <chrono>
@@ -21,9 +24,13 @@
 #include <string>
 #include <vector>
 
+#include "engine/audio/media_decoder.h"
 #include "engine/rendering/render_graph.h"
+#include "json.hpp"
 #include "services/beat/beat.h"
 #include "services/export/exporter.h"
+#include "services/music_ai/music_judge.h"
+#include "services/music_ai/music_prompt.h"
 #include "services/projects/project_io.h"
 #include "services/util/paths.h"
 
@@ -115,11 +122,60 @@ std::string safeName(std::string s) {
     return s;
 }
 
+// Solo esa familia de instrumentos, sin el master: la mezcla de los grupos suma la cancion.
+Project onlyStem(const beat::BeatBuild& b, musicai::Stem stem) {
+    Project one = b.project;
+    if (stem == musicai::Stem::All) return one;
+    one.masterInserts.clear();
+    for (Track& t : one.tracks) {
+        t.solo = false;
+        for (const auto& [key, id] : one.beat.tracks)
+            for (int k = 0; k < int(beat::Part::Count); ++k)
+                if (id == t.id && key == beat::partKey(beat::Part(k))) t.solo = musicai::inStem(beat::Part(k), stem);
+    }
+    return one;
+}
+
+bool forAi(const beat::BeatBuild& b, const std::string& folder) {
+    const std::filesystem::path dir = pathFromUtf8(folder);
+    std::filesystem::create_directories(dir);
+    nlohmann::json j = {{"bpm", b.plan.bpm}, {"key", musicai::keyName(b.plan)}, {"meter", musicai::meter(b.plan)}, {"seconds", b.plan.seconds()}, {"tags", musicai::tags(b.plan)}};
+    for (int k = 0; k < int(musicai::Stem::Count); ++k) {
+        const auto stem = musicai::Stem(k);
+        if (!musicai::hasStem(b.plan, stem)) continue;
+        const Project one = onlyStem(b, stem);
+        double s = 0;
+        LevelReport l;
+        if (!writeRange(one, dir / (std::string(musicai::stemKey(stem)) + ".wav"), WavFormat::Float32, s, l)) return false;
+        j["caption"][musicai::stemKey(stem)] = musicai::caption(b.plan, stem);
+    }
+    std::string err;
+    return writeFileAtomic(dir / "pedido.json", j.dump(1), err);
+}
+
+// Lo que ha hecho la IA, contra la base.
+bool judgeAll(const std::vector<std::string>& judged, const std::filesystem::path& base_, const beat::BeatPlan& plan) {
+    for (const std::string& f : judged) {
+        std::string error;
+        const auto base = decodeMedia(base_, 48000, error), heard = decodeMedia(pathFromUtf8(f), 48000, error);
+        if (!base || !heard) {
+            std::fprintf(stderr, "No se puede leer %s: %s\n", f.c_str(), error.c_str());
+            return false;
+        }
+        const musicai::Verdict v = musicai::judge(*heard, *base, plan);
+        std::printf("  %3d puntos · %s · tempo %.2f · golpes %.2f · acordes %.2f · tarde %+.0f ms · callada %.1f s · agudos %+.1f dB ·", v.score, pathToUtf8(pathFromUtf8(f).filename()).c_str(), v.beat,
+                    v.rhythm, v.chords, v.lateMs, v.silence, v.highsDb);
+        for (const std::string& n : v.notes) std::printf(" %s;", n.c_str());
+        std::printf("\n");
+    }
+    return true;
+}
+
 int usage() {
     std::fprintf(stderr,
                  "Uso: surge_beat \"trap oscuro a 140 en fa menor con campanas\" salida.wav [--semilla N] [--cambio \"...\"]\n"
                  "     [--propuestas N] [--pistas CARPETA] [--proyecto CARPETA] [--frecuencia HZ] [--bits 16|24|32]\n"
-                 "     [--hilos N] [--sin-master] [--solo-plan]\n");
+                 "     [--hilos N] [--sin-master] [--solo-plan] [--para-ia CARPETA] [--juzga ARCHIVO]\n");
     return 2;
 }
 
@@ -127,7 +183,8 @@ int usage() {
 
 int main(int argc, char** argv) {
     const std::vector<std::string> args = arguments(argc, argv);
-    std::string text, out, stems, projectDir;
+    std::string text, out, stems, projectDir, ai;
+    std::vector<std::string> judged;
     std::vector<std::string> changes;
     uint32_t seed = 1;
     int count = 0;  // 0: las que pida la frase
@@ -142,6 +199,8 @@ int main(int argc, char** argv) {
         else if (a == "--propuestas") count = std::clamp(std::atoi(value()), 1, 16);
         else if (a == "--pistas") stems = value();
         else if (a == "--proyecto") projectDir = value();
+        else if (a == "--para-ia") ai = value();
+        else if (a == "--juzga") judged.push_back(value());
         else if (a == "--frecuencia") o.sampleRate = std::atoi(value());
         else if (a == "--bits") {
             const int b = std::atoi(value());
@@ -167,7 +226,9 @@ int main(int argc, char** argv) {
     const std::vector<beat::BeatRequest> ideas = count > 1 ? beat::proposals(q.request, count) : std::vector<beat::BeatRequest>{q.request};
     for (size_t k = 0; k < ideas.size(); ++k) {
         if (planOnly) {
-            showPlan(beat::compose(ideas[k]));
+            const beat::BeatPlan plan = beat::compose(ideas[k]);
+            showPlan(plan);
+            if (!judgeAll(judged, pathFromUtf8(out), plan)) return 1;
             if (projectDir.empty()) continue;
             beat::BuildOptions quick = o;
             quick.balance = quick.master = false;
@@ -203,6 +264,8 @@ int main(int argc, char** argv) {
             }
         }
         if (!projectDir.empty() && !saveTo(b.project, projectDir)) return 1;
+        if (!ai.empty() && !forAi(b, ai)) return 1;
+        if (!judgeAll(judged, path, b.plan)) return 1;
     }
     return 0;
 }
