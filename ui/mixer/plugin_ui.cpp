@@ -101,7 +101,7 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
         ImGui::MenuItem("Plugins VST3 (solo en escritorio)", nullptr, false, false);
         return;
     }
-    if (!ImGui::BeginMenu("Plugin VST3")) return;
+    if (!app.beginSubmenu("Plugin VST3")) return;
     if (!app.vst3Scanned_) rescan(app);
     const std::string owner = chainOwner(app, &chain);
     dimText("Cargar un plugin ejecuta su código dentro de SURGE.");
@@ -122,10 +122,10 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
                 if (!c.instrument) fx.push_back(&c);
         const bool onlyInstruments = it != app.vst3Classes_.end() && !it->second.empty() && fx.empty();
         if (fx.size() > 1) {
-            if (ImGui::BeginMenu(b.name.c_str())) {
+            if (app.beginSubmenu(b.name.c_str())) {
                 for (const auto* c : fx)
                     if (ImGui::MenuItem(c->name.c_str())) addPluginToChain(app, owner, b.path, c->uid);
-                ImGui::EndMenu();
+                app.endSubmenu();
             }
         } else {
             std::string label = fx.size() == 1 ? fx[0]->name : b.name;
@@ -171,7 +171,7 @@ void drawPluginMenu(App& app, std::vector<Effect>& chain) {
     for (const auto& f : vst3::defaultFolders()) where += "\n" + f;
     for (const auto& f : app.settings_.vst3Folders) where += "\n" + f;
     ImGui::SetItemTooltip("Busca archivos .vst3 sin cargarlos en:%s", where.c_str());
-    ImGui::EndMenu();
+    app.endSubmenu();
 }
 
 void drawPluginParams(App& app, Effect& e) {
@@ -236,7 +236,7 @@ void drawPluginParams(App& app, Effect& e) {
         ImGui::BeginDisabled(p.readOnly);
         if (p.stepCount == 1) {
             bool b = v >= 0.5;
-            if (ImGui::Checkbox("##t", &b)) {
+            if (ui::checkbox("##t", &b)) {
                 app.beginEdit(label);
                 pl.setParam(p.id, b ? 1.0 : 0.0);
                 commit();
@@ -261,13 +261,13 @@ void drawPluginParams(App& app, Effect& e) {
             if (ImGui::IsItemActivated()) app.beginEdit(label);
             if (changed) pl.setParam(p.id, fv);
             if (ImGui::IsItemDeactivated()) commit();
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-                app.beginEdit(label);
-                pl.setParam(p.id, p.defaultValue);
-                commit();
-            }
             ImGui::SetItemTooltip("Arrastra para cambiar. Clic derecho: valor por defecto (%s).",
                                   pl.paramText(p.id, p.defaultValue).c_str());
+            if (fineTune(&fv, 0, 1, float(p.defaultValue), false, p.title + "  " + pl.paramText(p.id, v))) {
+                app.beginEdit(label);
+                pl.setParam(p.id, fv);
+                commit();
+            }
         }
         ImGui::EndDisabled();
         ImGui::PopID();

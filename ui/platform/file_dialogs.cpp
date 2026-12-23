@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <utility>
+
+#include "imgui.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -382,6 +385,10 @@ void webStorageSpace(uint64_t& used, uint64_t& quota) {
     quota = uint64_t(EM_ASM_DOUBLE({ return window.surgeWeb && window.surgeWeb.space ? window.surgeWeb.space(1) : 0; }));
 }
 
+bool webTouch() {
+    return EM_ASM_INT({ return navigator.maxTouchPoints > 0 && window.matchMedia && matchMedia("(pointer: coarse)").matches ? 1 : 0; }) != 0;
+}
+
 bool webStorageAtRisk() {
     return EM_ASM_INT({ return window.surgeWeb && window.surgeWeb.space ? window.surgeWeb.space(2) : 0; }) != 0;
 }
@@ -671,9 +678,34 @@ int workState(int, double&, std::string&) { return -2; }
 void workTake(int, std::string&, std::shared_ptr<const AudioBuffer>&) {}
 void workStop(int) {}
 void webStorageSpace(uint64_t& used, uint64_t& quota) { used = quota = 0; }
+bool webTouch() { return false; }
 bool webStorageAtRisk() { return false; }
 void webShareClipboard() {}
 void webSetClipboard(const std::string&) {}
+#endif
+
+static std::function<void(const std::string&)> g_pasted;
+void webPasted(const std::string& text) {
+    if (const auto then = std::exchange(g_pasted, {})) then(text);
+}
+#ifdef __EMSCRIPTEN__
+void askClipboard(std::function<void(const std::string&)> then) {
+    g_pasted = std::move(then);
+    EM_ASM({ if (window.surgeWeb && window.surgeWeb.paste) window.surgeWeb.paste(); });
+}
+bool webCanInstall() { return EM_ASM_INT({ return window.surgeWeb && window.surgeWeb.canInstall && window.surgeWeb.canInstall() ? 1 : 0; }) != 0; }
+void webInstall() { EM_ASM({ if (window.surgeWeb && window.surgeWeb.install) window.surgeWeb.install(); }); }
+void webOfferInstall() { EM_ASM({ if (window.surgeWeb && window.surgeWeb.offerInstall) window.surgeWeb.offerInstall(); }); }
+void webMicCleanup(bool on) { EM_ASM({ if (window.surgeWeb && window.surgeWeb.cleanMic) window.surgeWeb.cleanMic($0); }, on ? 1 : 0); }
+#else
+void askClipboard(std::function<void(const std::string&)> then) {
+    const char* const text = ImGui::GetClipboardText();
+    then(text ? text : "");
+}
+bool webCanInstall() { return false; }
+void webInstall() {}
+void webOfferInstall() {}
+void webMicCleanup(bool) {}
 #endif
 
 }  // namespace surge::platform

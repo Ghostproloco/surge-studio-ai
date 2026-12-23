@@ -36,6 +36,8 @@ void draw(App& app, ImDrawList* dl, const View& v);
 // Empieza una parte en 'pos' con ese nombre ("Verso" pasa a ser "Verso 2" si ya hay uno). Si ahi ya empezaba otra, le
 // cambia el nombre.
 void create(App& app, int64_t pos, const std::string& name);
+// Pregunta el nombre de una parte nueva en 'pos'. La Playlist tiene que estar a la vista.
+void ask(App& app, int64_t pos);
 
 }  // namespace sections
 }  // namespace surge

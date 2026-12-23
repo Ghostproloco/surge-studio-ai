@@ -6,6 +6,8 @@
 
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
+#include "ui/fx/fx.h"
 #include "ui/theme/theme.h"
 
 namespace surge {
@@ -41,7 +43,7 @@ static void filesTab(App& app) {
     ImGui::SameLine();
     bool fav = std::find(app.settings_.libraryFolders.begin(), app.settings_.libraryFolders.end(), app.browseDir_) !=
                app.settings_.libraryFolders.end();
-    if (chipButton(fav ? "Favorita" : "+ Favorita", fav, kYellow, ImVec2(0, b), "Añadir o quitar esta carpeta de favoritos")) {
+    if (chipButton(fav ? "Favorita" : "+ Favorita", fav, kYellow, ImVec2(phone::touch() ? buttonWidth("+ Favorita") : 0, b), "Añadir o quitar esta carpeta de favoritos")) {
         auto& v = app.settings_.libraryFolders;
         if (fav)
             v.erase(std::remove(v.begin(), v.end(), app.browseDir_), v.end());
@@ -57,6 +59,35 @@ static void filesTab(App& app) {
     std::string filt = lowerStr(app.browseFilter_);
     ImGui::BeginChild("##files", ImVec2(0, 0), ImGuiChildFlags_None);
     std::string navigateTo;
+    // A la pista seleccionada, si desde el cursor esta libre; si no, a una nueva (y no encima de lo que hay).
+    const auto put = [&](const std::string& path) {
+        app.stopPreview();
+        const int64_t at = app.snapPosition(app.engine_.position());
+        const Track* t = app.project_.findTrack(app.selectedTrack_);
+        const bool free = t && std::none_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) { return c.end() > at; });
+        app.importFiles({path}, free ? app.selectedTrack_ : std::string(), at);
+    };
+    if (phone::touch()) {  // tocar el nombre lo oye; el +, a la cancion
+        for (auto& e : app.browseEntries_) {
+            if (!filt.empty() && lowerStr(e.name).find(filt) == std::string::npos) continue;
+            ImGui::PushID(e.path.c_str());
+            const float w = ImGui::GetContentRegionAvail().x, h = 44 * s, add = e.isDir ? 0 : 48 * s;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const bool playing = app.previewPath_ == e.path && app.engine_.previewActive();
+            if (ImGui::InvisibleButton("##fila", ImVec2(w - add, h))) {
+                if (e.isDir) navigateTo = e.path;
+                else playing ? app.stopPreview() : app.previewFile(e.path);
+            }
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), col(kText, 0.03f + 0.08f * fx::pressOf(ImGui::GetItemID())), 9 * s);
+            drawIcon(dl, e.isDir ? Icon::Folder : playing ? Icon::Pause : Icon::Play, ImVec2(p.x + 20 * s, p.y + h * 0.5f), 15 * s, col(e.isDir ? kYellow : kCyan));
+            dl->AddText(ImVec2(p.x + 42 * s, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), col(kText), fitText(e.name.c_str(), w - add - 50 * s).c_str());
+            if (!e.isDir && phone::barButton("##poner", Icon::Plus, nullptr, ImVec2(p.x + w - add, p.y), ImVec2(add, h), false, false, kGreen)) put(e.path);
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + 4 * s));
+            ImGui::PopID();
+        }
+        ImGui::Dummy(ImVec2(0, 0));
+    } else
     for (auto& e : app.browseEntries_) {
         if (!filt.empty() && lowerStr(e.name).find(filt) == std::string::npos) continue;
         ImGui::PushID(e.path.c_str());
@@ -70,12 +101,7 @@ static void filesTab(App& app) {
             if (e.isDir) {
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || true) navigateTo = e.path;
             } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                app.stopPreview();
-                // Doble clic: a la pista seleccionada, si desde el cursor esta libre; si no, a una nueva (y no encima de lo que hay).
-                const int64_t at = app.snapPosition(app.engine_.position());
-                const Track* t = app.project_.findTrack(app.selectedTrack_);
-                const bool free = t && std::none_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) { return c.end() > at; });
-                app.importFiles({e.path}, free ? app.selectedTrack_ : std::string(), at);
+                put(e.path);
             } else {
                 if (previewing)
                     app.stopPreview();
@@ -122,6 +148,26 @@ static void projectTab(App& app) {
         ImGui::TextDisabled("El proyecto aún no tiene audio.");
         return;
     }
+    if (phone::touch()) {  // el + lo pone otra vez en la cancion, donde esta el cursor
+        const float s = app.uiScale();
+        std::string add;
+        for (auto& [id, m] : app.pool_.items()) {
+            ImGui::PushID(id.c_str());
+            const std::string about = m->missing ? "No se encuentra" : m->buffer ? formatTime(m->buffer->durationSeconds()) + "  ·  " + m->info.format : "Cargando...";
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x, h = 48 * s;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), col(kText, 0.03f), 9 * s);
+            dl->AddText(ImVec2(p.x + 12 * s, p.y + 6 * s), col(m->missing ? kRed : kText), fitText(m->name.c_str(), w - 66 * s).c_str());
+            dl->AddText(ImVec2(p.x + 12 * s, p.y + 25 * s), col(kText2), about.c_str());
+            if (phone::barButton("##poner", Icon::Plus, nullptr, ImVec2(p.x + w - 48 * s, p.y), ImVec2(48 * s, h), false, m->missing || !m->buffer, kGreen)) add = m->path;
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + 4 * s));
+            ImGui::PopID();
+        }
+        ImGui::Dummy(ImVec2(0, 0));
+        if (!add.empty()) app.importFiles({add}, "", app.snapPosition(app.engine_.position()));
+        return;
+    }
     if (ImGui::BeginTable("##media", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Archivo", ImGuiTableColumnFlags_WidthStretch, 3.0f);
         ImGui::TableSetupColumn("Duración", ImGuiTableColumnFlags_WidthStretch, 1.2f);
@@ -153,7 +199,7 @@ static void projectTab(App& app) {
 }
 
 void drawBrowser(App& app) {
-    if (!ImGui::Begin("Navegador###browser", &app.showBrowser_)) {
+    if (!beginPanel("Navegador###browser", &app.showBrowser_, Icon::Folder)) {
         ImGui::End();
         return;
     }
@@ -168,6 +214,7 @@ void drawBrowser(App& app) {
         }
         if (ImGui::BeginTabItem("Recientes")) {
             std::string open;
+            const TallRows tall;
             for (auto& r : app.settings_.recentProjects) {
                 if (ImGui::Selectable(pathToUtf8(pathFromUtf8(r).stem()).c_str())) open = r;
                 ImGui::SetItemTooltip("%s", r.c_str());

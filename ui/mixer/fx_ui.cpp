@@ -10,6 +10,7 @@
 #include "services/projects/fx_presets.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/theme/theme.h"
 
 namespace surge {
@@ -68,7 +69,7 @@ static void refreshPresets() { presetCache() = listPresets(presetsDirectory()); 
 
 static void chainPresetMenu(App& app, std::vector<Effect>& chain) {
     static char name[96] = "";
-    if (ImGui::BeginMenu("Cadenas guardadas")) {
+    if (app.beginSubmenu("Cadenas guardadas")) {
         bool any = false;
         for (const PresetEntry& pe : presetCache()) {
             if (!pe.chain) continue;
@@ -92,9 +93,9 @@ static void chainPresetMenu(App& app, std::vector<Effect>& chain) {
             ImGui::PopID();
         }
         if (!any) ImGui::TextDisabled("Todavía no hay cadenas guardadas");
-        ImGui::EndMenu();
+        app.endSubmenu();
     }
-    if (!chain.empty() && ImGui::BeginMenu("Guardar esta cadena")) {
+    if (!chain.empty() && app.beginSubmenu("Guardar esta cadena")) {
         ImGui::SetNextItemWidth(180 * app.uiScale());
         const bool enter = ImGui::InputTextWithHint("##chainname", "Nombre", name, sizeof(name),
                                                     ImGuiInputTextFlags_EnterReturnsTrue);
@@ -110,7 +111,7 @@ static void chainPresetMenu(App& app, std::vector<Effect>& chain) {
                 app.toast(err, kRed);
             }
         }
-        ImGui::EndMenu();
+        app.endSubmenu();
     }
 }
 
@@ -124,7 +125,7 @@ static void effectPresetPopup(App& app, const std::string& eid) {
         if (pe.chain || pe.type != e->type || pe.pluginUid != uid) continue;
         any = true;
         ImGui::PushID(pe.path.string().c_str());
-        if (ImGui::Selectable(pe.name.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x - 60 * app.uiScale(), 0))) {
+        if (ImGui::Selectable(pe.name.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x - (phone::touch() ? 84 : 60) * app.uiScale(), 0))) {
             PresetEntry info;
             std::vector<Effect> fx;
             std::string err;
@@ -137,7 +138,7 @@ static void effectPresetPopup(App& app, const std::string& eid) {
             }
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Borrar")) {
+        if (ui::smallButton("Borrar")) {
             std::string err;
             if (deletePreset(pe.path, err)) app.toast("Preajuste borrado: " + pe.name);
             else app.toast(err, kRed);
@@ -170,7 +171,7 @@ static void addSendButton(App& app, Track& t, bool compact, ImVec2 size);
 void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool compact, bool allowVocal, Track* sendsOf) {
     const float s = app.uiScale();
     const float width = ImGui::GetContentRegionAvail().x;
-    const float rowH = (compact ? 17.0f : 22.0f) * s;
+    const float rowH = tap((compact ? 17.0f : 22.0f) * s), dots = phone::touch() && !compact ? 38 * s : 0;  // con el dedo, su menú a la vista
     ImGui::PushID(id);
     enum { None, Toggle, Up, Down, Remove } act = None;
     size_t actIdx = 0;
@@ -178,7 +179,7 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
         Effect& e = chain[i];
         const FxInfo& fi = fxInfo(e.type);
         ImGui::PushID(e.id.c_str());
-        const ImVec2 tb(rowH * 0.75f, rowH);
+        const ImVec2 tb(rowH * (phone::touch() && !compact ? 1.0f : 0.75f), rowH);
         if (chipButton("##on", e.enabled, kGreen, tb, e.enabled ? "Activo (clic: puentear)" : "Puenteado (clic: activar)")) {
             act = Toggle;
             actIdx = i;
@@ -190,7 +191,7 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
         ImGui::PushStyleColor(ImGuiCol_Text, e.enabled ? vec(kText) : vec(kTextOff));
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 1));
-        const ImVec2 nb(std::max(10.0f, width - tb.x - 3 * s), rowH);
+        const ImVec2 nb(std::max(10.0f, width - tb.x - 3 * s - dots), rowH);
         const bool isPlugin = e.type == FxType::Plugin;
         const char* shown = isPlugin ? e.plugin.name.c_str() : (compact ? fi.shortName : fi.name);
         if (ImGui::Button(shown, nb)) {
@@ -241,6 +242,10 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
                 actIdx = i;
             }
             ImGui::EndPopup();
+        }
+        if (dots > 0) {
+            ImGui::SameLine(0, 2 * s);
+            if (moreButton("##mas")) ImGui::OpenPopup("ctx");
         }
         ImGui::PopID();
     }
@@ -321,15 +326,17 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
     ImGui::PopID();
 }
 
+static ImVec2 rowPadding(float rowH, float s) { return ImVec2((phone::on() ? 12 : 4) * s, (rowH - ImGui::GetFontSize()) * 0.5f); }
+
 void drawBusRouting(App& app, Bus& b, bool compact) {
     Project& P = app.project_;
     const float s = app.uiScale();
-    const float rowH = (compact ? 17.0f : 22.0f) * s;
+    const float rowH = tap((compact ? 17.0f : 22.0f) * s);
     ImGui::PushID("busrouting");
     const Bus* ob = P.findBus(b.outputBus);
     const std::string outName = ob ? ob->name : "Master";
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, rowPadding(rowH, s));
     if (ui::beginCombo("##bout", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("Master", !ob)) {
             app.beginEdit("Salida de bus");
@@ -401,13 +408,13 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
     Project& P = app.project_;
     const float s = app.uiScale();
     const float width = ImGui::GetContentRegionAvail().x;
-    const float rowH = (compact ? 17.0f : 22.0f) * s;
+    const float rowH = tap((compact ? 17.0f : 22.0f) * s), dots = phone::touch() && !compact ? 38 * s : 0;
     ImGui::PushID("routing");
     // Salida.
     const Bus* ob = P.findBus(t.outputBus);
     std::string outName = ob ? ob->name : "Master";
     ImGui::SetNextItemWidth(width);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, rowPadding(rowH, s));
     if (ui::beginCombo("##out", ((compact ? "> " : "Salida: ") + outName).c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("Master", !ob)) {
             app.beginEdit("Salida de pista");
@@ -438,9 +445,9 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
         std::string fmt = escapePct(b->name) + (sd.preFader ? " pre" : "") +
                           (sd.levelDb <= kAutoMinDb ? " -inf" : (compact ? " %.0f" : " %.0f dB"));
         float v = sd.levelDb;
-        ImGui::SetNextItemWidth(width);
+        ImGui::SetNextItemWidth(width - dots);
         ImGui::PushStyleColor(ImGuiCol_SliderGrab, vec(b->color));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, (rowH - ImGui::GetFontSize()) * 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, rowPadding(rowH, s));
         const bool changed = ui::sliderFloat("##send", &v, kAutoMinDb, kAutoMaxDb, fmt.c_str(), ImGuiSliderFlags_NoInput);
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
@@ -466,6 +473,10 @@ void drawTrackRouting(App& app, Track& t, bool compact) {
             ImGui::Separator();
             if (ImGui::MenuItem("Quitar envío")) removeBus = sd.busId;
             ImGui::EndPopup();
+        }
+        if (dots > 0) {
+            ImGui::SameLine(0, 2 * s);
+            if (moreButton("##mas")) ImGui::OpenPopup("sendctx");
         }
         ImGui::PopID();
     }
@@ -546,8 +557,9 @@ void drawFxEditor(App& app) {
     Effect* e = app.project_.findEffect(app.selectedFx_, &chain);
     if (!e) {
         ImGui::TextDisabled("Ningún efecto seleccionado.");
-        ImGui::TextWrapped("Añade efectos con \"+ FX\" en las tiras del Mezclador o en el Inspector de una pista, "
-                           "y pulsa sobre su nombre para editarlo aquí.");
+        ImGui::TextWrapped("%s", phone::on() ? "En «Mezcla», despliega un canal, añádele un efecto y toca su nombre."
+                                             : "Añade efectos con \"+ FX\" en las tiras del Mezclador o en el Inspector de una pista, "
+                                               "y pulsa sobre su nombre para editarlo aquí.");
         ImGui::End();
         return;
     }
@@ -564,12 +576,12 @@ void drawFxEditor(App& app) {
     ImGui::PopStyleColor();
 
     bool en = e->enabled;
-    if (ImGui::Checkbox("Activo", &en)) {
+    if (ui::checkbox("Activo", &en)) {
         app.beginEdit(en ? "Activar efecto" : "Puentear efecto");
         e->enabled = en;
         app.endEdit();
     }
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Restablecer"));
     if (ImGui::Button("Restablecer")) {
         if (isPlugin) {
             resetPluginParams(app, *e);
@@ -580,7 +592,7 @@ void drawFxEditor(App& app) {
         }
     }
     ImGui::SetItemTooltip("Volver a los valores por defecto");
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Preajustes"));
     if (ImGui::Button("Preajustes")) {
         refreshPresets();
         ImGui::OpenPopup("presets");
@@ -596,7 +608,7 @@ void drawFxEditor(App& app) {
         return;
     }
     const int idx = int(e - chain->data());
-    ImGui::SameLine();
+    sameLineIfFits(2 * ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().ItemSpacing.x + buttonWidth("Quitar"));
     ImGui::BeginDisabled(idx == 0);
     if (ImGui::ArrowButton("##up", ImGuiDir_Up)) {
         app.beginEdit("Mover efecto");
@@ -655,6 +667,7 @@ void drawFxEditor(App& app) {
         const Track* src = app.project_.findTrack(e->sidechain);
         std::string owner;
         edit::findEffect(app.project_, eid, &owner);
+        alignLabel();
         ImGui::TextUnformatted("Sidechain");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
@@ -724,7 +737,7 @@ void drawFxEditor(App& app) {
             }
         } else if (pi.scale == FxScale::Toggle) {
             bool b = v >= 0.5f;
-            if (ImGui::Checkbox("##t", &b)) {
+            if (ui::checkbox("##t", &b)) {
                 app.beginEdit(label);
                 e->params[size_t(k)] = b ? 1.0f : 0.0f;
                 app.endEdit();
@@ -739,13 +752,12 @@ void drawFxEditor(App& app) {
                 e->params[size_t(k)] = fxClampParam(e->type, k, v);
                 app.endEdit();
             }
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && e->params[size_t(k)] != pi.def) {
+            if (!phone::touch()) ImGui::SetItemTooltip("Arrastra para cambiar. Clic derecho o pulsación larga: valor por defecto (%s).", fxFormatParam(e->type, k, pi.def).c_str());
+            if (fineTune(&v, pi.min, pi.max, pi.def, pi.scale == FxScale::Log, std::string(pi.name) + "  " + fxFormatParam(e->type, k, v))) {
                 app.beginEdit(label);
-                e->params[size_t(k)] = pi.def;
+                e->params[size_t(k)] = fxClampParam(e->type, k, v);
                 app.endEdit();
             }
-            ImGui::SetItemTooltip("Arrastra para cambiar. Clic derecho o pulsación larga: valor por defecto (%s).",
-                                  fxFormatParam(e->type, k, pi.def).c_str());
         }
         ImGui::EndDisabled();
         if (inactive) ImGui::SetItemTooltip("Sin efecto: el delay está sincronizado al tempo");
@@ -777,7 +789,7 @@ void drawFxEditor(App& app) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s", lat);
         ImGui::TextWrapped("Velocidad 0 ms = salto inmediato (efecto robótico); 50-200 ms suena más natural.");
-        ImGui::TextWrapped("Para corregir nota a nota usa SURGE TUNE (clic derecho en el clip o menú Ventanas).");
+        ImGui::TextWrapped("%s", phone::touch() ? "Para corregir nota a nota, toca el clip y pulsa «Afinar»." : "Para corregir nota a nota usa SURGE TUNE (clic derecho en el clip o menú Ventanas).");
         ImGui::PopStyleColor();
     }
     ImGui::End();

@@ -22,6 +22,7 @@
 #include "ui/app.h"
 #include "ui/command_search.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
@@ -38,8 +39,7 @@ using namespace surge::ui;
 void App::drawDialogs() {
     drawNewProjectDialog();
     drawFirstRun();
-    drawAudioSettings();
-    drawExportDialog();
+    if (!phone::on()) drawAudioSettings(), drawExportDialog();  // alli son herramientas a pantalla completa
     drawCommandPalette();
     drawAbout();
     drawQuitConfirm();
@@ -148,12 +148,16 @@ void App::drawAudioSettings() {
     const ImGuiViewport* vp0 = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(ImVec2(dialogWidth(600), std::min(760 * s, vp0->WorkSize.y - 16 * s)), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::Begin("Audio y dispositivos", &showAudioSettings_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
+    if (beginPanel("Audio y dispositivos", &showAudioSettings_, Icon::Gear, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
         static std::vector<std::string> outs;
         if (ImGui::IsWindowAppearing() || ImGui::Button("Volver a detectar dispositivos")) outs = engine_.outputDevices();
         ImGui::Separator();
-        ImGui::TextUnformatted("Salida");
-        labelGap(170);
+        const auto label = [this](const char* text) {
+            if (phone::touch() && !narrowScreen()) ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            labelGap(170);
+        };
+        label("Salida");
         ImGui::SetNextItemWidth(-1);
         if (ui::beginCombo("##out", settings_.outputDevice.empty() ? "Predeterminada del sistema"
                                                                       : settings_.outputDevice.c_str())) {
@@ -163,8 +167,7 @@ void App::drawAudioSettings() {
                 if (ImGui::Selectable(o.c_str(), o == settings_.outputDevice)) settings_.outputDevice = o;
             ImGui::EndCombo();
         }
-        ImGui::TextUnformatted("Búfer");
-        labelGap(170);
+        label("Búfer");
         ImGui::SetNextItemWidth(160 * s);
         if (ui::beginCombo("##buf", (std::to_string(settings_.bufferFrames) + " muestras").c_str())) {
             for (int b : bufferSizes())
@@ -172,18 +175,18 @@ void App::drawAudioSettings() {
                     settings_.bufferFrames = b;
             ImGui::EndCombo();
         }
-        ImGui::TextUnformatted("Frecuencia");
-        labelGap(170);
+        label("Frecuencia");
         if (hasProject_) {
+            alignLabel();
             ImGui::Text("%d Hz (la del proyecto)", project_.sampleRate);
             ImGui::SameLine();
             helpMarker("El dispositivo se abre a la frecuencia del proyecto. Si el hardware usa otra, el sistema "
                        "convierte automáticamente.");
         } else {
             int r = settings_.sampleRate == 44100 ? 0 : 1;
-            if (ImGui::RadioButton("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
+            if (ui::radio("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
             ImGui::SameLine();
-            if (ImGui::RadioButton("48 kHz", &r, 1)) settings_.sampleRate = 48000;
+            if (ui::radio("48 kHz", &r, 1)) settings_.sampleRate = 48000;
         }
         if (primaryButton("Aplicar", ImVec2(130 * s, 0))) applyAudioSettings();
         ImGui::SameLine();
@@ -223,7 +226,7 @@ void App::drawAudioSettings() {
         drawRecordingSection();
         ImGui::Spacing();
         if (platform::kIsWeb) dimText("El micrófono lo elige el navegador: se cambia en los permisos de la página.");
-        else pendingBadge("ASIO: pendiente (se usa WASAPI en Windows).");
+        else if (!phone::touch()) pendingBadge("ASIO: pendiente (se usa WASAPI en Windows).");
         if (st.nullBackend)
             ImGui::TextColored(vec(kYellow), "No se encontró ningún dispositivo de salida. El reloj del motor avanza, "
                                              "pero no suena nada.");
@@ -233,12 +236,30 @@ void App::drawAudioSettings() {
 
 // ---------------------------------------------------------------------------
 
+// «Ocupará unos 7 MB. », para lo que se ha elegido en Exportar.
+std::string App::exportSize(double tail) const {
+    const Clip* c = export_.range == 2 ? project_.findClip(selectedClip_) : nullptr;
+    const double frames = export_.range == 1 ? double(project_.loopEnd - project_.loopStart) : c ? double(c->length) : double(project_.contentEnd());
+    const double rate = export_.rate == 1 ? 44100 : export_.rate == 2 ? 48000 : project_.sampleRate;
+    // Por segundo y en estéreo. Un FLAC se queda en algo más de la mitad de su WAV, y un V0, cerca de 245 kb/s.
+    const double each[] = {rate * 4, rate * 6, rate * 8, rate * 2.4, rate * 3.9, 40000, 30600, 24000};
+    double files = 1;
+    if (export_.stems && !c) files = double(std::count_if(project_.tracks.begin(), project_.tracks.end(), [](const Track& t) { return !t.clips.empty(); }));
+    const double mb = files * (frames / std::max(1, project_.sampleRate) + tail) * each[std::clamp(export_.format, 0, 7)] / 1e6;
+    if (mb < 0.05) return {};
+    char text[64];
+    std::snprintf(text, sizeof text, mb < 3 ? "Ocupará unos %.1f MB. " : "Ocupará unos %.0f MB. ", mb);
+    for (char* p = text; *p; ++p)
+        if (*p == '.' && p[1] != ' ') *p = ',';
+    return text;
+}
+
 void App::drawExportDialog() {
     if (!showExport_) return;
     const float s = uiScale();
     ImGui::SetNextWindowSizeConstraints(ImVec2(dialogWidth(600), 0), ImVec2(dialogWidth(600), ImGui::GetMainViewport()->WorkSize.y));
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::Begin("Exportar###exportwin", &showExport_,
+    if (beginPanel("Exportar###exportwin", &showExport_, Icon::Export,
                      ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
         {
             // Si el informe hace crecer la ventana, se sube para que no salga de la pantalla.
@@ -252,11 +273,26 @@ void App::drawExportDialog() {
             ImGui::End();
             return;
         }
+        // En el teléfono, el botón se queda abajo, y al acabar sale la hoja de compartir.
+        const bool ph = phone::on();
+        const auto go = [&] {
+            if (export_.waiting) {
+                dimText("Esperando a que terminen de prepararse los audios. Empieza sola.");
+                if (sideButton("Cancelar", 110 * s)) export_.waiting = false;
+            } else if (!export_.running) {
+                if (primaryButton(ph ? "Sacar la canción" : "Exportar", ImVec2(ph ? -1 : 170 * s, 0))) startExport();
+            } else {
+                ImGui::ProgressBar(float(export_.progress ? export_.progress->fraction.load() : 0.0), ImVec2(-110 * s, tap(0)));
+                ImGui::SameLine();
+                if (ImGui::Button("Cancelar", ImVec2(-1, 0)) && export_.progress) export_.progress->cancel.store(true);
+            }
+        };
+        if (ph) ImGui::BeginChild("##opciones", ImVec2(0, -(tap(0) + ImGui::GetStyle().ItemSpacing.y) - (export_.waiting ? 2 * ImGui::GetTextLineHeightWithSpacing() : 0)));
         static bool typing = false;  // el nombre se puede dejar vacio mientras se escribe otro
         if (!export_.fileName[0] && !typing) std::snprintf(export_.fileName, sizeof export_.fileName, "%s", project_.name.c_str());
         ImGui::BeginDisabled(export_.running);
         auto label = [&](const char* text) {
-            ImGui::AlignTextToFramePadding();
+            if (!ph || !narrowScreen()) ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(text);
             labelGap(160);
         };
@@ -264,15 +300,16 @@ void App::drawExportDialog() {
         const bool hasLoop = project_.loopEnd > project_.loopStart;
         const bool hasClip = project_.findClip(selectedClip_) != nullptr;
         if ((export_.range == 1 && !hasLoop) || (export_.range == 2 && !hasClip)) export_.range = 0;
-        ImGui::RadioButton("Proyecto completo", &export_.range, 0);
+        ui::radio("Proyecto completo", &export_.range, 0);
         if (hasLoop) {
-            ImGui::SameLine();
-            ImGui::RadioButton("Zona de bucle", &export_.range, 1);
+            ui::sameLineIfFits(ui::markWidth("Zona de bucle"));
+            ui::radio("Zona de bucle", &export_.range, 1);
         }
         if (hasClip) {
-            ImGui::SameLine();
-            ImGui::RadioButton("Clip seleccionado", &export_.range, 2);
+            ui::sameLineIfFits(ui::markWidth("Clip seleccionado"));
+            ui::radio("Clip seleccionado", &export_.range, 2);
         }
+        double tail = 0;
         if (export_.range == 0) {
             // Misma estimacion que el grafo de render (cola hasta -60 dB de reverb y delay).
             auto chainTail = [&](const std::vector<Effect>& c) {
@@ -284,7 +321,7 @@ void App::drawExportDialog() {
             double tt = 0, bt = 0;
             for (const Track& t : project_.tracks) tt = std::max(tt, chainTail(t.inserts));
             for (const Bus& b : project_.buses) bt = std::max(bt, chainTail(b.inserts));
-            const double tail = std::min(60.0, tt + bt + chainTail(project_.masterInserts));
+            tail = std::min(60.0, tt + bt + chainTail(project_.masterInserts));
             if (tail > 0.0) {
                 ImGui::Dummy(ImVec2(1, 0));
                 labelGap(160);
@@ -295,30 +332,26 @@ void App::drawExportDialog() {
         static const char* fmts[] = {"WAV PCM 16 bits",      "WAV PCM 24 bits",          "WAV 32 bits flotante",
                                      "FLAC 16 bits",         "FLAC 24 bits",             "MP3 320 kb/s (CBR)",
                                      "MP3 V0 (VBR, ~245 kb/s)", "MP3 192 kb/s (CBR)"};
-        // En la web no hay codificador MP3 (la biblioteca LAME se carga solo en la app de escritorio).
-        const int nFmts = platform::kIsWeb ? 5 : 8;
-        if (export_.format >= nFmts) export_.format = 1;
         const bool isMp3 = export_.format >= 5;
         ImGui::SetNextItemWidth(220 * s);
-        ui::combo("##fmt", &export_.format, fmts, nFmts);
-        ImGui::SameLine();
+        ui::combo("##fmt", &export_.format, fmts, IM_ARRAYSIZE(fmts));
+        sameLineIfFits(markWidth("Suavizar (dither)"));
         ImGui::BeginDisabled(export_.format == 2 || isMp3);
-        ImGui::Checkbox("Suavizar (dither)", &export_.dither);
+        ui::checkbox("Suavizar (dither)", &export_.dither);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Al pasar a 16 o 24 bits, un ruido que no se oye evita que los finales suaves suenen sucios (TPDF). Mejor dejarlo puesto.");
-        if (platform::kIsWeb) {
+        {
             ImGui::Dummy(ImVec2(1, 0));
             labelGap(160);
-            ImGui::TextDisabled("MP3: solo en la app de PC.");
-        } else if (isMp3) {
             std::string why;
-            ImGui::Dummy(ImVec2(1, 0));
-            labelGap(160);
-            if (mp3Available(&why))
-                ImGui::TextDisabled("%s (LGPL, biblioteca aparte). Con pérdida.",
-                                    mp3EncoderVersion().c_str());
-            else
-                ImGui::TextColored(vec(kRed), "%s", why.c_str());
+            if (isMp3 && !mp3Available(&why)) {
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextColored(vec(why.rfind("Preparando", 0) == 0 ? kText2 : kRed), "%s", why.c_str());
+                ImGui::PopTextWrapPos();
+            } else {
+                const char* use = isMp3 ? "Para mandarla y para el móvil." : export_.format == 2 ? "Para seguir mezclándola en otro programa." : "Sin perder nada: para subirla a las tiendas.";
+                dimText("%s%s", exportSize(tail).c_str(), use);
+            }
         }
         label("Frecuencia");
         {
@@ -350,7 +383,7 @@ void App::drawExportDialog() {
             }
         }
         label("Normalizar");
-        ImGui::Checkbox("##norm", &export_.normalize);
+        ui::checkbox("##norm", &export_.normalize);
         ImGui::SameLine();
         ImGui::BeginDisabled(!export_.normalize);
         ImGui::SetNextItemWidth(120 * s);
@@ -360,7 +393,7 @@ void App::drawExportDialog() {
         const bool oneClip = export_.range == 2;
         bool stems = export_.stems && !oneClip;
         ImGui::BeginDisabled(oneClip);
-        if (ImGui::Checkbox("Exportar cada pista como archivo (stems)", &stems)) export_.stems = stems;
+        if (ui::checkbox("Exportar cada pista como archivo (stems)", &stems)) export_.stems = stems;
         ImGui::EndDisabled();
         if (oneClip) dimText("Sale solo ese clip, con los efectos de su pista y los del master.");
         label("Nombre");
@@ -368,28 +401,20 @@ void App::drawExportDialog() {
         ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
         typing = ImGui::IsItemActive();
         std::string dir = projectFile_.empty() ? settings_.projectsDir + "/Exports" : projectDir() + "/Exports";
-        if (platform::kIsWeb)
+        if (platform::kIsWeb && phone::touch())
+            dimText(stems ? "Al acabar puedes guardarlas o mandarlas, juntas en un ZIP." : "Al acabar puedes mandarla por WhatsApp o por donde quieras, o guardarla en este aparato.");
+        else if (platform::kIsWeb)
             dimText(stems ? "Se descargan juntas en un ZIP, en la carpeta de descargas del navegador." : "Se descarga en la carpeta de descargas del navegador.");
         else {
             ImGui::TextDisabled("Destino: %s", fitPath(dir, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Destino: ").x).c_str());
             ImGui::SetItemTooltip("%s", dir.c_str());
         }
         ImGui::EndDisabled();
-        ImGui::Separator();
-        if (export_.waiting) {
-            dimText("Esperando a que terminen de prepararse los audios. Empieza sola.");
-            if (sideButton("Cancelar", 110 * s)) export_.waiting = false;
-        } else if (!export_.running) {
-            if (primaryButton("Exportar", ImVec2(170 * s, 0))) startExport();
-        } else {
-            ImGui::ProgressBar(float(export_.progress ? export_.progress->fraction.load() : 0.0), ImVec2(-110 * s, 0));
-            ImGui::SameLine();
-            if (ImGui::Button("Cancelar", ImVec2(-1, 0)) && export_.progress) export_.progress->cancel.store(true);
-        }
+        if (!ph) ImGui::Separator(), go();
 
         // Informe con altura maxima: con muchas pistas se desplaza en lugar de salirse de la pantalla.
         if (!export_.results.empty()) {
-            ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, 300 * s));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, (ph ? 9000 : 300) * s));
             ImGui::BeginChild("##exportresults", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
         }
         for (size_t i = 0; i < export_.results.size(); ++i) {
@@ -416,7 +441,7 @@ void App::drawExportDialog() {
                 ImGui::Dummy(ImVec2(16 * s, ImGui::GetTextLineHeight()));
                 ImGui::SameLine();
                 ImGui::TextUnformatted(label);
-                ImGui::SameLine();
+                sameLineIfFits(96 * s);
             };
             chk(r.verify.reopened, "Reabierto");
             chk(r.verify.durationOk, "Duración");
@@ -439,11 +464,12 @@ void App::drawExportDialog() {
                                    r.levels.samplePeakDb);
             else if (r.levels.truePeakDb > 0.0)
                 ImGui::TextColored(vec(kYellow), "Aviso: hay picos entre muestras por encima de 0 dBTP (posible saturación al convertir).");
-            if (!platform::kIsWeb && ImGui::SmallButton("Abrir carpeta"))
+            if (!platform::kIsWeb && ui::smallButton("Abrir carpeta"))
                 platform::revealInFileManager(pathToUtf8(r.path.parent_path()));
             ImGui::PopID();
         }
         if (!export_.results.empty()) ImGui::EndChild();
+        if (ph) ImGui::EndChild(), go();
     }
     ImGui::End();
 }
@@ -451,7 +477,7 @@ void App::drawExportDialog() {
 // ---------------------------------------------------------------------------
 
 void App::drawMonitor() {
-    if (ImGui::Begin("Monitor del sistema###monitor", &showMonitor_)) {
+    if (beginPanel("Monitor del sistema###monitor", &showMonitor_, Icon::Monitor)) {
         auto st = engine_.stats();
         static SystemInfo si = querySystemInfo();
         static float hist[120] = {};
@@ -882,7 +908,7 @@ void App::registerCommands() {
                      r = "Duplicada: " + b.name;
                      return true;
                  }
-             r = "El cursor no está en ninguna parte: márcalas con doble clic encima de la regla";
+             r = phone::touch() ? "El cursor no está en ninguna parte: tócala, o ponla tocando encima de la regla" : "El cursor no está en ninguna parte: márcalas con doble clic encima de la regla";
              return false;
          }},
         {"time.insert", "Insertar compases vacíos en el cursor, en todas las pistas", "compases", [this, needProject](const std::string& a, std::string& r) {
@@ -1785,8 +1811,8 @@ void App::registerCommands() {
                  int f = -1;
                  for (const auto& [k, v] : fm)
                      if (a == k) f = v;
-                 if (f < 0 || (platform::kIsWeb && f >= 5)) {
-                     r = f < 0 ? "Formato desconocido: " + a : "MP3: solo en la app de PC";
+                 if (f < 0) {
+                     r = "Formato desconocido: " + a;
                      return false;
                  }
                  export_.format = f;
@@ -1990,7 +2016,7 @@ bool App::runCommand(const std::string& line, std::string& result) {
 // Una fila del buscador: icono, frase, valor en gris y tecla a la derecha. Devuelve true al hacer clic.
 static bool paletteRow(int id, Icon icon, const std::string& text, const std::string& value, const char* keys, bool selected,
                        bool scroll, bool& hovered, float s) {
-    const float h = ImGui::GetTextLineHeight() + 14.0f * s;
+    const float h = tap(ImGui::GetTextLineHeight() + 14.0f * s);
     const float w = ImGui::GetContentRegionAvail().x;
     ImGui::PushID(id);
     const ImVec2 a = ImGui::GetCursorScreenPos();
@@ -2007,7 +2033,7 @@ static bool paletteRow(int id, Icon icon, const std::string& text, const std::st
     drawIcon(dl, icon, ImVec2(a.x + pad + 8.0f * s, a.y + h * 0.5f), 15.0f * s,
              col(selected ? kVioletHi : kText2));
     float right = b.x - pad;
-    if (keys && *keys) {
+    if (keys && *keys && !phone::touch()) {
         const ImVec2 ks = ImGui::CalcTextSize(keys);
         const float kx = right - ks.x - 12.0f * s;
         dl->AddRectFilled(ImVec2(kx, a.y + h * 0.18f), ImVec2(right, b.y - h * 0.18f), col(kText, 0.07f), 5.0f * s);
@@ -2118,7 +2144,7 @@ void App::drawCommandPalette() {
     paletteSel_ = std::clamp(paletteSel_, 0, std::max(0, int(rows.size()) - 1));
 
     int chosen = enter && !rows.empty() ? paletteSel_ : -1;
-    const float rowH = ImGui::GetTextLineHeight() + 14.0f * s;
+    const float rowH = tap(ImGui::GetTextLineHeight() + 14.0f * s);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2 * s));
     ImGui::BeginChild("##filas", ImVec2(0, std::min(float(rows.size()), narrowScreen() ? 6.0f : 9.0f) * (rowH + 2 * s) + 2));
     for (int i = 0; i < int(rows.size()); ++i) {
@@ -2149,6 +2175,7 @@ void App::drawCommandPalette() {
         } else {
             const std::string last = toasts_.empty() ? std::string() : toasts_.back().text;
             const size_t told = toasts_.size();
+            const bool* const tool = phone::on() ? phoneTool() : nullptr;
             const bool ok = runCommand(r.line, paletteResult_);
             const bool said = toasts_.size() != told || (told && toasts_.back().text != last);  // ya lo ha contado la propia orden
             paletteFailed_ = !ok;
@@ -2157,7 +2184,8 @@ void App::drawCommandPalette() {
                 paletteRecent_.erase(std::remove(paletteRecent_.begin(), paletteRecent_.end(), name), paletteRecent_.end());
                 paletteRecent_.insert(paletteRecent_.begin(), name);
                 if (paletteRecent_.size() > 6) paletteRecent_.resize(6);
-                if (!said) toast(paletteResult_, kGreen, 4);
+                const bool seen = phone::on() && phoneTool() != tool;  // ha abierto una herramienta a pantalla completa: no hace falta decirlo
+                if (!said && !seen) toast(paletteResult_, kGreen, 4);
                 ImGui::CloseCurrentPopup();
             } else {
                 paletteFocus_ = true;
@@ -2174,7 +2202,7 @@ void App::drawCommandPalette() {
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     if (!asking && escape) ImGui::CloseCurrentPopup();
     if (asking) {
-        if (ImGui::SmallButton("Volver") || escape) {
+        if (ui::smallButton("Volver") || escape) {
             paletteAsk_ = -1;
             paletteQuery_[0] = 0;
             paletteSel_ = 0;
@@ -2191,12 +2219,12 @@ void App::drawCommandPalette() {
 // ---------------------------------------------------------------------------
 
 void App::drawHistoryPanel() {
-    if (ImGui::Begin("Historial###history", &showHistory_)) {
+    if (beginPanel("Historial###history", &showHistory_, Icon::Undo)) {
         ImGui::PushFont(fonts().semibold);
         ImGui::TextUnformatted("Revisiones");
         ImGui::PopFont();
         static char label[96] = "";
-        ImGui::SetNextItemWidth(-130 * uiScale());
+        ImGui::SetNextItemWidth((phone::touch() ? -156 : -130) * uiScale());
         ImGui::InputTextWithHint("##revlbl", "descripción (opcional)", label, sizeof label);
         ImGui::SameLine();
         if (ImGui::Button("Guardar revisión", ImVec2(-1, 0))) {
@@ -2214,10 +2242,11 @@ void App::drawHistoryPanel() {
                                                                     : "Aún no hay revisiones.");
         for (auto it = revs.rbegin(); it != revs.rend(); ++it) {
             ImGui::PushID(it->c_str());
+            alignLabel();
             ImGui::TextUnformatted(pathToUtf8(pathFromUtf8(*it).stem()).c_str());
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 70 * uiScale() + ImGui::GetCursorPosX() -
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x - (phone::touch() ? 92 : 70) * uiScale() + ImGui::GetCursorPosX() -
                             ImGui::GetCursorPosX());
-            if (ImGui::SmallButton("Restaurar")) {
+            if (ui::smallButton("Restaurar")) {
                 std::string err;
                 if (restoreRevision(*it, err))
                     toast("Revisión restaurada (Ctrl+Z vuelve al estado anterior)", kGreen);
@@ -2255,6 +2284,7 @@ void App::drawAbout() {
         ImGui::BulletText("SDL2 - zlib");
         ImGui::BulletText("miniaudio - dominio público / MIT-0");
         ImGui::BulletText("nlohmann/json - MIT");
+        ImGui::BulletText("LAME, para los MP3 - LGPL 2, biblioteca aparte (lame.sourceforge.io)");
         ImGui::BulletText("Inter y JetBrains Mono - SIL Open Font License 1.1");
         if (ImGui::Button("Cerrar")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -2341,7 +2371,7 @@ void App::drawPathPrompt() {
         if (!pathPromptName_) dimText("No hay diálogo de archivos del sistema disponible. También puedes usar el Navegador.");
         ImGui::Spacing();
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::IsWindowAppearing() && mayFocus()) ImGui::SetKeyboardFocusHere();
         const bool enter = ImGui::InputText("##p", pathPromptBuf_, sizeof pathPromptBuf_, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::Spacing();
         ImGui::BeginDisabled(!pathPromptBuf_[0]);
@@ -2402,13 +2432,13 @@ void App::drawProjectList() {
         loose = false;
     };
     if (showProjectList_) {
-        ImGui::OpenPopup("Mis proyectos");
+        ImGui::OpenPopup("###misproyectos");
         showProjectList_ = false;
         read();
     }
     const float s = uiScale();
     centreNext(640);
-    if (!ImGui::BeginPopupModal("Mis proyectos", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize)) return;
+    if (!ImGui::BeginPopupModal(phone::on() ? "Mis canciones###misproyectos" : "Mis proyectos###misproyectos", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize)) return;
     if (shelf.measureNext()) animating_ = true;
     if (platform::kIsWeb) {
         uint64_t used = 0, quota = 0;
@@ -2432,7 +2462,7 @@ void App::drawProjectList() {
 
     std::string open;
     const auto& list = shelf.items();
-    const float rowH = 50 * s, small = 28 * s;
+    const float rowH = (phone::touch() ? 62 : 50) * s, small = tap(28 * s);
     const float most = std::max(rowH * 2, ImGui::GetMainViewport()->WorkSize.y - 250 * s);
     ImGui::BeginChild("##plist", ImVec2(0, std::clamp(rowH * float(list.size()), 34 * s, std::min(400 * s, most))));
     if (list.empty()) ImGui::TextDisabled("Todavía no hay proyectos guardados.");

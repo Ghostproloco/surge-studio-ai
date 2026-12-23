@@ -43,7 +43,8 @@ no es mingw. Pendiente de verificar.
 Necesita emsdk (probado con Emscripten 7.0.5):
 ```
 source <emsdk>/emsdk_env.sh
-tools/build_web.sh          # deja dist/web/app/{index.html,surge.js,surge.wasm,surge.data}
+tools/build_lame.sh web     # build/lame/web/: el codificador MP3, aparte (si falta, lo llama build_web.sh)
+tools/build_web.sh          # deja dist/web/app/: index.html, surge.js, surge.wasm, surge.data, obrero.js, lame.js, lame.wasm (con su licencia y su código), app.webmanifest e icono-*.png
 ```
 Si la red no deja descargar el port de SDL2, clona SDL `release-2.32.10` y usa
 `EMCC_LOCAL_PORTS="sdl2=/ruta/a/SDL"`. La página `web/app.html` es la plantilla

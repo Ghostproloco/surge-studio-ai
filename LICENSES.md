@@ -6,14 +6,14 @@ Los textos completos están en `licenses/` y se copian junto al ejecutable.
 
 | Componente | Versión | Uso | Licencia | Obligaciones |
 |---|---|---|---|---|
-| Dear ImGui (rama docking) | 1.91.9 | Interfaz | MIT | Conservar aviso de copyright |
+| Dear ImGui (rama docking) | 1.91.9 | Interfaz | MIT | Conservar aviso de copyright. Parche propio al abrir y cerrar ventanas (ver abajo) |
 | SDL2 | 2.30.11 | Ventana, entrada, OpenGL | zlib | Ninguna obligatoria (se agradece mención) |
 | miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Parches propios en Web Audio y en la captura de PulseAudio (ver abajo) |
 | nlohmann/json | 3.11.3 | Proyecto y ajustes JSON | MIT | Conservar aviso |
 | Inter | 4.1 | Tipografía de la interfaz | SIL OFL 1.1 | No vender la fuente por separado; conservar licencia |
 | JetBrains Mono | 2.304 | Tipografía numérica | SIL OFL 1.1 | Igual que Inter |
 | VST 3 SDK de Steinberg (solo `pluginterfaces`) | 3.8 (commit 3cdf9ca5) | Interfaces para alojar plugins VST3 | MIT | Conservar aviso (`licenses/VST3SDK-MIT.txt`). "VST" es marca de Steinberg: no se usa el logotipo |
-| LAME | 3.100 | Codificador MP3 (v1.0), **biblioteca aparte cargada en tiempo de ejecución** | GNU LGPL 2.0 o posterior | No se enlaza ni se incluyen sus cabeceras; se distribuye `libmp3lame-0.dll` con su licencia (`licenses/LAME-LGPL.txt`) y su código fuente (`licenses/lame-3.100.tar.gz`); se puede sustituir la DLL. Único cambio: de compilación (`third_party/lame/README.md`) |
+| LAME | 3.100 | Codificador MP3 (v1.0), **biblioteca aparte cargada en tiempo de ejecución** | GNU LGPL 2.0 o posterior | No se enlaza ni se incluyen sus cabeceras; se distribuye `libmp3lame-0.dll` con su licencia (`licenses/LAME-LGPL.txt`) y su código fuente (`licenses/lame-3.100.tar.gz`); se puede sustituir la DLL. En la web es otro módulo (`lame.js` y `lame.wasm`), que va con su licencia y su código fuente en la misma carpeta. Único cambio: de compilación (`third_party/lame/README.md`) |
 | NSIS | 3.09 | Generar el instalador de Windows (v1.0) | zlib/libpng (el código que queda en el instalador) | Ninguna obligatoria |
 | mingw-w64 runtime (libgcc, libstdc++, winpthreads) | del compilador | Ejecutable Windows (enlazado estático) | GPL con excepción de runtime / MIT-ZPL | Sin obligaciones para el programa |
 
@@ -159,3 +159,9 @@ si se abre la entrada con tantos canales como tiene la fuente, se usa el mapa de
 fuente. Antes se pedía el mapa AIFF y PulseAudio remezclaba por posiciones (con 4 entradas, la 2 traía
 parte de la 1 y la 3 y la 4 se mezclaban): ahora cada entrada de la interfaz llega tal cual.
 
+### Parche local de Dear ImGui (ventanas)
+
+`third_party/imgui/imgui.cpp` lleva tres llamadas marcadas con `SURGE STUDIO PATCH` en `Begin` y `End`: avisan de cada
+ventana que se abre y se cierra. Con ellas, en el teléfono los menús salen desde abajo, los globos no se salen de la
+pantalla y las preguntas caben (`ui/mobile/phone.cpp`). En el ordenador no hacen nada. La licencia MIT permite modificarlo
+conservando el aviso.

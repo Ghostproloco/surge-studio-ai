@@ -561,7 +561,7 @@ static void fineSection(App& app, voice::VoiceCard* card) {
         ImGui::SetItemTooltip("%s\nClic derecho: valor normal.", tip);
         ImGui::PopID();
     };
-    ImGui::Checkbox("Cuidar la naturalidad", &p.natural);
+    ui::checkbox("Cuidar la naturalidad", &p.natural);
     ImGui::SetItemTooltip("Iguala el nivel antes de analizar, mantiene tus consonantes y respiraciones y sigue la fuerza de cada sílaba.\n"
                           "Sin esto queda la conversión RVC de siempre.");
     if (p.natural) {

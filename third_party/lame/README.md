@@ -11,3 +11,5 @@
 - Unico cambio, solo de compilacion: en `include/libmp3lame.sym` se quitan
   `lame_init_old`, `hip_*` y `lame_decode*` (no existen sin decodificador y MinGW no enlaza).
 - Opciones: `--enable-shared --disable-static --disable-frontend --disable-decoder`.
+- En la web: `tools/build_lame.sh web` lo compila como otro módulo de WebAssembly (`lame.js` y `lame.wasm`). La página lo carga aparte del
+  programa y se puede sustituir por otro con las mismas funciones. Se publica con su licencia y con `lame-3.100.tar.gz` al lado.

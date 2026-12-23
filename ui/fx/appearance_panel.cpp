@@ -6,6 +6,7 @@
 
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/fx/fx.h"
 #include "ui/theme/theme.h"
 
@@ -114,8 +115,8 @@ void App::drawAppearance() {
 
     section("Color de acento");
     for (const Accent& ac : accents()) {
-        const float d = 28 * s;
-        if (&ac != &accents().front()) ImGui::SameLine(0, gap);
+        const float n = float(accents().size()), d = std::min(tap(28 * s), (W - 2 * s * n) / n);
+        if (&ac != &accents().front()) ImGui::SameLine(0, std::min(gap, (W - d * n) / n));
         const unsigned c = ac.color ? ac.color : currentPalette().accent;
         const ImVec2 a = ImGui::GetCursorScreenPos(), m(a.x + d * 0.5f, a.y + d * 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, d * 0.5f);
@@ -148,10 +149,8 @@ void App::drawAppearance() {
     if (ui::sliderFloat("##intensidad", &pct, 0.0f, 100.0f, "Intensidad %.0f %%")) settings_.rgbIntensity = pct / 100.0f;
     if (settings_.rgbMode == 4) {
         ImGui::SameLine();
-        const ImVec4 v = vec(settings_.rgbColor ? settings_.rgbColor : kViolet);
-        float c3[3] = {v.x, v.y, v.z};
-        if (ImGui::ColorEdit3("Color de la luz", c3, ImGuiColorEditFlags_NoInputs))
-            settings_.rgbColor = (unsigned(c3[0] * 255 + 0.5f) << 16) | (unsigned(c3[1] * 255 + 0.5f) << 8) | unsigned(c3[2] * 255 + 0.5f);
+        unsigned light = settings_.rgbColor ? settings_.rgbColor : kViolet;
+        if (colorSquare("Color de la luz", &light)) settings_.rgbColor = light;
     }
     ImGui::EndDisabled();
     if (hc) ImGui::TextColored(vec(kText2), "El tema de alto contraste usa contornos solidos en lugar de luces.");
@@ -159,15 +158,15 @@ void App::drawAppearance() {
     section("Al pulsar");
     static const char* kClicks[3] = {"Nada", "Discreto", "Completo"};
     const bool roomy = W > 520 * s;
-    const ImVec2 cb(roomy ? 112 * s : (W - 2 * gap) / 3, 30 * s);
+    const ImVec2 cb(roomy ? 112 * s : (W - 2 * gap) / 3, tap(30 * s));
     for (int i = 0; i < 3; ++i) {
         if (i) ImGui::SameLine(0, gap);
         if (chipButton(kClicks[i], settings_.clickFx == i, kViolet, cb)) settings_.clickFx = i;
     }
     if (roomy) ImGui::SameLine(0, gap * 2);
-    primaryButton("Pruébalo aquí", ImVec2(ImGui::GetContentRegionAvail().x, 30 * s));
+    primaryButton("Pruébalo aquí", ImVec2(ImGui::GetContentRegionAvail().x, tap(30 * s)));
     bool calm = reducedMotion();
-    if (ImGui::Checkbox("Reducir movimiento y destellos", &calm)) settings_.reduceMotion = calm ? 1 : 0;
+    if (ui::checkbox("Reducir movimiento y destellos", &calm)) settings_.reduceMotion = calm ? 1 : 0;
     if (settings_.reduceMotion < 0 && calm) {
         ImGui::SameLine();
         ImGui::TextColored(vec(kText2), "(lo pide tu sistema)");

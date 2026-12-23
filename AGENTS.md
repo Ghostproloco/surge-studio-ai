@@ -123,6 +123,10 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   1.12: `services/producer/language.*` y `lexicon.h` (el intérprete de SURGE PRODUCER; sustituye al de `producer.cpp`), `services/producer/mix_moves.*` (arreglos de mezcla sobre `Project`),
   `ui/producer/producer_commands.cpp` (sus órdenes de la paleta), `services/song/song_find.cpp` (de «el segundo verso» a sus líneas) y los bancos de frases `tests/data/producer_*.tsv`
   (prueba `producer_frases`); `services/producer/ear.*` y `ear_opinion.cpp` (escuchar la canción y decir qué falla) y `ui/producer/producer_listen.cpp`. Ver `docs/PRODUCER_AI.md`.
+  Teléfono y tableta: `ui/mobile/`. `phone::touch()` (se usa con el dedo) y `phone::on()` (además, es un teléfono) deciden; sin dedo no cambia nada. `touch.*` entiende los dedos y `phone_layout.*` reparte la
+  pantalla (los dos sin interfaz, con pruebas); `finger.*` lo convierte en ratón, desplazamiento o lienzo; `phone.*`, las piezas y los menús; `phone_shell.cpp` y `phone_mixer.cpp`, las pantallas. Normas: nada que
+  solo se pueda con el botón derecho, el ratón encima, una tecla o doble clic; objetivos de 44 px (`ui::tap`); casillas, botones pequeños y nombres de campo con `ui::checkbox`, `ui::radio`, `ui::smallButton`,
+  `ui::titled`; lo que se arrastra lo dice con `finger::item` o `finger::area`. Se prueba con `SURGE_PHONE=390x844` en el escritorio. Ver `docs/WEB.md`.
 - `tests/unit/` pruebas (marco mínimo propio, sin dependencias).
 
 ## Flujo

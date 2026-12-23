@@ -40,7 +40,7 @@ struct ProducerContext {
     double bpm = 120.0;
     float masterVolumeDb = 0.0f;
     bool masteringActive = false;
-    bool web = false;                // versión web: sin MP3 ni separación de pistas
+    bool web = false;                // versión web: sin separación de pistas, enlaces ni nada del motor de voz
     std::vector<std::string> buses;  // nombres de los buses
     std::string key;                 // tonalidad declarada
     std::vector<ProducerSection> sections;

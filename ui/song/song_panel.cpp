@@ -13,6 +13,7 @@
 #include "services/util/paths.h"
 #include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/fx/fx.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
@@ -59,10 +60,10 @@ void toRight(float width) {
 int row(const char* label, const char* id, int on, const char* const items[], int n, float s, const char* tip) {
     const float w = ImGui::GetContentRegionAvail().x, x = 84 * s;
     const ImVec2 a = ImGui::GetCursorScreenPos();
-    if (w > 300 * s) {   // el nombre, a media altura de sus botones
-        const float lh = ImGui::GetTextLineHeight();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(a.x, a.y + (30 * s - lh) * 0.5f), col(kText), label);
-        ImGui::Dummy(ImVec2(x - 8 * s, 30 * s));
+    if (w > (phone::touch() ? 460 : 300) * s) {   // el nombre, a media altura de sus botones
+        const float lh = ImGui::GetTextLineHeight(), h = tap(30 * s);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(a.x, a.y + (h - lh) * 0.5f), col(kText), label);
+        ImGui::Dummy(ImVec2(x - 8 * s, h));
         if (tip) ImGui::SetItemTooltip("%s", tip);
         ImGui::SetCursorScreenPos(ImVec2(a.x + x, a.y));
     } else {
@@ -105,7 +106,7 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     ImGui::TextUnformatted("Altura");
     ImGui::SetItemTooltip("La canción entera más aguda o más grave, voz y música. La melodía es la misma.");
     ImGui::SameLine(ImGui::GetCursorStartPos().x + (roomy ? 84 * s : 60 * s));
-    if (iconButton("##baja", Icon::Back, 27 * s, false, r.transpose <= -SongRequest::kMaxTranspose, "Un semitono más grave")) --r.transpose;
+    if (iconButton("##baja", Icon::Back, tap(27 * s), false, r.transpose <= -SongRequest::kMaxTranspose, "Un semitono más grave")) --r.transpose;
     ImGui::SameLine(0, 6 * s);
     const std::string h = heightText(r.transpose);
     ImGui::AlignTextToFramePadding();
@@ -113,10 +114,11 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     ImGui::SetCursorPosX(x + std::max(0.0f, (w - ImGui::CalcTextSize(h.c_str()).x) * 0.5f));
     ImGui::TextUnformatted(h.c_str());
     ImGui::SameLine(x + w + 6 * s);
-    if (iconButton("##sube", Icon::Forward, 27 * s, false, r.transpose >= SongRequest::kMaxTranspose, "Un semitono más aguda")) ++r.transpose;
+    if (iconButton("##sube", Icon::Forward, tap(27 * s), false, r.transpose >= SongRequest::kMaxTranspose, "Un semitono más aguda")) ++r.transpose;
     if (now.ok) {
         const std::string t = "De " + noteText(now.low) + " a " + noteText(now.high);
         ImGui::SameLine(0, 10 * s);
+        ImGui::AlignTextToFramePadding();
         if (ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize(t.c_str()).x) ImGui::TextDisabled("%s", t.c_str());
         else ImGui::NewLine();
     }
@@ -187,10 +189,11 @@ void notices(App& app, float maxHeight) {
     std::string next;
     bool every = false;
     if (fixes > 1) {
-        toRight(ImGui::CalcTextSize("Arreglar todo").x + 14 * s);
-        every = ImGui::SmallButton("Arreglar todo");
+        toRight(ImGui::CalcTextSize("Arreglar todo").x + (phone::touch() ? 22 : 14) * s);
+        every = ui::smallButton("Arreglar todo");
     }
-    ImGui::BeginChild("##avisos", ImVec2(0, maxHeight));
+    if (phone::on()) ImGui::BeginChild("##avisos", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
+    else ImGui::BeginChild("##avisos", ImVec2(0, maxHeight));
     for (size_t i = 0; i < all.size(); ++i) {
         const song::Notice& n = all[i];
         ImGui::PushID(int(i));
@@ -203,8 +206,9 @@ void notices(App& app, float maxHeight) {
         ImGui::PopStyleColor();
         if (!n.fix.empty()) {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 20 * s);
-            if (ImGui::SmallButton("Arreglar")) next = song::withLyricLine(sg.lyrics, n.source, n.fix);
+            if (ui::smallButton("Arreglar")) next = song::withLyricLine(sg.lyrics, n.source, n.fix);
             ImGui::SameLine(0, 8 * s);
+            if (phone::touch()) ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", fitText(("«" + n.fix + "»").c_str(), ImGui::GetContentRegionAvail().x).c_str());
         }
         ImGui::PopID();
@@ -233,6 +237,17 @@ void openLyrics(App& app) {
     }
 }
 
+// Lo que haya copiado, a la letra: si ya había algo, debajo.
+void pasteLyrics(App& app) {
+    platform::askClipboard([&app](const std::string& text) {
+        if (blank(text)) return app.toast("No hay ninguna letra copiada. Cópiala en la otra app y vuelve.", kYellow, 6);
+        std::string& now = app.sg_->lyrics;
+        const std::string before = now;
+        now = blank(now) ? text : now + "\n\n" + text;
+        if (!blank(before)) app.offer("La letra copiada se ha puesto debajo de la que había.", {{"Quitarla", [&app, before] { app.sg_->lyrics = before; }}}, kGreen, 8);
+    });
+}
+
 void lyricsColumn(App& app, float height) {
     auto& sg = *app.sg_;
     const float s = app.uiScale();
@@ -242,26 +257,32 @@ void lyricsColumn(App& app, float height) {
     const bool offer = !blank(project) && blank(sg.lyrics);
     const bool mark = sg.letter.ok() && !sg.letter.marked && !blank(sg.lyrics);
     const auto width = [&](const char* t) { return ImGui::CalcTextSize(t).x + 14 * s; };
+    if (phone::on()) {  // en su propia fila, y pegar, a la vista
+        if (ui::smallButton("Pegar")) pasteLyrics(app);
+        ImGui::SameLine();
+    } else
     toRight(width("Abrir archivo...") + (offer ? width("La del proyecto") + 6 * s : 0) + (mark ? width("Marcar las partes") + 6 * s : 0));
     if (offer) {
-        if (ImGui::SmallButton("La del proyecto")) sg.lyrics = project;
+        if (ui::smallButton("La del proyecto")) sg.lyrics = project;
         ImGui::SetItemTooltip("La letra que ya tiene tu proyecto en el apuntador");
-        ImGui::SameLine(0, 6 * s);
+        if (phone::on()) sameLineIfFits(buttonWidth("Abrir archivo..."));
+        else ImGui::SameLine(0, 6 * s);
     }
     if (mark) {
-        if (ImGui::SmallButton("Marcar las partes")) {
+        if (ui::smallButton("Marcar las partes")) {
             const std::string before = std::exchange(sg.lyrics, song::withMarks(sg.lyrics, sg.letter));
             app.offer("Ya se ve qué es cada parte. Cambia los nombres si quieres otra cosa.", {{"Quitar los nombres", [&app, before] { app.sg_->lyrics = before; }}}, kGreen, 12);
         }
         ImGui::SetItemTooltip("Escribe en la letra cuál es cada estrofa y cuál el estribillo, para que lo puedas cambiar");
-        ImGui::SameLine(0, 6 * s);
+        if (phone::on()) sameLineIfFits(buttonWidth("Abrir archivo..."));
+        else ImGui::SameLine(0, 6 * s);
     }
-    if (ImGui::SmallButton("Abrir archivo...")) openLyrics(app);
+    if (ui::smallButton("Abrir archivo...")) openLyrics(app);
     const size_t warn = (sg.draft.ok ? sg.draft.notices : sg.letter.notices).size();
     const float notes = blank(sg.lyrics) || warn == 0 ? 0 : std::min(118.0f, 24.0f + 40.0f * float(warn)) * s;
     const float used = ImGui::GetCursorPosY() - top, below = 56 * s + (notes > 0 ? notes + 30 * s : 0);
     if (ImGui::IsWindowAppearing() && mayFocus() && blank(sg.lyrics)) ImGui::SetKeyboardFocusHere();
-    inputMultiline("##letra", &sg.lyrics, ImVec2(-1, std::max(90 * s, height - used - below)),
+    inputMultiline("##letra", &sg.lyrics, ImVec2(-1, std::max((phone::on() ? 190 : 90) * s, height - used - below)),
                    "Escribe o pega aquí la letra, una línea por verso.\n\nSi quieres, marca las partes:\n[Verso]\n[Estribillo]\n[Puente]\n\nLo que pongas entre (paréntesis) lo cantan los coros.");
     form(app, sg.draft, 22 * s);
     if (blank(sg.lyrics)) {
@@ -344,7 +365,7 @@ void styleColumn(App& app) {
         songui::read(app, true);
     }
     if (app.hasProject_ && hasOwnMaterial(app.project_)) {
-        ImGui::Checkbox("Al tempo de lo que ya tengo", &sg.toSong);
+        ui::checkbox("Al tempo de lo que ya tengo", &sg.toSong);
         ImGui::SetItemTooltip("Tu proyecto ya tiene algo grabado: la canción se hace a %s BPM%s y no se le cambia el tempo.", bpmText(app.project_.bpm).c_str(), app.project_.key.empty() ? "" : " y en su tono");
     }
 }
@@ -353,10 +374,10 @@ void createFooter(App& app) {
     auto& sg = *app.sg_;
     const float s = app.uiScale();
     if (blank(sg.lyrics)) sg.mine = false;
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * s);
+    if (!phone::on()) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * s);
     ImGui::AlignTextToFramePadding();
     ImGui::BeginDisabled(blank(sg.lyrics));
-    ImGui::Checkbox("La letra es mía o tengo permiso para usarla", &sg.mine);
+    ui::checkbox("La letra es mía o tengo permiso para usarla", &sg.mine);
     ImGui::EndDisabled();
     const bool voice = sg.sing && songui::blocked(app).empty() && songui::singer(app);
     const char* const label = voice ? "Crear y cantar" : "Crear la canción";
@@ -369,6 +390,12 @@ void createFooter(App& app) {
     else if (sg.now.has) t = "Cambia la canción que hay por esta";
     else if (!app.project_.beat.empty()) t = "Cambia la instrumental que hay por la suya";
     else if (!voice) t = "Unos " + std::to_string(std::max(1, int(std::ceil(sg.musicSeconds)))) + " s";
+    if (phone::on()) {  // a todo lo ancho, y en el propio botón, por qué no se puede todavía
+        ImGui::BeginDisabled(!ready);
+        if (primaryButton((ready ? std::string(label) + "###crear" : fitText(t.c_str(), ImGui::GetContentRegionAvail().x - 34 * s) + "###crear").c_str(), ImVec2(-1, 0))) songui::create(app);
+        ImGui::EndDisabled();
+        return;
+    }
     const float bw = 170 * s, left = ImGui::GetContentRegionAvail().x;
     // Si no caben los dos en la misma línea, el botón baja.
     if (ImGui::GetItemRectSize().x + bw + 30 * s < left) ImGui::SameLine();
@@ -405,12 +432,15 @@ void creating(App& app) {
         createFooter(app);
         return;
     }
-    ImGui::BeginChild("##todo");
+    // En el teléfono, el botón de crear se queda abajo (escribiendo, el teclado ya quita bastante sitio).
+    const float fixed = !phone::on() ? 0 : phone::state().in.keyboard > 0 ? 0.0f : 2 * tap(0) + 2 * ImGui::GetStyle().ItemSpacing.y;
+    ImGui::BeginChild("##todo", ImVec2(0, -fixed));
     lyricsColumn(app, 330 * s);
     ImGui::Dummy(ImVec2(0, 6 * s));
     styleColumn(app);
-    createFooter(app);
+    if (!phone::on()) createFooter(app);
     ImGui::EndChild();
+    if (fixed > 0) createFooter(app);
     (void)sg;
 }
 
@@ -469,10 +499,10 @@ void stageBar(App& app, const voice::SingProgress& w) {
     dl->AddText(ImVec2(x, sub.empty() ? a.y + (h - lh) * 0.5f : a.y + 11 * s), col(kText), fitText(title.c_str(), right - x - 10 * s).c_str());
     ImGui::PopFont();
     if (!sub.empty()) dl->AddText(ImVec2(x, a.y + 31 * s), col(kText2), fitText(sub.c_str(), right - x - 10 * s).c_str());
-    ImGui::SetCursorScreenPos(ImVec2(b.x - bw - 12 * s, a.y + (h - 30 * s) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(b.x - bw - 12 * s, a.y + (h - tap(30 * s)) * 0.5f));
     const bool stopping = sg.cancel->load();
     ImGui::BeginDisabled(stopping);
-    if (ImGui::Button(stopping ? "Parando..." : "Cancelar", ImVec2(bw, 30 * s))) songui::cancel(app);
+    if (ImGui::Button(stopping ? "Parando..." : "Cancelar", ImVec2(bw, tap(30 * s)))) songui::cancel(app);
     ImGui::EndDisabled();
     ImGui::SetCursorScreenPos(ImVec2(a.x, b.y));
     ImGui::Dummy(ImVec2(wd, 3 * s));
@@ -583,18 +613,27 @@ struct LineLook {
 void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool choir, Act& act) {
     auto& sg = *app.sg_;
     const Song& d = sg.now.song;
-    const float s = app.uiScale(), h = 31 * s, w = ImGui::GetContentRegionAvail().x, ic = 24 * s;
+    const bool touch = phone::touch();   // más alto, con el verso entero en dos líneas si hace falta y un lápiz para cambiarlo
+    const float s = app.uiScale(), w = ImGui::GetContentRegionAvail().x, ic = (touch ? 40 : 24) * s;
     ImGui::PushID(l.id.c_str());
-    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
     const bool editing = sg.editingId == l.id;
     const bool can = !songui::blocked(app).empty() ? false : songui::singer(app) != nullptr;
-    const int buttons = can ? 3 : 2;
+    const int buttons = (can ? 3 : 2) + (touch ? 1 : 0);
     const bool voiced = can || !d.sungBy.empty();   // si la canta la persona, no hay nada pendiente de cantar
     const SongUi::Rewrite* const wait = songui::rewritten(sg, l.line.source);
+    const std::string text = wait ? wait->now : choir ? "(" + l.line.text + ")" : l.line.text;
+    const float lines = w - (ic + 3 * s) * float(buttons) - 36 * s;
+    const float h = touch ? std::max(46 * s, ImGui::CalcTextSize(text.c_str(), nullptr, false, lines).y + 14 * s) : 31 * s;
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
     const float bx = b.x - (ic + 3 * s) * float(buttons) - 4 * s;
+    const auto edit = [&] {
+        sg.editingId = l.id;
+        sg.editingText = wait ? wait->now : song::lyricLine(d.request.lyrics, l.line.source);
+        sg.editingFocus = true;
+    };
     if (editing) {
-        ImGui::SetCursorScreenPos(ImVec2(a.x + 26 * s, a.y + 2 * s));
-        ImGui::SetNextItemWidth(bx - a.x - 40 * s);
+        ImGui::SetCursorScreenPos(ImVec2(a.x + (touch ? 2 : 26) * s, a.y + (touch ? 1 : 2) * s));
+        ImGui::SetNextItemWidth(touch ? w - 4 * s : bx - a.x - 40 * s);
         if (sg.editingFocus) ImGui::SetKeyboardFocusHere();
         const bool enter = ImGui::InputTextEx("##verso", nullptr, sg.editingText.data(), int(sg.editingText.capacity()) + 1, ImVec2(0, 0), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
                                               [](ImGuiInputTextCallbackData* c) {
@@ -621,14 +660,12 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
     const bool over = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
     const float hv = fx::hoverOf(ImGui::GetItemID());
     if (over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::GetIO().MousePos.x < bx) {
-        sg.editingId = l.id;
-        sg.editingText = wait ? wait->now : song::lyricLine(d.request.lyrics, l.line.source);
-        sg.editingFocus = true;
+        edit();
     } else if (hit) {
         act = [&app, at = l.start()] { seekTick(app, at); };
     }
     if (over && ImGui::GetIO().MousePos.x < bx) {
-        std::string tip = "Doble clic para cambiar su letra.";
+        std::string tip = touch ? "El lápiz cambia su letra." : "Doble clic para cambiar su letra.";
         if (k.failed) tip = "No ha salido: " + (k.message.empty() ? std::string("vuelve a pedirla") : k.message) + "\n" + tip;
         else if (wait) tip = "Se cambia en cuanto acabe lo que está haciendo.\n" + tip;
         else if (k.todo && voiced) tip = "Aún no la ha cantado la voz.\n" + tip;
@@ -656,11 +693,12 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
     }
     const std::string t = clock(d.secondsOf(l.start()));
     const float tw = ImGui::CalcTextSize("0:00").x, ty = a.y + (h - ImGui::GetTextLineHeight()) * 0.5f;
-    const std::string text = wait ? wait->now : choir ? "(" + l.line.text + ")" : l.line.text;
     ImGui::PushFont(here ? fonts().semibold : fonts().regular);
-    dl->AddText(ImVec2(a.x + 28 * s, ty), col(here ? kText : choir ? kText2 : mix(kText2, kText, 0.75f + 0.25f * hv)), fitText(text.c_str(), bx - a.x - 44 * s - tw).c_str());
+    const ImU32 ink = col(here ? kText : choir ? kText2 : mix(kText2, kText, 0.75f + 0.25f * hv));
+    if (touch) dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + 28 * s, a.y + (h - ImGui::CalcTextSize(text.c_str(), nullptr, false, lines).y) * 0.5f), ink, text.c_str(), nullptr, lines + 6 * s);
+    else dl->AddText(ImVec2(a.x + 28 * s, ty), ink, fitText(text.c_str(), bx - a.x - 44 * s - tw).c_str());
     ImGui::PopFont();
-    dl->AddText(ImVec2(bx - tw - 8 * s, ty), col(kTextOff), t.c_str());
+    if (!touch) dl->AddText(ImVec2(bx - tw - 8 * s, ty), col(kTextOff), t.c_str());
     const auto button = [&](int i, const char* id, Icon icon, const char* tip, bool off) {
         ImGui::SetCursorScreenPos(ImVec2(bx + (ic + 3 * s) * float(i), a.y + (h - ic) * 0.5f));
         return iconButton(id, icon, ic, false, off, tip);
@@ -669,6 +707,7 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
     int i = 0;
     if (button(i++, "##oir", Icon::Play, "Oírla desde aquí", false)) act = [&app, id] { songui::hear(app, id); };
     const bool off = sg.stage == Stage::Music || sg.stage == Stage::Guide;
+    if (touch && button(i++, "##letra", Icon::Pencil, "Cambiar su letra", false)) edit();
     if (can && button(i++, "##toma", Icon::Redo, "Otra toma: las mismas notas, cantadas otra vez", off)) act = [&app, id] { songui::again(app, id, false); };
     if (button(i++, "##otra", Icon::Spark, choir ? "Este lo cantan los coros: su melodía va con los acordes" : "Otra melodía para este verso. En un estribillo cambia en todas sus vueltas.", off || choir)) act = [&app, id] { songui::again(app, id, true); };
     ImGui::SetCursorScreenPos(ImVec2(a.x, b.y));
@@ -683,22 +722,22 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
     if (sg.whole) {   // la letra entera
         heading("La letra entera");
         const ImVec2 av = ImGui::GetContentRegionAvail();
-        inputMultiline("##entera", &sg.wholeText, ImVec2(-1, std::max(120 * s, av.y - 68 * s)));
+        inputMultiline("##entera", &sg.wholeText, ImVec2(-1, std::max(120 * s, (phone::on() ? 320 * s : av.y) - 68 * s)));
         small("Los versos que no cambies se quedan con su melodía y su voz.", kText2);
         const bool same = blank(sg.wholeText) || sg.wholeText == d.request.lyrics;
         const auto apply = [&app, text = sg.wholeText] { app.sg_->whole = false, songui::changeLyrics(app, text); };
         ImGui::BeginDisabled(same || songui::busy(sg));
-        if (primaryButton("Aplicar", ImVec2(120 * s, 30 * s))) act = apply;
+        if (primaryButton("Aplicar", ImVec2(120 * s, tap(30 * s)))) act = apply;
         ImGui::EndDisabled();
         if (!same) app.typing(apply);
         ImGui::SameLine(0, 8 * s);
-        if (ImGui::Button("Dejarla como estaba", ImVec2(0, 30 * s))) sg.whole = false;
+        if (ImGui::Button("Dejarla como estaba", ImVec2(0, tap(30 * s)))) sg.whole = false;
         return;
     }
     heading("Verso a verso");
-    toRight(ImGui::CalcTextSize("Cambiar la letra entera").x + 14 * s);
-    if (ImGui::SmallButton("Cambiar la letra entera")) sg.whole = true, sg.wholeText = d.request.lyrics;
-    ImGui::BeginChild("##versos");
+    toRight(ImGui::CalcTextSize("Cambiar la letra entera").x + (phone::touch() ? 22 : 14) * s);
+    if (ui::smallButton("Cambiar la letra entera")) sg.whole = true, sg.wholeText = d.request.lyrics;
+    ImGui::BeginChild("##versos", ImVec2(0, 0), phone::on() ? ImGuiChildFlags_AutoResizeY : 0);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 1 * s));
     const double head = headTick(app);
     const bool playing = app.engine_.isPlaying();
@@ -739,7 +778,7 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
         if (here && heard.empty()) {
             heard = l.id;
             // Mientras suena, la lista la sigue; si se tiene el ratón encima, no se mueve sola.
-            if (playing && heard != sg.heardLine && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) ImGui::SetScrollHereY(0.4f);
+            if (playing && heard != sg.heardLine && !phone::on() && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) ImGui::SetScrollHereY(0.4f);
         }
     }
     if (!heard.empty()) sg.heardLine = heard;
@@ -760,7 +799,7 @@ void changesColumn(App& app, Act& act) {
     // Lo último que ha salido mal, o lo que conviene oír.
     if (!sg.error.empty()) {
         voiceui::note(kRed, sg.error);
-        if (ImGui::SmallButton("Entendido")) sg.error.clear();
+        if (ui::smallButton("Entendido")) sg.error.clear();
         ImGui::Dummy(ImVec2(0, 4 * s));
     }
     const voice::SungRange& r = sg.range;
@@ -854,10 +893,13 @@ void songHeader(App& app, Act& act) {
     if (voice && !wide) voiceui::voicePicker(app);
 }
 
+// El botón siguiente, al lado; en el teléfono, si no cabe, debajo.
+void beside(const char* label, float s) { phone::on() ? sameLineIfFits(buttonWidth(label)) : ImGui::SameLine(0, 8 * s); }
+
 void songActions(App& app, Act& act) {
     auto& sg = *app.sg_;
     const Song& d = sg.now.song;
-    const float s = app.uiScale(), h = 32 * s;
+    const float s = app.uiScale(), h = tap(32 * s);
     const int left = int(sg.now.pending.size()), total = int(songui::verses(d).size());
     const bool can = songui::blocked(app).empty() && songui::singer(app);
     if (can && left > 0) {
@@ -873,7 +915,7 @@ void songActions(App& app, Act& act) {
                     else q.voice = range;
                     songui::change(app, q, "Ajustar a la voz", true);
                 };
-            ImGui::SameLine(0, 8 * s);
+            beside("Cantarla así", s);
             if (ImGui::Button("Cantarla así", ImVec2(0, h))) act = [&app] { songui::sing(app); };
         } else {
             const std::string t = left >= total ? "Cantarla entera" : "Cantar lo que falta (" + std::to_string(left) + ")";
@@ -900,7 +942,7 @@ void songActions(App& app, Act& act) {
         ImGui::EndPopup();
     }
     ImGui::SetItemTooltip("La misma letra y el mismo estilo, con otra idea. Con Ctrl+Z vuelves a la de antes.");
-    ImGui::SameLine(0, 8 * s);
+    beside("Melodía nota a nota", s);
     if (ImGui::Button("Melodía nota a nota", ImVec2(0, h)))
         act = [&app] {
             if (const Track* t = app.project_.findTrack(app.project_.song.melodyId); t && !t->clips.empty()) {
@@ -926,7 +968,7 @@ void current(App& app, const voice::SingProgress& w) {
     const float s = app.uiScale(), gap = 18 * s;
     Act act;
     const bool wide = ImGui::GetContentRegionAvail().x > 720 * s;
-    if (!wide) ImGui::BeginChild("##todo");
+    if (!wide) ImGui::BeginChild("##cancion");  // con su propio desplazamiento: recién hecha, se ve desde arriba
     songHeader(app, act);
     strip(app, w, wide ? 116 * s : 96 * s);
     ImGui::Dummy(ImVec2(0, 2 * s));
@@ -944,7 +986,8 @@ void current(App& app, const voice::SingProgress& w) {
         changesColumn(app, act);
         ImGui::EndChild();
     } else {
-        ImGui::BeginChild("##izquierda", ImVec2(0, 360 * s));
+        if (phone::on()) ImGui::BeginChild("##izquierda", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);  // todo en el mismo desplazamiento
+        else ImGui::BeginChild("##izquierda", ImVec2(0, 360 * s));
         lineList(app, w, act);
         ImGui::EndChild();
         changesColumn(app, act);
@@ -977,7 +1020,7 @@ void songui::window(App& app) {
     }
     if (sg.now.has) {
         const char* const tabs[] = {"La canción", "Crear otra"};
-        segmented("modo", &sg.tab, tabs, 2, std::min(320 * s, ImGui::GetContentRegionAvail().x));
+        segmented("modo", &sg.tab, tabs, 2, phone::on() ? 0 : std::min(320 * s, ImGui::GetContentRegionAvail().x));
         ImGui::Dummy(ImVec2(0, 2 * s));
     }
     if (sg.now.has && sg.tab == 0) {

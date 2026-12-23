@@ -76,7 +76,7 @@ reordenar pistas.
   que no esté vacío y que el pico coincida con lo renderizado (teniendo en cuenta el recorte).
 - Pistas por separado: se renderiza cada pista en solo, con el mismo master.
 - **MP3** (v1.0, `services/export/mp3_writer.cpp`): LAME 3.100 cargado en tiempo de ejecución
-  (`dlopen`/`LoadLibraryW`; sin cabeceras ni enlace). CBR 320/192 o VBR V0 (`vbr_mtrh`), calidad 2, estéreo
+  (`dlopen`/`LoadLibraryW`, y en la web otro módulo de WebAssembly; sin cabeceras ni enlace). CBR 320/192 o VBR V0 (`vbr_mtrh`), calidad 2, estéreo
   conjunto. Entrada en coma flotante recortada a ±1; trozos de 8192 muestras. Frecuencias de MP3: 32/44,1/48 kHz;
   las demás se convierten (familia de 44,1 → 44,1; resto → 48). Etiqueta ID3v2 (título en ISO-8859-1 y
   comentario) y **trama Xing/LAME** reescrita al final en su sitio (tras el ID3v2): guarda el retardo y el relleno
@@ -360,7 +360,7 @@ tiempo). El apuntador busca la línea actual con una búsqueda binaria sobre los
 - **Si falta**: el efecto deja pasar el audio sin procesar, conserva su estado guardado y muestra el error.
 
 ## Pendiente
-MP3 en la web, mastering con EQ dinámico o multibanda, ASIO, automatización en buses, master y plugins,
+Mastering con EQ dinámico o multibanda, ASIO, automatización en buses, master y plugins,
 sidechain desde buses o entradas externas, compensación de latencia en envíos a buses y en la fuente del sidechain,
 congelado de pistas, remuestreo de alta calidad.
 VST3: ventana propia del plugin, instrumentos VST3 (eventos MIDI hacia el plugin), aislar los plugins en otro

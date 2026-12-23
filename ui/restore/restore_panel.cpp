@@ -16,6 +16,7 @@
 #include "ui/app.h"
 #include "ui/media/derived_request.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/theme/theme.h"
 
 namespace surge {
@@ -130,10 +131,12 @@ void drawRestore(App& app) {
     if (app.hasProject_ && !app.selectedClip_.empty() && app.selectedClip_ != R.clipId) app.restoreOpen(app.selectedClip_, false);
     Clip* c = (app.hasProject_ && !R.clipId.empty()) ? P.findClip(R.clipId) : nullptr;
     if (!c) {
-        ImGui::TextColored(ImColor(col(kCyan)), "Restaurar audio");
+        if (!phone::on()) ImGui::TextColored(ImColor(col(kCyan)), "Restaurar audio");
         ImGui::TextWrapped(
-            "Limpia una grabación: ruido de fondo, clics y chasquidos, zumbido de la red eléctrica (50/60 Hz) "
-            "y picos recortados por saturación. Elige un clip en la Playlist (o clic derecho en el clip > Restaurar audio).");
+            phone::touch() ? "Limpia una grabación: ruido de fondo, clics y chasquidos, zumbido de la red eléctrica (50/60 Hz) "
+                             "y picos recortados por saturación. Toca un clip de audio en «Pistas» y en «Más» elige «Restaurar audio»."
+                           : "Limpia una grabación: ruido de fondo, clics y chasquidos, zumbido de la red eléctrica (50/60 Hz) "
+                             "y picos recortados por saturación. Elige un clip en la Playlist (o clic derecho en el clip > Restaurar audio).");
         dimText("El archivo original nunca se modifica: se crea una versión nueva y puedes comparar (A/B).");
         ImGui::End();
         return;
@@ -154,7 +157,7 @@ void drawRestore(App& app) {
                            int(100 * R.audio.progressOf(want)));
     } else if (R.audio.failed.count(want)) {
         ImGui::TextColored(ImColor(col(kRed)), "No se ha podido calcular");
-        if (ImGui::SmallButton("Volver a intentarlo")) R.audio.failed.erase(want);
+        if (ui::smallButton("Volver a intentarlo")) R.audio.failed.erase(want);
     } else {
         ImGui::TextColored(ImColor(col(c->restore.active ? kGreen : kText2)),
                            c->restore.active ? "Suena: restaurado" : "Suena: original");
@@ -177,12 +180,13 @@ void drawRestore(App& app) {
     const int sr = src->buffer->sampleRate;
     // Lo que ocupa el nombre de cada mando, que va a su derecha.
     const auto slider = [&](const char* label) {
+        if (phone::on()) return;  // alli va encima, y el mando ocupa todo el ancho
         const float room = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label, nullptr, true).x - ImGui::GetStyle().ItemInnerSpacing.x;
         ImGui::SetNextItemWidth(std::clamp(room, 60 * s, 150 * s));
     };
 
     // ---- Ruido ----
-    ImGui::Checkbox("Reducir ruido de fondo", &D.noise);
+    ui::checkbox("Reducir ruido de fondo", &D.noise);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Soplido, aire acondicionado, ventilador... (ruido constante)");
     if (D.noise) {
         ImGui::Indent();
@@ -196,12 +200,12 @@ void drawRestore(App& app) {
         const int64_t loopA = std::max(P.loopStart, c->start), loopB = std::min(P.loopEnd, c->end());
         const bool loopOk = P.loopEnd > P.loopStart && loopB - loopA >= int64_t(sr / 5);
         bool fromLoop = D.profileLength > 0;
-        if (ImGui::RadioButton("Perfil automático", !fromLoop)) {
+        if (ui::radio("Perfil automático", !fromLoop)) {
             D.profileStart = D.profileLength = 0;
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aprende el ruido de las partes más silenciosas");
         ImGui::BeginDisabled(!loopOk);
-        if (ImGui::RadioButton("Perfil del tramo en bucle", fromLoop && loopOk) && loopOk) {
+        if (ui::radio("Perfil del tramo en bucle", fromLoop && loopOk) && loopOk) {
             const edit::SourceRange r = edit::sourceRange(*c, loopA, loopB);
             D.profileStart = r.start;
             D.profileLength = r.length;
@@ -217,7 +221,7 @@ void drawRestore(App& app) {
     }
 
     // ---- Clics ----
-    ImGui::Checkbox("Quitar clics y chasquidos", &D.clicks);
+    ui::checkbox("Quitar clics y chasquidos", &D.clicks);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Chasquidos de boca, clics digitales, crujidos de vinilo (de hasta 2 ms)");
     if (D.clicks) {
         ImGui::Indent();
@@ -262,7 +266,7 @@ void drawRestore(App& app) {
     }
 
     // ---- Saturacion ----
-    ImGui::Checkbox("Reparar picos recortados", &D.declip);
+    ui::checkbox("Reparar picos recortados", &D.declip);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Reconstruye los picos cortados de una grabación saturada. Funciona mejor con recortes leves "
                           "o moderados; escucha el resultado con A/B.");
@@ -277,7 +281,7 @@ void drawRestore(App& app) {
     if (ImGui::Button(restored ? "Aplicar cambios" : "Restaurar", ImVec2(160 * s, 0))) app.restoreApply();
     ImGui::EndDisabled();
     if (restored) {
-        ImGui::SameLine();
+        ui::sameLineIfFits(ui::buttonWidth("A/B: restaurado"));
         if (chipButton(c->restore.active ? "A/B: restaurado" : "A/B: original", c->restore.active, kCyan,
                        ImVec2(ImGui::CalcTextSize("A/B: restaurado").x + 16 * s, ImGui::GetFrameHeight()),
                        "Compara la versión restaurada con la original")) {
@@ -287,7 +291,7 @@ void drawRestore(App& app) {
             app.endEdit();
             c = P.findClip(R.clipId);
         }
-        ImGui::SameLine();
+        ui::sameLineIfFits(ui::buttonWidth("Quitar restauración"));
         if (ImGui::Button("Quitar restauración")) {
             app.beginEdit("Quitar restauración");
             edit::removeClipRestore(P, c->id);

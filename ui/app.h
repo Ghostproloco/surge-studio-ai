@@ -49,6 +49,7 @@
 #include "services/voice/voice_auto.h"
 #include "services/voice/voice_training.h"
 #include "ui/media/derived_audio.h"
+#include "ui/mobile/phone_layout.h"
 #include "imgui.h"
 
 struct SDL_Window;
@@ -143,6 +144,7 @@ public:
     }
     bool needsFontRebuild() const { return fontRebuild_; }
     void rebuildFonts();
+    void restyle();
     float uiScale() const { return dpiScale_ * settings_.uiScale; }
 
     // ---- Estado compartido con las vistas (acceso directo por simplicidad) ----
@@ -178,14 +180,13 @@ public:
     bool beginSubmenu(const char* label, bool enabled = true);
     void endSubmenu();
     std::vector<bool> submenuInline_;
-    bool cancelClick_ = false;
     std::set<std::string> takeLanes_;  // pistas con los carriles de tomas abiertos (comping, solo interfaz)
     std::map<std::string, std::string> autoTarget_;  // parametro que muestra el carril de automatizacion ("" = volumen)
     std::string autoTargetOf(const std::string& trackId) const {
         auto it = autoTarget_.find(trackId);
         return it == autoTarget_.end() ? std::string() : it->second;
     }
-    std::set<std::string> autoLanes_;  // pistas con la automatizacion de volumen visible (solo interfaz)  // pulsacion larga tactil: el clic izquierdo no cuenta
+    std::set<std::string> autoLanes_;  // pistas con la automatizacion de volumen visible (solo interfaz)
     std::string glRenderer_;
 
     // Vista de la Playlist.
@@ -211,9 +212,8 @@ public:
     bool layoutChecked_ = false;   // la distribución guardada ya se ha mirado (una vez por archivo leído)
     int playlistFirst_ = 0;  // fotogramas en los que se trae la Playlist delante (al crear o abrir un proyecto)
     float dockWidth_ = 0;  // ancho de la zona de paneles en el fotograma anterior
-    // Pellizco de dos dedos (pantallas tactiles): factor de zoom pendiente y su centro.
-    float pinchZoom_ = 1.0f;
-    float pinchX_ = 0, pinchY_ = 0;
+    int dockLook_ = 0;     // fotogramas hasta mirar si a la canción le queda sitio (tabletas)
+    bool dockLand_ = false;  // la tableta estaba tumbada
 
     // Medidores mostrados.
     std::map<int, MeterState> trackMeters_;
@@ -366,6 +366,7 @@ public:
     MeterState inputMeter_;
     std::string armedTrackId() const;
     void armTrack(const std::string& id, bool on);  // 1.3: se pueden armar varias
+    bool voiceReady();               // una pista de voz nueva y armada, con el microfono abierto
     void toggleRecord();
     bool startRecording();
     void recordTick();               // cada fotograma: vacia la captura, medidores, fin de toma
@@ -427,6 +428,7 @@ public:
     } export_;
     bool askExportQuit_ = false, exportQuit_ = false;  // cerrar con una exportacion en marcha: preguntar; y ya ha dicho que si
     void startExport();
+    std::string exportSize(double tail) const;
 
     // Preescucha del navegador.
     void previewFile(const std::string& path);
@@ -823,6 +825,9 @@ public:
         std::map<int, int64_t> held;      // nota tocada -> posicion de la linea temporal al pulsarla
         int mouseNote = -1;               // nota que suena al pulsar el teclado de la izquierda
         bool focusWin = false;
+        // Con el dedo: las teclas en la pantalla, la fuerza de cada nota a la vista y el alto de las filas.
+        bool touchKeys = false, touchLane = false;
+        float touchKeyH = 26;
     } piano_;
     bool showPianoRoll_ = false, pianoFocused_ = false;
     std::string pendingSampleTrack_;  // web: el proximo archivo elegido va a esta pista (o a este Sampler)
@@ -1079,7 +1084,29 @@ private:
     void drawDockspace();
     void drawTopBar();
     void drawTempoControls(bool vertical);
+    void tempoMenu();
+    void signatureCombo();
+    void keyCombo();
+    void snapCombo();
+    void askSaveAs();
     int lastNarrow_ = -1;  // web: -1 sin decidir, 0 ancho, 1 estrecho
+    // ---- El telefono (ui/mobile): una cosa a la vez ----
+    void drawPhone();
+    void drawPhoneHome();
+    void phoneTopBar();
+    void phoneTransport(ImVec2 at, ImVec2 size, bool slim);
+    void phoneBars();                        // el transporte y la barra de abajo
+    void phoneStart();                       // «Crear»
+    void phoneMore();                        // «Más»
+    void phoneSong();                        // la hoja del nombre: lo que se hace con la cancion entera
+    void phoneTempo();                       // la del tiempo: tempo, compas, tono, iman y metronomo
+    void phoneToasts();
+public:
+    void phoneStrip(const phone::Box& at);   // lo que se puede hacer con lo elegido en la Playlist. En una tableta, dentro de ella
+private:
+    bool* phoneTool();                       // la herramienta que se ve, o nada
+    void phoneShow(bool* tool);              // abre esa, delante de las demas
+    void phoneCloseTools();
     void drawSnapControl();
     void drawStatusBar();
     void drawHome();
@@ -1167,6 +1194,8 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
 // Salida y envios de una pista.
 void drawTrackRouting(App& app, Track& t, bool compact);
 void drawBusRouting(App& app, Bus& b, bool compact);
+void drawLoudness(App& app);     // sonoridad y picos del master, en directo
+void drawPhoneMixer(App& app);   // ui/mobile/phone_mixer.cpp
 // Crea un bus vacio (0), con reverb (1) o con delay (2). Entre beginEdit/endEdit.
 std::string createFxBus(App& app, int kind);
 

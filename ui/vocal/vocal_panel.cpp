@@ -22,6 +22,7 @@
 #include "ui/app.h"
 #include "ui/heavy.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 
@@ -405,8 +406,9 @@ void drawVocal(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(vec(kPink), "Producción vocal inteligente");
-    ImGui::TextWrapped("Analiza la toma tal cual (sin efectos): nivel, recortes, ruido de fondo, eses, respiraciones, "
+    if (!phone::on()) ImGui::TextColored(vec(kPink), "Producción vocal inteligente");
+    if (phone::on()) ImGui::TextWrapped("Analiza la toma tal cual, sin efectos, y propone una cadena ajustada a ella y al estilo. La pones en la pista con un toque, y se deshace con otro.");
+    else ImGui::TextWrapped("Analiza la toma tal cual (sin efectos): nivel, recortes, ruido de fondo, eses, respiraciones, "
                        "golpes de aire, tono y tonalidad. Después propone una cadena SURGE ajustada a lo medido y al "
                        "estilo, la comprueba sobre tu toma y la pone en la pista con deshacer. Todo se hace en tu "
                        "ordenador.");
@@ -437,7 +439,7 @@ void drawVocal(App& app) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Analizar toma") + 20 * s);
     if (V.running) {
         ImGui::ProgressBar(float(V.progress ? V.progress->load() : 0.0), ImVec2(-1, 0), "Analizando...");
         if (ImGui::Button("Cancelar") && V.cancel) V.cancel->store(true);
@@ -452,7 +454,7 @@ void drawVocal(App& app) {
     if (fresh) {
         ImGui::Separator();
         // Resumen en dos columnas.
-        if (ImGui::BeginTable("##vres", 4, ImGuiTableFlags_SizingStretchSame)) {
+        if (ImGui::BeginTable("##vres", phone::on() && !phone::state().at.land ? 2 : 4, ImGuiTableFlags_SizingStretchSame)) {
             auto cell = [](const char* k, const std::string& v, unsigned c = 0) {
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("%s", k);
@@ -488,8 +490,8 @@ void drawVocal(App& app) {
             char lbl[64];
             std::snprintf(lbl, sizeof lbl, "%.0f dB", db);
             ImGui::TextUnformatted(vocal::bandName(b));
-            ImGui::SameLine(190 * s);
-            ImGui::ProgressBar(float((db + 60.0) / 60.0), ImVec2(260 * s, 0), "");
+            ImGui::SameLine((phone::on() ? 150 : 190) * s);
+            ImGui::ProgressBar(float((db + 60.0) / 60.0), ImVec2(phone::on() ? -62 * s : 260 * s, phone::touch() ? 18 * s : 0), "");
             ImGui::SameLine();
             ImGui::TextUnformatted(lbl);
         }
@@ -509,9 +511,9 @@ void drawVocal(App& app) {
                 ImGui::TextWrapped("%s", is.suggestion.c_str());
                 ImGui::PopStyleColor();
                 for (size_t k = 0; k < is.where.size() && k < 8; ++k) {
-                    if (k) ImGui::SameLine();
+                    if (k) sameLineIfFits(buttonWidth("00:00"));
                     ImGui::PushID(int(k));
-                    if (ImGui::SmallButton(clock(is.where[k].start).c_str()))
+                    if (ui::smallButton(clock(is.where[k].start).c_str()))
                         app.seek(int64_t(is.where[k].start * app.project_.sampleRate));
                     ImGui::PopID();
                 }
@@ -535,9 +537,9 @@ void drawVocal(App& app) {
                 }
             ImGui::EndCombo();
         }
-        changed |= ImGui::Checkbox("Afinación automática", &V.autotune);
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Puerta si hay ruido", &V.gate);
+        changed |= ui::checkbox("Afinación automática", &V.autotune);
+        sameLineIfFits(markWidth("Puerta si hay ruido"));
+        changed |= ui::checkbox("Puerta si hay ruido", &V.gate);
         if (changed && V.running) {
             V.replan = true;
             if (V.replanning && V.cancel) V.cancel->store(true);
@@ -562,7 +564,7 @@ void drawVocal(App& app) {
                                       num("%.1f dB", P->sibilanceAfter).c_str());
                 ImGui::BulletText("Pico real %s", num("%.1f dBTP", P->truePeakAfter).c_str());
             }
-            ImGui::Checkbox("Sustituir los efectos de la pista (los plugins VST3 se quedan)", &V.replace);
+            ui::checkbox("Sustituir los efectos de la pista (los plugins VST3 se quedan)", &V.replace);
             if (!V.running && ImGui::Button("Poner la cadena en la pista")) {
                 std::string err;
                 if (!app.vocalApply(err)) app.toast(err, kYellow, 6);
@@ -572,7 +574,7 @@ void drawVocal(App& app) {
         }
         if (!V.appliedIds.empty() && app.project_.findTrack(V.appliedTrack)) {
             bool by = app.vocalBypassed();
-            if (ImGui::Checkbox("Escuchar sin la cadena (A/B)", &by)) app.vocalSetBypass(by);
+            if (ui::checkbox("Escuchar sin la cadena (A/B)", &by)) app.vocalSetBypass(by);
         }
         dimText("Son reglas propias sobre medidas reales, no un modelo entrenado: escucha y ajusta.");
     } else if (R && !R->ok && V.analyzedTrack == V.trackId) {
@@ -585,8 +587,9 @@ void drawVocal(App& app) {
         ImGui::TextWrapped("Crea voces nuevas a partir de esta toma, cada una en su pista debajo (mismos efectos, "
                            "volumen más bajo y abiertas a los lados). Se pueden deshacer.");
         for (int i = 0; i < int(vocal::PartKind::Count); ++i) {
-            if (i % 3) ImGui::SameLine(float(i % 3) * 200.0f * s);
-            ImGui::Checkbox(vocal::partName(vocal::PartKind(i)), &V.partOn[i]);
+            const int cols = phone::on() && !phone::state().at.land ? 2 : 3;
+            if (i % cols) ImGui::SameLine(float(i % cols) * (cols == 2 ? 184.0f : 200.0f) * s);
+            ui::checkbox(vocal::partName(vocal::PartKind(i)), &V.partOn[i]);
         }
         // Tonalidad de las armonias: la detectada o una elegida.
         std::string keyLbl = "Detectar en la toma";

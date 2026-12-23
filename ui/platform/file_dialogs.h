@@ -93,6 +93,15 @@ struct Storage {
 };
 const Storage& storage();
 void webStorageSpace(uint64_t& used, uint64_t& quota);  // lo que ocupa y lo que deja el navegador (0 = no se sabe todavia)
+bool webTouch();          // esta pantalla se maneja con el dedo
+// Lo copiado en otra app. En la web hay que pedirlo dentro de la pulsacion y llega despues (o vacio, si no se puede).
+void askClipboard(std::function<void(const std::string&)> then);
+void webPasted(const std::string& text);
+// Ponerla en la pantalla de inicio: si se puede y aun no lo esta, y la explicacion de como.
+bool webCanInstall();
+void webInstall();
+void webOfferInstall();  // una sola vez en la vida, al guardar a mano una canción
+void webMicCleanup(bool on);  // que el navegador quite ruido y eco al grabar
 bool webStorageAtRisk();  // Safari borra lo guardado tras una semana sin entrar, si no esta en la pantalla de inicio
 void storageDone(int ticket, int code, const std::string& what);  // lo llama la pagina
 // El portapapeles del ordenador y el del estudio, el mismo.

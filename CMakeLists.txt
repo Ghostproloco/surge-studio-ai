@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.12.0
+    VERSION 1.13.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -277,6 +277,12 @@ if(SURGE_BUILD_APP)
         ui/mixer/fx_ui.cpp
         ui/components/widgets.cpp
         ui/command_search.cpp
+        ui/mobile/touch.cpp
+        ui/mobile/finger.cpp
+        ui/mobile/phone_layout.cpp
+        ui/mobile/phone.cpp
+        ui/mobile/phone_shell.cpp
+        ui/mobile/phone_mixer.cpp
         ui/fx/light.cpp
         ui/fx/fx.cpp
         ui/fx/appearance_panel.cpp
@@ -416,6 +422,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_producer_ear.cpp
         tests/unit/test_producer_replies.cpp
         tests/unit/test_shortcuts.cpp
+        tests/unit/test_touch.cpp
+        tests/unit/test_phone_layout.cpp
         tests/unit/test_compute.cpp
         tests/unit/test_theme.cpp
         tests/unit/test_vocal.cpp
@@ -435,6 +443,8 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_recovery.cpp
         tests/unit/test_project_zip.cpp
         ui/command_search.cpp
+        ui/mobile/touch.cpp
+        ui/mobile/phone_layout.cpp
         ui/fx/light.cpp
         ui/theme/theme.cpp)
     target_link_libraries(surge_tests PRIVATE surge_core surge_imgui)

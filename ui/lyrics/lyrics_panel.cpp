@@ -15,6 +15,7 @@
 #include "services/util/paths.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
@@ -167,6 +168,19 @@ void drawLyrics(App& app) {
     const int64_t pos = app.engine_.position();
     const int cur = lyrics::lineAt(P.lyrics, pos);
 
+    const bool typing = phone::on() && phone::state().in.keyboard > 0;  // con el teclado fuera, todo el sitio para la letra
+    if (!typing) {
+    if (phone::touch()) {
+        if (ImGui::Button("Pegar"))
+            platform::askClipboard([&app](const std::string& text) {
+                if (text.empty()) return app.toast("No hay ninguna letra copiada. Cópiala en la otra app y vuelve.", kYellow, 6);
+                auto& now = app.lyr_;
+                now.buf += (now.buf.empty() ? "" : "\n") + text;
+                putLyrics(app);
+                now.bufFrom.clear();
+            });
+        ImGui::SameLine();
+    }
     if (ImGui::Button("Importar .lrc / .txt")) app.lyricsImport();
     ImGui::BeginDisabled(P.lyrics.empty());
     sameLineIfFits(buttonWidth("Exportar .lrc"));
@@ -179,6 +193,7 @@ void drawLyrics(App& app) {
     if (chipButton("Apuntador", app.showPrompter_, kCyan, ImVec2(prompterW, ImGui::GetFrameHeight()),
                    "Letra grande que sigue la canción (para grabar)"))
         app.showPrompter_ = !app.showPrompter_;
+    }
 
     if (ImGui::BeginTabBar("##lytabs")) {
         // ---- Escribir ----
@@ -212,14 +227,14 @@ void drawLyrics(App& app) {
                 ImGui::TextWrapped("Primero escribe la letra en la pestaña Escribir (o importa un archivo).");
             } else {
                 L.markIdx = std::clamp(L.markIdx, 0, int(P.lyrics.size()));
-                ImGui::TextWrapped(
-                    "Reproduce la canción y pulsa \"Marcar\" (o Intro) justo cuando empieza cada verso. "
-                    "Clic en un tiempo: el cursor va ahí.");
+                ImGui::TextWrapped("%s", phone::touch() ? "Reproduce la canción y toca «Marcar» justo cuando empieza cada verso. Al tocar un tiempo, el cursor va ahí."
+                                                        : "Reproduce la canción y pulsa \"Marcar\" (o Intro) justo cuando empieza cada verso. "
+                                                          "Clic en un tiempo: el cursor va ahí.");
                 const int next = lyrics::nextWithText(P.lyrics, L.markIdx);
                 ImGui::BeginDisabled(next < 0);
                 char lbl[64];
                 std::snprintf(lbl, sizeof lbl, "Marcar verso %d", next + 1);
-                bool mark = ImGui::Button(next >= 0 ? lbl : "Todo marcado", ImVec2(std::min(200 * s, ImGui::GetContentRegionAvail().x), 34 * s));
+                bool mark = ImGui::Button(next >= 0 ? lbl : "Todo marcado", ImVec2(phone::on() ? -1 : std::min(200 * s, ImGui::GetContentRegionAvail().x), phone::touch() ? 64 * s : 34 * s));
                 ImGui::EndDisabled();
                 if (next >= 0 && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                     !ImGui::GetIO().WantTextInput &&
@@ -231,7 +246,7 @@ void drawLyrics(App& app) {
                     app.endEdit();
                     L.markIdx = next + 1;
                 }
-                sameLineIfFits(buttonWidth("Desde el principio"));
+                if (!phone::on()) sameLineIfFits(buttonWidth("Desde el principio"));
                 if (ImGui::Button("Desde el principio")) L.markIdx = 0;
                 sameLineIfFits(buttonWidth("Quitar tiempos"));
                 if (ImGui::Button("Quitar tiempos")) {
@@ -248,11 +263,11 @@ void drawLyrics(App& app) {
                     const bool isCur = i == cur, isNext = i == next;
                     std::string t = l.time >= 0 ? lyrics::formatTime(l.time, sr) : std::string("[--:--.--]");
                     ImGui::PushFont(fonts().mono);
-                    if (ImGui::SmallButton(t.c_str()) && l.time >= 0) app.seek(l.time);
+                    if (ui::smallButton(t.c_str()) && l.time >= 0) app.seek(l.time);
                     ImGui::PopFont();
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip(l.time >= 0 ? "Ir a este verso" : "Sin tiempo");
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("aqui")) {
+                    if (ui::smallButton(phone::touch() ? "Aquí" : "aqui")) {
                         app.beginEdit("Tiempo de verso");
                         P.lyrics[size_t(i)].time = pos;
                         app.endEdit();
@@ -262,7 +277,13 @@ void drawLyrics(App& app) {
                     ImGui::SameLine();
                     const ImU32 c = isCur ? col(kGreen) : isNext ? col(kCyan) : l.time >= 0 ? col(kText) : col(kText2);
                     ImGui::PushStyleColor(ImGuiCol_Text, c);
-                    if (ImGui::Selectable(l.text.empty() ? "(pausa)" : l.text.c_str(), isCur)) L.markIdx = i;
+                    if (phone::on()) {  // entero, en las líneas que haga falta
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(l.text.empty() ? "(pausa)" : l.text.c_str());
+                        if (ImGui::IsItemClicked()) L.markIdx = i;
+                    } else if (ImGui::Selectable(l.text.empty() ? "(pausa)" : l.text.c_str(), isCur)) {
+                        L.markIdx = i;
+                    }
                     ImGui::PopStyleColor();
                     if (isCur && app.engine_.isPlaying()) ImGui::SetScrollHereY(0.4f);
                     ImGui::PopID();
@@ -291,7 +312,7 @@ void drawPrompter(App& app) {
     ImGui::SetNextItemWidth(140 * s);
     ui::sliderFloat("Tamaño", &L.promptScale, 1.0f, 3.0f, "%.1fx");
     if (!app.hasProject_ || P.lyrics.empty()) {
-        ImGui::TextWrapped("No hay letra. Escribela en Ventanas > Letras.");
+        ImGui::TextWrapped(phone::on() ? "Aún no hay letra. Escríbela en «Crear > La letra»." : "No hay letra. Escribela en Ventanas > Letras.");
         ImGui::End();
         return;
     }

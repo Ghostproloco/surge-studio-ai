@@ -693,7 +693,7 @@ bool Reader::files(Clause& c) {
         c.done();
         say("SURGE no se conecta a ninguna plataforma: te dejo el archivo listo y lo subes o lo mandas tú.");
         if (publish || file) goal(ctx_.masteringActive ? "master.auto" : "producer.auto", p ? p->val : "streaming");
-        const bool best = publish || file || ctx_.web;
+        const bool best = publish || file;
         step("render.export", best ? "wav" : "mp3", std::string("Exportar en ") + (best ? "WAV" : "MP3"));
         step("render.run", "", "Guardar el archivo y comprobarlo");
         act(Act::Kind::Other);
@@ -703,7 +703,7 @@ bool Reader::files(Clause& c) {
     // "quiero bajarme la canción": ¿el archivo, o el volumen?
     if (c.verb({Do::Down}) && c.first(Kind::All) && !x && !nouns && !amount(c).has && std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.verb == Do::Down && (t.clitic == "me" || t.clitic == "mela" || t.clitic == "melo"); })) {
         c.done();
-        return ask("¿Te guardo la canción en un archivo, o le bajo el volumen?", {{"Guardarla en MP3", ctx_.web ? "exporta en wav" : "exporta en mp3"}, {"Bajarle el volumen", "baja toda la mezcla 2 dB"}}), true;
+        return ask("¿Te guardo la canción en un archivo, o le bajo el volumen?", {{"Guardarla en MP3", "exporta en mp3"}, {"Bajarle el volumen", "baja toda la mezcla 2 dB"}}), true;
     }
     const bool ex = c.verb({Do::Export}) || file || (c.has("stems") && c.verb({Do::Add, Do::Want, Do::Take, Do::Save, Do::Make})) || (x && x->val != "zip" && (c.verb({Do::Take, Do::Down, Do::Save, Do::Want, Do::Add, Do::Make, Do::Share, Do::Convert}) || !ownVerb(c)));
     const bool each = ex && c.any({"cada pista", "las pistas", "por separado", "stems", "pistas separadas", "pistas sueltas"});
@@ -727,7 +727,7 @@ bool Reader::files(Clause& c) {
     }
     if (ex && (!nouns || x || each || noVoice || single)) {
         if (!needProject()) return true;
-        std::string f = x ? x->val : ctx_.web ? "wav" : "wav";
+        std::string f = x ? x->val : "wav";
         static const std::map<std::string, const char*> text = {{"wav", "WAV"}, {"wav16", "WAV de 16 bits"}, {"wav32", "WAV de 32 bits"}, {"flac", "FLAC"}, {"flac16", "FLAC de 16 bits"}, {"mp3", "MP3"}, {"mp3192", "MP3 de 192 kb/s"}};
         for (const Token& t : c.t)
             if (t.kind == Kind::Number) {
@@ -737,7 +737,6 @@ bool Reader::files(Clause& c) {
                 else c.any({"24", "320", "bits"});
             }
         c.any({"calidad", "alta calidad", "buena calidad", "kbps"});
-        if (f.rfind("mp3", 0) == 0 && ctx_.web) return ask("En la web no se puede guardar en MP3: solo en el programa de Windows.", {{"Exportar en WAV", "exporta en wav"}, {"Exportar en FLAC", "exporta en flac"}}), true;
         step("render.export", f + (each ? " pistas" : part.empty() ? "" : " bucle"), std::string(each ? "Exportar cada pista en " : "Exportar en ") + (text.count(f) ? text.at(f) : f));
         step("render.run", "", each ? "Guardar los archivos y comprobarlos" : "Guardar el archivo y comprobarlo");
         for (const std::string& id : alone) select(id), step("track.solo", "off", "Volver a oír las demás");
@@ -1068,7 +1067,7 @@ std::vector<std::string> examples(const ProducerContext& c) {
     else if (voice) v = {"Mezcla la canción", "Sube un poco la voz", "El beat tapa la voz", "Ponle eco a la voz", "Quita las respiraciones", "¿Qué tal suena?"};
     else if (full) v = {"¿En qué tono está?", "Crea una pista para grabar mi voz", "Más graves", "Déjala lista para Spotify"};
     else v = {"Hazme un trap triste a 140 con guitarra", "Quiero una canción con mi letra", "Quiero grabar mi voz", "Importa un audio", "Entrena mi voz"};
-    if (full) v.push_back(c.web ? "Expórtala en WAV" : "Expórtala en MP3");
+    if (full) v.push_back("Expórtala en MP3");
     v.push_back("¿Qué puedes hacer?");
     return v;
 }

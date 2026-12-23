@@ -19,6 +19,7 @@
 #include "ui/app.h"
 #include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/fx/fx.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
@@ -547,8 +548,8 @@ std::string folded(const std::string& t, float width) {
 // Pastillas en las filas que hagan falta. Devuelve la que se pulsa, o -1.
 int pills(const std::vector<lang::Option>& o, float width, float s) {
     int hit = -1;
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, (phone::touch() ? 18 : 14) * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, (phone::touch() ? 10.5f : 6.0f) * s));
     const float left = ImGui::GetCursorScreenPos().x;
     for (size_t i = 0; i < o.size(); ++i) {
         const std::string label = fitText(o[i].label.c_str(), width - 28 * s);
@@ -581,8 +582,8 @@ void findings(App& app, App::ProducerMsg& m, float x, float w, float s, std::str
         dl->AddLine(ImVec2(x, y), ImVec2(x + w, y), col(kBorder));
         ImGui::SetCursorScreenPos(ImVec2(x, y + 8 * s));
     };
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, 6 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, (phone::touch() ? 18 : 14) * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(13 * s, (phone::touch() ? 11 : 6) * s));
     int left = 0;
     bool some = false;
     for (size_t i = 0; i < m.opinion.findings.size(); ++i) {
@@ -602,7 +603,7 @@ void findings(App& app, App::ProducerMsg& m, float x, float w, float s, std::str
             float at = 0;   // los botones, seguidos mientras quepan
             const auto place = [&](float width) {
                 if (at > 0 && at + 8 * s + width <= w - ind) ImGui::SameLine(0, 8 * s), at += 8 * s + width;
-                else ImGui::SetCursorScreenPos(ImVec2(x + ind, ImGui::GetCursorScreenPos().y + 2 * s)), at = width;
+                else ImGui::SetCursorScreenPos(ImVec2(x + ind, ImGui::GetCursorScreenPos().y + (phone::touch() ? 4 : 2) * s)), at = width;
             };
             if (!f.steps.empty() && last) {
                 ++left;
@@ -715,7 +716,7 @@ void bubble(App& app, App::ProducerMsg& m, bool fresh, float s, std::string& ask
         if (primaryButton("Hacerlo", ImVec2(118 * s, 32 * s))) ask = "\x01";
         ImGui::SetItemTooltip("También con Enter, o diciendo «sí»");
         ImGui::SameLine(0, 8 * s);
-        if (ImGui::Button("No", ImVec2(64 * s, 32 * s))) ask = "\x02";
+        if (ImGui::Button("No", ImVec2(64 * s, tap(32 * s)))) ask = "\x02";
         if (P.pendingFromModel && w > 420 * s) ImGui::SameLine(0, 12 * s), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Lo propone el modelo de tu ordenador");
     }
     std::vector<lang::Option> o;
@@ -770,8 +771,8 @@ void options(App& app, float s) {
         std::string e;
         saveSettings(app.settings_, e);
     };
-    ImGui::PushTextWrapPos(330 * s);
-    if (ImGui::Checkbox("Preguntarme antes de cambiar nada", &app.settings_.producerConfirm)) save();
+    ImGui::PushTextWrapPos(phone::on() ? 0.0f : 330 * s);
+    if (ui::checkbox("Preguntarme antes de cambiar nada", &app.settings_.producerConfirm)) save();
     dimText("Sin esto, lo que entienda del todo lo hace al momento. Lo dudoso lo pregunta siempre, y todo se deshace.");
     if (!P.log.empty()) {
         ImGui::BeginDisabled(P.running || P.thinking);
@@ -781,7 +782,7 @@ void options(App& app, float s) {
     if (!platform::kIsWeb) {
         ImGui::Separator();
         bool model = app.settings_.producerEngine == 1;
-        if (ImGui::Checkbox("Ayudarse de un modelo de este ordenador", &model)) app.settings_.producerEngine = model, save();
+        if (ui::checkbox("Ayudarse de un modelo de este ordenador", &model)) app.settings_.producerEngine = model, save();
         dimText("Solo si ya tienes uno (Ollama, llama.cpp, LM Studio). Se le pregunta lo que el asistente no entiende, y lo que proponga se confirma siempre. Recibe tu frase y los nombres de las pistas, nunca audio, y no sale nada a internet.");
         if (model) {
             ImGui::SetNextItemWidth(330 * s);
@@ -821,8 +822,10 @@ void drawProducer(App& app) {
     const bool asking = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
     if (P.front > 0 && !asking) --P.front, ImGui::SetWindowFocus(), P.focusInput = true;
     const float width = ImGui::GetContentRegionAvail().x;
+    // En el teléfono, escribiendo, lo de arriba se quita: queda la conversación, y el cuadro encima del teclado.
+    const bool ph = phone::on(), typing = ph && phone::state().in.keyboard > 0;
     bool listen = false;
-    {   // cabecera
+    if (!typing) {   // cabecera
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         orb(dl, ImVec2(p.x + 21 * s, p.y + 21 * s), 17 * s, P.thinking || P.running);
@@ -831,21 +834,22 @@ void drawProducer(App& app) {
         ImGui::TextUnformatted(app.hasProject_ ? "¿Qué hacemos con la canción?" : "¿Qué hacemos?");
         ImGui::PopFont();
         const bool wide = width >= 520 * s;
-        const float listenW = !app.hasProject_ ? 0.0f : wide ? buttonWidth("Escuchar la canción") + 26 * s : 32 * s;
+        const float bh = tap(32 * s), top = p.y + (phone::touch() ? 0 : 5) * s;
+        const float listenW = !app.hasProject_ || ph ? 0.0f : wide ? buttonWidth("Escuchar la canción") + 26 * s : 32 * s;
         ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 22 * s));
-        ImGui::TextDisabled("%s", fitText(platform::kIsWeb ? "Dímelo como te salga. No sale nada de este navegador." : "Dímelo como te salga. Todo se queda en tu ordenador.", width - 100 * s - listenW).c_str());
-        if (app.hasProject_) {
-            const ImVec2 q(p.x + width - 40 * s - listenW, p.y + 5 * s);
+        ImGui::TextDisabled("%s", fitText(platform::kIsWeb ? "Dímelo como te salga. No sale nada de este navegador." : "Dímelo como te salga. Todo se queda en tu ordenador.", width - 68 * s - bh - listenW).c_str());
+        if (app.hasProject_ && !ph) {
+            const ImVec2 q(p.x + width - bh - 8 * s - listenW, top);
             ImGui::SetCursorScreenPos(q);
             ImGui::BeginDisabled(P.running || P.thinking || app.project_.contentEnd() <= 0);
-            if (ImGui::Button("##escuchar", ImVec2(listenW, 32 * s))) listen = true;
+            if (ImGui::Button("##escuchar", ImVec2(listenW, bh))) listen = true;
             ImGui::SetItemTooltip("Oye la canción entera, te dice qué está bien y qué no, y lo arregla si quieres");
             ImGui::EndDisabled();
-            drawIcon(dl, Icon::Wave, ImVec2(q.x + 16 * s, q.y + 16 * s), 17 * s, col(P.running ? kTextOff : kVioletHi));
-            if (wide) dl->AddText(ImVec2(q.x + 30 * s, q.y + 16 * s - ImGui::GetTextLineHeight() / 2), col(P.running ? kTextOff : kText), "Escuchar la canción");
+            drawIcon(dl, Icon::Wave, ImVec2(q.x + 16 * s, q.y + bh * 0.5f), 17 * s, col(P.running ? kTextOff : kVioletHi));
+            if (wide) dl->AddText(ImVec2(q.x + 30 * s, q.y + bh * 0.5f - ImGui::GetTextLineHeight() / 2), col(P.running ? kTextOff : kText), "Escuchar la canción");
         }
-        ImGui::SetCursorScreenPos(ImVec2(p.x + width - 32 * s, p.y + 5 * s));
-        if (iconButton("##opciones", Icon::Gear, 32 * s, false, false, "Cómo trabaja el asistente")) ImGui::OpenPopup("opciones");
+        ImGui::SetCursorScreenPos(ImVec2(p.x + width - bh, top));
+        if (iconButton("##opciones", Icon::Gear, bh, false, false, "Cómo trabaja el asistente")) ImGui::OpenPopup("opciones");
         if (ImGui::BeginPopup("opciones")) {
             options(app, s);
             ImGui::EndPopup();
@@ -854,12 +858,13 @@ void drawProducer(App& app) {
     }
 
     // Lo que se escribe crece con el texto, hasta cinco líneas.
-    const ImVec2 pad(14 * s, 9 * s);
+    const ImVec2 pad(14 * s, (phone::touch() ? 14.5f : 9.0f) * s);
     const float send = width < 420 * s ? 44 * s : 104 * s, inputW = width - send - 8 * s;
     const float textH = ImGui::CalcTextSize(P.input.empty() ? "A" : P.input.c_str(), nullptr, false, inputW - 2 * pad.x - 8 * s).y;
     const float inputH = std::clamp(textH, ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight() * 5) + 2 * pad.y;
     const bool working = P.thinking || P.running;
-    const float below = inputH + ImGui::GetStyle().ItemSpacing.y + (working ? ImGui::GetFrameHeightWithSpacing() : 0);
+    const bool hear = ph && !typing && !working && app.hasProject_ && app.project_.contentEnd() > 0;   // «Escuchar la canción», siempre al alcance del pulgar
+    const float below = inputH + ImGui::GetStyle().ItemSpacing.y + (working ? ImGui::GetFrameHeightWithSpacing() : 0) + (hear ? 44 * s + ImGui::GetStyle().ItemSpacing.y : 0);
 
     std::string ask = listen ? "Escucha la canción y dime qué mejorarías" : "";
     ImGui::BeginChild("##conversacion", ImVec2(0, -below), ImGuiChildFlags_Borders);
@@ -885,6 +890,18 @@ void drawProducer(App& app) {
         if (ImGui::Button("Parar", ImVec2(-1, 0))) app.producerStop();
     }
 
+    if (hear) {
+        const ImVec2 q = ImGui::GetCursorScreenPos();
+        const float tw = ImGui::CalcTextSize("Escuchar la canción y decirme qué falla").x;
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
+        if (ImGui::Button("##oirla", ImVec2(-1, 44 * s))) ask = "Escucha la canción y dime qué mejorarías";
+        ImGui::PopStyleVar();
+        ImDrawList* const dl = ImGui::GetWindowDrawList();
+        const float x = q.x + (width - tw - 26 * s) * 0.5f;
+        drawIcon(dl, Icon::Wave, ImVec2(x + 8 * s, q.y + 22 * s), 18 * s, col(kVioletHi));
+        dl->AddText(ImVec2(x + 26 * s, q.y + 22 * s - ImGui::GetTextLineHeight() * 0.5f), col(kText), "Escuchar la canción y decirme qué falla");
+    }
+
     // Entrada
     if (P.focusInput && !asking && !platform::kIsWeb) ImGui::SetKeyboardFocusHere();   // en un móvil saldría el teclado sin pedirlo
     P.focusInput = P.focusInput && asking && !platform::kIsWeb;
@@ -897,8 +914,10 @@ void drawProducer(App& app) {
     if (space) app.togglePlay();
     ImGui::SameLine(0, 8 * s);
     ImGui::BeginDisabled(P.input.empty() && !P.hasPending);
-    const bool click = primaryButton(width < 420 * s ? "»##enviar" : P.input.empty() && P.hasPending ? "Hacerlo##enviar" : "Enviar##enviar", ImVec2(-1, inputH));
+    const ImVec2 arrow = ImGui::GetCursorScreenPos();
+    const bool click = primaryButton(ph ? "##enviar" : width < 420 * s ? "»##enviar" : P.input.empty() && P.hasPending ? "Hacerlo##enviar" : "Enviar##enviar", ImVec2(-1, inputH));
     ImGui::EndDisabled();
+    if (ph) drawIcon(ImGui::GetWindowDrawList(), Icon::Up, ImVec2(arrow.x + ImGui::GetItemRectSize().x * 0.5f, arrow.y + inputH * 0.5f), 18 * s, col(textOnAccent(), P.input.empty() && !P.hasPending ? 0.4f : 1.0f));
     if (enter || click) {
         if (!P.input.empty()) ask = P.input, P.input.clear();
         else if (P.hasPending) ask = "\x01";

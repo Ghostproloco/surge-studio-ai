@@ -362,13 +362,13 @@ void libraryTab(App& app) {
     }
     ImGui::PopStyleVar();
     ImGui::Spacing();
-    if (ImGui::SmallButton("Abrir la carpeta de voces")) {
+    if (ui::smallButton("Abrir la carpeta de voces")) {
         std::error_code ec;
         fs::create_directories(modelsDirectory(), ec);
         platform::revealInFileManager(pathToUtf8(modelsDirectory()));
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Actualizar")) app.voiceRefreshLibrary();
+    if (ui::smallButton("Actualizar")) app.voiceRefreshLibrary();
 
     if (!vl.forget.empty()) ImGui::OpenPopup("Quitar la voz");
     ImGui::SetNextWindowSize(ImVec2(app.dialogWidth(460), 0));
@@ -522,7 +522,7 @@ void rightsWindow(App& app) {
         else
             status(true, kYellow, doc);
     }
-    if (f.basis >= 0) ImGui::Checkbox("Confirmo que es cierto", &f.confirmed);
+    if (f.basis >= 0) ui::checkbox("Confirmo que es cierto", &f.confirmed);
     ImGui::Spacing();
     // Lo que falta se dice antes de pulsar, no después.
     voice::VoiceRights r = c->rights;

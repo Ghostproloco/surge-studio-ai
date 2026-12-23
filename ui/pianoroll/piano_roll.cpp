@@ -9,6 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
+#include <set>
+#include <utility>
 
 #include "engine/timeline/midi_edit.h"
 #include "services/midi/smf.h"
@@ -17,6 +20,8 @@
 #include "services/util/paths.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/finger.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
@@ -65,7 +70,7 @@ bool isBlack(int pitch) {
     return k == 1 || k == 3 || k == 6 || k == 8 || k == 10;
 }
 
-enum class Drag { None, Move, Resize, Marquee, Erase, Velocity, Keys, Scroll };
+enum class Drag { None, Move, Resize, Marquee, Erase, Velocity, Keys, Scroll, Seek };
 
 struct DragState {
     Drag kind = Drag::None;
@@ -83,6 +88,14 @@ struct DragState {
     float scrollY0 = 0;
 };
 DragState g;
+
+// Con el dedo, un toque dura un instante: la nota suena un poco mas para que se oiga.
+struct Ring {
+    std::string track;
+    int pitch = -1;
+    double until = 0;
+} g_ring;
+double g_soundAt = 0;
 
 int64_t gridSamples(const App& app) {
     const double b = kGrids[std::clamp(app.piano_.grid, 0, kNumGrids - 1)].beats;
@@ -385,7 +398,7 @@ void drawInstrumentEditor(App& app, Track& t) {
             }
         } else if (pi.scale == FxScale::Toggle) {
             bool b = v >= 0.5f;
-            if (ImGui::Checkbox("##t", &b)) {
+            if (ui::checkbox("##t", &b)) {
                 app.beginEdit(label);
                 in.params[size_t(k)] = b ? 1.0f : 0.0f;
                 app.endEdit();
@@ -400,13 +413,13 @@ void drawInstrumentEditor(App& app, Track& t) {
                 in.params[size_t(k)] = instrumentClampParam(in.type, k, v);
                 app.endEdit();
             }
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && in.params[size_t(k)] != pi.def) {
-                app.beginEdit(label);
-                in.params[size_t(k)] = pi.def;
-                app.endEdit();
-            }
             ImGui::SetItemTooltip("Arrastra para cambiar. Clic derecho: valor por defecto (%s).",
                                   instrumentFormatParam(in.type, k, pi.def).c_str());
+            if (fineTune(&v, pi.min, pi.max, pi.def, pi.scale == FxScale::Log, std::string(pi.name) + "  " + instrumentFormatParam(in.type, k, v))) {
+                app.beginEdit(label);
+                in.params[size_t(k)] = instrumentClampParam(in.type, k, v);
+                app.endEdit();
+            }
         }
         ImGui::PopID();
     }
@@ -429,6 +442,85 @@ void drawInstrumentEditor(App& app, Track& t) {
 // Ventana del piano roll
 // ---------------------------------------------------------------------------
 
+// Las teclas (o los golpes de una batería) para tocar con varios dedos. Devuelve lo que hay pulsado ahora.
+static std::set<int> touchKeys(App& app, ImVec2 a, ImVec2 size, bool drums, InstrumentType kind) {
+    auto& U = app.piano_;
+    const float s = app.uiScale(), gap = 4 * s;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    std::set<int> down;
+    a.y += gap, size.y -= gap;
+    const ImGuiID id = ImGui::GetID("##teclas");
+    if (drums) {
+        std::vector<int> pieces;
+        for (int p = 0; p < 128; ++p)
+            if (*instrumentNoteName(kind, p)) pieces.push_back(p);
+        if (pieces.empty()) return down;
+        // Primero lo que más se toca: bombo, caja, palmas y charles.
+        constexpr int kFirst[] = {gm::Kick, gm::Snare, gm::Clap, gm::HatClosed, gm::HatOpen, gm::Rim, gm::TomLow, gm::TomLowMid, gm::Crash, gm::Ride};
+        const auto turn = [&](int p) { return std::find(std::begin(kFirst), std::end(kFirst), p); };
+        std::stable_sort(pieces.begin(), pieces.end(), [&](int x, int y) { return turn(x) < turn(y); });
+        const int rows = size.y > 120 * s ? 2 : 1, cols = std::max(1, std::min(int((pieces.size() + size_t(rows) - 1) / size_t(rows)), int(size.x / (64 * s))));
+        const ImVec2 each(size.x / float(cols), size.y / float(rows));
+        finger::area(a, ImVec2(a.x + size.x, a.y + size.y), finger::Under::Keys, id);
+        for (int i = 0; i < std::min(int(pieces.size()), rows * cols); ++i) {
+            const ImVec2 p(a.x + each.x * float(i % cols), a.y + each.y * float(i / cols)), q(p.x + each.x - gap, p.y + each.y - gap);
+            bool on = false;
+            for (const touch::Key& k : finger::keys(id)) on |= k.x >= p.x && k.x < q.x && k.y >= p.y && k.y < q.y;
+            if (on) down.insert(pieces[size_t(i)]);
+            const unsigned c = fx::huePalette(float(i) / float(pieces.size()), currentPalette().light);
+            dl->AddRectFilled(p, q, col(mix(kPanelHi, c, on ? 0.85f : 0.22f)), 10 * s);
+            dl->AddRect(p, q, col(mix(kBorder, c, 0.6f)), 10 * s);
+            constexpr float kSmall = 0.88f;
+            const float room = (each.x - 10 * s) / kSmall, lh = ImGui::GetTextLineHeight() * kSmall;
+            std::string name = instrumentNoteName(kind, pieces[size_t(i)]), more;  // los largos, en dos líneas
+            if (const size_t cut = name.rfind(' '); cut != std::string::npos && ImGui::CalcTextSize(name.c_str()).x > room) more = name.substr(cut + 1), name.resize(cut);
+            float y = (p.y + q.y - lh * (more.empty() ? 1 : 2)) * 0.5f;
+            for (const std::string& t : {name, more}) {
+                const std::string line = fitText(t.c_str(), room);
+                dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * kSmall, ImVec2((p.x + q.x - ImGui::CalcTextSize(line.c_str()).x * kSmall) * 0.5f, y), col(kText), line.c_str());
+                y += lh;
+            }
+        }
+        return down;
+    }
+    // La octava, a los lados; en medio, tantas teclas blancas como quepan a un dedo de ancho.
+    const float side = 44 * s;
+    if (phone::barButton("##menos", Icon::Back, nullptr, a, ImVec2(side, size.y))) U.octave = std::max(0, U.octave - 1);
+    if (phone::barButton("##mas", Icon::Forward, nullptr, ImVec2(a.x + size.x - side, a.y), ImVec2(side, size.y))) U.octave = std::min(8, U.octave + 1);
+    a.x += side, size.x -= 2 * side;
+    const int whites = std::max(7, int(size.x / (46 * s)));
+    const float w = size.x / float(whites), blackH = size.y * 0.58f, blackW = w * 0.62f;
+    constexpr int semis[] = {0, 2, 4, 5, 7, 9, 11};
+    const int base = 12 * (U.octave + 1);
+    const auto whitePitch = [&](int i) { return base + 12 * (i / 7) + semis[i % 7]; };
+    finger::area(a, ImVec2(a.x + size.x, a.y + size.y), finger::Under::Keys, id);
+    for (const touch::Key& k : finger::keys(id)) {
+        if (k.x < a.x || k.x >= a.x + size.x || k.y < a.y - 30 * s || k.y > a.y + size.y + 30 * s) continue;
+        const int i = std::clamp(int((k.x - a.x) / w), 0, whites - 1);
+        int pitch = whitePitch(i);
+        if (k.y < a.y + blackH) {  // arriba, las negras que haya a un lado o a otro
+            const float in = (k.x - a.x) / w - float(i);
+            if (in > 1 - blackW / w * 0.5f && isBlack(pitch + 1) && i + 1 < whites) ++pitch;
+            else if (in < blackW / w * 0.5f && isBlack(pitch - 1) && i > 0) --pitch;
+        }
+        if (pitch >= 0 && pitch < 128) down.insert(pitch);
+    }
+    for (int i = 0; i < whites; ++i) {
+        const int pitch = whitePitch(i);
+        if (pitch > 127) break;
+        const ImVec2 p(a.x + w * float(i), a.y), q(p.x + w - 1.5f * s, a.y + size.y);
+        dl->AddRectFilled(p, q, col(down.count(pitch) ? kViolet : 0xE6E9F1), 5 * s, ImDrawFlags_RoundCornersBottom);
+        if (i % 7 == 0) dl->AddText(ImVec2(p.x + 6 * s, q.y - 20 * s), col(0x3B4252), midiNoteName(pitch).c_str());
+    }
+    for (int i = 0; i + 1 < whites; ++i) {
+        const int pitch = whitePitch(i) + 1;
+        if (pitch > 127 || !isBlack(pitch)) continue;
+        const float x = a.x + w * float(i + 1);
+        dl->AddRectFilled(ImVec2(x - blackW * 0.5f, a.y), ImVec2(x + blackW * 0.5f, a.y + blackH), col(down.count(pitch) ? kViolet : 0x1D222C), 4 * s, ImDrawFlags_RoundCornersBottom);
+    }
+    return down;
+}
+
 void drawPianoRoll(App& app) {
     auto& U = app.piano_;
     const float s = app.uiScale();
@@ -438,8 +530,11 @@ void drawPianoRoll(App& app) {
         ImGui::SetNextWindowFocus();
         U.focusWin = false;
     }
-    const bool open = ImGui::Begin("Piano roll###pianoroll", &app.showPianoRoll_);
     Project& P = app.project_;
+    const bool touch = phone::touch();
+    const Clip* const named = phone::on() && app.hasProject_ ? P.findClip(U.clipId) : nullptr;
+    const bool open = ui::beginPanel(((named ? printable(named->name) : "Piano roll") + "###pianoroll").c_str(), &app.showPianoRoll_, ui::Icon::Keys,
+                                     touch ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0);
     Track* owner = nullptr;
     Clip* clip = app.hasProject_ ? P.findClip(U.clipId, &owner) : nullptr;
     auto releaseAll = [&]() {
@@ -473,7 +568,8 @@ void drawPianoRoll(App& app) {
     if (!clip || !clip->midi || !owner) {
         g = DragState();
         ImGui::TextDisabled("No hay ningún clip de notas abierto.");
-        ImGui::TextWrapped("Haz doble clic en el carril de una pista de instrumento para crear uno, y otro doble clic en el clip para escribir aquí. "
+        if (touch) ImGui::TextWrapped("Toca dos veces en una pista de instrumento para crear uno, y otras dos en él para abrirlo aquí.");
+        else ImGui::TextWrapped("Haz doble clic en el carril de una pista de instrumento para crear uno, y otro doble clic en el clip para escribir aquí. "
                            "También puedes importar un archivo .mid.");
         if (app.hasProject_) {
             if (ImGui::Button("Nueva pista de instrumento...")) ImGui::OpenPopup("##instrumentos");
@@ -481,9 +577,9 @@ void drawPianoRoll(App& app) {
                 app.instrumentMenu();
                 ImGui::EndPopup();
             }
-            ImGui::SameLine();
+            sameLineIfFits(buttonWidth("Crear una instrumental..."));
             if (ImGui::Button("Crear una instrumental...")) app.openBeat();
-            ImGui::SameLine();
+            sameLineIfFits(buttonWidth("Importar MIDI..."));
             if (ImGui::Button("Importar MIDI...")) app.importMidiDialog();
         }
         ImGui::End();
@@ -506,7 +602,103 @@ void drawPianoRoll(App& app) {
                 U.sel.end());
     const float vel01 = float(U.lastVel) / 127.0f;
 
+    // ---- Lo que se hace con las notas elegidas: lo piden las teclas y, con el dedo, los botones de abajo ----
+    auto edit1 = [&](const char* label, auto fn) {
+        app.beginEdit(label);
+        fn(*app.project_.findClip(cid));
+        app.endEdit();
+        clip = P.findClip(cid, &owner);
+    };
+    auto doQuantize = [&](bool ends) {
+        const auto idx = U.sel.empty() ? midi::allNotes(*clip) : U.sel;
+        if (grid <= 0 || idx.empty()) return;
+        app.beginEdit("Cuantizar notas");
+        const int n = midi::quantizeNotes(*app.project_.findClip(cid), idx, grid, 1.0f, ends);
+        app.endEdit();
+        app.toast(std::to_string(n) + " notas cuantizadas", kText2, 2);
+    };
+    auto removeSel = [&] {
+        edit1("Borrar notas", [&](Clip& x) { midi::deleteNotes(x, U.sel); });
+        U.sel.clear();
+    };
+    auto shift = [&](int64_t dt, int dp) { edit1(dt ? "Mover notas" : "Transponer", [&](Clip& x) { midi::moveNotes(x, U.sel, dt, dp); }); };
+    auto copySel = [&] {
+        U.clipboard.clear();
+        int64_t first = INT64_MAX;
+        for (int i : U.sel) first = std::min(first, clip->notes[size_t(i)].start);
+        for (int i : U.sel) {
+            MidiNote n = clip->notes[size_t(i)];
+            n.start -= first;
+            U.clipboard.push_back(n);
+        }
+    };
+    auto pasteNotes = [&] {  // en el cursor
+        const int64_t at = std::max<int64_t>(0, floorGrid(app.engine_.position(), grid) - origin);
+        std::vector<int> added;
+        edit1("Pegar notas", [&](Clip& x) {
+            for (MidiNote n : U.clipboard) {
+                n.start += at;
+                added.push_back(midi::addNote(x, n));
+            }
+            midi::fitClipToNotes(x, x.length);
+        });
+        U.sel = added;
+    };
+    auto duplicateSel = [&] {  // detras de la seleccion
+        int64_t first = INT64_MAX, last = 0;
+        for (int i : U.sel) {
+            first = std::min(first, clip->notes[size_t(i)].start);
+            last = std::max(last, clip->notes[size_t(i)].start + clip->notes[size_t(i)].length);
+        }
+        int64_t span = last - first;
+        if (grid > 0) span = std::max(grid, int64_t(std::ceil(double(span) / double(grid))) * grid);
+        std::vector<int> added;
+        const auto src = U.sel;
+        edit1("Duplicar notas", [&](Clip& x) {
+            for (int i : src) {
+                MidiNote n = x.notes[size_t(i)];
+                n.start += span;
+                added.push_back(midi::addNote(x, n));
+            }
+            midi::fitClipToNotes(x, x.length);
+        });
+        U.sel = added;
+    };
+
     // ---- Barra de herramientas ----
+    const float keysH = touch && U.touchKeys ? (phone::state().at.land ? 104 : 168) * s : 0, stripH = touch && !U.sel.empty() ? 56 * s : 0;
+    if (touch) {
+        // Una sola fila: la rejilla, tocar y lo demás, detras de los tres puntos.
+        const float dots = 40 * s, each = (ImGui::GetContentRegionAvail().x - dots - 2 * ImGui::GetStyle().ItemSpacing.x) / 2;
+        ImGui::SetNextItemWidth(each);
+        if (ui::beginCombo("##rejilla", (std::string("Rejilla ") + kGrids[U.grid].name).c_str())) {
+            for (int k = 0; k < kNumGrids; ++k)
+                if (ImGui::Selectable(kGrids[k].name, k == U.grid)) U.grid = k;
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (chipButton(drumKit ? "Tocar la batería" : "Tocar el teclado", U.touchKeys, kViolet, ImVec2(each, ImGui::GetFrameHeight()))) U.touchKeys = !U.touchKeys;
+        ImGui::SameLine();
+        if (moreButton("##mas")) ImGui::OpenPopup("##masnotas");
+        if (ImGui::BeginPopup("##masnotas")) {
+            const bool any = !clip->notes.empty();
+            if (ImGui::MenuItem("Elegir todas", nullptr, false, any)) U.sel = midi::allNotes(*clip);
+            if (ImGui::MenuItem("Pegar en el cursor", nullptr, false, !U.clipboard.empty())) pasteNotes();
+            if (ImGui::MenuItem(U.sel.empty() ? "Ajustar todas a la rejilla" : "Ajustar las elegidas a la rejilla", nullptr, false, any && grid > 0)) doQuantize(false);
+            if (ImGui::MenuItem("Y también su final", nullptr, false, any && grid > 0)) doQuantize(true);
+            ImGui::MenuItem("Grabar lo que toco mientras suena", nullptr, &U.recordNotes);
+            ImGui::MenuItem("Ver la fuerza de cada nota", nullptr, &U.touchLane);
+            if (ImGui::MenuItem("Ver el clip entero")) U.spp = 0, U.scrollY = -1;
+            if (ImGui::MenuItem("Sacar sus notas en MIDI")) app.exportMidi(cid);
+            ImGui::SetNextItemWidth(-1);
+            ui::sliderFloat("##alto", &U.touchKeyH, 18, 40, "Alto de las teclas %.0f");
+            ImGui::SetNextItemWidth(-1);
+            ui::sliderInt("##fuerza", &U.lastVel, 1, 127, "Fuerza de las notas nuevas %d");
+            ImGui::EndPopup();
+        }
+        clip = P.findClip(cid, &owner);
+        if (!clip || !owner) return ImGui::End();
+    } else {
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted(clip->name.c_str());
     ImGui::PopFont();
@@ -518,7 +710,7 @@ void drawPianoRoll(App& app) {
         ImGui::TextDisabled("| %zu seleccionadas", U.sel.size());
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Exportar .mid")) app.exportMidi(cid);
+    if (ui::smallButton("Exportar .mid")) app.exportMidi(cid);
     auto textW = [&](const char* t) { return ImGui::CalcTextSize(t).x + ImGui::GetStyle().FramePadding.x * 2 + 30 * s; };
     ImGui::SetNextItemWidth(120 * s);
     if (ui::beginCombo("Rejilla", kGrids[U.grid].name)) {
@@ -531,14 +723,6 @@ void drawPianoRoll(App& app) {
     ui::sliderInt("Velocidad", &U.lastVel, 1, 127);
     ImGui::SetItemTooltip("Velocidad de las notas nuevas y de las que tocas con el teclado");
     sameLineIfFits(textW("Cuantizar") + textW("Cuantizar con final"));
-    auto doQuantize = [&](bool ends) {
-        const auto idx = U.sel.empty() ? midi::allNotes(*clip) : U.sel;
-        if (grid <= 0 || idx.empty()) return;
-        app.beginEdit("Cuantizar notas");
-        const int n = midi::quantizeNotes(*app.project_.findClip(cid), idx, grid, 1.0f, ends);
-        app.endEdit();
-        app.toast(std::to_string(n) + " notas cuantizadas", kText2, 2);
-    };
     ImGui::BeginDisabled(grid <= 0 || clip->notes.empty());
     if (ImGui::Button("Cuantizar")) doQuantize(false);
     ImGui::SetItemTooltip("Lleva el inicio de las notas (las seleccionadas o todas) a la rejilla. Mayus+Q");
@@ -546,28 +730,29 @@ void drawPianoRoll(App& app) {
     if (ImGui::Button("Cuantizar con final")) doQuantize(true);
     ImGui::EndDisabled();
     sameLineIfFits(textW("Teclado del ordenador") + textW("- Octava 8 +") + 20 * s);
-    if (ImGui::Checkbox("Teclado del ordenador", &U.keyboard) && !U.keyboard) releaseAll();
+    if (ui::checkbox("Teclado del ordenador", &U.keyboard) && !U.keyboard) releaseAll();
     ImGui::SetItemTooltip("Z S X D C V G B H N J M = una octava; Q 2 W 3 E R 5 T 6 Y 7 U I = la siguiente.\n"
                           "Re Pag / Av Pag: cambiar de octava.");
     ImGui::SameLine();
-    if (ImGui::SmallButton("-")) U.octave = std::max(0, U.octave - 1);
+    if (ui::smallButton("-")) U.octave = std::max(0, U.octave - 1);
     ImGui::SameLine();
     ImGui::Text("Octava %d", U.octave);
     ImGui::SameLine();
-    if (ImGui::SmallButton("+")) U.octave = std::min(8, U.octave + 1);
+    if (ui::smallButton("+")) U.octave = std::min(8, U.octave + 1);
     sameLineIfFits(textW("Grabar notas"));
-    ImGui::Checkbox("Grabar notas", &U.recordNotes);
+    ui::checkbox("Grabar notas", &U.recordNotes);
     ImGui::SetItemTooltip("Con la reproducción en marcha, lo que tocas con el teclado se añade al clip.\n"
                           "El momento de cada nota se toma al dibujar la pantalla (precisión de unos 16 ms, más la "
                           "latencia de salida): cuantiza después si hace falta.");
+    }
 
     // ---- Lienzo ----
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 origin0 = ImGui::GetCursorScreenPos();
     ImVec2 avail = ImGui::GetContentRegionAvail();
     avail.x = std::max(avail.x, 200 * s);
-    avail.y = std::max(avail.y, 160 * s);
-    const float kw = (drumKit ? 120 : 56) * s, rh = 18 * s, vh = std::min(70 * s, avail.y * 0.22f);
+    avail.y = std::max(avail.y - keysH - stripH, (touch ? 60 : 160) * s);
+    const float kw = (drumKit ? touch ? 92 : 120 : touch ? 48 : 56) * s, rh = (touch ? 30 : 18) * s, vh = touch && !U.touchLane ? -4 * s : std::min((touch ? 88 : 70) * s, avail.y * (touch ? 0.3f : 0.22f));
     const float gx0 = origin0.x + kw, gx1 = origin0.x + avail.x;
     const float gy0 = origin0.y + rh, gy1 = origin0.y + avail.y - vh - 4 * s;
     const float vy0 = gy1 + 4 * s, vy1 = origin0.y + avail.y;
@@ -575,6 +760,7 @@ void drawPianoRoll(App& app) {
     ImGui::InvisibleButton("##canvas", avail,
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
+    const ImGuiID canvasId = ImGui::GetItemID();
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
 
@@ -592,7 +778,16 @@ void drawPianoRoll(App& app) {
         }
         U.viewStart = std::max<double>(0.0, double(clip->start) - U.spp * 8);
     }
-    const float keyH = std::clamp(U.keyH, 6.0f, 40.0f) * s;
+    const float keyH = std::clamp(touch ? U.touchKeyH : U.keyH, 6.0f, 40.0f) * s;
+    if (const finger::Move m = finger::canvas(canvasId); m.any()) {  // desplazar con un dedo y acercar con dos
+        if (m.zoom != 1) {
+            const double at = U.viewStart + double(m.x - gx0) * U.spp;
+            U.spp = std::clamp(U.spp / double(m.zoom), 2.0, 20000.0);
+            U.viewStart = at - double(m.x - gx0) * U.spp;
+        }
+        U.viewStart = std::max(0.0, U.viewStart - double(m.dx) * U.spp);
+        if (U.scrollY >= 0) U.scrollY = std::max(0.0f, U.scrollY - m.dy);
+    }
     if (U.scrollY < 0) {
         double mean = 60;
         if (!clip->notes.empty()) {
@@ -674,7 +869,30 @@ void drawPianoRoll(App& app) {
     // Cursor de reproduccion.
     const float px = xOf(double(app.engine_.position()));
     if (px >= gx0 && px <= gx1) dl->AddLine(ImVec2(px, gy0), ImVec2(px, gy1), col(kText, 0.85f), 1.5f);
+    // Con el dedo, las notas elegidas se cogen sin mantener pulsado, y la elegida lleva un asa al final para su duración.
+    ImVec2 handle(-1, -1);
+    if (touch) {
+        using finger::Under;
+        finger::area(ImVec2(gx0, gy0), ImVec2(gx1, gy1), Under::Canvas, canvasId);
+        for (int i : U.sel) {
+            const MidiNote& n = clip->notes[size_t(i)];
+            const float x0 = xOf(double(origin + n.start)), x1 = xOf(double(origin + n.start + n.length)), y = yOf(n.pitch);
+            finger::area(ImVec2(x0 - 6 * s, y - 6 * s), ImVec2(std::max(x1, x0 + 30 * s), y + keyH + 6 * s), Under::Grab, canvasId);
+            if (U.sel.size() > 1) continue;
+            handle = ImVec2(std::max(x1, x0 + 30 * s) + 14 * s, y + keyH * 0.5f);
+            if (handle.x > gx1) continue;
+            dl->AddLine(ImVec2(x1, handle.y), handle, col(kText, 0.7f), 2 * s);
+            dl->AddCircleFilled(handle, 9 * s, col(kText), 24);
+            dl->AddCircle(handle, 9 * s, col(kBg, 0.7f), 24, 1.5f * s);
+            finger::area(ImVec2(handle.x - 14 * s, handle.y - 22 * s), ImVec2(handle.x + 26 * s, handle.y + 22 * s), Under::Grab, canvasId);
+        }
+    }
     dl->PopClipRect();
+    if (touch) {
+        finger::area(ImVec2(gx0, origin0.y), ImVec2(gx1, gy0), finger::Under::Ruler, canvasId);
+        finger::area(ImVec2(origin0.x, gy0), ImVec2(gx0, gy1), finger::Under::Grab, canvasId);
+        if (U.touchLane) finger::area(ImVec2(gx0, vy0), ImVec2(gx1, vy1), finger::Under::Grab, canvasId);
+    }
 
     // Teclado de la izquierda.
     dl->PushClipRect(ImVec2(origin0.x, gy0), ImVec2(gx0, gy1), true);
@@ -715,17 +933,16 @@ void drawPianoRoll(App& app) {
     dl->PopClipRect();
 
     // Carril de velocidad.
-    dl->AddRectFilled(ImVec2(origin0.x, vy0), ImVec2(gx1, vy1), col(kPanel));
-    dl->AddText(ImVec2(origin0.x + 3 * s, vy0 + 2 * s), col(kText2), "Velocidad");
+    if (vh > 0) dl->AddRectFilled(ImVec2(origin0.x, vy0), ImVec2(gx1, vy1), col(kPanel)), dl->AddText(ImVec2(origin0.x + 3 * s, vy0 + 2 * s), col(kText2), touch ? "Fuerza" : "Velocidad");
     dl->PushClipRect(ImVec2(gx0, vy0), ImVec2(gx1, vy1), true);
-    for (int i = 0; i < int(clip->notes.size()); ++i) {
+    for (int i = 0; vh > 0 && i < int(clip->notes.size()); ++i) {
         const MidiNote& n = clip->notes[size_t(i)];
         const float x = xOf(double(origin + n.start));
         if (x < gx0 - 4 || x > gx1 + 4) continue;
         const float h = (vy1 - vy0 - 6 * s) * float(n.velocity) / 127.0f;
         const unsigned c = inSel(i) ? kText : color;
         dl->AddLine(ImVec2(x, vy1 - 2 * s), ImVec2(x, vy1 - 2 * s - h), col(c), 2.0f);
-        dl->AddCircleFilled(ImVec2(x, vy1 - 2 * s - h), 3 * s, col(c));
+        dl->AddCircleFilled(ImVec2(x, vy1 - 2 * s - h), (touch ? 5 : 3) * s, col(c));
     }
     dl->PopClipRect();
 
@@ -743,22 +960,42 @@ void drawPianoRoll(App& app) {
         if (hoverNote >= 0) {
             const MidiNote& n = clip->notes[size_t(hoverNote)];
             const float x0 = xOf(double(origin + n.start)), x1 = xOf(double(origin + n.start + n.length));
-            hoverEdge = x1 - mouse.x < 6 * s && x1 - x0 > 12 * s;
+            hoverEdge = !touch && x1 - mouse.x < 6 * s && x1 - x0 > 12 * s;
+        }
+        if (touch && handle.x >= 0 && mouse.x > handle.x - 14 * s && mouse.x < handle.x + 26 * s && std::fabs(mouse.y - handle.y) < 22 * s) {
+            hoverNote = U.sel.front(), hoverEdge = true;
+        } else if (touch && hoverNote < 0) {
+            // Una nota corta es más fina que un dedo: vale la que esté al lado.
+            float best = 9 * s;
+            for (int i = 0; i < int(clip->notes.size()); ++i) {
+                const MidiNote& n = clip->notes[size_t(i)];
+                const float x0 = xOf(double(origin + n.start)), x1 = xOf(double(origin + n.start + n.length)), y = yOf(n.pitch);
+                const float d = std::max({x0 - mouse.x, mouse.x - x1, 0.0f}) + 2 * std::max({y - mouse.y, mouse.y - y - keyH, 0.0f});
+                if (d < best) best = d, hoverNote = i;
+            }
         }
     }
     if (hoverEdge || g.kind == Drag::Resize) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     else if (g.kind == Drag::Move) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    if (hovered && hoverNote >= 0 && g.kind == Drag::None) {
+    if (hovered && hoverNote >= 0 && g.kind == Drag::None && !touch) {
         const MidiNote& n = clip->notes[size_t(hoverNote)];
         ImGui::SetTooltip("%s%s%s  vel %d  %s", n.text.c_str(), n.text.empty() ? "" : "  ", noteLabel(n.pitch).c_str(), n.velocity,
                           app.formatBarsBeats(origin + n.start).c_str());
     }
     auto sound = [&](int pitch) {
         if (g.sounding == pitch) return;
-        if (g.sounding >= 0) app.liveNote(tid, false, g.sounding, 0);
+        const double now = ImGui::GetTime();
+        if (g_ring.pitch >= 0) app.liveNote(g_ring.track, false, std::exchange(g_ring.pitch, -1), 0);
+        if (g.sounding >= 0 && pitch < 0 && touch && now - g_soundAt < 0.22) g_ring = {tid, g.sounding, g_soundAt + 0.22};
+        else if (g.sounding >= 0) app.liveNote(tid, false, g.sounding, 0);
         g.sounding = pitch;
+        g_soundAt = now;
         if (pitch >= 0) app.liveNote(tid, true, pitch, vel01);
     };
+    if (g_ring.pitch >= 0) {
+        app.animating_ = true;
+        if (ImGui::GetTime() >= g_ring.until) app.liveNote(g_ring.track, false, std::exchange(g_ring.pitch, -1), 0);
+    }
     auto pushHistory = [&](const char* label) {
         if (!g.historyPushed) {
             app.history_.push(g.before, label);
@@ -774,8 +1011,10 @@ void drawPianoRoll(App& app) {
         g.my0 = mouse.y;
         g.t0 = mRel;
         g.p0 = mPitch;
+        const bool held = finger::held();
         if (inRuler) {
             app.seek(std::max<int64_t>(0, int64_t(absAt(mouse.x))));
+            if (touch) g.kind = Drag::Seek;
         } else if (inKeys) {
             g.kind = Drag::Keys;
             U.mouseNote = mPitch;
@@ -800,7 +1039,7 @@ void drawPianoRoll(App& app) {
                 U.lastVel = n.velocity;
                 sound(n.pitch);
             }
-        } else if (inGrid && (io.KeyCtrl || io.KeyShift)) {
+        } else if (inGrid && (io.KeyCtrl || io.KeyShift || held)) {
             g.kind = Drag::Marquee;
             g.selBefore = U.sel;
         } else if (inGrid) {
@@ -842,8 +1081,8 @@ void drawPianoRoll(App& app) {
         case Drag::Move:
         case Drag::Resize: {
             if (!leftDown) break;
-            const float dx = mouse.x - g.mx0;
-            if (!g.moved && std::fabs(dx) < 3 && std::fabs(mouse.y - g.my0) < 3) break;
+            const float dx = mouse.x - g.mx0, still = touch ? 6 * s : 3;
+            if (!g.moved && std::fabs(dx) < still && std::fabs(mouse.y - g.my0) < still) break;
             g.moved = true;
             if (g.anchor < 0 || g.anchor >= int(g.orig.size())) break;
             Clip* c = P.findClip(cid);
@@ -902,7 +1141,7 @@ void drawPianoRoll(App& app) {
             std::vector<int> hit;
             for (int i = 0; i < int(clip->notes.size()); ++i) {
                 if (!U.sel.empty() && !inSel(i)) continue;
-                if (std::fabs(xOf(double(origin + clip->notes[size_t(i)].start)) - mouse.x) <= 4 * s) hit.push_back(i);
+                if (std::fabs(xOf(double(origin + clip->notes[size_t(i)].start)) - mouse.x) <= (touch ? 12 : 4) * s) hit.push_back(i);
             }
             if (!hit.empty()) {
                 pushHistory("Velocidad");
@@ -920,6 +1159,9 @@ void drawPianoRoll(App& app) {
             }
             break;
         }
+        case Drag::Seek:
+            if (leftDown) app.seek(std::max<int64_t>(0, int64_t(absAt(std::clamp(mouse.x, gx0, gx1)))));
+            break;
         case Drag::Scroll: {
             if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) break;
             U.viewStart = std::max(0.0, g.viewStart0 - double(mouse.x - g.mx0) * U.spp);
@@ -963,74 +1205,26 @@ void drawPianoRoll(App& app) {
         auto repeat = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, true); };
         Clip* c = P.findClip(cid);
         if (c) {
-            auto edit1 = [&](const char* label, auto fn) {
-                app.beginEdit(label);
-                fn(*app.project_.findClip(cid));
-                app.endEdit();
-            };
             const auto all = midi::allNotes(*c);
-            if (!U.sel.empty() && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) {
-                edit1("Borrar notas", [&](Clip& x) { midi::deleteNotes(x, U.sel); });
-                U.sel.clear();
-            }
+            if (!U.sel.empty() && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) removeSel();
             if (io.KeyCtrl && pressed(ImGuiKey_A)) U.sel = all;
             if (!io.KeyCtrl && pressed(ImGuiKey_Escape)) U.sel.clear();
             if (!U.sel.empty() && !io.KeyCtrl) {
-                if (repeat(ImGuiKey_UpArrow)) edit1("Transponer", [&](Clip& x) { midi::moveNotes(x, U.sel, 0, io.KeyShift ? 12 : 1); });
-                if (repeat(ImGuiKey_DownArrow)) edit1("Transponer", [&](Clip& x) { midi::moveNotes(x, U.sel, 0, io.KeyShift ? -12 : -1); });
-                if (repeat(ImGuiKey_RightArrow)) edit1("Mover notas", [&](Clip& x) { midi::moveNotes(x, U.sel, cellLen, 0); });
-                if (repeat(ImGuiKey_LeftArrow)) edit1("Mover notas", [&](Clip& x) { midi::moveNotes(x, U.sel, -cellLen, 0); });
+                if (repeat(ImGuiKey_UpArrow)) shift(0, io.KeyShift ? 12 : 1);
+                if (repeat(ImGuiKey_DownArrow)) shift(0, io.KeyShift ? -12 : -1);
+                if (repeat(ImGuiKey_RightArrow)) shift(cellLen, 0);
+                if (repeat(ImGuiKey_LeftArrow)) shift(-cellLen, 0);
             }
             if (io.KeyShift && !io.KeyCtrl && pressed(ImGuiKey_Q)) doQuantize(false);
             // Copiar, cortar, pegar (en el cursor) y duplicar (detras de la seleccion).
-            auto copySel = [&]() {
-                U.clipboard.clear();
-                int64_t first = INT64_MAX;
-                for (int i : U.sel) first = std::min(first, c->notes[size_t(i)].start);
-                for (int i : U.sel) {
-                    MidiNote n = c->notes[size_t(i)];
-                    n.start -= first;
-                    U.clipboard.push_back(n);
-                }
-            };
             if (io.KeyCtrl && !U.sel.empty() && pressed(ImGuiKey_C)) copySel();
             if (io.KeyCtrl && !U.sel.empty() && pressed(ImGuiKey_X)) {
                 copySel();
                 edit1("Cortar notas", [&](Clip& x) { midi::deleteNotes(x, U.sel); });
                 U.sel.clear();
             }
-            if (io.KeyCtrl && !U.clipboard.empty() && pressed(ImGuiKey_V)) {
-                const int64_t at = std::max<int64_t>(0, floorGrid(app.engine_.position(), grid) - origin);
-                std::vector<int> added;
-                edit1("Pegar notas", [&](Clip& x) {
-                    for (MidiNote n : U.clipboard) {
-                        n.start += at;
-                        added.push_back(midi::addNote(x, n));
-                    }
-                    midi::fitClipToNotes(x, x.length);
-                });
-                U.sel = added;
-            }
-            if (io.KeyCtrl && !U.sel.empty() && pressed(ImGuiKey_D)) {
-                int64_t first = INT64_MAX, last = 0;
-                for (int i : U.sel) {
-                    first = std::min(first, c->notes[size_t(i)].start);
-                    last = std::max(last, c->notes[size_t(i)].start + c->notes[size_t(i)].length);
-                }
-                int64_t span = last - first;
-                if (grid > 0) span = std::max(grid, int64_t(std::ceil(double(span) / double(grid))) * grid);
-                std::vector<int> added;
-                const auto src = U.sel;
-                edit1("Duplicar notas", [&](Clip& x) {
-                    for (int i : src) {
-                        MidiNote n = x.notes[size_t(i)];
-                        n.start += span;
-                        added.push_back(midi::addNote(x, n));
-                    }
-                    midi::fitClipToNotes(x, x.length);
-                });
-                U.sel = added;
-            }
+            if (io.KeyCtrl && !U.clipboard.empty() && pressed(ImGuiKey_V)) pasteNotes();
+            if (io.KeyCtrl && !U.sel.empty() && pressed(ImGuiKey_D)) duplicateSel();
         }
         // Teclado del ordenador como piano.
         if (U.keyboard && !io.KeyCtrl && !io.KeyAlt) {
@@ -1046,10 +1240,51 @@ void drawPianoRoll(App& app) {
             }
         }
     }
+    // Con el dedo: los botones de lo elegido y, debajo, las teclas para tocar.
+    std::set<int> fingers;
+    if (touch) {
+        if (stripH > 0) {
+            const struct {
+                const char* label;
+                Icon icon;
+                unsigned color;
+                std::function<void()> go;
+            } items[] = {{"Borrar", Icon::Trash, kRed, [&] { removeSel(); }},
+                         {"Duplicar", Icon::Repeat, 0, [&] { duplicateSel(); }},
+                         {"Copiar", Icon::Copy, 0, [&] { copySel(), app.toast("Copiadas. Pon el cursor donde quieras y pégalas desde los tres puntos.", kGreen, 3); }},
+                         {"Subir", Icon::Up, 0, [&] { shift(0, 1); }},
+                         {"Bajar", Icon::Down, 0, [&] { shift(0, -1); }},
+                         {"Más", Icon::Gear, 0, [&] { ImGui::OpenPopup("##masnota"); }}};
+            const float w = std::min(avail.x / float(IM_ARRAYSIZE(items)), 96 * s);
+            for (int i = 0; i < IM_ARRAYSIZE(items); ++i)
+                if (phone::barButton(items[i].label, items[i].icon, items[i].label, ImVec2(origin0.x + (avail.x - w * float(IM_ARRAYSIZE(items))) * 0.5f + w * float(i), vy1), ImVec2(w, stripH), false, false, items[i].color)) items[i].go();
+            if (ImGui::BeginPopup("##masnota")) {
+                int v = U.sel.empty() ? U.lastVel : clip->notes[size_t(U.sel.front())].velocity;
+                ImGui::SetNextItemWidth(-1);
+                const bool changed = ui::sliderInt("##v", &v, 1, 127, "Fuerza %d");
+                if (ImGui::IsItemActivated()) app.beginEdit("Velocidad");
+                if (changed && midi::setVelocity(*clip, U.sel, v)) app.endEdit();
+                if (ImGui::MenuItem("Una octava arriba")) shift(0, 12);
+                if (ImGui::MenuItem("Una octava abajo")) shift(0, -12);
+                if (ImGui::MenuItem("Un paso antes")) shift(-cellLen, 0);
+                if (ImGui::MenuItem("Un paso después")) shift(cellLen, 0);
+                if (ImGui::MenuItem("El doble de larga")) edit1("Cambiar duración", [&](Clip& x) { for (int i : U.sel) x.notes[size_t(i)].length *= 2; midi::fitClipToNotes(x, x.length); });
+                if (ImGui::MenuItem("La mitad de larga")) edit1("Cambiar duración", [&](Clip& x) { for (int i : U.sel) x.notes[size_t(i)].length = std::max<int64_t>(midi::kMinNoteLength, x.notes[size_t(i)].length / 2); });
+                if (ImGui::MenuItem("Dejar de elegirlas")) U.sel.clear();
+                ImGui::EndPopup();
+            }
+        }
+        if (keysH > 0) fingers = touchKeys(app, ImVec2(origin0.x, vy1 + stripH), ImVec2(avail.x, keysH), drumKit, kind);
+        for (int pitch : fingers)
+            if (!U.held.count(pitch)) {
+                U.held[pitch] = app.engine_.isPlaying() ? app.engine_.position() : -1;
+                app.liveNote(tid, true, pitch, vel01);
+            }
+    }
     // Soltar teclas (aunque la ventana haya perdido el foco).
     for (auto it = U.held.begin(); it != U.held.end();) {
         const int pitch = it->first;
-        bool stillDown = false;
+        bool stillDown = fingers.count(pitch) > 0;
         if (app.pianoFocused_ && U.keyboard)
             for (const KeyMap& k : kKeys)
                 if (std::clamp(12 * (U.octave + 1) + k.semi, 0, 127) == pitch && ImGui::IsKeyDown(k.key)) stillDown = true;

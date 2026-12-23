@@ -17,6 +17,8 @@
 #include "ui/heavy.h"
 #include "ui/media/derived_request.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/finger.h"
+#include "ui/mobile/phone.h"
 #include "services/util/paths.h"
 #include "ui/theme/theme.h"
 
@@ -221,8 +223,9 @@ void drawTune(App& app) {
     auto& T = app.tune_;
     const float s = app.uiScale();
     app.tuneFocused_ = false;
+    const bool touch = phone::touch();
     ImGui::SetNextWindowSize(ImVec2(900 * s, 420 * s), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("SURGE TUNE###tune", &app.showTune_)) {
+    if (!ui::beginPanel("SURGE TUNE###tune", &app.showTune_, ui::Icon::Wave, touch ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0)) {
         ImGui::End();
         return;
     }
@@ -235,10 +238,11 @@ void drawTune(App& app) {
 
     Clip* c = (app.hasProject_ && !T.clipId.empty()) ? P.findClip(T.clipId) : nullptr;
     if (!c) {
-        ImGui::TextColored(ImColor(col(kVioletHi)), "SURGE TUNE");
+        if (!phone::on()) ImGui::TextColored(ImColor(col(kVioletHi)), "SURGE TUNE");
         ImGui::TextWrapped(
-            "Afinación nota a nota de una voz grabada. Elige un clip de voz en la Playlist "
-            "(o clic derecho en el clip > Afinar con SURGE TUNE).");
+            touch ? "Afinación nota a nota de una voz grabada. Toca un clip de voz en «Pistas» y pulsa «Afinar»."
+                  : "Afinación nota a nota de una voz grabada. Elige un clip de voz en la Playlist "
+                    "(o clic derecho en el clip > Afinar con SURGE TUNE).");
         dimText("Funciona con voces solas (monofónicas). Un acorde o una mezcla no se afinan bien.");
         ImGui::End();
         return;
@@ -284,25 +288,61 @@ void drawTune(App& app) {
             for (int i = 0; i < int(W.notes.size()); ++i) idx.push_back(i);
         return idx;
     };
+    auto toScale = [&] {
+        for (int i : targetIndices())
+            W.notes[size_t(i)].target = pitch::nearestInScale(W.notes[size_t(i)].center, W.key, pitch::Scale(W.scale));
+        commit("Ajustar a la escala");
+    };
+    auto asSung = [&] {
+        for (int i : targetIndices()) W.notes[size_t(i)].target = W.notes[size_t(i)].center;
+        commit("Restablecer notas");
+    };
+    auto step = [&](float by) {
+        for (int i : T.sel)
+            if (i >= 0 && i < int(W.notes.size())) W.notes[size_t(i)].target = std::clamp(W.notes[size_t(i)].target + by, 24.0f, 108.0f);
+        commit("Mover nota");
+    };
+    auto detectKey = [&] {
+        W.key = T.keyGuess.key;
+        W.scale = int(T.keyGuess.scale);
+        if (tuned) commit("Tonalidad detectada");
+        else {
+            T.draft.key = W.key;
+            T.draft.scale = W.scale;
+        }
+    };
+    auto compare = [&] {
+        app.beginEdit("Comparar afinación");
+        c->tune.pending = false;
+        edit::setClipTuneActive(P, c->id, !c->tune.active);
+        app.endEdit();
+        c = P.findClip(T.clipId);
+    };
+    auto removeTune = [&] {
+        app.beginEdit("Quitar afinación");
+        edit::removeClipTune(P, c->id);
+        app.endEdit();
+    };
 
     // ---- Barra superior ----
     ImGui::TextColored(ImColor(col(kVioletHi)), "%s", c->name.c_str());
     ImGui::SameLine();
     const std::string want = tuned ? tune::tuneMediaId(c->tune) : std::string();
     if (!tuned) {
-        ImGui::TextDisabled("sin afinar: mueve una nota o usa \"Notas a la escala\"");
+        ImGui::TextDisabled("%s", phone::on() ? "sin afinar: mueve una nota o toca «Todas a la escala»" : "sin afinar: mueve una nota o usa \"Notas a la escala\"");
     } else if (T.audio.rendering.count(want)) {
         ImGui::TextColored(ImColor(col(kYellow)), "Calculando... %d %%",
                            int(100 * T.audio.progressOf(want)));
     } else if (T.audio.failed.count(want)) {
         ImGui::TextColored(ImColor(col(kRed)), "No se ha podido calcular");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Volver a intentarlo##calcular")) T.audio.failed.erase(want);
+        if (ui::smallButton("Volver a intentarlo##calcular")) T.audio.failed.erase(want);
     } else {
         ImGui::TextColored(ImColor(col(c->tune.active ? kGreen : kText2)), c->tune.active ? "Suena: afinado" : "Suena: original");
     }
 
-    ImGui::SetNextItemWidth(70 * s);
+    const float gap = ImGui::GetStyle().ItemSpacing.x, room = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(touch ? 76 * s : 70 * s);
     if (ui::beginCombo("##tkey", pitch::pitchClassName(W.key))) {
         for (int k = 0; k < 12; ++k)
             if (ImGui::Selectable(pitch::pitchClassName(k), k == W.key)) {
@@ -313,7 +353,7 @@ void drawTune(App& app) {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(150 * s);
+    ImGui::SetNextItemWidth(touch ? (phone::state().at.land ? 200 * s : room - 76 * s - gap - 44 * s) : 150 * s);
     if (ui::beginCombo("##tscale", pitch::scaleName(pitch::Scale(W.scale)))) {
         for (int k = 0; k < int(pitch::Scale::Count); ++k)
             if (ImGui::Selectable(pitch::scaleName(pitch::Scale(k)), k == W.scale)) {
@@ -324,59 +364,10 @@ void drawTune(App& app) {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(!T.keyGuess.ok);
-    if (ImGui::Button("Detectar")) {
-        W.key = T.keyGuess.key;
-        W.scale = int(T.keyGuess.scale);
-        if (tuned) commit("Tonalidad detectada");
-        else {
-            T.draft.key = W.key;
-            T.draft.scale = W.scale;
-        }
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("%s", T.keyGuess.ok ? ("Parece " + pitch::keyName(T.keyGuess.key, T.keyGuess.scale) +
-                                                 " (estimación por las notas cantadas; comprueba con tu oído)").c_str()
-                                              : "Hacen falta más notas para estimar la tonalidad");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(W.notes.empty());
-    if (ImGui::Button(T.sel.empty() ? "Notas a la escala" : "Elegidas a la escala")) {
-        for (int i : targetIndices())
-            W.notes[size_t(i)].target = pitch::nearestInScale(W.notes[size_t(i)].center, W.key, pitch::Scale(W.scale));
-        commit("Ajustar a la escala");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(T.sel.empty() ? "Restablecer" : "Restablecer elegidas")) {
-        for (int i : targetIndices()) W.notes[size_t(i)].target = W.notes[size_t(i)].center;
-        commit("Restablecer notas");
-    }
-    ImGui::EndDisabled();
-    if (tuned) {
-        ImGui::SameLine();
-        if (chipButton(c->tune.active ? "A/B: afinado" : "A/B: original", c->tune.active, kViolet,
-                       ImVec2(ImGui::CalcTextSize("A/B: original").x + 16 * s, ImGui::GetFrameHeight()),
-                       "Compara la versión afinada con la original")) {
-            app.beginEdit("Comparar afinación");
-            c->tune.pending = false;
-            edit::setClipTuneActive(P, c->id, !c->tune.active);
-            app.endEdit();
-            c = P.findClip(T.clipId);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Quitar afinación")) {
-            app.beginEdit("Quitar afinación");
-            edit::removeClipTune(P, c->id);
-            app.endEdit();
-            ImGui::End();
-            return;  // la region cambia: se vuelve a analizar
-        }
-    }
-
     // Parametros globales (se aplican al soltar).
     auto slider = [&](const char* label, float* v, float lo, float hi, const char* fmt, float mul, const char* what) {
         float x = *v * mul;
-        ImGui::SetNextItemWidth(130 * s);
+        ImGui::SetNextItemWidth(touch ? -1 : 130 * s);
         if (ui::sliderFloat(label, &x, lo, hi, fmt)) {
             *v = x / mul;
             T.interacting = true;
@@ -384,6 +375,56 @@ void drawTune(App& app) {
         if (ImGui::IsItemDeactivatedAfterEdit()) commit(what);
         else if (ImGui::IsItemDeactivated()) T.interacting = false;
     };
+    if (touch) {
+        if (ui::moreButton("##mas")) ImGui::OpenPopup("##mastune");
+        if (ImGui::BeginPopup("##mastune")) {
+            slider("##cantidad", &W.amount, 0, 100, "Cantidad %.0f %%", 100.0f, "Cantidad de afinación");
+            slider("##aplanar", &W.flatten, 0, 100, "Aplanar el vibrato %.0f %%", 100.0f, "Aplanar vibrato");
+            slider("##transicion", &W.transitionMs, 0, 300, "Paso de una nota a otra %.0f ms", 1.0f, "Transición entre notas");
+            if (ImGui::MenuItem(T.keyGuess.ok ? ("Poner " + pitch::keyName(T.keyGuess.key, T.keyGuess.scale) + ", que es lo que parece").c_str() : "No se sabe en qué tono canta", nullptr, false, T.keyGuess.ok)) detectKey();
+            if (ImGui::MenuItem("Dejarlas como las cantó", nullptr, false, !W.notes.empty())) asSung();
+            if (ImGui::MenuItem("Ver el clip entero")) T.fitPending = true;
+            const bool gone = ImGui::MenuItem("Quitar la afinación", nullptr, false, tuned);
+            ImGui::EndPopup();
+            if (gone) return removeTune(), ImGui::End();  // la region cambia: se vuelve a analizar
+        }
+        if (phone::state().at.land) ImGui::SameLine();
+        const float each = phone::state().at.land ? 150 * s : (room - gap) * 0.5f;
+        ImGui::BeginDisabled(W.notes.empty());
+        if (ui::primaryButton(T.sel.empty() ? "Todas a la escala" : "Estas a la escala", ImVec2(each, 0))) toScale();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!tuned);
+        if (ui::sideButton(!tuned || c->tune.active ? "Oír la original" : "Oír la afinada", each)) compare();
+        ImGui::EndDisabled();
+    } else {
+    ImGui::BeginDisabled(!T.keyGuess.ok);
+    if (ImGui::Button("Detectar")) detectKey();
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", T.keyGuess.ok ? ("Parece " + pitch::keyName(T.keyGuess.key, T.keyGuess.scale) +
+                                                 " (estimación por las notas cantadas; comprueba con tu oído)").c_str()
+                                              : "Hacen falta más notas para estimar la tonalidad");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(W.notes.empty());
+    if (ImGui::Button(T.sel.empty() ? "Notas a la escala" : "Elegidas a la escala")) toScale();
+    ImGui::SameLine();
+    if (ImGui::Button(T.sel.empty() ? "Restablecer" : "Restablecer elegidas")) asSung();
+    ImGui::EndDisabled();
+    if (tuned) {
+        ImGui::SameLine();
+        if (chipButton(c->tune.active ? "A/B: afinado" : "A/B: original", c->tune.active, kViolet,
+                       ImVec2(ImGui::CalcTextSize("A/B: original").x + 16 * s, ImGui::GetFrameHeight()),
+                       "Compara la versión afinada con la original"))
+            compare();
+        ImGui::SameLine();
+        if (ImGui::Button("Quitar afinación")) {
+            removeTune();
+            ImGui::End();
+            return;  // la region cambia: se vuelve a analizar
+        }
+    }
+
     slider("Cantidad", &W.amount, 0, 100, "%.0f %%", 100.0f, "Cantidad de afinación");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuánto se acerca el centro de cada nota a su objetivo");
     ImGui::SameLine();
@@ -403,21 +444,23 @@ void drawTune(App& app) {
         "Rueda: subir/bajar. Mayus + rueda: desplazar. Ctrl + rueda: zoom. Clic en la regla: mover el cursor.\n"
         "Línea gris: altura cantada. Línea violeta: altura tras la corrección.\n"
         "El cálculo se hace en segundo plano; mientras tanto suena la versión anterior.");
+    }
     if (!T.error.empty()) {
         ImGui::TextColored(ImColor(col(kYellow)), "%s", T.error.c_str());
         if (T.track && T.track->size() == 0) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Volver a intentarlo")) T.track = nullptr;
+            if (ui::smallButton("Volver a intentarlo")) T.track = nullptr;
         }
     }
 
     // ---- Lienzo ----
+    const float stripH = touch && !T.sel.empty() ? 56 * s : 0;
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    avail.y = std::max(avail.y, 120 * s);
+    avail.y = std::max(avail.y - stripH, (touch ? 60 : 120) * s);
     ImGui::BeginChild("##tunecanvas", avail, false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const float gutter = 46 * s, ruler = 18 * s;
+    const float gutter = 46 * s, ruler = (touch ? 30 : 18) * s;
     const float x0 = p0.x + gutter, y0 = p0.y + ruler;
     const float w = std::max(50.0f, avail.x - gutter), h = std::max(50.0f, avail.y - ruler);
     const double D = double(len) / sr;
@@ -441,7 +484,7 @@ void drawTune(App& app) {
         const float range = std::max(12.0f, hi - lo + 4.0f);
         T.rowH = std::clamp(h / range, 6.0f * s, 28.0f * s);
         T.topMidi = (hi + lo) * 0.5f + h / T.rowH * 0.5f;
-        T.secPerPx = std::max(1e-4, D / w);
+        T.secPerPx = std::max(1e-4, (phone::on() ? std::min(D, 12.0) : D) / w);  // en el teléfono, notas que se puedan tocar
         T.viewStart = 0;
         T.fitPending = false;
     }
@@ -569,7 +612,34 @@ void drawTune(App& app) {
     ImGui::InvisibleButton("##tunehit", ImVec2(avail.x, avail.y));
     const bool hovered = ImGui::IsItemHovered();
     ImGuiIO& io = ImGui::GetIO();
-    if (hovered && hover >= 0 && !T.dragging) {
+    if (touch) {  // un dedo desplaza, dos acercan, y las notas elegidas se cogen sin mantener pulsado
+        const ImGuiID id = ImGui::GetItemID();
+        if (const finger::Move m = finger::canvas(id); m.any()) {
+            if (m.zoom != 1) {
+                const double at = secOfX(m.x);
+                T.secPerPx = std::clamp(T.secPerPx / double(m.zoom), 1e-4, std::max(1e-3, D / 100));
+                T.viewStart = at - double(m.x - x0) * T.secPerPx;
+            }
+            T.viewStart -= double(m.dx) * T.secPerPx;
+            T.topMidi += m.dy / T.rowH;
+        }
+        finger::area(p0, ImVec2(p0.x + avail.x, p0.y + avail.y), finger::Under::Canvas, id);
+        for (int i : T.sel)
+            if (i >= 0 && i < int(W.notes.size())) {
+                const TuneNote& n = W.notes[size_t(i)];
+                const float xa = xOf(n.first * hopSec), xb = xOf(n.last * hopSec), y = yOf(n.target);
+                finger::area(ImVec2(std::max(x0, xa - 6 * s), y - 22 * s), ImVec2(std::max(xb, xa + 30 * s), y + 22 * s), finger::Under::Grab, id);
+            }
+        if (hovered && hover < 0) {  // una nota es más fina que un dedo: vale la que tenga más cerca
+            float best = 18 * s;
+            for (int i = 0; i < int(W.notes.size()); ++i) {
+                const TuneNote& n = W.notes[size_t(i)];
+                const float d = std::max({xOf(n.first * hopSec) - mouse.x, mouse.x - xOf(n.last * hopSec), 0.0f}) + std::fabs(yOf(n.target) - mouse.y);
+                if (d < best) best = d, hover = i;
+            }
+        }
+    }
+    if (hovered && hover >= 0 && !T.dragging && !touch) {
         const TuneNote& n = W.notes[size_t(hover)];
         ImGui::SetTooltip("Cantada: %s\nObjetivo: %s", centsText(n.center).c_str(), centsText(n.target).c_str());
     }
@@ -602,7 +672,7 @@ void drawTune(App& app) {
     }
     if (T.dragging) {
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            const float delta = -(mouse.y - T.dragStartY) / T.rowH;
+            const float moved = mouse.y - T.dragStartY, delta = touch && std::fabs(moved) < 6 * s ? 0 : -moved / T.rowH;
             for (int i : T.sel)
                 if (i >= 0 && i < int(W.notes.size()) && size_t(i) < T.dragOrig.size()) {
                     const float v = T.dragOrig[size_t(i)] + delta;
@@ -633,17 +703,20 @@ void drawTune(App& app) {
     T.topMidi = std::clamp(T.topMidi, 30.0f, 110.0f);
     // Teclado (solo con la ventana activa y notas elegidas).
     if (app.tuneFocused_ && !T.sel.empty() && !T.dragging && !io.WantTextInput) {
-        float step = 0;
-        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) step = io.KeyAlt ? 0.1f : 1.0f;
-        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) step = io.KeyAlt ? -0.1f : -1.0f;
-        if (step != 0) {
-            for (int i : T.sel)
-                if (i >= 0 && i < int(W.notes.size()))
-                    W.notes[size_t(i)].target = std::clamp(W.notes[size_t(i)].target + step, 24.0f, 108.0f);
-            commit("Mover nota");
-        }
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) step(io.KeyAlt ? 0.1f : 1.0f);
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) step(io.KeyAlt ? -0.1f : -1.0f);
     }
     ImGui::EndChild();
+    if (stripH > 0) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float each = avail.x / 5;
+        const auto button = [&](int i, const char* label, ui::Icon icon) { return phone::barButton(label, icon, label, ImVec2(at.x + each * float(i), at.y - 4 * s), ImVec2(each, stripH)); };
+        if (button(0, "1 tono arriba", ui::Icon::Up)) step(2);
+        if (button(1, "Medio arriba", ui::Icon::Up)) step(1);
+        if (button(2, "Medio abajo", ui::Icon::Down)) step(-1);
+        if (button(3, "Poco arriba", ui::Icon::Up)) step(0.1f);
+        if (button(4, "Poco abajo", ui::Icon::Down)) step(-0.1f);
+    }
     ImGui::End();
 }
 

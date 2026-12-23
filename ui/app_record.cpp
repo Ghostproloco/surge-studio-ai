@@ -631,7 +631,7 @@ void App::drawRecordingSection() {
     ImGui::TextUnformatted("Entrada y grabación");
     ImGui::PopFont();
     bool en = settings_.inputEnabled;
-    if (ImGui::Checkbox("Activar entrada de audio", &en)) {
+    if (ui::checkbox("Activar entrada de audio", &en)) {
         settings_.inputEnabled = en;
         applyAudioSettings();
     }
@@ -675,7 +675,7 @@ void App::drawRecordingSection() {
         ImGui::TextUnformatted("Micrófono");
         labelGap(170);
         if (mic == "ok")
-            ImGui::TextColored(vec(kGreen), "Permitido (sin cancelación de eco ni control automático)");
+            ImGui::TextColored(vec(kGreen), settings_.cleanMic ? "Permitido (quitando ruido y eco)" : "Permitido (sin cancelación de eco ni control automático)");
         else if (mic == "pending")
             ImGui::TextColored(vec(kYellow), "Esperando permiso del navegador...");
         else if (mic.rfind("error", 0) == 0)
@@ -692,11 +692,11 @@ void App::drawRecordingSection() {
     ImGui::TextUnformatted("Canales");
     labelGap(170);
     int mode = settings_.inputMode;
-    bool modeChanged = ImGui::RadioButton("Mono (entrada 1)", &mode, 1);
-    ImGui::SameLine();
-    modeChanged |= ImGui::RadioButton("Mono (entrada 2)", &mode, 2);
-    ImGui::SameLine();
-    modeChanged |= ImGui::RadioButton("Estéreo", &mode, 0);
+    bool modeChanged = ui::radio("Mono (entrada 1)", &mode, 1);
+    ui::sameLineIfFits(ui::markWidth("Mono (entrada 2)"));
+    modeChanged |= ui::radio("Mono (entrada 2)", &mode, 2);
+    ui::sameLineIfFits(ui::markWidth("Estéreo"));
+    modeChanged |= ui::radio("Estéreo", &mode, 0);
     if (modeChanged && !rec_.active) settings_.inputMode = mode;
 
     ImGui::TextUnformatted("Nivel de entrada");
@@ -706,7 +706,15 @@ void App::drawRecordingSection() {
     ImGui::SameLine();
     ImGui::TextDisabled("%s", formatDb(std::max(inputMeter_.hold[0], inputMeter_.hold[1])).c_str());
 
-    ImGui::Checkbox("Monitorizar la entrada", &settings_.monitorInput);
+    if (platform::kIsWeb) {
+        if (ui::checkbox("Quitar ruido y eco al grabar", &settings_.cleanMic)) {
+            platform::webMicCleanup(settings_.cleanMic);
+            applyAudioSettings();
+        }
+        ImGui::SameLine();
+        helpMarker("Lo hace el navegador, y la voz entra filtrada: suena peor. Sirve en un sitio con mucho ruido o si grabas sin auriculares.");
+    }
+    ui::checkbox("Monitorizar la entrada", &settings_.monitorInput);
     ImGui::SameLine();
     helpMarker("Se oye la entrada por la salida, con la latencia del sistema. Usa auriculares: con altavoces se "
                "acopla. Si tu interfaz tiene monitorización directa, es mejor dejar esto apagado.");
@@ -720,17 +728,17 @@ void App::drawRecordingSection() {
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Metrónomo");
     ImGui::PopFont();
-    ImGui::Checkbox("Al reproducir y grabar", &settings_.metronome);
+    ui::checkbox("Al reproducir y grabar", &settings_.metronome);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140 * s);
     ui::sliderFloat("##metg", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
     ImGui::TextUnformatted("Cuenta previa al grabar");
     labelGap(170);
-    ImGui::RadioButton("Ninguna", &settings_.countInBars, 0);
-    ImGui::SameLine();
-    ImGui::RadioButton("1 compás", &settings_.countInBars, 1);
-    ImGui::SameLine();
-    ImGui::RadioButton("2 compases", &settings_.countInBars, 2);
+    ui::radio("Ninguna", &settings_.countInBars, 0);
+    ui::sameLineIfFits(ui::markWidth("1 compás"));
+    ui::radio("1 compás", &settings_.countInBars, 1);
+    ui::sameLineIfFits(ui::markWidth("2 compases"));
+    ui::radio("2 compases", &settings_.countInBars, 2);
     ImGui::TextDisabled("El metrónomo no se graba ni se exporta.");
 
     ImGui::Separator();
@@ -756,7 +764,7 @@ void App::drawRecordingSection() {
         ImGui::TextDisabled("%s", b);
         ImGui::PopTextWrapPos();
     }
-    ImGui::Checkbox("Compensar la latencia medida al grabar", &settings_.compensateLatency);
+    ui::checkbox("Compensar la latencia medida al grabar", &settings_.compensateLatency);
     ImGui::TextWrapped("Para medir: une con un cable la salida y la entrada de la interfaz, o acerca el micrófono al "
                        "altavoz con volumen moderado. Sonarán cinco chasquidos de ruido (unos 2,5 s).");
     ImGui::BeginDisabled(lat_.running || rec_.active || !st.inputRunning);

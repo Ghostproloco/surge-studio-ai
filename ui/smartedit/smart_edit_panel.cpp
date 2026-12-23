@@ -18,6 +18,7 @@
 #include "ui/app.h"
 #include "ui/heavy.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 
@@ -513,8 +514,9 @@ void drawSmartEdit(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(vec(kViolet), "Edición inteligente");
-    ImGui::TextWrapped("Trabaja con los clips de audio seleccionados (o con todos los de la pista seleccionada). "
+    if (!phone::on()) ImGui::TextColored(vec(kViolet), "Edición inteligente");
+    if (phone::touch()) ImGui::TextWrapped("Trabaja con el clip de audio elegido, o con todos los de la pista elegida. Divide, quita, mueve o baja trozos, y todo se deshace.");
+    else ImGui::TextWrapped("Trabaja con los clips de audio seleccionados (o con todos los de la pista seleccionada). "
                        "Divide, quita, mueve o baja trozos de clip: todo se deshace con Ctrl+Z. Nada sale del ordenador.");
     if (!app.hasProject_) {
         ImGui::TextDisabled("Abre o crea un proyecto.");
@@ -530,7 +532,7 @@ void drawSmartEdit(App& app) {
         ImGui::Text("%s: %s%s", ids.size() == 1 ? "Clip" : "Clips", c ? c->name.c_str() : "",
                     ids.size() > 1 ? (" y " + std::to_string(ids.size() - 1) + " mas").c_str() : "");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Analizar")) app.smartPreview(ids.front());
+        if (ui::smallButton("Analizar")) app.smartPreview(ids.front());
     }
     // ---- Vista previa ----
     if (!S.previewClip.empty() && app.project_.findClip(S.previewClip) && !S.colMin.empty()) {
@@ -571,9 +573,9 @@ void drawSmartEdit(App& app) {
 
     // ---- Silencios ----
     ImGui::TextColored(vec(kCyan), "Silencios");
-    ImGui::Checkbox("Umbral automático", &S.silAuto);
+    ui::checkbox("Umbral automático", &S.silAuto);
     if (!S.silAuto) {
-        ImGui::SameLine();
+        sameLineIfFits(160 * s);
         ImGui::SetNextItemWidth(160 * s);
         ui::sliderFloat("Umbral", &S.silDb, -80.0f, -10.0f, "%.0f dBFS");
     }
@@ -628,14 +630,14 @@ void drawSmartEdit(App& app) {
         std::string e, d;
         act(app.smartSplit(false, e, d), e, d);
     }
-    ImGui::SameLine();
     char qlabel[96];
     std::snprintf(qlabel, sizeof qlabel, "Dividir y cuantizar (%s)", snapModeName(app.snap_));
+    sameLineIfFits(buttonWidth(qlabel));
     if (ImGui::Button(qlabel)) {
         std::string e, d;
         act(app.smartSplit(true, e, d), e, d);
     }
-    ImGui::SameLine();
+    sameLineIfFits(170 * s);
     ImGui::SetNextItemWidth(110 * s);
     float pct = S.quantStrength * 100.0f;
     if (ui::sliderFloat("Fuerza", &pct, 10.0f, 100.0f, "%.0f %%")) S.quantStrength = pct / 100.0f;

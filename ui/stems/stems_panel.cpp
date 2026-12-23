@@ -247,8 +247,8 @@ void drawStems(App& app) {
     }
     ImGui::Spacing();
     ImGui::BeginDisabled(S.running);
-    if (ImGui::RadioButton("4 pistas: voz, batería, bajo y otros", !S.twoStems)) S.twoStems = false;
-    if (ImGui::RadioButton("2 pistas: voz y acompañamiento", S.twoStems)) S.twoStems = true;
+    if (ui::radio("4 pistas: voz, batería, bajo y otros", !S.twoStems)) S.twoStems = false;
+    if (ui::radio("2 pistas: voz y acompañamiento", S.twoStems)) S.twoStems = true;
     ImGui::EndDisabled();
     ImGui::Spacing();
 

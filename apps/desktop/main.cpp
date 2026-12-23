@@ -12,12 +12,10 @@
 #endif
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <map>
 #include <new>
 #include <string>
 #include <vector>
@@ -31,6 +29,8 @@
 #include "services/util/failure.h"
 #include "ui/app.h"
 #include "ui/fx/fx.h"
+#include "ui/mobile/finger.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
@@ -52,182 +52,17 @@ static std::string baseDirectory() {
 #endif
 }
 
-// Gestos tactiles (pantallas tactiles y movil):
-//  - un dedo: SDL lo entrega como raton (tocar = clic, arrastrar = arrastrar);
-//    deslizar en vertical fuera de la playlist y el mezclador desplaza la lista;
-//  - dos dedos: desplazar = rueda (vertical y horizontal); pellizcar = zoom (Ctrl+rueda).
-struct TouchGestures {
-    struct Finger {
-        float x, y;
-    };
-    std::map<SDL_FingerID, Finger> fingers;
-    bool twoFinger = false;  // gesto de dos dedos en curso
-    bool oneScroll = false;  // desplazamiento con un dedo en curso
-    bool suppress = false;   // ignorar el raton emulado hasta levantar todos los dedos
-    float startX = 0, startY = 0, lastCx = 0, lastCy = 0, lastDist = 0;
-    // Lo acumulado entre fotogramas se entrega una sola vez por fotograma
-    // (muchos eventos sueltos saturarian la cola de entrada de ImGui).
-    float accWheelX = 0, accWheelY = 0, accZoom = 1, zoomX = 0, zoomY = 0;
-    bool posPending = false;
-    float posX = 0, posY = 0;
-    // Mantener un dedo quieto = clic derecho (menu contextual).
-    Uint32 downTicks = 0;
-    bool moved = false;
-    // Un dedo levantado no esta en ningun sitio: sin esto, lo ultimo que se toco sigue encendido y con su globo de ayuda encima.
-    int gone = 0;  // fotogramas que faltan para retirar el raton
-    static constexpr Uint32 kLongPressMs = 550;
-
-    // Devuelve true si se ha disparado una pulsacion larga (hay que redibujar ya).
-    bool flush(surge::App& app) {
-        ImGuiIO& io = ImGui::GetIO();
-        bool fired = false;
-        if (fingers.size() == 1 && !suppress && !twoFinger && !moved && !io.WantTextInput &&
-            SDL_GetTicks() - downTicks >= kLongPressMs) {
-            // Se anula el clic izquierdo en curso (sin activar botones) y se envia un clic derecho.
-            ImGui::ClearActiveID();
-            app.cancelClick_ = true;
-            io.AddMouseButtonEvent(0, false);
-            io.AddMouseButtonEvent(1, true);
-            io.AddMouseButtonEvent(1, false);
-            suppress = true;
-            fired = true;
-        }
-        if (posPending) io.AddMousePosEvent(posX, posY);
-        posPending = false;
-        if (gone > 0 && fingers.empty() && --gone == 0) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-        if (accWheelX != 0 || accWheelY != 0) io.AddMouseWheelEvent(accWheelX, accWheelY);
-        accWheelX = accWheelY = 0;
-        if (accZoom != 1.0f) {
-            app.pinchZoom_ *= accZoom;
-            app.pinchX_ = zoomX;
-            app.pinchY_ = zoomY;
-        }
-        accZoom = 1;
-        return fired;
-    }
-
-    bool waitingLongPress() const { return fingers.size() == 1 && !suppress && !twoFinger && !moved; }
-
-    static bool isPlaylistOrMixer(ImGuiWindow* w) {
-        for (; w; w = w->ParentWindow) {
-            std::string n = w->Name;
-            if (n.find("###playlist") != std::string::npos || n.find("###mixer") != std::string::npos) return true;
-        }
-        return false;
-    }
-
-    void centroid(float& cx, float& cy, float& dist) const {
-        cx = cy = dist = 0;
-        if (fingers.size() < 2) return;
-        auto a = fingers.begin(), b = std::next(a);
-        cx = (a->second.x + b->second.x) * 0.5f;
-        cy = (a->second.y + b->second.y) * 0.5f;
-        dist = std::hypot(a->second.x - b->second.x, a->second.y - b->second.y);
-    }
-
-    // Devuelve true si el evento no debe llegar a ImGui.
-    bool process(const SDL_Event& ev, SDL_Window* window) {
-        ImGuiIO& io = ImGui::GetIO();
-        int ww = 1, wh = 1;
-        SDL_GetWindowSize(window, &ww, &wh);
-        const bool touchMouse =
-            (ev.type == SDL_MOUSEMOTION && ev.motion.which == SDL_TOUCH_MOUSEID) ||
-            ((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) && ev.button.which == SDL_TOUCH_MOUSEID);
-        if (touchMouse) return suppress;
-        if (ev.type == SDL_FINGERDOWN) {
-            const float x = ev.tfinger.x * ww, y = ev.tfinger.y * wh;
-            fingers[ev.tfinger.fingerId] = {x, y};
-            if (fingers.size() == 1) {
-                startX = lastCx = x;
-                startY = lastCy = y;
-                downTicks = SDL_GetTicks();
-                moved = false;
-            } else if (fingers.size() == 2) {
-                // Empieza un gesto de dos dedos: se suelta el clic del primer dedo.
-                twoFinger = true;
-                oneScroll = false;
-                suppress = true;
-                io.AddMouseButtonEvent(0, false);
-                centroid(lastCx, lastCy, lastDist);
-                posPending = true;
-                posX = lastCx;
-                posY = lastCy;
-            }
-            return false;
-        }
-        if (ev.type == SDL_FINGERUP) {
-            fingers.erase(ev.tfinger.fingerId);
-            if (fingers.size() < 2) twoFinger = false;
-            if (fingers.empty()) {
-                oneScroll = false;
-                suppress = false;
-                gone = 4;  // primero, que acabe de atenderse el toque
-            }
-            return false;
-        }
-        if (ev.type != SDL_FINGERMOTION) return false;
-        auto it = fingers.find(ev.tfinger.fingerId);
-        if (it == fingers.end()) return false;
-        it->second = {ev.tfinger.x * ww, ev.tfinger.y * wh};
-        const float fs = ImGui::GetFontSize() > 0 ? ImGui::GetFontSize() : 15.0f;
-        if (twoFinger && fingers.size() >= 2) {
-            float cx, cy, d;
-            centroid(cx, cy, d);
-            const float dx = cx - lastCx, dy = cy - lastCy;
-            posPending = true;
-            posX = cx;
-            posY = cy;
-            accWheelX += dx / (4 * fs);
-            accWheelY += dy / (4 * fs);
-            if (lastDist > 1 && d > 1) {
-                accZoom *= d / lastDist;
-                zoomX = cx;
-                zoomY = cy;
-            }
-            lastDist = d;
-            lastCx = cx;
-            lastCy = cy;
-            return false;
-        }
-        if (fingers.size() == 1) {
-            const float x = it->second.x, y = it->second.y;
-            if (std::hypot(x - startX, y - startY) > 10) moved = true;
-            if (!oneScroll && !suppress) {
-                ImGuiContext& g = *GImGui;
-                const float mdx = x - startX, mdy = y - startY;
-                if (std::fabs(mdy) > 14 && std::fabs(mdy) > 2 * std::fabs(mdx) && !isPlaylistOrMixer(g.HoveredWindow) &&
-                    !io.WantTextInput) {
-                    // Deslizar en vertical: se cancela el clic y se desplaza. Los menus actuan al soltar, asi que se suelta fuera.
-                    oneScroll = true;
-                    suppress = true;
-                    ImGui::ClearActiveID();
-                    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-                    io.AddMouseButtonEvent(0, false);
-                    io.AddMousePosEvent(x, y);
-                    lastCy = y;
-                }
-            }
-            if (oneScroll) {
-                const float dy = y - lastCy;
-                accWheelY += dy / (5 * fs);
-                lastCy = y;
-            }
-        }
-        return false;
-    }
-};
-
 struct MainLoop {
     SDL_Window* window = nullptr;
     SDL_GLContext gl = nullptr;
     surge::App* app = nullptr;
     std::vector<std::string> droppedFiles, startupFiles;
-    TouchGestures touch;
     int busyFrames = 3;
     double lastInput = 0;  // ms del ultimo evento
     bool running = true;
     bool broken = false;   // ha fallado tantas veces que no se puede seguir: ya se ha guardado y se ha dicho
     bool glLost = false;   // el navegador ha retirado la tarjeta grafica (le pasa a los moviles al cambiar de app)
+    bool mouseIsFinger = false;  // SURGE_PHONE: el telefono en el ordenador
 
     // Un fallo a mitad de cualquier cosa (sin memoria, un archivo imposible) no cierra ni congela el programa: se dice y se
     // sigue. Si falla una y otra vez, se guarda lo que haya y se para con una explicacion.
@@ -261,7 +96,7 @@ struct MainLoop {
     bool idle() const {
         return !app->engine_.isPlaying() && !app->engine_.playRequested() &&
                !app->engine_.previewActive() && ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 &&
-               busyFrames == 0 && later.empty() && !touch.waitingLongPress() && !app->needsContinuousFrames();
+               busyFrames == 0 && later.empty() && surge::finger::idle() && !app->needsContinuousFrames();
     }
 
     // Ctrl+V pulsado deprisa con el ordenador cargado: si la letra y el soltar Ctrl caen en el mismo fotograma, ImGui ve la
@@ -302,7 +137,8 @@ struct MainLoop {
     }
 
     void handle(SDL_Event& ev) {
-        if (touch.process(ev, window)) return;
+        surge::finger::feed(ev, window);
+        if (mouseIsFinger && (ev.type == SDL_MOUSEMOTION || ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP)) return;
         ImGui_ImplSDL2_ProcessEvent(&ev);
         if (ev.type == SDL_QUIT || (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE &&
                                     ev.window.windowID == SDL_GetWindowID(window))) {
@@ -337,8 +173,7 @@ struct MainLoop {
         io.ConfigErrorRecoveryEnableTooltip = tip;
     }
 
-    void render() {
-        if (touch.flush(*app)) busyFrames = 10;
+    void render(bool draw = true) {  // sin 'draw', solo se atiende lo que ha llegado
         if (app->needsFontRebuild() && !glLost) {
             ImGui_ImplOpenGL3_DestroyFontsTexture();
             app->rebuildFonts();
@@ -347,6 +182,8 @@ struct MainLoop {
         app->beforeNewFrame();
         if (!glLost) ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL2_NewFrame();
+        surge::finger::step();
+        if (mouseIsFinger && surge::finger::idle()) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);  // un dedo levantado no esta en ningun sitio
         ImGui::NewFrame();
         if (const std::string why = surge::attempt([this] { app->frame(); }); !why.empty()) {
             closeHalfDrawn();
@@ -355,7 +192,7 @@ struct MainLoop {
             surge::attempt([this] { app->drawLateToasts(); });
         }
         ImGui::Render();
-        if (glLost) return;  // sin grafica no se dibuja, pero lo que se graba, los trabajos y la copia automatica siguen
+        if (glLost || !draw) return;  // sin grafica no se dibuja, pero lo que se graba, los trabajos y la copia automatica siguen
         surge::fx::decorate(ImGui::GetDrawData());
         int dw, dh;
         SDL_GL_GetDrawableSize(window, &dw, &dh);
@@ -539,6 +376,55 @@ EMSCRIPTEN_KEEPALIVE int surge_web_wants_text() {
 EMSCRIPTEN_KEEPALIVE void surge_web_wake() {
     if (g_loop) g_loop->busyFrames = 3;
 }
+// ---- El telefono ----
+// Lo que habia copiado, que se pidio con platform::askClipboard.
+EMSCRIPTEN_KEEPALIVE void surge_web_pasted(const char* textUtf8) {
+    const std::string text = textUtf8 ? textUtf8 : "";
+    if (g_loop) g_loop->guard([&] { surge::platform::webPasted(text); });
+    surge_web_wake();
+}
+// Se acaba de levantar el dedo. Lo que ha tocado se atiende aqui mismo, dentro del gesto y sin dibujar: solo asi deja el navegador sacar
+// el teclado, abrir el selector de archivos o empezar a sonar. Tres fotogramas: mirar que hay debajo, pulsar y soltar.
+EMSCRIPTEN_KEEPALIVE void surge_web_pump() {
+    if (!g_loop || g_loop->broken) return;
+    g_loop->guard([] {
+        SDL_Event ev;
+        g_loop->resume();
+        while (SDL_PollEvent(&ev)) g_loop->feed(ev);
+        for (int i = 0; i < 4 && !g_loop->broken; ++i) g_loop->render(false), g_loop->resume();
+    });
+    g_loop->busyFrames = 10;
+    g_loop->lastInput = emscripten_get_now();
+}
+// El sistema se queda con los dedos (una llamada, su gesto de volver): lo que hubiera a medias no cuenta.
+EMSCRIPTEN_KEEPALIVE void surge_web_fingers_lost() {
+    surge::finger::lost();
+    surge_web_wake();
+}
+// La muesca, la barra de inicio y el teclado, en puntos.
+EMSCRIPTEN_KEEPALIVE void surge_web_insets(float top, float right, float bottom, float left, float keyboard) {
+    const surge::phone::Insets now{top, right, bottom, left, keyboard};
+    if (surge::phone::state().in == now) return;
+    surge::phone::state().in = now;
+    if (g_loop) g_loop->busyFrames = 10;
+}
+// Se ha cerrado el teclado: el cuadro que se estaba escribiendo se da por acabado.
+EMSCRIPTEN_KEEPALIVE void surge_web_text_done() {
+    if (!g_loop || g_loop->broken || !ImGui::GetIO().WantTextInput) return;
+    g_loop->guard([] { ImGui::ClearActiveID(); });
+    g_loop->busyFrames = 10;
+}
+// Suena, graba o trabaja: la pantalla no se puede apagar.
+EMSCRIPTEN_KEEPALIVE int surge_web_awake() {
+    if (!g_loop || g_loop->broken) return 0;
+    const surge::App& app = *g_loop->app;
+    return app.rec_.active || app.engine_.isPlaying() || !app.jobs_.active().empty() ? 1 : 0;
+}
+// El sonido no ha vuelto solo despues de una llamada: se abre otra vez.
+EMSCRIPTEN_KEEPALIVE void surge_web_sound_again() {
+    if (g_loop) g_loop->guard([] { g_loop->app->applyAudioSettings(); });
+    surge_web_wake();
+}
 }
 static void webStepThunk(void* p) {
     MainLoop* const l = static_cast<MainLoop*>(p);
@@ -561,6 +447,7 @@ int main(int argc, char** argv) {
     SDL_setenv("SURGE_APP_PID", std::to_string(getpid()).c_str(), 1);
 #endif
     SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");  // de los dedos se encarga ui/mobile
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_EVENTS) != 0) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SURGE STUDIO AI",
@@ -600,6 +487,11 @@ int main(int argc, char** argv) {
     SDL_Rect usable{0, 0, 1600, 900};
     SDL_GetDisplayUsableBounds(0, &usable);
     int w = std::min(usable.w, int(1600 * dpiScale)), h = std::min(usable.h, int(940 * dpiScale));
+    // SURGE_PHONE=390x844: la interfaz del telefono en una ventana de ese tamano, con el raton de dedo. Para quien programa.
+    if (const char* size = std::getenv("SURGE_PHONE"); size && std::sscanf(size, "%dx%d", &w, &h) == 2) {
+        SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
+        loop.mouseIsFinger = surge::phone::state().touch = true;
+    }
 #endif
     loop.window = SDL_CreateWindow("SURGE STUDIO AI", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
                                    SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -611,7 +503,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 #ifndef __EMSCRIPTEN__
-    SDL_SetWindowMinimumSize(window, 1024, 640);
+    if (!loop.mouseIsFinger) SDL_SetWindowMinimumSize(window, 1024, 640);
     if (w >= usable.w - 40) SDL_MaximizeWindow(window);
 #endif
     loop.gl = SDL_GL_CreateContext(window);

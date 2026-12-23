@@ -19,6 +19,7 @@
 #include "ui/app.h"
 #include "services/util/gpu_detect.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/voice_lab/voice_ui.h"
@@ -180,7 +181,7 @@ static void computeSection(App& app) {
         status(vl.hw.gpu && vl.hw.supported, vl.hw.gpu ? kYellow : kText2, voice::describeHw(vl.hw));
         if (vl.hw.gpu && !vl.hw.driver.empty())
             ImGui::TextDisabled("Controlador NVIDIA %s, capacidad %s%s", vl.hw.driver.c_str(), vl.hw.capability.c_str(), vl.hw.bf16 ? ", bf16" : "");
-        if (ImGui::SmallButton("Volver a mirar")) vl.hwChecked = false;
+        if (ui::smallButton("Volver a mirar")) vl.hwChecked = false;
     }
     bool changed = false;
     const float lw = app.narrowScreen() ? 0.0f : 190 * s;
@@ -266,7 +267,7 @@ static void engineTab(App& app) {
         status(true, kYellow, "Instalado y listo: PyTorch " + vl.install.torch + " en " + dev + ", Python " + vl.install.python +
                                   (vl.install.flavor == "cuda" ? " (motor GPU)." : " (motor CPU)."));
         dimText("Todo se hace en este equipo. Tu voz no se envía a ningún sitio.");
-        if (ImGui::SmallButton("Reparar")) {
+        if (ui::smallButton("Reparar")) {
             if (vl.python.ok)
                 vl.confirmInstall = true;
             else
@@ -274,9 +275,9 @@ static void engineTab(App& app) {
         }
         ImGui::SetItemTooltip("Vuelve a comprobar el motor e instala lo que falte.");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Desinstalar")) vl.confirmUninstall = true;
+        if (ui::smallButton("Desinstalar")) vl.confirmUninstall = true;
         ImGui::SameLine();
-        if (ImGui::SmallButton("Abrir la carpeta del motor")) platform::revealInFileManager(pathToUtf8(vl.paths.root));
+        if (ui::smallButton("Abrir la carpeta del motor")) platform::revealInFileManager(pathToUtf8(vl.paths.root));
         if (!vl.pythonChecked) app.voiceCheckPython();
         ImGui::Spacing();
         computeSection(app);
@@ -373,7 +374,7 @@ static void engineDialogs(App& app) {
 
 void drawVoiceLab(App& app) {
     if (std::exchange(app.vl_.front, false)) ImGui::SetNextWindowFocus();
-    if (!ImGui::Begin("Voice Lab###voicelab", &app.showVoiceLab_)) {
+    if (!ui::beginPanel("Voice Lab###voicelab", &app.showVoiceLab_, ui::Icon::Spark)) {
         ImGui::End();
         return;
     }

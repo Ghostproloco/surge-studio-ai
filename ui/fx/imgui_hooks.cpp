@@ -8,6 +8,9 @@
 namespace surge::fx {
 void (*onItemAdd)(ImGuiContext*, ImGuiID, const ImRect&, const ImGuiLastItemData*) = nullptr;
 void (*onItemInfo)(ImGuiContext*, ImGuiID, ImGuiItemStatusFlags) = nullptr;
+void (*beforeWindow)(const char*, ImGuiWindowFlags) = nullptr;
+void (*afterWindow)(ImGuiWindow*) = nullptr;
+void (*endingWindow)(ImGuiWindow*) = nullptr;
 }  // namespace surge::fx
 
 void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx, ImGuiID id, const ImRect& bb, const ImGuiLastItemData* data) {
@@ -18,3 +21,13 @@ void ImGuiTestEngineHook_ItemInfo(ImGuiContext* ctx, ImGuiID id, const char*, Im
 }
 void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}
 const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return nullptr; }
+
+void ImGuiSurgeHook_BeforeBegin(const char* name, ImGuiWindowFlags flags) {
+    if (surge::fx::beforeWindow) surge::fx::beforeWindow(name, flags);
+}
+void ImGuiSurgeHook_AfterBegin(ImGuiWindow* window) {
+    if (surge::fx::afterWindow) surge::fx::afterWindow(window);
+}
+void ImGuiSurgeHook_BeforeEnd(ImGuiWindow* window) {
+    if (surge::fx::endingWindow) surge::fx::endingWindow(window);
+}

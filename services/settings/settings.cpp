@@ -102,6 +102,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.preRollBars = std::clamp(j.value("preRollBars", s.preRollBars), 0, 2);
         s.measuredLatency = std::clamp<int64_t>(j.value("measuredLatency", s.measuredLatency), -1, 192000);
         s.measuredLatencyKey = j.value("measuredLatencyKey", s.measuredLatencyKey);
+        s.cleanMic = j.value("cleanMic", s.cleanMic);
         s.compensateLatency = j.value("compensateLatency", s.compensateLatency);
         s.recentProjects = j.value("recentProjects", s.recentProjects);
         std::erase_if(s.recentProjects, ownCopy);  // las listas de antes lo llevaban
@@ -163,6 +164,7 @@ std::string settingsText(const Settings& s) {
     j["preRollBars"] = s.preRollBars;
     j["measuredLatency"] = s.measuredLatency;
     j["measuredLatencyKey"] = s.measuredLatencyKey;
+    j["cleanMic"] = s.cleanMic;
     j["compensateLatency"] = s.compensateLatency;
     j["recentProjects"] = s.recentProjects;
     j["lastBrowseDir"] = s.lastBrowseDir;

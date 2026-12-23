@@ -15,6 +15,7 @@
 #include "services/producer/language.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/heavy.h"
 #include "ui/theme/theme.h"
 
@@ -166,7 +167,7 @@ void drawMastering(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(ImColor(col(kVioletHi)), "Mastering automático");
+    if (!phone::on()) ImGui::TextColored(ImColor(col(kVioletHi)), "Mastering automático");
     ImGui::TextWrapped(
         "Prepara la canción para publicarla: limpia los subgraves, corrige el equilibrio tonal si se aleja mucho de "
         "lo normal, une la mezcla con un compresor suave y la sube hasta la sonoridad del objetivo con un limitador "
@@ -192,14 +193,14 @@ void drawMastering(App& app) {
     ImGui::SetNextItemWidth(200 * s);
     ui::sliderFloat("Techo true peak", &M.ceilingDb, -3.0f, -0.1f, "%.1f dBTP");
     ImGui::SetItemTooltip("-1 dBTP deja margen para que la conversión a MP3/AAC de las plataformas no sature.");
-    ImGui::Checkbox("Corrección tonal suave (como mucho 2 dB)", &M.tonal);
-    ImGui::Checkbox("Compresor de pegamento (1,5:1)", &M.glue);
+    ui::checkbox("Corrección tonal suave (como mucho 2 dB)", &M.tonal);
+    ui::checkbox("Compresor de pegamento (1,5:1)", &M.glue);
 
     if (M.running) {
         ImGui::ProgressBar(float(M.progress ? M.progress->load() : 0.0), ImVec2(-1, 0), "Analizando y calculando...");
         if (ImGui::Button("Cancelar") && M.cancel) M.cancel->store(true);
     } else {
-        if (primaryButton(app.project_.mastering.active ? "Volver a masterizar" : "Masterizar")) {
+        if (primaryButton(app.project_.mastering.active ? "Volver a masterizar" : "Masterizar", ImVec2(phone::on() ? -1.0f : 0.0f, 0))) {
             std::string err;
             if (!app.masteringStart(presets[size_t(M.preset)].key, err)) app.toast(err, kYellow, 5);
         }
@@ -212,6 +213,7 @@ void drawMastering(App& app) {
         ImGui::Separator();
         const MasterPreset* pr = findMasterPreset(I.preset);
         ImGui::TextColored(ImColor(col(kGreen)), "Mastering aplicado: %s", pr ? pr->name : I.preset.c_str());
+        ImGui::PushTextWrapPos(-1.0f);  // las columnas se miden por su texto
         if (ImGui::BeginTable("##mres", 3, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -239,12 +241,16 @@ void drawMastering(App& app) {
             row("Pico real (4x)", I.tpBefore, I.tpAfter, "dBTP");
             ImGui::EndTable();
         }
-        for (const std::string& n : I.notes) ImGui::BulletText("%s", n.c_str());
+        ImGui::PopTextWrapPos();
+        for (const std::string& n : I.notes) {
+            if (phone::on()) ImGui::Bullet(), ImGui::TextWrapped("%s", n.c_str());
+            else ImGui::BulletText("%s", n.c_str());
+        }
         bool bypass = app.masteringBypassed();
-        if (ImGui::Checkbox("Escuchar sin mastering (A/B)", &bypass)) app.masteringSetBypass(bypass);
+        if (ui::checkbox("Escuchar sin mastering (A/B)", &bypass)) app.masteringSetBypass(bypass);
         ImGui::SetItemTooltip("Sin mastering suena %.1f dB más bajo: compara el carácter, no el volumen.",
                               I.lufsAfter - I.lufsBefore);
-        ImGui::SameLine();
+        ui::sameLineIfFits(ui::buttonWidth("Quitar mastering"));
         if (ImGui::Button("Quitar mastering")) app.masteringRemove();
         if (std::fabs(app.project_.masterVolumeDb) > 0.05f)
             ImGui::TextColored(ImColor(col(kYellow)),

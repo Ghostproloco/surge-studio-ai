@@ -33,8 +33,27 @@ El mismo programa compilado con Emscripten (`tools/build_web.sh` → `dist/web/a
 - El tope son 2 GB. Antes de abrir un audio se comprueba si cabe y, si no, se dice. Exportar va por trozos y no guarda la mezcla.
 - Los archivos que entran pasan por `.llegada/`, que no se guarda nunca.
 
+## En el teléfono y en la tableta
+- Se decide por el dedo (`pointer: coarse`), no por el navegador. Con menos de 600 px en el lado corto es un teléfono: una cosa a la vez, con la barra de abajo (de pie) o de la izquierda (tumbado). Si no, la
+  interfaz normal con medidas de dedo. Con ratón no cambia nada.
+- **El dedo** (`ui/mobile/touch.*` y `finger.*`): SDL ya no lo convierte en ratón. Un toque pulsa al levantar; deslizar desplaza lo de debajo, con inercia; en un lienzo (canción, piano roll, afinado) lo mueve, y
+  dos dedos acercan. Solo se coge algo manteniéndolo pulsado, o al momento si es un deslizador o un asa. Mantener pulsado sin mover abre las opciones.
+- **Dentro de la pulsación**: el teclado, el selector de archivos, el portapapeles, el sonido y la hoja de compartir solo se abren mientras dura el toque. Al levantar el dedo la página hace avanzar el programa
+  sin esperar al fotograma siguiente (`surge_web_pump`), y lo que acaba más tarde (exportar) enseña un botón que lo hace.
+- **Escribir**: el texto entra por un campo escondido. Lo que tapa el teclado se mide con `visualViewport`, la pantalla se encoge y el cuadro queda a la vista. La tira de encima es de la página.
+- **Sacar la canción**: `navigator.share` con el archivo si `canShare` dice que sí; si no, o si falla, se descarga. Con el dedo propone MP3, que es para mandarla.
+- **MP3**: LAME es otro módulo (`lame.js` y `lame.wasm`, 217 KB; `tools/build_lame.sh web`) con su propia memoria. La página lo baja cuatro segundos después de abrir el estudio
+  (`surgeWeb.mp3`) y `services/export/mp3_writer.cpp` le pasa el audio a trozos. Así sigue siendo una biblioteca aparte que se puede cambiar por otra, como pide su licencia.
+- **Pantalla de inicio**: `app.webmanifest` y los iconos (`tools/make_icon.py --web`). Se propone una sola vez, al guardar una canción, y está siempre en «Más». En el iPhone la app de la pantalla de
+  inicio **no comparte lo guardado con Safari**: empieza vacía, y se avisa de sacar antes los proyectos.
+- **Sonido**: `navigator.audioSession` en `playback` para que suene con el interruptor de silencio, y en `play-and-record` mientras se usa el micrófono, que con lo otro no se abre. Tras una llamada, el audio
+  queda `interrupted` (solo en Safari): se reanuda al volver y al tocar la pantalla, y si en segundo y medio no revive se abre otra vez. El micrófono se suelta al dejar de grabar y al reproducir.
+- `SURGE_PHONE=390x844 ./SurgeStudio` abre la versión de escritorio como un teléfono, con el ratón de dedo.
+
 ## Lo que no hay en la web
-Voice Lab, enlaces, separar pistas, cantar con una voz entrenada, plugins VST3 y MP3.
+Voice Lab, enlaces, separar pistas, cantar con una voz entrenada y plugins VST3.
 
 ## Comprobado y sin comprobar
-Probada en Chromium sobre Linux. Sin probar en Safari, Firefox ni teléfonos de verdad.
+Probada en Chromium sobre Linux, también con su emulación de teléfono y de tableta (dedo, dos dedos, girar, y un teclado y una hoja de compartir simulados). **Sin probar en Safari, Firefox ni teléfonos de
+verdad**: el interruptor de silencio, volver de una llamada, el teclado del iPhone, su hoja de compartir y la instalación en la pantalla de inicio siguen la documentación pública, y si algo no existe se sigue sin
+ello.

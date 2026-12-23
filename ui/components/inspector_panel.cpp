@@ -6,6 +6,7 @@
 #include "engine/timeline/midi_edit.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/theme/theme.h"
 #include "ui/timeline/clip_tools.h"
 
@@ -18,6 +19,7 @@ namespace {
 // Un campo numerico que registra deshacer al empezar a editar.
 bool editFloat(App& app, const char* label, float* v, float speed, float mn, float mx, const char* fmt,
                const char* undoLabel) {
+    alignLabel();
     ImGui::TextDisabled("%s", label);
     ImGui::SameLine(130 * app.uiScale());
     ImGui::SetNextItemWidth(-1);
@@ -97,9 +99,10 @@ static void clipInspector(App& app, Clip& c) {
     if (editFloat(app, "Fundido salida", &fo, 1.0f, 0.0f, maxMs, "%.0f ms", "Fundido"))
         c.fadeOut = std::clamp<int64_t>(int64_t(fo / 1000.0 * sr), 0, c.length - c.fadeIn);
     bool muted = c.muted;
+    alignLabel();
     ImGui::TextDisabled("Silenciado");
     ImGui::SameLine(130 * app.uiScale());
-    if (ImGui::Checkbox("##cm", &muted)) {
+    if (ui::checkbox("##cm", &muted)) {
         app.beginEdit("Silenciar clip");
         c.muted = muted;
         app.endEdit();
@@ -118,7 +121,7 @@ static void clipInspector(App& app, Clip& c) {
             if (!o) continue;
             std::string lbl = "Toma " + std::to_string(o->takeNo) + "  (" + formatTime(double(o->length) / sr) + ")";
             ImGui::PushID(id.c_str());
-            if (ImGui::RadioButton(lbl.c_str(), !o->muted) && o->muted) choose = id;
+            if (ui::radio(lbl.c_str(), !o->muted) && o->muted) choose = id;
             ImGui::PopID();
         }
         Track* ow = nullptr;
@@ -190,6 +193,7 @@ static void trackInspector(App& app, Track& t) {
         std::snprintf(nameBuf, sizeof nameBuf, "%s", t.name.c_str());
         lastId = t.id;
     }
+    alignLabel();
     ImGui::TextDisabled("Nombre");
     ImGui::SameLine(130 * s);
     ImGui::SetNextItemWidth(-1);
@@ -206,6 +210,7 @@ static void trackInspector(App& app, Track& t) {
     if (ImGui::IsItemDeactivated()) app.typing({});
     if (enter || ImGui::IsItemDeactivatedAfterEdit()) rename();
     else if (ImGui::IsItemActive() && t.name != nameBuf) app.typing(rename);
+    alignLabel();
     ImGui::TextDisabled("Tipo");
     ImGui::SameLine(130 * s);
     ImGui::SetNextItemWidth(-1);
@@ -219,13 +224,14 @@ static void trackInspector(App& app, Track& t) {
             }
         ImGui::EndCombo();
     }
+    alignLabel();
     ImGui::TextDisabled("Color");
     ImGui::SameLine(130 * s);
-    float c3[3] = {((t.color >> 16) & 0xFF) / 255.0f, ((t.color >> 8) & 0xFF) / 255.0f, (t.color & 0xFF) / 255.0f};
-    bool colChanged = ImGui::ColorEdit3("##col", c3, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-    if (ImGui::IsItemActivated()) app.beginEdit("Color de pista");
+    unsigned color = t.color;
+    const bool colChanged = colorSquare("##col", &color);
+    if (ImGui::IsItemActivated() || (colChanged && phone::touch())) app.beginEdit("Color de pista");
     if (colChanged) {
-        t.color = (unsigned(c3[0] * 255 + 0.5f) << 16) | (unsigned(c3[1] * 255 + 0.5f) << 8) | unsigned(c3[2] * 255 + 0.5f);
+        t.color = color;
         app.dirty_ = true;
     }
     editFloat(app, "Volumen (dB)", &t.volumeDb, 0.05f, -120.0f, 6.0f, "%+.2f dB", "Volumen");
@@ -233,9 +239,10 @@ static void trackInspector(App& app, Track& t) {
     if (editFloat(app, "Panorama", &panPct, 0.5f, -100.0f, 100.0f, "%.0f", "Panorama")) t.pan = panPct / 100.0f;
     float hgt = t.height;
     if (editFloat(app, "Altura", &hgt, 0.5f, 40.0f, 400.0f, "%.0f px", "Altura de pista")) t.height = hgt;
+    alignLabel();
     ImGui::TextDisabled("Estado");
     ImGui::SameLine(130 * s);
-    const ImVec2 bs(std::min(34 * s, std::floor((ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3)), 20 * s);
+    const ImVec2 bs(std::min(tap(34 * s), std::floor((ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3)), tap(20 * s));
     if (chipButton("M", t.mute, kYellow, bs, "Silenciar")) {
         app.beginEdit("Mute");
         t.mute = !t.mute;
@@ -255,15 +262,17 @@ static void trackInspector(App& app, Track& t) {
     }
     infoRow(app, "Clips", std::to_string(t.clips.size()));
     {
+        alignLabel();
         ImGui::TextDisabled("Automatización");
         ImGui::SameLine(130 * s);
         const bool shown = app.autoLanes_.count(t.id) > 0;
         AutoTargetInfo cur;
         if (!automationTargetInfo(t, app.autoTargetOf(t.id), cur)) automationTargetInfo(t, "", cur);
         const auto* cp = automationPoints(t, cur.target);
+        alignLabel();
         ImGui::Text("%zu puntos", cp ? cp->size() : size_t(0));
         ImGui::SameLine();
-        if (ImGui::SmallButton(shown ? "Ocultar##auto" : "Editar##auto")) {
+        if (ui::smallButton(shown ? "Ocultar##auto" : "Editar##auto")) {
             if (shown)
                 app.autoLanes_.erase(t.id);
             else
@@ -271,7 +280,7 @@ static void trackInspector(App& app, Track& t) {
         }
         if (cp && !cp->empty()) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Borrar##auto")) {
+            if (ui::smallButton("Borrar##auto")) {
                 app.beginEdit("Borrar automatización");
                 edit::clearLane(t, cur.target);
                 app.endEdit();
@@ -294,7 +303,7 @@ static void trackInspector(App& app, Track& t) {
         if (ImGui::IsItemHovered() || shown)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s: clic para añadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.",
+            ImGui::TextWrapped(phone::touch() ? "%s: en «Pistas», toca para poner puntos y arrástralos." : "%s: clic para añadir o arrastrar puntos; doble clic, clic derecho o mantener el dedo para borrar.",
                                cur.label.c_str());
             ImGui::PopStyleColor();
         }
@@ -304,12 +313,14 @@ static void trackInspector(App& app, Track& t) {
         drawInstrumentEditor(app, t);
         if (!app.project_.findTrack(t.id)) return;
     } else {
+        alignLabel();
         ImGui::TextDisabled("Grabación");
         ImGui::SameLine(130 * app.uiScale());
         bool armed = t.armed;
-        if (ImGui::Checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
+        if (ui::checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
         ImGui::SetItemTooltip("Ctrl+R empieza a grabar en las pistas armadas");
         // Entrada de la pista (1.3): con varias pistas armadas cada una graba la suya.
+        alignLabel();
         ImGui::TextDisabled("Entrada");
         ImGui::SameLine(130 * app.uiScale());
         const int avail = std::max(1, app.engine_.inputChannels());
@@ -353,7 +364,7 @@ static void trackInspector(App& app, Track& t) {
 }
 
 void drawInspector(App& app) {
-    if (!ImGui::Begin("Inspector###inspector", &app.showInspector_)) {
+    if (!beginPanel(phone::on() ? "Ajustes###inspector" : "Inspector###inspector", &app.showInspector_, Icon::Mixer)) {
         ImGui::End();
         return;
     }
@@ -400,11 +411,11 @@ void drawInspector(App& app) {
         for (size_t i = 0; i < app.project_.markers.size(); ++i) {
             auto& m = app.project_.markers[i];
             ImGui::PushID(int(i));
-            if (ImGui::SmallButton("Ir")) app.seek(m.position);
+            if (ui::smallButton("Ir")) app.seek(m.position);
             ImGui::SameLine();
             ImGui::Text("%s  %s", formatTime(double(m.position) / sr).c_str(), m.name.c_str());
             ImGui::SameLine();
-            if (ImGui::SmallButton("x")) {
+            if (ui::smallButton("x")) {
                 app.beginEdit("Eliminar marcador");
                 app.project_.markers.erase(app.project_.markers.begin() + long(i));
                 app.endEdit();

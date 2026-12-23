@@ -12,6 +12,7 @@
 #include "services/beat/beat_phrase.h"
 #include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/fx/fx.h"
 #include "ui/heavy.h"
 #include "ui/platform/file_dialogs.h"
@@ -78,13 +79,14 @@ std::string clock(double seconds) {
     return s;
 }
 void flow(float width, float gap) {
+    if (phone::touch()) gap = std::max(gap, ImGui::GetStyle().ItemSpacing.x);  // que un dedo no toque dos
     const ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (ImGui::GetItemRectMax().x + gap + width <= w->WorkRect.Max.x + 0.5f) ImGui::SameLine(0, gap);
 }
 float chipWidth(const char* label, float s) { return ImGui::CalcTextSize(label).x + 24 * s; }
 bool chip(const char* label, bool on, unsigned color, float s, const char* tip) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14 * s);
-    const bool hit = chipButton(label, on, color, ImVec2(chipWidth(label, s), 27 * s), tip);
+    const bool hit = chipButton(label, on, color, ImVec2(chipWidth(label, s), (phone::touch() ? 37 : 27) * s), tip);
     ImGui::PopStyleVar();
     return hit;
 }
@@ -301,6 +303,7 @@ void create(App& app) {
     // Lo que estaba en cola y no se había empezado ya no hace falta.
     std::erase_if(bt.ideas, [](const BeatIdea& d) { return d.state == State::Waiting || d.state == State::Failed; });
     bt.ideas.insert(bt.ideas.begin(), fresh.begin(), fresh.end());
+    bt.face = 1;
     trim(app);
     next(app);
 }
@@ -480,7 +483,8 @@ enum class Act { None, Use, Again };
 
 Act ideaCard(App& app, BeatIdea& d, float w) {
     Act act = Act::None;
-    const float s = app.uiScale(), h = 126 * s, r = 12 * s, pad = 12 * s;
+    const bool ph = phone::on();  // más alta: los botones, abajo, y el nombre con todo el ancho
+    const float s = app.uiScale(), h = (ph ? 184 : 126) * s, r = 12 * s, pad = 12 * s;
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
     const bool playing = app.previewPath_ == beatui::tagOf(d) && app.engine_.previewActive(), can = d.state == State::Ready && d.heard;
     ImGui::PushID(d.id);
@@ -494,7 +498,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     if (!playing && d.state != State::Making) dl->AddRect(a, b, col(used ? kGreen : kBorder, used ? 0.7f : 1.0f), r);
 
     // Oír, o cómo va.
-    const float d0 = 38 * s;
+    const float d0 = (ph ? 46 : 38) * s;
     const ImVec2 o(a.x + pad + d0 * 0.5f, a.y + pad + d0 * 0.5f);
     const auto listen = [&](double from) {
         app.engine_.pause();
@@ -520,18 +524,18 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     }
 
     // Botones de la derecha.
-    const float bh = 30 * s, use = 98 * s;
+    const float bh = (ph ? 44 : 30) * s, use = ph ? w - 2 * pad - 52 * s : 98 * s, by = ph ? b.y - pad - bh : a.y + pad + 3 * s;
     float right = b.x - pad;
     if (can) {
-        ImGui::SetCursorScreenPos(ImVec2(right - use, a.y + pad + 3 * s));
+        ImGui::SetCursorScreenPos(ImVec2(right - use, by));
         // Aquí mismo estaba la ✕ de cancelar: quien iba a pulsarla justo al acabar no quiere esto.
         if (primaryButton(used ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
         ImGui::SetItemTooltip("%s", app.hasProject_ && !app.project_.beat.empty() ? "La mete en la canción en lugar de la instrumental que hay. Se puede deshacer."
                                                                                 : "La mete en la canción con cada instrumento en su pista.");
         ImGui::SameLine(0, 0);
-        ImGui::SetCursorScreenPos(ImVec2(right - use - 6 * s - bh, a.y + pad + 3 * s));
+        ImGui::SetCursorScreenPos(ImVec2(right - use - (ph ? 8 : 6) * s - bh, by));
         if (iconButton("otra", Icon::Loop, bh, false, false, "Otra parecida: los mismos sonidos con otras notas")) act = Act::Again;
-        right -= use + 12 * s + bh;
+        if (!ph) right -= use + 12 * s + bh;
     } else {
         ImGui::SetCursorScreenPos(ImVec2(right - bh, a.y + pad + 3 * s));
         if (iconButton("fuera", Icon::Cross, bh, false, false, d.state == State::Failed ? "Quitar" : "Cancelar")) {
@@ -547,14 +551,18 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     ImGui::PopFont();
     std::string line = std::string(kGenres[int(d.request.genre)].name) + " · " + bpmText(d.plan.bpm) + " BPM · " + d.plan.keyText() + " · " +
                        (d.plan.request.loop ? std::to_string(d.plan.bars()) + " compases" : clock(d.plan.seconds()));
-    if (d.state == State::Waiting) line = "En cola · " + line;
+    if (d.state == State::Waiting && !ph) line = "En cola · " + line;
+    if (ph && !can && d.state != State::Failed) {  // donde irán los botones
+        const char* const now = d.state == State::Making ? "Haciéndola: en cuanto esté, se oye aquí." : "En cola: empieza al acabar la otra.";
+        dl->AddText(ImVec2(a.x + (w - ImGui::CalcTextSize(now).x) * 0.5f, by + (bh - ImGui::GetTextLineHeight()) * 0.5f), col(kText2), now);
+    }
     if (d.state == State::Failed) line = d.error;
     dl->AddText(ImVec2(x, a.y + pad + 3 * s + lh), col(d.state == State::Failed ? kYellow : kText2), fitText(line.c_str(), tw).c_str());
     const std::string chords = d.plan.chordsText();
     if (d.state != State::Failed && !chords.empty()) dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.86f, ImVec2(x, a.y + pad + 5 * s + 2 * lh), col(kTextOff), fitText(chords.c_str(), tw).c_str());
 
-    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + 68 * s));
-    if (const float at = ideaWave(app, d, ImVec2(w - 2 * pad, h - 68 * s - 9 * s), playing); at >= 0) {
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, a.y + (ph ? 70 : 68) * s));
+    if (const float at = ideaWave(app, d, ImVec2(w - 2 * pad, ph ? 50 * s : h - 68 * s - 9 * s), playing); at >= 0) {
         d.lookAt = at;
         if (playing) app.engine_.seekPreview(at);
         else listen(at);
@@ -585,7 +593,8 @@ void phraseBox(App& app) {
     auto& bt = *app.bt_;
     const float s = app.uiScale();
     if (ImGui::IsWindowAppearing() && mayFocus()) ImGui::SetKeyboardFocusHere();  // se abre y se escribe
-    if (inputPhrase("##frase", &bt.text, ImVec2(-1, 66 * s), "Dime cómo la quieres, con tus palabras")) create(app);
+    const bool ph = phone::on();  // alli los ejemplos van dentro del cuadro: ocupaban media pantalla
+    if (inputPhrase("##frase", &bt.text, ImVec2(-1, 66 * s), ph ? "Dime cómo la quieres: trap a 140 en fa menor,\nreggaetón romántico con guitarra..." : "Dime cómo la quieres, con tus palabras")) create(app);
     if (bt.text != bt.readText) {
         bt.readText = bt.text;
         bt.read = parseRequest(bt.text, nullptr, 1);
@@ -594,7 +603,9 @@ void phraseBox(App& app) {
         bt.seconds = bt.read.kind == RequestKind::Nothing ? 0 : estimateBuildSeconds(bt.read.request, o);
     }
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    if (bt.text.empty()) {
+    if (bt.text.empty() && ph) {
+        ImGui::Dummy(ImVec2(0, ImGui::GetTextLineHeight() + 4 * s));
+    } else if (bt.text.empty()) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("Por ejemplo");
         for (const char* e : kExamples) {
@@ -621,7 +632,8 @@ void phraseBox(App& app) {
 void creating(App& app, float width) {
     auto& bt = *app.bt_;
     const float s = app.uiScale(), gap = 7 * s;
-    const float foot = 52 * s;
+    const bool ph = phone::on();
+    const float foot = ph ? phone::state().in.keyboard > 0 ? 0.0f : 86 * s : 52 * s;  // escribiendo, el teclado ya quita bastante sitio
     ImGui::BeginChild("##como", ImVec2(width, -foot));
     phraseBox(app);
     const BeatRequest& r = bt.read.request;
@@ -701,9 +713,14 @@ void creating(App& app, float width) {
         if (chip(x.name, on, kBlue, s, x.tip)) bt.text = x.seconds < 0 ? withLoop(bt.text, on ? 0 : 8) : withLength(bt.text, on ? 0 : x.seconds);
     }
     const bool song = app.hasProject_ && hasOwnMaterial(app.project_), fixed = song && bt.toSong;
-    flow(118 * s, 12 * s);
+    const float half = ph ? (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f : 118 * s;
+    if (phone::touch() && r.bpm > 0 && !fixed) {
+        flow(chipWidth("El tempo del estilo", s), 6 * s);
+        if (chip("El tempo del estilo", false, kCyan, s)) bt.text = withTempo(bt.text, 0);
+    }
+    if (!ph) flow(118 * s, 12 * s);
     ImGui::BeginDisabled(fixed);
-    ImGui::SetNextItemWidth(118 * s);
+    ImGui::SetNextItemWidth(half);
     int bpm = int(r.bpm + 0.5), lo = 60, mid = 120, hi = 180;
     genreTempo(r.genre, lo, mid, hi);
     int shown = fixed ? int(app.project_.bpm + 0.5) : bpm > 0 ? bpm : mid;
@@ -711,8 +728,8 @@ void creating(App& app, float width) {
     if (bpm > 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) bt.text = withTempo(bt.text, 0);
     ImGui::SetItemTooltip("%s", fixed ? "El tempo de tu canción" : bpm > 0 ? "Arrastra para cambiarlo, o haz doble clic y escríbelo. Botón derecho: el del estilo." : "Arrastra para elegir el tempo, o haz doble clic y escríbelo. Si no, el del estilo.");
     ImGui::EndDisabled();
-    flow(118 * s, 6 * s);
-    ImGui::SetNextItemWidth(118 * s);
+    flow(half, 6 * s);
+    ImGui::SetNextItemWidth(half);
     const std::string key = r.key < 0 ? "Tono (auto)" : std::string(kKeys[r.key % 12]) + (r.mode == 1 ? " mayor" : " menor");
     if (beginCombo("##tono", key.c_str())) {
         if (ImGui::Selectable("El que mejor le vaya", r.key < 0)) bt.text = withKey(bt.text, -1, 0);
@@ -722,32 +739,36 @@ void creating(App& app, float width) {
         ImGui::EndCombo();
     }
     if (song) {
-        ImGui::Checkbox("Al tempo de mi canción", &bt.toSong);
+        ui::checkbox("Al tempo de mi canción", &bt.toSong);
         ImGui::SetItemTooltip("La canción ya tiene algo grabado: la instrumental se hace a %s BPM%s y no se le cambia el tempo.", bpmText(app.project_.bpm).c_str(), app.project_.key.empty() ? "" : " y en su tono");
-        ImGui::SameLine(0, 14 * s);
-        ImGui::Checkbox("Desde el cursor", &bt.atCursor);
+        if (ph) sameLineIfFits(markWidth("Desde el cursor"));
+        else ImGui::SameLine(0, 14 * s);
+        ui::checkbox("Desde el cursor", &bt.atCursor);
         ImGui::SetItemTooltip("Empieza en el compás donde está el cursor de reproducción. Si no, al principio.");
     }
     ImGui::EndChild();
 
+    if (foot <= 0) return;
     // Pie: cuántas y crear.
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4 * s);
+    if (!ph) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4 * s);
     const float x0 = ImGui::GetCursorScreenPos().x;
     const int making = int(std::count_if(bt.ideas.begin(), bt.ideas.end(), [](const BeatIdea& d) { return d.state == State::Making || d.state == State::Waiting; }));
     const char* const counts[] = {"1 idea", "2 ideas", "3 ideas"};
     int which = bt.count - 1;
-    if (segmented("cuantas", &which, counts, 3, 208 * s)) bt.count = which + 1;
-    ImGui::SameLine(0, 10 * s);
     const bool ready = bt.read.kind != RequestKind::Nothing && !bt.text.empty();
-    ImGui::BeginDisabled(!ready || making > 3);
-    if (primaryButton("Crear", ImVec2(130 * s, 34 * s))) create(app);
-    ImGui::EndDisabled();
-    ImGui::SameLine(0, 12 * s);
-    ImGui::AlignTextToFramePadding();
-    const float left = x0 + width - ImGui::GetCursorScreenPos().x;
     std::string when;
     if (!ready) when = "Elige un estilo o escríbelo";
     else when = "Unos " + std::to_string(std::max(1, int(std::ceil(bt.seconds)))) + " s cada una";
+    if (ph) dimText("%s", when.c_str());
+    if (segmented("cuantas", &which, counts, 3, ph ? std::min(width * 0.58f, 260 * s) : 208 * s)) bt.count = which + 1;
+    ImGui::SameLine(0, 10 * s);
+    ImGui::BeginDisabled(!ready || making > 3);
+    if (primaryButton("Crear", ImVec2(ph ? -1 : 130 * s, 34 * s))) create(app);
+    ImGui::EndDisabled();
+    if (ph) return;
+    ImGui::SameLine(0, 12 * s);
+    ImGui::AlignTextToFramePadding();
+    const float left = x0 + width - ImGui::GetCursorScreenPos().x;
     ImGui::TextDisabled("%s", fitText(when.c_str(), left).c_str());
 }
 
@@ -768,7 +789,7 @@ void changing(App& app, float width) {
     BeatRequest now;
     if (!currentRequest(app.project_, now)) return;
     if (bt.planRecipe != app.project_.beat.recipe) bt.planRecipe = app.project_.beat.recipe, bt.plan = beat::compose(now), bt.readChange = bt.change + "?";
-    ImGui::BeginChild("##cambios", ImVec2(width, 0));
+    ImGui::BeginChild("##cambios", ImVec2(width, 0), phone::on() ? ImGuiChildFlags_AutoResizeY : 0);
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted(fitText(bt.plan.title.c_str(), ImGui::GetContentRegionAvail().x).c_str());
     ImGui::PopFont();
@@ -812,15 +833,15 @@ void changing(App& app, float width) {
     heading("Probar otra cosa solo en");
     bool first = true;
     for (const Quick& q : kRedo) {
-        const float w = chipWidth(q.label, s) + 20 * s;
+        const float w = chipWidth(q.label, s) + 20 * s, bh = tap(32 * s);
         if (!first) flow(w, 6 * s);
         first = false;
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * s);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        if (ImGui::Button((std::string("    ") + q.label + "##otra").c_str(), ImVec2(w + 6 * s, 32 * s))) go(q.phrase);
+        if (ImGui::Button((std::string("    ") + q.label + "##otra").c_str(), ImVec2(w + 6 * s, bh))) go(q.phrase);
         ImGui::PopStyleVar();
         ImGui::SetItemTooltip("Hace otra versión de esto y deja lo demás nota por nota. Si no te gusta, deshaz.");
-        drawIcon(ImGui::GetWindowDrawList(), Icon::Loop, ImVec2(p.x + 16 * s, p.y + 16 * s), 14 * s, col(kVioletHi));
+        drawIcon(ImGui::GetWindowDrawList(), Icon::Loop, ImVec2(p.x + 16 * s, p.y + bh * 0.5f), 14 * s, col(kVioletHi));
     }
     ImGui::EndDisabled();
     ImGui::Spacing();
@@ -829,15 +850,15 @@ void changing(App& app, float width) {
         if (ImGui::Button("Cancelar") && bt.changeCancel) bt.changeCancel->store(true), bt.waiting.clear();
     } else {
         ImGui::BeginDisabled(!app.history_.canUndo());
-        if (ImGui::Button("Deshacer", ImVec2(0, 30 * s))) app.undo();
+        if (ImGui::Button("Deshacer", ImVec2(0, tap(30 * s)))) app.undo();
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!app.history_.canRedo());
-        if (ImGui::Button("Rehacer", ImVec2(0, 30 * s))) app.redo();
+        if (ImGui::Button("Rehacer", ImVec2(0, tap(30 * s)))) app.redo();
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", fitText("Lo que retoques a mano se respeta al cambiar otra parte.", ImGui::GetContentRegionAvail().x).c_str());
+        if (!phone::on()) ImGui::SameLine(), ImGui::AlignTextToFramePadding();
+        if (phone::on()) dimText("Lo que retoques a mano se respeta al cambiar otra parte.");
+        else ImGui::TextDisabled("%s", fitText("Lo que retoques a mano se respeta al cambiar otra parte.", ImGui::GetContentRegionAvail().x).c_str());
     }
     ImGui::EndChild();
 }
@@ -858,7 +879,7 @@ void parts(App& app) {
         const PartPlan* x = nullptr;
         for (const PartPlan& q : bt.plan.parts)
             if (key == partKey(q.part)) x = &q;
-        const float h = 38 * s;
+        const float h = tap(38 * s);
         const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
         ImGui::PushID(id.c_str());
         if (ImGui::InvisibleButton("##pista", ImVec2(w, h))) app.selectedTrack_ = id;
@@ -1021,7 +1042,7 @@ bool beatui::waiting(const std::string& what, float s) {
     ImGui::TextUnformatted(fitText(("Al terminar: «" + what + "»").c_str(), ImGui::GetContentRegionAvail().x - 34 * s).c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6 * s);
-    return iconButton("##quitar", Icon::Cross, 26 * s, false, false, "Quitar este cambio");
+    return iconButton("##quitar", Icon::Cross, tap(26 * s), false, false, "Quitar este cambio");
 }
 
 void beatui::window(App& app) {
@@ -1034,6 +1055,22 @@ void beatui::window(App& app) {
     BeatRequest now;
     const bool has = app.hasProject_ && currentRequest(app.project_, now);
     if (has != bt.sawBeat) bt.sawBeat = has, bt.tab = has ? bt.tab : 0;
+    if (phone::on()) {  // una cosa a la vez: pedirla, oír las ideas o cambiar la que hay
+        std::string count = bt.ideas.empty() ? "Ideas" : "Ideas (" + std::to_string(bt.ideas.size()) + ")";
+        const char* const faces[] = {"Pedirla", count.c_str(), "La que hay"};
+        if (!has && bt.face == 2) bt.face = 0;
+        segmented("cara", &bt.face, faces, has ? 3 : 2);
+        const float w = ImGui::GetContentRegionAvail().x;
+        if (bt.face == 0) {
+            creating(app, w);
+        } else {
+            ImGui::BeginChild(bt.face == 1 ? "##ideas" : "##lahay");
+            if (bt.face == 1) ideas(app);
+            else changing(app, w), parts(app);
+            ImGui::EndChild();
+        }
+        return ImGui::End();
+    }
     if (has) {
         const char* const tabs[] = {"Crear otra", "Cambiar la que hay"};
         segmented("modo", &bt.tab, tabs, 2, std::min(380 * s, ImGui::GetContentRegionAvail().x));

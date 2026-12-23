@@ -196,9 +196,9 @@ armonía va en la tonalidad de la canción y que los dobles no suenan a eco. Nun
 ## 7. Instalador (1.9: actualizar y desinstalar)
 
 1. Con la 1.0.0 instalada (o instala `SurgeStudioAI-1.0.0-Setup-x64.exe`), crea un proyecto y guarda.
-2. Ejecuta `SurgeStudioAI-1.12.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
+2. Ejecuta `SurgeStudioAI-1.13.0-alpha.1-Setup-x64.exe` (u otra posterior) **sin desinstalar antes**. La
    bienvenida debe decir "Se actualizara la version 1.0.0 que ya tienes instalada".
-3. Abre desde Inicio: Acerca de = 1.12.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
+3. Abre desde Inicio: Acerca de = 1.13.0-alpha.1. El proyecto, los ajustes (tema, recientes) y los modelos de voz
    siguen ahi. En "Aplicaciones instaladas" aparece una sola entrada, con la version nueva y su tamano.
 4. Prueba tambien con el programa abierto: debe pedir cerrarlo y no romper nada.
 5. Desinstala desde "Aplicaciones instaladas". La pantalla de confirmacion dice que tus datos no se borran.
@@ -211,7 +211,7 @@ se ha podido ejecutar. Wine tampoco sustituye a Windows.
 
 ## 8. Rendimiento (1.9)
 
-1. Descomprime `SurgeStudioAI-1.12.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
+1. Descomprime `SurgeStudioAI-1.13.0-alpha.1-Medidas-x64.zip` y ejecuta en una consola
    `surge_bench.exe > medidas.md` (unos minutos, con el resto de programas cerrados). Devuelve `medidas.md`.
 2. En la app, abre la plantilla "Voz sobre un beat" con audio, reproduce con bufer 256 y 128 en WASAPI exclusivo:
    anota si hay cortes y la latencia que muestra Audio y dispositivos.

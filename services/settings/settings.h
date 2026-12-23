@@ -33,6 +33,7 @@ struct Settings {
     // Latencia de ida y vuelta MEDIDA (-1 = sin medir). Solo vale para la configuracion indicada.
     int64_t measuredLatency = -1;
     std::string measuredLatencyKey;    // salida|entrada|frecuencia|bufer con que se midio
+    bool cleanMic = false;             // en el navegador: que quite el ruido y el eco al grabar (la voz queda peor)
     bool compensateLatency = true;
     float uiScale = 1.0f;              // escala adicional a la del sistema
     // Apariencia (1.4): tema, color de acento ("" = el del tema) y contraste 0..1.

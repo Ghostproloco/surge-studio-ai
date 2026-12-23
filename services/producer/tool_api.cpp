@@ -282,7 +282,6 @@ std::vector<Entry> buildCatalog() {
     add("transport_seek", "Lleva el cursor a un momento", {P("seconds", T::Number, "Segundos", 0, 36000)}, [](const Args& a, auto&) { return one("transport.seek", number(a.num("seconds")), "Ir al " + lang::clock(a.num("seconds"))); }, false);
     add("listen", "Escucha la canción y dice cómo está", {C("topic", "Qué se quiere saber", {"todo", "volumen", "recortes", "tono", "tempo", "movil"})}, [](const Args& a, auto&) { return one("producer.listen", a.text("topic"), "Escuchar la canción y decir cómo está"); }, false);
     add("export_song", "Guarda la canción en un archivo", {C("format", "Formato", {"wav", "wav16", "wav32", "flac", "flac16", "mp3", "mp3v0", "mp3192"}), optional(P("stems", T::Boolean, "true = cada pista en su archivo"))}, [](const Args& a, const ProducerContext& x) {
-        if (x.web && a.text("format").rfind("mp3", 0) == 0) return no("En la web no se puede guardar en MP3");
         Made m = one("render.export", a.text("format") + (a.yes("stems") ? " pistas" : ""), (a.yes("stems") ? "Exportar cada pista en " : "Exportar en ") + a.text("format"));
         m.steps.push_back({"render.run", "", "Guardar el archivo y comprobarlo"});
         return m;

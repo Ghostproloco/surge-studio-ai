@@ -3,14 +3,18 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include "imgui_internal.h"
 #include "engine/timeline/clip_grid.h"
+#include "engine/timeline/edit_time.h"
 #include "engine/timeline/midi_edit.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
+#include "ui/mobile/finger.h"
+#include "ui/mobile/phone.h"
 #include "ui/timeline/clip_tools.h"
 #include "ui/timeline/sections_band.h"
 
@@ -26,7 +30,7 @@ constexpr float kFadeHandleY = kClipHeader + 6.0f;  // centro de los tiradores d
 constexpr float kRepeatW = 24.0f;                   // esquina de arriba a la derecha de un clip: tirar de ella lo repite
 constexpr float kRepeatMin = 64.0f;                 // ancho minimo del clip para que salga
 
-enum class DragKind { None, Move, TrimL, TrimR, StretchL, StretchR, Repeat, Slip, FadeIn, FadeOut, Scrub, LoopSel, PunchSel, HScroll, Marquee, AutoPoint, Comp };
+enum class DragKind { None, Header, Move, TrimL, TrimR, StretchL, StretchR, Repeat, Slip, FadeIn, FadeOut, Scrub, LoopSel, PunchSel, HScroll, Marquee, AutoPoint, Comp };
 
 struct DragState {
     DragKind kind = DragKind::None;
@@ -56,9 +60,13 @@ struct DragState {
     double factor = 1;                     // estirando: duracion nueva / la de ahora
     int64_t anchor = 0;                    // estirando: lo que no se mueve
     int times = 0;                         // repitiendo: copias
+    bool held = false;                     // con el dedo: viene de mantener pulsado. Si se suelta sin moverlo, sale su menu
+    bool again = false;                    // y ese clip ya estaba elegido
 };
 
 DragState g_drag;
+int64_t g_at = 0;   // donde se ha mantenido pulsada la regla
+int g_point = -1;   // el punto de automatizacion tocado
 std::string g_renameTrack;
 char g_renameBuf[128];
 
@@ -168,17 +176,17 @@ static void clipMenu(App& app) {
     else
         ImGui::TextDisabled("%s", c->name.c_str());
     ImGui::Separator();
-    if (ImGui::MenuItem("Copiar", "Ctrl+C")) app.copySelection(false);
-    if (ImGui::MenuItem("Cortar", "Ctrl+X")) return app.copySelection(true);
-    if (ImGui::MenuItem("Pegar en el cursor", "Ctrl+V", false, app.hasClipboard())) return app.pasteClipboard();
-    if (ImGui::MenuItem("Duplicar", "Ctrl+D")) return app.duplicateSelection();
-    if (ImGui::MenuItem("Dividir en el cursor", "S")) return app.splitAtPlayhead();
+    if (ImGui::MenuItem("Copiar", ui::keys("Ctrl+C"))) app.copySelection(false);
+    if (ImGui::MenuItem("Cortar", ui::keys("Ctrl+X"))) return app.copySelection(true);
+    if (ImGui::MenuItem("Pegar en el cursor", ui::keys("Ctrl+V"), false, app.hasClipboard())) return app.pasteClipboard();
+    if (ImGui::MenuItem("Duplicar", ui::keys("Ctrl+D"))) return app.duplicateSelection();
+    if (ImGui::MenuItem("Dividir en el cursor", ui::keys("S"))) return app.splitAtPlayhead();
     ImGui::Separator();
     clips::menu(app, *c);
     c = P.findClip(id);
     if (!c) return;
     ImGui::Separator();
-    if (ImGui::MenuItem(c->muted ? "Activar clip" : "Silenciar clip", "M")) {
+    if (ImGui::MenuItem(c->muted ? "Activar clip" : "Silenciar clip", ui::keys("M"))) {
         app.beginEdit("Silenciar clip");
         P.findClip(id)->muted = !c->muted;
         app.endEdit();
@@ -222,13 +230,22 @@ static void clipMenu(App& app) {
         }
     }
     ImGui::Separator();
-    if (ImGui::MenuItem("Eliminar", "Supr")) app.deleteSelection();
+    if (phone::touch()) {
+        auto& T = phone::state();
+        ImGui::MenuItem("Elegir varios al tocarlos", nullptr, &T.several);
+        ImGui::MenuItem("Sus bordes estiran en vez de cortar", nullptr, &app.stretchEdges_);
+        if (!c->midi) ImGui::MenuItem("Mover el audio por dentro al arrastrar", nullptr, &T.inside);
+        if (ImGui::MenuItem("Un paso a la izquierda")) app.nudgeSelection(-1, false);
+        if (ImGui::MenuItem("Un paso a la derecha")) app.nudgeSelection(1, false);
+        ImGui::Separator();
+    }
+    if (ImGui::MenuItem("Eliminar", ui::keys("Supr"))) app.deleteSelection();
 }
 
 void drawPlaylist(App& app) {
     const float s = app.uiScale();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    bool open = ImGui::Begin("Playlist###playlist", &app.showPlaylist_, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+    bool open = beginPanel("Playlist###playlist", &app.showPlaylist_, Icon::Playlist, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                                                             ImGuiWindowFlags_NoNavInputs);
     ImGui::PopStyleVar();
     if (!open) {
@@ -237,12 +254,15 @@ void drawPlaylist(App& app) {
     }
     Project& P = app.project_;
     const double sr = P.sampleRate;
+    // Con el dedo todo es mas grande, y sin barra de herramientas: lo que se puede hacer sale abajo, segun lo elegido.
+    const bool touch = phone::touch(), ph = phone::on(), land = phone::state().at.land;
 
     // ---- Barra de herramientas ----
     // En una ventana acoplada el contenido empieza bajo la pestana.
     const ImVec2 base = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(base.x + 8 * s, base.y + 6 * s));
     const float tb = ImGui::GetFrameHeight();
+    if (!touch) {
     if (iconButton("addtrack", Icon::Plus, tb, false, false, "Nueva pista de audio")) app.addTrack(TrackRole::Other);
     ImGui::SameLine();
     if (iconButton("addvocal", Icon::Mic, tb, false, false, "Nueva pista vocal")) app.addTrack(TrackRole::LeadVocal, "Voz principal");
@@ -281,36 +301,41 @@ void drawPlaylist(App& app) {
     if (ImGui::Button("+", ImVec2(tb, tb))) app.spp_ = std::max(app.spp_ / 1.5, 0.05);
     ImGui::SetItemTooltip("Acercar (Ctrl + rueda). Se puede llegar a ver muestras individuales.");
     ImGui::SameLine();
-    // Recien abierto el programa, la Playlist aun no tiene su ancho: se repite hasta que deja de cambiar.
-    static float widthBefore = 0;
-    const bool settled = widthBefore == ImGui::GetWindowWidth() && !ImGui::IsWindowAppearing();
-    widthBefore = ImGui::GetWindowWidth();
-    if (ImGui::Button("Ajustar", ImVec2(0, tb)) || app.fitPending_) {
-        if (settled) app.fitPending_ = false;
-        else app.animating_ = true;
-        int64_t end = std::max<int64_t>(P.contentEnd(), int64_t(sr) * 10);
-        app.spp_ = std::max(1.0, double(end) / std::max(200.0f, ImGui::GetWindowWidth() - 230 * s) * 1.05);
-        app.viewStart_ = 0;
-    }
+    if (ImGui::Button("Ajustar", ImVec2(0, tb))) app.fitPending_ = true;
     ImGui::SetItemTooltip("Ver todo el proyecto (F)");
     ImGui::SameLine();
-    ImGui::Checkbox("Seguir", &app.followPlayhead_);
+    ui::checkbox("Seguir", &app.followPlayhead_);
     ImGui::SameLine();
     if (const double shown = app.spp_ * std::max(1.0f, ImGui::GetWindowWidth() - 190 * s) / sr; shown < 1)
         ImGui::TextDisabled("  en pantalla: %.0f ms", shown * 1000);
     else
         ImGui::TextDisabled("  en pantalla: %d:%02d", int(shown) / 60, int(shown) % 60);
+    }
+    // Recien abierto el programa, la Playlist aun no tiene su ancho: se repite hasta que deja de cambiar.
+    static float widthBefore = 0;
+    const bool settled = widthBefore == ImGui::GetWindowWidth() && !ImGui::IsWindowAppearing();
+    static bool whole = false;  // se ve la canción entera: al girar el teléfono, también
+    if (ph && whole && widthBefore > 0 && widthBefore != ImGui::GetWindowWidth()) app.fitPending_ = true;
+    widthBefore = ImGui::GetWindowWidth();
+    if (app.fitPending_) {
+        if (settled) app.fitPending_ = false;
+        else app.animating_ = true;
+        const int64_t end = std::max<int64_t>(P.contentEnd(), int64_t(sr) * 10);
+        app.spp_ = std::max(1.0, double(end) / std::max(200.0f, ImGui::GetWindowWidth() - (ph ? 116 : 230) * s) * 1.05);
+        app.viewStart_ = 0;
+    }
 
     // ---- Lienzo ----
-    ImGui::SetCursorPos(ImVec2(base.x, base.y + 6 * s + tb + 6 * s));
+    ImGui::SetCursorPos(touch ? base : ImVec2(base.x, base.y + 6 * s + tb + 6 * s));
     ImVec2 origin = ImGui::GetCursorScreenPos();
     ImVec2 avail = ImGui::GetContentRegionAvail();
+    if (touch && !ph) avail.y -= phone::state().strip;
     if (avail.x < 50 || avail.y < 50) {
         ImGui::End();
         return;
     }
-    const float headerW = std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), bandH = 22 * s;  // arriba: partes de la cancion
-    const float rulerH = 30 * s + bandH, hbarH = 30 * s;                                         // abajo: vista general (minimapa)
+    const float headerW = ph ? 98 * s : touch ? 212 * s : std::min(210 * s, std::max(120 * s, avail.x * 0.3f)), bandH = (touch ? 34 : 22) * s;  // arriba: partes de la cancion
+    const float rulerH = (touch ? 34 : 30) * s + bandH, hbarH = ph && land ? 0 : (touch ? 46 : 30) * s;                       // abajo: vista general (minimapa)
     const float laneX0 = origin.x + headerW, laneX1 = origin.x + avail.x;
     const float laneW = laneX1 - laneX0;
     const float rulerY0 = origin.y + bandH;
@@ -318,6 +343,7 @@ void drawPlaylist(App& app) {
     ImGui::SetNextItemAllowOverlap();  // los botones M/S dibujados encima tienen prioridad
     ImGui::InvisibleButton("##canvas", avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool canvasHovered = ImGui::IsItemHovered();
+    const ImGuiID canvasId = ImGui::GetItemID();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
@@ -328,8 +354,22 @@ void drawPlaylist(App& app) {
     // Seguimiento del cursor de reproduccion.
     const int64_t playPos = app.engine_.position();
     static double lastPlaying = -10;  // al parar vuelve al principio de lo que sonaba, y la vista con el
+    static bool away = false;         // la persona se ha ido con el dedo a mirar otra parte: no se la trae de vuelta
     if (app.engine_.isPlaying()) lastPlaying = ImGui::GetTime();
-    if (app.followPlayhead_ && ImGui::GetTime() - lastPlaying < 0.4 && g_drag.kind == DragKind::None) {
+    else away = false;
+    const finger::Move finger = finger::canvas(canvasId);
+    if (finger.any()) {
+        app.viewStart_ -= double(finger.dx) * app.spp_;
+        app.scrollY_ -= finger.dy;
+        if (finger.zoom != 1) {  // alrededor de los dos dedos
+            const float ax = std::max(finger.x, laneX0);
+            const double anchor = smpAt(ax);
+            app.spp_ = std::clamp(app.spp_ / double(finger.zoom), 0.05, sr * 4);
+            app.viewStart_ = anchor - double(ax - laneX0) * app.spp_;
+        }
+        if (finger.dx != 0 || finger.zoom != 1) away = true;
+    }
+    if (app.followPlayhead_ && !away && !finger::down() && ImGui::GetTime() - lastPlaying < 0.4 && g_drag.kind == DragKind::None) {
         float px = xOf(double(playPos));
         if (px > laneX0 + laneW * 0.92f || px < laneX0) app.viewStart_ = double(playPos) - laneW * 0.08 * app.spp_;
     }
@@ -347,35 +387,34 @@ void drawPlaylist(App& app) {
             app.scrollY_ -= io.MouseWheel * 60.0f * s;
         }
     }
-    // Pellizco: zoom alrededor del centro de los dos dedos.
-    if (app.pinchZoom_ != 1.0f) {
-        if (app.pinchX_ >= laneX0 && app.pinchX_ <= laneX1 && app.pinchY_ >= origin.y && app.pinchY_ <= origin.y + avail.y) {
-            const float ax = std::max(app.pinchX_, laneX0);
-            double anchor = smpAt(ax);
-            app.spp_ = std::clamp(app.spp_ / double(app.pinchZoom_), 0.05, sr * 4);
-            app.viewStart_ = anchor - double(ax - laneX0) * app.spp_;
-        }
-        app.pinchZoom_ = 1.0f;
-    }
     if (canvasHovered && io.MouseWheelH != 0.0f) app.viewStart_ -= double(io.MouseWheelH) * 80.0 * s * app.spp_;
     app.viewStart_ = std::max(0.0, app.viewStart_);
+    whole = app.viewStart_ < 1 && double(P.contentEnd()) < double(laneW) * app.spp_;
 
     float totalH = 0;
-    const float takeLaneH = 26 * s;
+    const float takeLaneH = (touch ? 44 : 26) * s;
+    const auto heightOf = [&](const Track& t) { return (touch ? std::max(t.height, ph && land ? 70.0f : 84.0f) : t.height) * s; };
     for (auto& t : P.tracks) {
-        totalH += t.height * s;
+        totalH += heightOf(t);
         if (app.takeLanes_.count(t.id)) totalH += float(edit::trackTakeNumbers(t).size()) * takeLaneH;
     }
-    if (!app.revealTrack_.empty()) {  // lo que acaba de entrar, a la vista
+    // Lo que acaba de entrar, a la vista. En el teléfono, si sale un aviso o la tira de botones, la pista elegida no se queda detrás.
+    static float lastRoom = 0;
+    const float room = tracksY1 - tracksY0;
+    if (!app.revealTrack_.empty() || (ph && room < lastRoom - 1 && g_drag.kind == DragKind::None)) {
+        const bool asked = !app.revealTrack_.empty();
+        const std::string id = asked ? app.revealTrack_ : app.selectedTrack_;
         float top = 0;
         for (const auto& t : P.tracks) {
-            const float h = t.height * s + (app.takeLanes_.count(t.id) ? float(edit::trackTakeNumbers(t).size()) * takeLaneH : 0);
-            if (t.id == app.revealTrack_) app.scrollY_ = std::min(std::max(app.scrollY_, top + h + 8 * s - (tracksY1 - tracksY0)), top);
+            const float h = heightOf(t) + (app.takeLanes_.count(t.id) ? float(edit::trackTakeNumbers(t).size()) * takeLaneH : 0);
+            const bool seen = top + h > app.scrollY_ && top < app.scrollY_ + lastRoom;
+            if (t.id == id && (asked || seen)) app.scrollY_ = std::min(std::max(app.scrollY_, top + h + 8 * s - room), top);
             top += h;
         }
         app.revealTrack_.clear();
     }
-    app.scrollY_ = std::clamp(app.scrollY_, 0.0f, std::max(0.0f, totalH - (tracksY1 - tracksY0) + 40 * s));
+    lastRoom = room;
+    app.scrollY_ = std::clamp(app.scrollY_, 0.0f, std::max(0.0f, totalH - room + 40 * s));
 
     // Fondo.
     dl->AddRectFilled(origin, ImVec2(laneX1, origin.y + avail.y), col(kBg));
@@ -431,6 +470,13 @@ void drawPlaylist(App& app) {
         float x0, x1, y0, y1;
     };
     std::vector<HitClip> hits;
+    // Con el dedo, los bordes y los fundidos del clip elegido llevan un tirador de 44, que se coge sin mantener pulsado.
+    struct Grip {
+        DragKind kind;
+        ImRect r;
+        HitClip clip;
+    };
+    std::vector<Grip> grips;
     // Carriles de tomas (comping): uno por numero de toma, debajo de la pista.
     struct TakeLaneHit {
         std::string trackId;
@@ -447,7 +493,7 @@ void drawPlaylist(App& app) {
     std::vector<std::pair<std::string, std::pair<float, float>>> rows;
     for (size_t ti = 0; ti < P.tracks.size(); ++ti) {
         Track& t = P.tracks[ti];
-        const float h = t.height * s;
+        const float h = heightOf(t);
         const float ry0 = y, ry1 = y + h;
         y += h;
         rows.push_back({t.id, {ry0, ry1}});
@@ -491,7 +537,7 @@ void drawPlaylist(App& app) {
         dl->AddRectFilled(ImVec2(origin.x, ry0), ImVec2(origin.x + 4 * s, ry1), col(t.color));
         dl->AddLine(ImVec2(origin.x, ry1 - 1), ImVec2(laneX0, ry1 - 1), col(kBorder));
         // Cabecera estrecha (movil): los botones bajan a la segunda linea y el nombre usa todo el ancho.
-        const bool narrowHeader = laneX0 - origin.x < 190 * s;
+        const bool narrowHeader = laneX0 - origin.x < 190 * s || touch;
         ImGui::PushFont(fonts().semibold);
         // El nombre no se monta sobre los botones A / M / S.
         dl->PushClipRect(ImVec2(origin.x, ry0), ImVec2(narrowHeader ? laneX0 - 4 * s : laneX0 - 114 * s, ry1), true);
@@ -503,13 +549,14 @@ void drawPlaylist(App& app) {
                         trackRoleName(t.role));
         dl->PopClipRect();
         // Botones M / S sobre la cabecera.
-        const ImVec2 bsz(22 * s, 18 * s);
-        ImVec2 bp = narrowHeader ? ImVec2(origin.x + 12 * s, ry0 + 12 * s + ImGui::GetTextLineHeight())
+        const ImVec2 bsz((ph ? 38 : touch ? 44 : 22) * s, (touch ? 36 : 18) * s);
+        ImVec2 bp = narrowHeader ? ImVec2(origin.x + (touch ? 10 : 12) * s, ry0 + (touch ? 9 : 12) * s + ImGui::GetTextLineHeight())
                                  : ImVec2(laneX0 - 4 * bsz.x - 22 * s, ry0 + 7 * s);
         if (bp.y >= tracksY0 && bp.y + bsz.y <= tracksY1 && bp.y + bsz.y <= ry1 - 10 * s) {
             ImGui::SetCursorScreenPos(bp);
             ImGui::PushID(t.id.c_str());
             const bool autoOn = app.autoLanes_.count(t.id) > 0;
+            if (!ph) {
             if (chipButton("A", autoOn || !t.volumeAuto.empty() || !t.paramAuto.empty(), autoOn ? kCyan : kTextOff, bsz,
                            "Automatización de volumen: mostrar/ocultar y editar")) {
                 if (autoOn)
@@ -518,6 +565,7 @@ void drawPlaylist(App& app) {
                     app.autoLanes_.insert(t.id);
             }
             ImGui::SameLine(0, 4 * s);
+            }
             if (chipButton("M", t.mute, kYellow, bsz, "Silenciar (M)")) {
                 app.beginEdit("Mute");
                 t.mute = !t.mute;
@@ -529,9 +577,12 @@ void drawPlaylist(App& app) {
                 t.solo = !t.solo;
                 app.endEdit();
             }
-            ImGui::SameLine(0, 4 * s);
-            if (chipButton("R", t.armed, kRed, bsz, "Armar para grabar (puedes armar varias: cada una graba su entrada)"))
-                app.armTrack(t.id, !t.armed);
+            if (!ph) {
+                ImGui::SameLine(0, 4 * s);
+                if (chipButton("R", t.armed, kRed, bsz, "Armar para grabar (puedes armar varias: cada una graba su entrada)")) app.armTrack(t.id, !t.armed);
+            } else if (t.armed) {
+                dl->AddCircleFilled(ImVec2(laneX0 - 8 * s, ry0 + 14 * s), 3.5f * s, col(kRed));
+            }
             ImGui::PopID();
         }
         // Medidor horizontal en la cabecera (pista armada con entrada: nivel de entrada, en rojo).
@@ -561,6 +612,7 @@ void drawPlaylist(App& app) {
         dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
         dl->AddLine(ImVec2(laneX0, ry1 - 1), ImVec2(laneX1, ry1 - 1), col(kBorder, 0.6f));
         if (sel) dl->AddRectFilled(ImVec2(laneX0, ry0), ImVec2(laneX1, ry1 - 1), col(kViolet, 0.035f));
+        HitClip held;
         // Los clips silenciados (tomas alternativas) debajo: el que suena queda encima y es el que se toca.
         std::vector<const Clip*> order;
         order.reserve(t.clips.size());
@@ -620,7 +672,7 @@ void drawPlaylist(App& app) {
                 const auto notes = midi::audibleNotes(c);
                 if (notes.empty()) {
                     dl->AddText(ImVec2(std::max(cx0, laneX0) + 5 * s, cy0 + hh + 4 * s), col(kText2),
-                                "Clip MIDI vacío: doble clic para abrir el piano roll");
+                                touch ? "Sin notas: tócalo dos veces" : "Clip MIDI vacío: doble clic para abrir el piano roll");
                 } else {
                     int lo = 127, hi = 0;
                     for (auto& n : notes) {
@@ -684,10 +736,15 @@ void drawPlaylist(App& app) {
             };
             const bool chov = canvasHovered && mouse.x >= std::max(cx0, laneX0) && mouse.x <= cx1 && mouse.y >= cy0 && mouse.y <= cy1;
             fx::item(dl, clipFx, ImVec2(cx0, cy0), ImVec2(cx1, cy1), rr, base, chov, chov && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
-            if (const float a = std::max(fx::hoverOf(clipFx), csel ? 1.0f : 0.0f); a > 0.01f && cx1 - cx0 > kRepeatMin * s && cx1 <= laneX1 + kRepeatW * s) {
+            if (const float a = std::max(fx::hoverOf(clipFx), csel ? 1.0f : 0.0f); !touch && a > 0.01f && cx1 - cx0 > kRepeatMin * s && cx1 <= laneX1 + kRepeatW * s) {
                 const ImVec2 q(cx1 - kRepeatW * 0.55f * s, cy0 + hh * 0.5f);
                 dl->AddRectFilled(ImVec2(cx1 - kRepeatW * s, cy0 + 1), ImVec2(cx1 - 1, cy0 + hh), col(hd, 0.9f * a), rr, ImDrawFlags_RoundCornersTopRight);
                 drawIcon(dl, Icon::Repeat, q, 11 * s, col(kText, a));
+            }
+            if (touch && csel && app.selectedClipIds().size() == 1 && !app.autoLanes_.count(t.id)) {
+                edge();
+                held = hits.back();  // sus tiradores, encima de todos los demas
+                continue;
             }
             if (c.midi) {  // sin fundidos
                 edge();
@@ -707,6 +764,40 @@ void drawPlaylist(App& app) {
             edge();
             handle(fiX, c.fadeIn > 0);
             handle(foX, c.fadeOut > 0);
+        }
+        if (const Clip* c = held.clipId.empty() ? nullptr : P.findClip(held.clipId)) {
+            const float x0 = held.x0, x1 = held.x1, y0 = held.y0 + kClipHeader * s, y1 = held.y1;
+            const float mid = (y0 + y1) * 0.5f, reach = std::min(22 * s, (y1 - y0) * 0.5f), half = std::min(17 * s, (y1 - y0) * 0.36f), in = std::clamp((x1 - x0 - 48 * s) * 0.5f, 0.0f, 14 * s);
+            // Los bordes: un asa a caballo, casi toda por fuera para no tapar lo que se corta. En un clip estrecho, toda; y si por ese lado
+            // se acaba la pantalla, se mete hacia dentro solo si al clip le queda por donde cogerlo.
+            const float spare = std::max(0.0f, x1 - x0 - 48 * s - 2 * in);
+            const auto side = [&](float edge, bool left) {
+                if (edge < laneX0 - 2 || edge > laneX1 + 2) return;
+                ImRect r(edge - (left ? 44 * s - in : in), mid - reach, edge + (left ? in : 44 * s - in), mid + reach);  // y no a todo lo alto: por encima y por debajo se sigue desplazando
+                if (r.Min.x < laneX0) r.Max.x += std::min(laneX0 - r.Min.x, spare), r.Min.x = laneX0;
+                if (r.Max.x > laneX1) r.Min.x -= std::min(r.Max.x - laneX1, spare), r.Max.x = laneX1;
+                if (r.GetWidth() < 10 * s) return;
+                const float x = edge + (left ? -1 : 1) * (7 * s - in * 0.5f);
+                const ImVec2 a(x - 7 * s, mid - half), b(x + 7 * s, mid + half);
+                dl->AddRectFilled(a, b, col(kText), 7 * s);
+                dl->AddRect(a, b, col(kBg, 0.7f), 7 * s, 0, 1.5f * s);
+                if (app.stretchEdges_) drawIcon(dl, Icon::Stretch, ImVec2(x, mid), 11 * s, col(kBg));
+                else dl->AddLine(ImVec2(x, mid - half * 0.4f), ImVec2(x, mid + half * 0.4f), col(kBg, 0.8f), 2 * s);
+                grips.push_back({left ? app.stretchEdges_ ? DragKind::StretchL : DragKind::TrimL : app.stretchEdges_ ? DragKind::StretchR : DragKind::TrimR, r, held});
+            };
+            side(x0, true);
+            side(x1, false);
+            // Y los fundidos, arriba y mas adentro.
+            const auto fade = [&](float x, DragKind k) {
+                if (x < laneX0 || x > laneX1) return;
+                dl->AddCircleFilled(ImVec2(x, y0 + 8 * s), 8 * s, col(kBg, 0.8f), 24);
+                dl->AddCircleFilled(ImVec2(x, y0 + 8 * s), 6 * s, col(kText), 24);
+                grips.push_back({k, ImRect(x - 22 * s, held.y0 - 6 * s, x + 22 * s, y0 + 16 * s), held});
+            };
+            if (!c->midi && x1 - x0 > 130 * s) {
+                fade(std::max(xOf(double(c->start + c->fadeIn)), x0 + 30 * s), DragKind::FadeIn);
+                fade(std::min(xOf(double(c->end() - c->fadeOut)), x1 - 30 * s), DragKind::FadeOut);
+            }
         }
         // Grabacion en curso: zona roja desde el inicio de la toma hasta el cursor.
         if (app.isRecordingTrack(t.id)) {
@@ -762,7 +853,7 @@ void drawPlaylist(App& app) {
             if (!lanePts || lanePts->empty()) {
                 dl->AddLine(ImVec2(laneX0, y0db), ImVec2(laneX1, y0db), col(ac, 0.6f), 1.5f);
                 dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
-                            (ti.label + ": toca o haz clic para añadir puntos (parámetro: Inspector)").c_str());
+                            (ti.label + (touch ? ": toca para poner puntos" : ": toca o haz clic para añadir puntos (parámetro: Inspector)")).c_str());
             } else {
                 const auto& pts = *lanePts;
                 float px = laneX0, py = yOf(pts.front().db);
@@ -777,8 +868,9 @@ void drawPlaylist(App& app) {
                 for (const AutoPoint& a : pts) {
                     const float x = xOf(double(a.pos));
                     if (x < laneX0 - 8 * s || x > laneX1 + 8 * s) continue;
-                    dl->AddCircleFilled(ImVec2(x, yOf(a.db)), 4.5f * s, col(ac));
-                    dl->AddCircle(ImVec2(x, yOf(a.db)), 4.5f * s, col(kBg), 0, 1.5f);
+                    const float r = (touch ? 7.5f : 4.5f) * s;
+                    dl->AddCircleFilled(ImVec2(x, yOf(a.db)), r, col(ac));
+                    dl->AddCircle(ImVec2(x, yOf(a.db)), r, col(kBg), 0, 1.5f);
                 }
                 dl->AddText(ImVec2(laneX0 + 8 * s, ay1 - ImGui::GetTextLineHeight()), col(kText2),
                             (ti.label + " (automatización)").c_str());
@@ -790,9 +882,10 @@ void drawPlaylist(App& app) {
 
     // Estado vacio.
     if (P.tracks.empty()) {
-        const char* msg = "Arrastra aquí audios, carpetas o un ZIP, o pulsa Importar";
-        ImVec2 ts = ImGui::CalcTextSize(msg);
-        dl->AddText(ImVec2(laneX0 + (laneW - ts.x) / 2, tracksY0 + 80 * s), col(kText2), msg);
+        const char* msg = touch ? "Aún no hay nada. Pulsa «Pista» para añadir una, o «Crear» para empezar por la letra o por una instrumental." : "Arrastra aquí audios, carpetas o un ZIP, o pulsa Importar";
+        const float room = touch ? laneW - 40 * s : 0;
+        const ImVec2 ts = ImGui::CalcTextSize(msg, nullptr, false, room > 0 ? room : -1);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(laneX0 + (laneW - ts.x) / 2, tracksY0 + (ph ? 40 : 80) * s), col(kText2), msg, nullptr, room);
     }
 
     // ---- Regla ----
@@ -824,7 +917,7 @@ void drawPlaylist(App& app) {
     dl->PopClipRect();
     // Cabecera de la regla: tiempo bajo el raton.
     dl->AddRectFilled(ImVec2(origin.x, rulerY0), ImVec2(laneX0, tracksY0), col(kPanel));
-    if (canvasHovered && mouse.x > laneX0) {
+    if (canvasHovered && mouse.x > laneX0 && !touch) {
         int64_t ms = std::max<int64_t>(0, int64_t(smpAt(mouse.x)));
         std::string tt = formatTime(double(ms) / sr) + "   " + app.formatBarsBeats(ms);
         ImGui::PushFont(fonts().mono);
@@ -862,7 +955,8 @@ void drawPlaylist(App& app) {
     // Vista general (1.4): toda la cancion con los clips de cada pista, marcadores, bucle y cabezal; el
     // rectangulo es lo que se ve arriba. Arrastrar = desplazar; clic fuera del rectangulo = saltar ahi.
     const float sbY = tracksY1 + 2 * s;
-    const float sbY1 = sbY + hbarH - 4 * s;
+    const float sbY1 = std::max(sbY, sbY + hbarH - 4 * s);
+    if (hbarH <= 0) dl->PushClipRect(ImVec2(0, 0), ImVec2(0, 0));
     dl->AddRectFilled(ImVec2(laneX0, sbY), ImVec2(laneX1, sbY1), col(kBg2), 3.0f);
     auto ovX = [&](double smp) { return laneX0 + float(std::clamp(smp / total, 0.0, 1.0)) * laneW; };
     {
@@ -898,11 +992,50 @@ void drawPlaylist(App& app) {
         dl->AddRectFilled(a0, a1, col(kViolet, hot ? 0.22f : 0.12f), 3.0f);
         dl->AddRect(a0, a1, col(hot ? kViolet : kText2, hot ? 1.0f : 0.6f), 3.0f, 0, 1.5f);
     }
-    dl->AddText(ImVec2(origin.x + 8 * s, sbY + (hbarH - 4 * s - ImGui::GetTextLineHeight()) / 2), col(kText2),
-                "Vista general");
+    if (!ph) dl->AddText(ImVec2(origin.x + 8 * s, sbY + (hbarH - 4 * s - ImGui::GetTextLineHeight()) / 2), col(kText2), "Vista general");
+    if (hbarH <= 0) dl->PopClipRect();
 
+    // ---- Como se toca cada cosa con el dedo ----
+    // Un lienzo entero, salvo la regla (de lado mueve el cursor), la vista general y los tiradores.
+    if (touch || io.MouseSource == ImGuiMouseSource_TouchScreen) {
+        using finger::Under;
+        finger::area(origin, ImVec2(laneX1, tracksY1), Under::Canvas, canvasId);
+        finger::area(ImVec2(laneX0, rulerY0), ImVec2(laneX1, tracksY0), Under::Ruler, canvasId);
+        if (hbarH > 0) finger::area(ImVec2(laneX0, sbY), ImVec2(laneX1, sbY1), Under::Grab, canvasId);
+        dl->PushClipRect(ImVec2(laneX0, tracksY0), ImVec2(laneX1, tracksY1), true);
+        for (const Grip& g : grips) finger::area(g.r.Min, g.r.Max, Under::Grab, canvasId);
+        for (const AutoLane& al : autoLanes)
+            if (const Track* t = P.findTrack(al.trackId))
+                if (const auto* pts = automationPoints(*t, al.ti.target))
+                    for (const AutoPoint& a : *pts) {
+                        const ImVec2 c(xOf(double(a.pos)), al.y1 - autoNormOf(al.ti, a.db) * (al.y1 - al.y0));
+                        if (c.x > laneX0 && c.x < laneX1) finger::area(ImVec2(c.x - 20 * s, c.y - 20 * s), ImVec2(c.x + 20 * s, c.y + 20 * s), Under::Grab, canvasId);
+                    }
+        dl->PopClipRect();
+    }
     // ---- Partes de la cancion ----
     sections::draw(app, dl, {origin.x, laneX0, laneX1, origin.y, rulerY0, tracksY1, app.viewStart_, app.spp_, canvasHovered});
+
+    // Las dos cosas que no dependen de lo elegido van en las esquinas: añadir una pista y verlo todo.
+    if (touch) {
+        dl->AddRectFilled(origin, ImVec2(laneX0, tracksY0), col(kPanel));
+        const float cw = hbarH > 0 ? headerW : headerW * 0.5f;
+        if (phone::barButton("anadir", Icon::Plus, hbarH > 0 ? ph ? "Pista" : "Añadir una pista" : nullptr, origin, ImVec2(cw, rulerH), false, false, kViolet)) ImGui::OpenPopup("##anadir");
+        const ImVec2 at = hbarH > 0 ? ImVec2(origin.x, tracksY1) : ImVec2(origin.x + cw, origin.y);
+        if (hbarH > 0) dl->AddRectFilled(at, ImVec2(laneX0, origin.y + avail.y), col(kPanel));
+        if (phone::barButton("ajustar", Icon::Stretch, nullptr, at, ImVec2(cw, hbarH > 0 ? hbarH : rulerH))) app.fitPending_ = true;
+        dl->AddLine(ImVec2(laneX0 - 1, origin.y), ImVec2(laneX0 - 1, origin.y + avail.y), col(kBorder));
+        if (ImGui::BeginPopup("##anadir")) {
+            if (ImGui::MenuItem("Una para mi voz")) app.voiceReady();
+            if (ImGui::MenuItem("Una de audio, vacía")) app.addTrack(TrackRole::Other);
+            if (ImGui::MenuItem("Importar un audio")) app.requestImportDialog();
+            if (app.beginSubmenu("Un instrumento")) {
+                app.instrumentMenu();
+                app.endSubmenu();
+            }
+            ImGui::EndPopup();
+        }
+    }
 
     // ---- Interaccion ----
     // Automatizacion visible bajo el raton: tiene prioridad sobre los clips.
@@ -930,7 +1063,7 @@ void drawPlaylist(App& app) {
         const Track* at0 = P.findTrack(autoLane->trackId);
         const std::vector<AutoPoint>* hp = at0 ? automationPoints(*at0, autoLane->ti.target) : nullptr;
         if (at0 && hp) {
-            float bestD = 9 * s;
+            float bestD = (touch ? 26 : 9) * s;
             for (size_t i = 0; i < hp->size(); ++i) {
                 const AutoPoint& a = (*hp)[i];
                 const float d = std::hypot(xOf(double(a.pos)) - mouse.x, autoYOf(*autoLane, a.db) - mouse.y);
@@ -941,7 +1074,7 @@ void drawPlaylist(App& app) {
             }
         }
         if (autoHoverPt >= 0 || g_drag.kind == DragKind::AutoPoint) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        if (g_drag.kind == DragKind::None) {
+        if (g_drag.kind == DragKind::None && !touch) {
             const float v = laneValue(*autoLane, mouse.y);
             const float shown = autoHoverPt >= 0 && hp ? (*hp)[size_t(autoHoverPt)].db : v;
             ImGui::SetTooltip("%s", laneText(*autoLane, shown).c_str());
@@ -952,7 +1085,11 @@ void drawPlaylist(App& app) {
             if (mouse.x >= it->x0 && mouse.x <= it->x1 && mouse.y >= it->y0 && mouse.y <= it->y1) return &*it;
         return nullptr;
     };
-    const HitClip* hc = (!autoLane && canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1)
+    const Grip* grip = nullptr;
+    if (canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1)
+        for (const Grip& g : grips)
+            if (g.r.Contains(mouse)) grip = &g;
+    const HitClip* hc = grip ? &grip->clip : (!autoLane && canvasHovered && mouse.x >= laneX0 && mouse.y >= tracksY0 && mouse.y < tracksY1)
                             ? clipUnderMouse()
                             : nullptr;
     const float edge = 6 * s;
@@ -961,7 +1098,11 @@ void drawPlaylist(App& app) {
         const Clip* c = P.findClip(hc->clipId);
         const auto [fiX, foX] = fadeHandles(*c);
         const bool handleRow = !c->midi && std::fabs(mouse.y - (hc->y0 + kFadeHandleY * s)) < 8 * s;
-        if (handleRow && std::fabs(mouse.x - fiX) < 8 * s)
+        if (grip)
+            hoverKind = grip->kind;
+        else if (touch)
+            hoverKind = phone::state().inside && !c->midi ? DragKind::Slip : DragKind::Move;
+        else if (handleRow && std::fabs(mouse.x - fiX) < 8 * s)
             hoverKind = DragKind::FadeIn;
         else if (handleRow && std::fabs(mouse.x - foX) < 8 * s)
             hoverKind = DragKind::FadeOut;
@@ -983,7 +1124,7 @@ void drawPlaylist(App& app) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     else if (cursorKind == DragKind::Move && (g_drag.kind == DragKind::Move || io.KeyAlt))
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    if (g_drag.kind == DragKind::None && hc) {
+    if (g_drag.kind == DragKind::None && hc && !touch) {
         if (hoverKind == DragKind::Repeat)
             ImGui::SetTooltip("Tira hacia la derecha para repetir el clip");
         else if (hoverKind == DragKind::StretchL || hoverKind == DragKind::StretchR)
@@ -1002,6 +1143,8 @@ void drawPlaylist(App& app) {
         g_drag.mouseX0 = mouse.x;
         g_drag.mouseY0 = mouse.y;
         g_drag.smp0 = smpAt(mouse.x);
+        g_drag.held = finger::held();
+        if (mouse.y >= rulerY0) phone::state().section.clear();
         if (sbHover) {
             g_drag.kind = DragKind::HScroll;
             g_drag.viewStart0 = app.viewStart_;
@@ -1012,7 +1155,7 @@ void drawPlaylist(App& app) {
         } else if (mouse.y < rulerY0) {
             // Banda de partes: la atiende sections::draw.
         } else if (mouse.y < tracksY0 && mouse.x >= laneX0) {
-            if (io.KeyShift) {
+            if (io.KeyShift || g_drag.held) {
                 g_drag.kind = DragKind::LoopSel;
                 g_drag.before = P;
                 g_drag.loopAnchor = app.snapPosition(int64_t(smpAt(mouse.x)));
@@ -1040,7 +1183,10 @@ void drawPlaylist(App& app) {
         } else if (mouse.x < laneX0 && !hoverTrack.empty()) {
             app.selectedTrack_ = hoverTrack;
             app.selectedClip_.clear();
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (g_drag.held) {
+                g_drag.kind = DragKind::Header;
+                g_drag.trackId = hoverTrack;
+            } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 g_renameTrack = hoverTrack;
                 std::snprintf(g_renameBuf, sizeof g_renameBuf, "%s", P.findTrack(hoverTrack)->name.c_str());
                 ImGui::OpenPopup("##rename");
@@ -1069,8 +1215,10 @@ void drawPlaylist(App& app) {
             app.selectClip(hc->clipId, false);
             app.pianoOpen(hc->clipId);
         } else if (hc) {
-            const bool additive = (io.KeyCtrl || io.KeyShift) && hoverKind != DragKind::Slip;
+            const bool additive = (io.KeyCtrl || io.KeyShift || (phone::state().several && !grip && !g_drag.held)) && hoverKind != DragKind::Slip;
             g_drag.selBefore = app.selectedClipIds();
+            // Con el dedo, tocar otra vez el que ya estaba elegido pone ahi el cursor: es donde se va a cortar o a pegar.
+            g_drag.again = touch && !g_drag.held && !grip && !additive && g_drag.selBefore.size() == 1 && app.selectedClip_ == hc->clipId;
             if (additive) {
                 app.selectClip(hc->clipId, true);
             } else if (app.isClipSelected(hc->clipId) && app.selectedClipIds().size() > 1) {
@@ -1135,9 +1283,9 @@ afterClick:
     if (g_drag.kind != DragKind::None && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx = mouse.x - g_drag.mouseX0;
         const int64_t dSmp = int64_t(std::llround(smpAt(mouse.x) - g_drag.smp0));  // cuenta tambien lo que se ha desplazado la vista
-        // Un dedo resbala al tocar: hasta 11 píxeles es un toque (y antes de eso aún puede ser una pulsación larga).
-        const bool finger = io.MouseSource == ImGuiMouseSource_TouchScreen;
-        const bool movedEnough = std::fabs(dx) > (finger ? 11 : 2) || std::fabs(mouse.y - g_drag.mouseY0) > (finger ? 11 : 3);
+        // Un dedo resbala al tocar: hasta 11 píxeles es un toque.
+        const bool byFinger = io.MouseSource == ImGuiMouseSource_TouchScreen;
+        const bool movedEnough = std::fabs(dx) > (byFinger ? 11 : 2) || std::fabs(mouse.y - g_drag.mouseY0) > (byFinger ? 11 : 3);
         switch (g_drag.kind) {
             case DragKind::HScroll:
                 app.viewStart_ = std::max(0.0, g_drag.viewStart0 + double(dx) / laneW * total);
@@ -1195,7 +1343,7 @@ afterClick:
             }
             case DragKind::LoopSel: {
                 int64_t b = app.snapPosition(int64_t(std::max(0.0, smpAt(mouse.x))));
-                if (b != g_drag.loopAnchor) {
+                if (b != g_drag.loopAnchor && (movedEnough || g_drag.moved)) {
                     if (!g_drag.moved) {
                         app.history_.push(g_drag.before, "Zona de bucle");
                         g_drag.moved = true;
@@ -1364,33 +1512,51 @@ afterClick:
         if (g_drag.moved && (g_drag.kind == DragKind::Move || g_drag.kind == DragKind::TrimL || g_drag.kind == DragKind::TrimR ||
                              g_drag.kind == DragKind::StretchL || g_drag.kind == DragKind::StretchR || g_drag.kind == DragKind::Repeat)) {
             // Desplazamiento automatico al arrastrar cerca de los bordes.
-            if (mouse.x > laneX1 - 20 * s) app.viewStart_ += 8 * s * app.spp_;
-            if (mouse.x < laneX0 + 20 * s) app.viewStart_ = std::max(0.0, app.viewStart_ - 8 * s * app.spp_);
+            const float near = (byFinger ? 34 : 20) * s;
+            if (mouse.x > laneX1 - near) app.viewStart_ += 8 * s * app.spp_;
+            if (mouse.x < laneX0 + near) app.viewStart_ = std::max(0.0, app.viewStart_ - 8 * s * app.spp_);
+            if (byFinger && g_drag.kind == DragKind::Move) app.scrollY_ += mouse.y > tracksY1 - near ? 5 * s : mouse.y < tracksY0 + near * 0.6f ? -5 * s : 0;
         }
     }
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        const bool cancelled = app.cancelClick_;
-        app.cancelClick_ = false;
-        if (g_drag.collapseOnRelease && !g_drag.moved && !cancelled) {
+        const bool still = g_drag.held && !g_drag.moved;  // se ha mantenido pulsado y ya esta: el menu de lo que haya debajo
+        const int64_t at = int64_t(std::max(0.0, smpAt(g_drag.mouseX0)));
+        if (still && g_drag.kind == DragKind::LoopSel) {
+            g_at = app.snapPosition(at);
+            ImGui::OpenPopup("##reglactx");
+        } else if (still && (g_drag.kind == DragKind::Move || g_drag.kind == DragKind::Slip)) {
+            ImGui::OpenPopup("##clipctx");
+        } else if (still && (g_drag.kind == DragKind::Marquee || g_drag.kind == DragKind::Header)) {
+            if (g_drag.kind == DragKind::Marquee) app.seek(app.snapPosition(at));  // «en el cursor» es ahi
+            if (P.findTrack(app.selectedTrack_)) ImGui::OpenPopup("##trackctx");
+        } else if (g_drag.again && !g_drag.moved && g_drag.kind == DragKind::Move) {
+            app.seek(app.snapPosition(at));
+        } else if (g_drag.collapseOnRelease && !g_drag.moved) {
             if (g_drag.kind == DragKind::Marquee)
                 app.seek(app.snapPosition(int64_t(std::max(0.0, g_drag.marqueeSmp0))));
             else
                 app.selectClip(g_drag.clipId, false);
         }
-        if (g_drag.kind == DragKind::AutoPoint && g_drag.autoIndex == -2 && !g_drag.moved && !cancelled) {
+        if (touch && g_drag.kind == DragKind::AutoPoint && g_drag.autoIndex >= 0 && !g_drag.moved) {
+            g_point = g_drag.autoIndex;
+            ImGui::OpenPopup("##punto");
+        }
+        if (still && g_drag.kind == DragKind::AutoPoint) {
+            ImGui::OpenPopup("##autoctx");
+        } else if (g_drag.kind == DragKind::AutoPoint && g_drag.autoIndex == -2 && !g_drag.moved) {
             // Clic sin arrastrar: punto nuevo donde se pulso.
-            Track* at = P.findTrack(g_drag.trackId);
+            Track* to = P.findTrack(g_drag.trackId);
             const AutoLane* al = nullptr;
             for (const AutoLane& l : autoLanes)
-                if (at && l.trackId == at->id) al = &l;
-            if (at && al) {
+                if (to && l.trackId == to->id) al = &l;
+            if (to && al) {
                 app.beginEdit("Punto de automatización");
-                edit::setLanePoint(*at, al->ti.target, app.snapPosition(int64_t(std::max(0.0, smpAt(g_drag.mouseX0)))),
+                edit::setLanePoint(*to, al->ti.target, app.snapPosition(int64_t(std::max(0.0, smpAt(g_drag.mouseX0)))),
                                    laneValue(*al, g_drag.mouseY0));
                 app.endEdit();
             }
         }
-        if (g_drag.kind == DragKind::Comp && !cancelled) {
+        if (g_drag.kind == DragKind::Comp) {
             int64_t from = 0, to = 0;
             if (g_drag.moved) {
                 const double a = std::max(0.0, smpAt(g_drag.mouseX0)), b = std::max(0.0, smpAt(mouse.x));
@@ -1401,7 +1567,6 @@ afterClick:
                     to = int64_t(std::max(a, b));
                 }
             } else if (const Track* tt = P.findTrack(g_drag.trackId)) {
-                const int64_t at = int64_t(std::max(0.0, smpAt(g_drag.mouseX0)));
                 for (const Clip& c : tt->clips)
                     if (!c.takeGroup.empty() && c.takeNo == g_drag.takeNo && c.start <= at && at < c.end()) {
                         from = c.start;
@@ -1419,13 +1584,13 @@ afterClick:
                 if (chosen.empty()) app.toast("La toma " + std::to_string(g_drag.takeNo) + " no tiene audio en ese tramo", kText2, 3);
             }
         }
-        if (g_drag.moved && !cancelled && (g_drag.kind == DragKind::StretchL || g_drag.kind == DragKind::StretchR)) {
+        if (g_drag.moved && (g_drag.kind == DragKind::StretchL || g_drag.kind == DragKind::StretchR)) {
             const double factor = g_drag.factor;
             const int64_t anchor = g_drag.anchor;
             g_drag.shape.clear();
             if (std::fabs(factor - 1) > 1e-6) clips::resize(app, factor, anchor);
         }
-        if (g_drag.moved && !cancelled && g_drag.kind == DragKind::Repeat && g_drag.times > 0) clips::repeat(app, g_drag.times);
+        if (g_drag.moved && g_drag.kind == DragKind::Repeat && g_drag.times > 0) clips::repeat(app, g_drag.times);
         if (g_drag.kind == DragKind::Move && g_drag.moved) {
             // Reordenar los clips de la pista destino.
             for (auto& t : P.tracks)
@@ -1458,6 +1623,56 @@ afterClick:
             ImGui::OpenPopup("##trackctx");
         }
     }
+    // Los pide la tira de abajo del telefono.
+    if (const phone::Menu m = std::exchange(phone::state().menu, phone::Menu::None); m == phone::Menu::Clip) ImGui::OpenPopup("##clipctx");
+    else if (m == phone::Menu::Track) ImGui::OpenPopup("##trackctx");
+    else if (m == phone::Menu::Lane) ImGui::OpenPopup("##autoctx");
+    if (ImGui::BeginPopup("##reglactx")) {
+        ImGui::TextDisabled("Compás %s", app.formatBarsBeats(g_at).c_str());
+        const auto loop = [&](int bars) {
+            app.beginEdit("Zona de bucle");
+            P.loopStart = g_at, P.loopEnd = g_at + std::llround(bars * spBar), P.loopEnabled = true;
+            app.endEdit();
+        };
+        if (ImGui::MenuItem("Repetir 4 compases desde aquí")) loop(4);
+        if (ImGui::MenuItem("Repetir 8 compases desde aquí")) loop(8);
+        if (ImGui::MenuItem("Grabar solo dentro del bucle (pinchazo)", nullptr, P.punchEnabled, P.loopEnd > P.loopStart && !app.rec_.active)) {
+            if (P.punchEnabled) app.setPunchRange(P.punchIn, P.punchOut, false);
+            else app.setPunchRange(P.loopStart, P.loopEnd, true);
+        }
+        if (ImGui::MenuItem("Empezar una parte aquí...")) sections::ask(app, g_at);
+        if (ImGui::MenuItem("Insertar 4 compases vacíos")) {
+            app.beginEdit("Insertar 4 compases");
+            edit::insertTime(P, g_at, std::llround(4 * spBar));
+            app.endEdit();
+        }
+        ImGui::TextDisabled("Para marcar otro trozo: mantén pulsado aquí y desliza.");
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopup("##punto")) {
+        Track* t = P.findTrack(app.selectedTrack_);
+        AutoTargetInfo ti;
+        std::vector<AutoPoint>* pts = nullptr;
+        if (t && (automationTargetInfo(*t, app.autoTargetOf(t->id), ti) || automationTargetInfo(*t, "", ti))) pts = automationPoints(*t, ti.target, false);
+        if (!pts || g_point < 0 || g_point >= int(pts->size())) {
+            ImGui::CloseCurrentPopup();
+        } else {
+            const float was = (*pts)[size_t(g_point)].db;
+            AutoLane al{t->id, 0, 1, ti};
+            ImGui::TextUnformatted(laneText(al, was).c_str());
+            float v = autoNormOf(ti, was) * 100;
+            ImGui::SetNextItemWidth(-1);
+            const bool changed = ui::sliderFloat("##valor", &v, 0, 100, "");
+            if (ImGui::IsItemActivated()) app.beginEdit("Mover punto de automatización");
+            if (changed) (*pts)[size_t(g_point)].db = autoValueOfNorm(ti, v / 100), app.endEdit();
+            if (ImGui::MenuItem("Borrar este punto")) {
+                app.beginEdit("Borrar punto de automatización");
+                edit::removeLanePoint(*t, ti.target, g_point);
+                app.endEdit();
+            }
+        }
+        ImGui::EndPopup();
+    }
     if (ImGui::BeginPopup("##autoctx")) {
         Track* at = P.findTrack(app.selectedTrack_);
         if (at) {
@@ -1465,8 +1680,8 @@ afterClick:
             if (!automationTargetInfo(*at, app.autoTargetOf(at->id), cur)) automationTargetInfo(*at, "", cur);
             ImGui::TextDisabled("%s de %s", cur.label.c_str(), at->name.c_str());
             ImGui::Separator();
-            ImGui::TextDisabled("Clic: añadir o arrastrar puntos. Doble clic o clic derecho: borrar.");
-            if (ImGui::BeginMenu("Parámetro")) {
+            ImGui::TextDisabled(touch ? "Toca para poner puntos y arrástralos. Tócalos para verlos o borrarlos." : "Clic: añadir o arrastrar puntos. Doble clic o clic derecho: borrar.");
+            if (app.beginSubmenu("Parámetro")) {
                 // Con punto: ya tiene automatizacion.
                 for (const AutoTargetInfo& ti : automationTargets(*at)) {
                     const auto* pts = automationPoints(*at, ti.target);
@@ -1474,7 +1689,7 @@ afterClick:
                     if (ImGui::MenuItem((ti.label + (has ? "  *" : "")).c_str(), nullptr, ti.target == cur.target))
                         app.autoTarget_[at->id] = ti.target;
                 }
-                ImGui::EndMenu();
+                app.endSubmenu();
             }
             const auto* cp = automationPoints(*at, cur.target);
             if (ImGui::MenuItem(("Borrar la automatización de " + cur.label).c_str(), nullptr, false, cp && !cp->empty())) {
@@ -1503,8 +1718,8 @@ afterClick:
                 ImGui::OpenPopup("##rename");
                 goto afterTrackCtx;
             }
-            if (ImGui::MenuItem("Pegar aquí en el cursor", "Ctrl+V", false, app.hasClipboard())) app.pasteClipboard();
-            if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) app.selectAllClips();
+            if (ImGui::MenuItem("Pegar aquí en el cursor", ui::keys("Ctrl+V"), false, app.hasClipboard())) app.pasteClipboard();
+            if (ImGui::MenuItem("Seleccionar todos los clips", ui::keys("Ctrl+A"))) app.selectAllClips();
             if (ImGui::MenuItem("Duplicar pista")) {
                 app.selectedClip_.clear();
                 app.duplicateSelection();
@@ -1577,6 +1792,7 @@ afterTrackCtx:
         }
         ImGui::EndDragDropTarget();
     }
+    if (touch && !ph) app.phoneStrip({origin.x, origin.y + avail.y, laneX1, origin.y + avail.y});
     ImGui::End();
 }
 

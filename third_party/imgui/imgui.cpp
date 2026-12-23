@@ -7397,6 +7397,12 @@ static void SetWindowActiveForSkipRefresh(ImGuiWindow* window)
 //   You can use the "##" or "###" markers to use the same label with different id, or same id with different label. See documentation at the top of this file.
 // - Return false when window is collapsed, so you can early out in your code. You always need to call ImGui::End() even if false is returned.
 // - Passing 'bool* p_open' displays a Close button on the upper-right corner of the window, the pointed value will be set to false when the button is pressed.
+// SURGE STUDIO PATCH (ver LICENSES.md): avisos al abrir y al cerrar cada ventana. En el teléfono colocan los menús, los globos y las preguntas,
+// y les dan medidas de dedo (ui/fx/imgui_hooks.cpp). En el ordenador no hacen nada.
+extern void ImGuiSurgeHook_BeforeBegin(const char* name, ImGuiWindowFlags flags);
+extern void ImGuiSurgeHook_AfterBegin(ImGuiWindow* window);
+extern void ImGuiSurgeHook_BeforeEnd(ImGuiWindow* window);
+
 bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
 {
     ImGuiContext& g = *GImGui;
@@ -7404,6 +7410,7 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
     IM_ASSERT(name != NULL && name[0] != '\0');     // Window name required
     IM_ASSERT(g.WithinFrameScope);                  // Forgot to call ImGui::NewFrame()
     IM_ASSERT(g.FrameCountEnded != g.FrameCount);   // Called ImGui::Render() or ImGui::EndFrame() and haven't called ImGui::NewFrame() again yet
+    ImGuiSurgeHook_BeforeBegin(name, flags);  // SURGE STUDIO PATCH
 
     // Find or create
     ImGuiWindow* window = FindWindowByName(name);
@@ -8348,6 +8355,7 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
         }
 #endif
 
+    ImGuiSurgeHook_AfterBegin(window);  // SURGE STUDIO PATCH
     return !window->SkipItems;
 }
 
@@ -8363,6 +8371,7 @@ void ImGui::End()
         return;
     }
     ImGuiWindowStackData& window_stack_data = g.CurrentWindowStack.back();
+    ImGuiSurgeHook_BeforeEnd(window);  // SURGE STUDIO PATCH
 
     // Error checking: verify that user doesn't directly call End() on a child window.
     if ((window->Flags & ImGuiWindowFlags_ChildWindow) && !(window->Flags & ImGuiWindowFlags_DockNodeHost) && !window->DockIsActive)

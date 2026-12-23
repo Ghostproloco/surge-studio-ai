@@ -6,6 +6,7 @@
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
@@ -66,6 +67,34 @@ static bool drawLogo(float s, bool withText = true) {  // true: se ha pulsado
     return hit;
 }
 
+// Qué pasa con los clips al cambiar el tempo, y las otras formas de ponerlo: con golpes o el de un clip.
+void App::tempoMenu() {
+    ImGui::TextDisabled("Al cambiar el tempo");
+    static const char* const kModes[] = {"Cambiar solo la cuadrícula", "Mover los clips con los compases", "Mover los clips y estirar el audio"};
+    for (int m : {1, 2, 0})
+        if (ImGui::MenuItem(kModes[m], nullptr, settings_.tempoMode == m)) {
+            settings_.tempoMode = m;
+            std::string err;
+            saveSettings(settings_, err);
+        }
+    ImGui::Separator();
+    // Marcar el tempo: la media de los ultimos golpes.
+    static std::vector<double> taps;
+    const double t = ImGui::GetTime();
+    if (!taps.empty() && t - taps.back() > 2.5) taps.clear();
+    char tap[48];
+    const double beat = taps.size() > 1 ? (taps.back() - taps.front()) / double(taps.size() - 1) : 0;
+    std::snprintf(tap, sizeof tap, beat > 0 ? "Sigue... %.1f BPM###tap" : "Marcar con golpes###tap", beat > 0 ? 60 / beat : 0.0);
+    if (ImGui::Button(tap, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
+        taps.push_back(t);
+        if (taps.size() > 9) taps.erase(taps.begin());
+        if (taps.size() > 3) setTempo(std::round(600 * double(taps.size() - 1) / (taps.back() - taps.front())) / 10);
+    }
+    ImGui::SetItemTooltip("Púlsalo al ritmo de la música, cuatro veces o más");
+    const Clip* c = project_.findClip(selectedClip_);
+    if (ImGui::MenuItem("Coger el tempo del clip elegido", nullptr, false, c && !c->midi)) clips::adoptTempo(*this);
+}
+
 void App::drawTempoControls(bool vertical) {
     const float s = uiScale();
     if (vertical) ImGui::PushItemWidth(150 * s);
@@ -83,35 +112,24 @@ void App::drawTempoControls(bool vertical) {
     ImGui::SetItemTooltip("Tempo de la canción: arrastra, o doble clic para escribir.\nClic derecho: qué pasa con los clips, y marcarlo con golpes.");
     ImGui::OpenPopupOnItemClick("##tempoctx", ImGuiPopupFlags_MouseButtonRight);
     if (ImGui::BeginPopup("##tempoctx")) {
-        ImGui::TextDisabled("Al cambiar el tempo");
-        static const char* const kModes[] = {"Cambiar solo la cuadrícula", "Mover los clips con los compases", "Mover los clips y estirar el audio"};
-        for (int m : {1, 2, 0})
-            if (ImGui::MenuItem(kModes[m], nullptr, settings_.tempoMode == m)) {
-                settings_.tempoMode = m;
-                std::string err;
-                saveSettings(settings_, err);
-            }
-        ImGui::Separator();
-        // Marcar el tempo: la media de los ultimos golpes.
-        static std::vector<double> taps;
-        const double t = ImGui::GetTime();
-        if (!taps.empty() && t - taps.back() > 2.5) taps.clear();
-        char tap[48];
-        const double beat = taps.size() > 1 ? (taps.back() - taps.front()) / double(taps.size() - 1) : 0;
-        std::snprintf(tap, sizeof tap, beat > 0 ? "Sigue... %.1f BPM###tap" : "Marcar con golpes###tap", beat > 0 ? 60 / beat : 0.0);
-        if (ImGui::Button(tap, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-            taps.push_back(t);
-            if (taps.size() > 9) taps.erase(taps.begin());
-            if (taps.size() > 3) setTempo(std::round(600 * double(taps.size() - 1) / (taps.back() - taps.front())) / 10);
-        }
-        ImGui::SetItemTooltip("Púlsalo al ritmo de la música, cuatro veces o más");
-        const Clip* c = project_.findClip(selectedClip_);
-        if (ImGui::MenuItem("Coger el tempo del clip elegido", nullptr, false, c && !c->midi)) clips::adoptTempo(*this);
+        tempoMenu();
         ImGui::EndPopup();
     }
     if (!vertical) ImGui::SameLine();
     if (vertical) ImGui::TextDisabled("Compás");
     ImGui::SetNextItemWidth((vertical ? 170.0f : 54.0f) * s);
+    signatureCombo();
+    if (!vertical) ImGui::SameLine();
+    if (vertical) ImGui::TextDisabled("Tonalidad");
+    ImGui::SetNextItemWidth((vertical ? 170.0f : 64.0f) * s);
+    keyCombo();
+    if (vertical) {
+        drawSnapControl();
+        ImGui::PopItemWidth();
+    }
+}
+
+void App::signatureCombo() {
     static const char* sigs[] = {"4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"};
     static const int sigN[] = {4, 3, 6, 2, 5, 7, 12}, sigD[] = {4, 4, 8, 4, 4, 8, 8};
     int cur = 0;
@@ -124,9 +142,9 @@ void App::drawTempoControls(bool vertical) {
         endEdit();
     }
     ImGui::SetItemTooltip("Compás");
-    if (!vertical) ImGui::SameLine();
-    if (vertical) ImGui::TextDisabled("Tonalidad");
-    ImGui::SetNextItemWidth((vertical ? 170.0f : 64.0f) * s);
+}
+
+void App::keyCombo() {
     static const char* keys[] = {"-",  "C",  "C#", "D",  "Eb", "E",   "F",   "G",   "F#", "Ab", "A",
                                  "Bb", "B",  "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m",
                                  "Am", "Bbm", "Bm"};
@@ -139,10 +157,6 @@ void App::drawTempoControls(bool vertical) {
         endEdit();
     }
     ImGui::SetItemTooltip("Tonalidad declarada (la detección automática llegará con el análisis de audio)");
-    if (vertical) {
-        drawSnapControl();
-        ImGui::PopItemWidth();
-    }
 }
 
 void App::drawSnapControl() {
@@ -151,6 +165,10 @@ void App::drawSnapControl() {
     ImGui::TextDisabled("Ajuste");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(108 * s);
+    snapCombo();
+}
+
+void App::snapCombo() {
     if (ui::beginCombo("##snap", snapModeName(snap_))) {
         for (int i = 0; i < int(SnapMode::Count); ++i)
             if (ImGui::Selectable(snapModeName(SnapMode(i)), int(snap_) == i)) snap_ = SnapMode(i);
@@ -193,9 +211,25 @@ static void drawLightStrip(ImDrawList* dl, ImVec2 a, ImVec2 b, float s) {
     fx::normal(dl);
 }
 
+void App::askSaveAs() {
+    // Primero el nombre, que es lo que casi siempre se quiere cambiar, y despues donde.
+    pathPromptTitle_ = platform::kIsWeb ? "La copia se guarda en este navegador y la canción de antes se queda como estaba. ¿Cómo se llama?"
+                                        : "La canción de antes se queda como estaba. ¿Cómo se llama la nueva? Después eliges la carpeta.";
+    pathPromptName_ = true;
+    std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
+    pathPromptCallback_ = [this](const std::string& name) {
+        const std::string dir = settings_.projectsDir;
+        const auto r = platform::pickFolder("Carpeta donde guardar «" + name + "»", dir);
+        if (r.available && (!r.accepted || r.paths.empty())) return;
+        saveProjectAs(r.available ? r.paths[0] : dir, name);
+    };
+    showPathPrompt_ = true;
+}
+
 void App::drawTopBar() {
     const float s = uiScale();
-    const float h = 44.0f * s;
+    const bool touch = phone::touch();  // una tableta: botones de 44, y en la barra, menos cosas
+    const float h = (touch ? 58.0f : 44.0f) * s;
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(kBg));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 6 * s));
@@ -211,13 +245,13 @@ void App::drawTopBar() {
             bl->PopClipRect();
         }
         // Pantallas estrechas (movil): solo transporte y acciones; el resto pasa al menu.
-        const bool compact = vp->Size.x < 1100 * s;
+        const bool compact = vp->Size.x < (touch ? 1500 : 1100) * s, roomy = touch && vp->Size.x > 1000 * s;
         const bool medium = !compact && vp->Size.x < 1640 * s;  // sin estadisticas ni botones pendientes
         const bool tiny = vp->Size.x < 520 * s;
         // Lo de la derecha (guardar, exportar y el menu) tiene que verse siempre. Lo que no quepa a la izquierda se encoge por este
         // orden: el nombre, el estado y el ajuste, que tambien esta en el menu.
         const float sp = ImGui::GetStyle().ItemSpacing.x;
-        const float rightW = compact  ? (btn + sp) * (tiny ? 3 : 4)
+        const float rightW = compact  ? (btn + sp) * (tiny ? 3 : 5)
                              : medium ? 12 * s + sp + (btn + sp) * 5
                                       : 395 * s;
         static float rest = 0, snapW = 0;  // lo que ocuparon los demas en el fotograma anterior
@@ -278,7 +312,7 @@ void App::drawTopBar() {
         vsep();
 
         const bool hp = hasProject_;
-        if (!compact) {
+        if (!compact || roomy) {
         if (iconButton("undo", Icon::Undo, btn, false, !hp || !history_.canUndo(),
                        history_.canUndo() ? ("Deshacer: " + history_.undoLabel() + "  (Ctrl+Z; escribiendo: Ctrl+Alt+Z)").c_str() : "Deshacer"))
             undo();
@@ -294,7 +328,7 @@ void App::drawTopBar() {
         // En un telefono estrecho no cabe todo: al inicio se va tambien pulsando Detener dos veces.
         const bool slim = vp->Size.x < 420 * s;
         if (!slim && iconButton("start", Icon::ToStart, btn, false, !hp, "Ir al inicio (Inicio)")) seek(0);
-        if (!tiny) {
+        if (!tiny && (!touch || roomy)) {
         ImGui::SameLine();
         if (iconButton("back", Icon::Back, btn, false, !hp, "Retroceder un compás")) {
             double bar = project_.samplesPerBar();
@@ -326,7 +360,7 @@ void App::drawTopBar() {
             ImGui::SameLine();
             if (iconButton("loop", Icon::Loop, btn, hp && project_.loopEnabled, !hp, "Bucle (L)", kCyan)) toggleLoop();
         }
-        if (!compact) {
+        if (!compact || roomy) {
             ImGui::SameLine();
             if (iconButton("metro", Icon::Metronome, btn, settings_.metronome, false,
                            "Metrónomo (clic derecho o pulsación larga: volumen y cuenta previa)", kCyan)) {
@@ -336,15 +370,15 @@ void App::drawTopBar() {
             }
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##metropop");
             if (ImGui::BeginPopup("##metropop")) {
-                ImGui::Checkbox("Metrónomo al reproducir y grabar", &settings_.metronome);
+                ui::checkbox("Metrónomo al reproducir y grabar", &settings_.metronome);
                 ImGui::SetNextItemWidth(180 * s);
                 ui::sliderFloat("Volumen", &settings_.metronomeGainDb, -40.0f, 6.0f, "%.0f dB");
                 ImGui::TextUnformatted("Cuenta previa al grabar");
-                ImGui::RadioButton("Ninguna", &settings_.countInBars, 0);
+                ui::radio("Ninguna", &settings_.countInBars, 0);
                 ImGui::SameLine();
-                ImGui::RadioButton("1 compás", &settings_.countInBars, 1);
+                ui::radio("1 compás", &settings_.countInBars, 1);
                 ImGui::SameLine();
-                ImGui::RadioButton("2", &settings_.countInBars, 2);
+                ui::radio("2", &settings_.countInBars, 2);
                 if (ImGui::Button("Audio y grabación...")) {
                     showAudioSettings_ = true;
                     ImGui::CloseCurrentPopup();
@@ -460,12 +494,12 @@ void App::drawTopBar() {
         }
         if (iconButton("export", Icon::Export, btn, false, !hp, "Exportar (Ctrl+E)")) showExport_ = true;
         ImGui::SameLine();
-        if (!compact) {
+        if (!tiny) {
             if (iconButton("ai", Icon::Spark, btn, showProducer_, false,
                            "SURGE PRODUCER: pídeselo con tus palabras.\n«Sube la voz», «hazme un trap triste», «déjala lista para Spotify»...",
                            kVioletHi)) {
                 showProducer_ = !showProducer_;
-                producer_.focusInput = showProducer_;
+                producer_.focusInput = showProducer_ && mayFocus();
             }
             ImGui::SameLine();
         }
@@ -487,44 +521,31 @@ void App::drawTopBar() {
             }
             if (hp && beginSubmenu("Edición de clips")) {
                 const bool sel = !selectedClipIds().empty();
-                if (ImGui::MenuItem("Copiar", "Ctrl+C", false, sel)) copySelection(false);
-                if (ImGui::MenuItem("Cortar", "Ctrl+X", false, sel)) copySelection(true);
-                if (ImGui::MenuItem("Pegar en el cursor", "Ctrl+V", false, hasClipboard())) pasteClipboard();
-                if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, sel)) duplicateSelection();
-                if (ImGui::MenuItem("Dividir en el cursor", "S", false, sel)) splitAtPlayhead();
-                if (ImGui::MenuItem("Eliminar", "Supr", false, sel)) deleteSelection();
+                if (ImGui::MenuItem("Copiar", ui::keys("Ctrl+C"), false, sel)) copySelection(false);
+                if (ImGui::MenuItem("Cortar", ui::keys("Ctrl+X"), false, sel)) copySelection(true);
+                if (ImGui::MenuItem("Pegar en el cursor", ui::keys("Ctrl+V"), false, hasClipboard())) pasteClipboard();
+                if (ImGui::MenuItem("Duplicar", ui::keys("Ctrl+D"), false, sel)) duplicateSelection();
+                if (ImGui::MenuItem("Dividir en el cursor", ui::keys("S"), false, sel)) splitAtPlayhead();
+                if (ImGui::MenuItem("Eliminar", ui::keys("Supr"), false, sel)) deleteSelection();
                 ImGui::Separator();
-                if (ImGui::MenuItem("Empujar a la izquierda", "Izquierda", false, sel)) nudgeSelection(-1, false);
-                if (ImGui::MenuItem("Empujar a la derecha", "Derecha", false, sel)) nudgeSelection(1, false);
+                if (ImGui::MenuItem("Empujar a la izquierda", ui::keys("Izquierda"), false, sel)) nudgeSelection(-1, false);
+                if (ImGui::MenuItem("Empujar a la derecha", ui::keys("Derecha"), false, sel)) nudgeSelection(1, false);
                 ImGui::Separator();
-                if (ImGui::MenuItem("Seleccionar todos los clips", "Ctrl+A")) selectAllClips();
+                if (ImGui::MenuItem("Seleccionar todos los clips", ui::keys("Ctrl+A"))) selectAllClips();
                 if (ImGui::MenuItem("Crossfades automáticos al solapar", nullptr, project_.autoCrossfades)) {
                     beginEdit(project_.autoCrossfades ? "Desactivar crossfades" : "Activar crossfades");
                     project_.autoCrossfades = !project_.autoCrossfades;
                     endEdit();
                 }
-                if (ImGui::MenuItem("Quitar selección", "Esc", false, sel)) clearClipSelection();
+                if (ImGui::MenuItem("Quitar selección", ui::keys("Esc"), false, sel)) clearClipSelection();
                 endSubmenu();
             }
             if (ImGui::MenuItem("Nuevo proyecto...", platform::kIsWeb ? nullptr : "Ctrl+N")) showNewProject_ = true;  // en el navegador abre otra ventana
-            if (ImGui::MenuItem("Abrir proyecto...", "Ctrl+O")) requestOpenProject();
-            if (ImGui::MenuItem("Guardar", "Ctrl+S", false, hp)) saveProject();
-            if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) {
-                // Primero el nombre, que es lo que casi siempre se quiere cambiar, y despues donde.
-                pathPromptTitle_ = platform::kIsWeb ? "La copia se guarda en este navegador y la canción de antes se queda como estaba. ¿Cómo se llama?"
-                                                    : "La canción de antes se queda como estaba. ¿Cómo se llama la nueva? Después eliges la carpeta.";
-                pathPromptName_ = true;
-                std::snprintf(pathPromptBuf_, sizeof pathPromptBuf_, "%s", project_.name.c_str());
-                pathPromptCallback_ = [this](const std::string& name) {
-                    const std::string dir = settings_.projectsDir;
-                    const auto r = platform::pickFolder("Carpeta donde guardar «" + name + "»", dir);
-                    if (r.available && (!r.accepted || r.paths.empty())) return;
-                    saveProjectAs(r.available ? r.paths[0] : dir, name);
-                };
-                showPathPrompt_ = true;
-            }
+            if (ImGui::MenuItem("Abrir proyecto...", ui::keys("Ctrl+O"))) requestOpenProject();
+            if (ImGui::MenuItem("Guardar", ui::keys("Ctrl+S"), false, hp)) saveProject();
+            if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) askSaveAs();
             if (ImGui::MenuItem(platform::kIsWeb ? "Descargar el proyecto (.zip)..." : "Guardar una copia en ZIP...", nullptr, false, hp && !zipping_)) downloadProject();
-            if (ImGui::MenuItem("Importar audio...", "Ctrl+I", false, true)) requestImportDialog();
+            if (ImGui::MenuItem("Importar audio...", ui::keys("Ctrl+I"), false, true)) requestImportDialog();
             if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) showLinks_ = true;
             if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
             if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
@@ -534,7 +555,7 @@ void App::drawTopBar() {
                 instrumentMenu();
                 endSubmenu();
             }
-            if (ImGui::MenuItem("Exportar...", "Ctrl+E", false, hp)) showExport_ = true;
+            if (ImGui::MenuItem("Exportar...", ui::keys("Ctrl+E"), false, hp)) showExport_ = true;
             if (!platform::kIsWeb && ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty()))
                 platform::revealInFileManager(projectDir());
             if (ImGui::MenuItem("Cerrar proyecto", nullptr, false, hp)) leaveProject([this] { closeProject(); });
@@ -585,7 +606,7 @@ void App::drawTopBar() {
             }
             ImGui::Separator();
             if (beginSubmenu("Grabación")) {
-                if (ImGui::MenuItem(rec_.active ? "Detener grabación" : "Grabar", "Ctrl+R", false, !lat_.running))
+                if (ImGui::MenuItem(rec_.active ? "Detener grabación" : "Grabar", ui::keys("Ctrl+R"), false, !lat_.running))
                     toggleRecord();
                 const Track* sel = project_.findTrack(selectedTrack_);
                 if (ImGui::MenuItem("Armar pista seleccionada", nullptr, sel && sel->armed, sel && !rec_.active))

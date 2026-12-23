@@ -8,6 +8,7 @@
 #include "ui/components/widgets.h"
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
+#include "ui/mobile/phone.h"
 
 namespace surge {
 
@@ -29,18 +30,100 @@ static void dbReadout(float db, float width) {
     ImGui::SetItemTooltip("Doble clic en el fader: 0 dB. Mayus: ajuste fino. Rueda: +-0,5 dB");
 }
 
+// Sonoridad del master en directo (BS.1770 / EBU R128) y picos.
+void drawLoudness(App& app) {
+    const float s = app.uiScale();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    struct Target {
+        const char* name;
+        float lufs, tp;
+    };
+    static const Target kTargets[] = {{"Spotify / YouTube (-14 LUFS)", -14, -1}, {"Apple Music (-16 LUFS)", -16, -1},
+                                      {"Club / más fuerte (-9 LUFS)", -9, -1}, {"Televisión EBU R128 (-23 LUFS)", -23, -1}};
+    const Target& T = kTargets[std::clamp(app.loudTarget_, 0, 3)];
+    auto L = app.loud_;
+    auto fmt = [](float v, const char* unit) {
+        if (v <= -199.0f) return std::string("--   ") + unit;
+        char b[32];
+        std::snprintf(b, sizeof b, "%6.1f %s", v, unit);
+        return std::string(b);
+    };
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted("Sonoridad");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    helpMarker("Medida en directo del master según ITU-R BS.1770 (ponderación K):\n"
+               "Momentánea = últimos 400 ms. Corto plazo = últimos 3 s.\n"
+               "Integrada = desde Reiniciar, con las compuertas de -70 LUFS y -10 LU.\n"
+               "Pico real (true peak) = sobremuestreo 4x, el mismo filtro que el limitador y la exportación.");
+    ImGui::PushFont(fonts().mono);
+    auto row = [&](const char* k, float v, const char* unit, unsigned c) {
+        ImGui::TextColored(vec(kText2), "%-12s", k);
+        ImGui::SameLine(0, 4 * s);
+        ImGui::TextColored(vec(c), "%s", fmt(v, unit).c_str());
+    };
+    auto lufsCol = [&](float v) {
+        if (v <= -199.0f) return kText2;
+        const float d = v - T.lufs;
+        return d > 1.0f ? kYellow : (d < -3.0f ? kText : kGreen);
+    };
+    row("Momentánea", L.m, "LUFS", lufsCol(L.m));
+    row("Corto plazo", L.s, "LUFS", lufsCol(L.s));
+    row("Integrada", L.i, "LUFS", lufsCol(L.i));
+    // Barra del corto plazo de -40 a 0 LUFS con la marca del objetivo.
+    {
+        const ImVec2 bp = ImGui::GetCursorScreenPos();
+        const float bw = phone::on() ? ImGui::GetContentRegionAvail().x : 200 * s, bh = 8 * s;
+        auto xOf = [&](float v) { return bp.x + bw * std::clamp((v + 40.0f) / 40.0f, 0.0f, 1.0f); };
+        dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), col(kBg), 2.0f);
+        if (L.s > -199.0f) dl->AddRectFilled(bp, ImVec2(xOf(L.s), bp.y + bh), col(lufsCol(L.s), 0.85f), 2.0f);
+        if (L.m > -199.0f) dl->AddLine(ImVec2(xOf(L.m), bp.y - 1), ImVec2(xOf(L.m), bp.y + bh + 1), col(kText), 1.5f);
+        dl->AddLine(ImVec2(xOf(T.lufs), bp.y - 3 * s), ImVec2(xOf(T.lufs), bp.y + bh + 3 * s), col(kViolet), 2.0f);
+        ImGui::Dummy(ImVec2(bw, bh + 4 * s));
+        ImGui::SetItemTooltip("Barra: corto plazo. Línea blanca: momentánea. Línea violeta: objetivo.");
+    }
+    row("Pico real", L.tp, "dBTP", L.tp > 0.0f ? kRed : (L.tp > T.tp ? kYellow : kText));
+    row("Pico muestra", L.sp, "dBFS", L.sp > 0.0f ? kRed : kText);
+    ImGui::TextColored(vec(kText2), "%-12s", "RMS");
+    ImGui::SameLine(0, 4 * s);
+    ImGui::TextColored(vec(kText2), "%s",
+                       fmt(app.masterRmsDb_ <= -119 ? -200.0f : float(app.masterRmsDb_), "dBFS").c_str());
+    ImGui::PopFont();
+    if (ui::smallButton("Reiniciar")) {
+        app.resetLoudness();
+        app.masterClip_ = false;
+        app.masterMeter_.peakMax = -120;
+    }
+    ImGui::SetItemTooltip("Empieza de cero la integrada y los picos máximos (p. ej. antes de reproducir la canción entera)");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(phone::on() ? -1 : 150 * s);
+    if (ui::beginCombo("##target", T.name, ImGuiComboFlags_HeightSmall)) {
+        for (int k = 0; k < 4; ++k)
+            if (ImGui::Selectable(kTargets[k].name, k == app.loudTarget_)) app.loudTarget_ = k;
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Objetivo de referencia: verde = cerca, amarillo = por encima. Solo colorea, no cambia el sonido.");
+    if (L.i > -199.0f && L.i > T.lufs + 1.0f)
+        ImGui::TextColored(vec(kYellow), "%.1f LU por encima:\nla plataforma lo bajará", L.i - T.lufs);
+    else if (L.tp > T.tp && L.tp > -199.0f)
+        ImGui::TextColored(vec(kYellow), "Pico real por encima de %.0f dBTP", T.tp);
+}
+
 void drawMixer(App& app) {
     const float s = app.uiScale();
+    if (phone::on()) return drawPhoneMixer(app);
     if (!ImGui::Begin("Mezclador###mixer", &app.showMixer_, ImGuiWindowFlags_NoNavInputs | (ImGui::GetMainViewport()->WorkSize.x < 900 * s ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))) {
         ImGui::End();
         return;
     }
     Project& P = app.project_;
-    const float stripW = 94 * s;  // caben «+ FX» y «+ Envío» en la misma fila
+    const bool touch = phone::touch();
+    const float stripW = (touch ? 152 : 94) * s;  // caben «+ FX» y «+ Envío» en la misma fila
     const float availH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
-    const float stripH = std::max(220 * s, availH);
+    const float stripH = std::max((touch ? 300 : 220) * s, availH);
     const bool split = ImGui::GetContentRegionAvail().x > 640 * s;
-    if (split) ImGui::BeginChild("##tracks", ImVec2(-(stripW + 26 * s + 236 * s), 0), 0, ImGuiWindowFlags_HorizontalScrollbar);
+    // En la tableta, la sonoridad va detrás de los canales y no fija a la derecha: así se ven el doble.
+    if (split) ImGui::BeginChild("##tracks", ImVec2(-(stripW + 26 * s + (touch ? 0 : 236 * s)), 0), 0, ImGuiWindowFlags_HorizontalScrollbar);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Todos los canales reservan las mismas filas de efectos y envios: los faders miden lo mismo y sus 0 dB
@@ -112,11 +195,11 @@ void drawMixer(App& app) {
             ImGui::EndPopup();
         }
 
-        // Panorama.
+        // Panorama. En la tableta, en la misma fila que los botones, y la polaridad solo en el Inspector: así queda fader.
         float y = p0.y + 8 * s + ImGui::GetTextLineHeight() + 6 * s + 13 * s;
+        const float kd = (touch ? 44 : 34) * s;
         if (pan) {
-            const float kd = 34 * s;
-            ImGui::SetCursorScreenPos(ImVec2(p0.x + (stripW - kd) / 2, y));
+            ImGui::SetCursorScreenPos(ImVec2(p0.x + (touch ? 5 * s : (stripW - kd) / 2), y));
             float v = *pan;
             bool started = false;
             if (panKnob("pan", &v, kd, &started)) {
@@ -130,10 +213,11 @@ void drawMixer(App& app) {
         } else {
             y += 38 * s;
         }
+        if (touch) y -= pan ? kd + 4 * s : 38 * s;
 
         // Botones.
-        ImGui::SetCursorScreenPos(ImVec2(p0.x + 6 * s, y));
-        const ImVec2 bs((stripW - 12 * s - 8 * s) / 3, 18 * s);
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + (touch ? kd + 10 * s : 6 * s), y));
+        const ImVec2 bs = touch ? ImVec2(kd, kd) : ImVec2((stripW - 12 * s - 8 * s) / 3, 18 * s);
         if (mute && !solo) {
             if (chipButton("M", *mute, kYellow, bs, "Silenciar el bus")) {
                 app.beginEdit("Mute");
@@ -153,7 +237,7 @@ void drawMixer(App& app) {
                 app.endEdit();
             }
             ImGui::SameLine(0, 4 * s);
-            if (chipButton("Ø", *invert, kCyan, bs, "Invertir polaridad")) {
+            if (!touch && chipButton("Ø", *invert, kCyan, bs, "Invertir polaridad")) {
                 app.beginEdit("Polaridad");
                 *invert = !*invert;
                 app.endEdit();
@@ -165,12 +249,12 @@ void drawMixer(App& app) {
 
         // Efectos (inserciones), salida y envios.
         if (chain) {
-            const float rowH = 17 * s;
+            const float rowH = tap(17 * s);
             // El fader conserva al menos 100 px; si no cabe todo, la lista se desplaza con la rueda.
             const float faderRoom = p0.y + stripH - (ImGui::GetFrameHeight() + 12 * s) - y - 6 * s;
             const float step = rowH + 2 * s;
             // Filas enteras (nada cortado por la mitad), las mismas en todos los canales.
-            const int fit = std::max(2, int((faderRoom - 120 * s - 4 * s) / step));
+            const int fit = std::max(touch ? 1 : 2, int((faderRoom - 120 * s - 4 * s) / step));
             const float areaH = float(std::min(rowsMax, fit)) * step + (rowsMax <= fit ? 4 * s : 2 * s);
             ImGui::SetCursorScreenPos(ImVec2(p0.x + 4 * s, y));
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * s, 2 * s));
@@ -291,7 +375,13 @@ void drawMixer(App& app) {
         ImGui::EndGroup();
         ImGui::SameLine(0, 20 * s);
     }
+    const auto loudness = [&] {
+        ImGui::BeginGroup();
+        drawLoudness(app);
+        ImGui::EndGroup();
+    };
     if (split) {
+        if (touch) ImGui::SameLine(0, 14 * s), loudness();
         ImGui::EndChild();
         ImGui::SameLine(0, 0);
         ImGui::BeginChild("##out", ImVec2(0, 0));
@@ -304,86 +394,7 @@ void drawMixer(App& app) {
     ImGui::SameLine(0, 0);
     strip("master", "MASTER", kViolet, &P.masterVolumeDb, nullptr, nullptr, nullptr, nullptr, app.masterMeter_, false,
           true, "", &P.masterInserts, nullptr, nullptr);
-    ImGui::SameLine(0, 14 * s);
-    // Sonoridad del master en directo (BS.1770 / EBU R128) y picos.
-    ImGui::BeginGroup();
-    {
-        struct Target {
-            const char* name;
-            float lufs, tp;
-        };
-        static const Target kTargets[] = {{"Spotify / YouTube (-14 LUFS)", -14, -1}, {"Apple Music (-16 LUFS)", -16, -1},
-                                          {"Club / más fuerte (-9 LUFS)", -9, -1}, {"Televisión EBU R128 (-23 LUFS)", -23, -1}};
-        const Target& T = kTargets[std::clamp(app.loudTarget_, 0, 3)];
-        auto L = app.loud_;
-        auto fmt = [](float v, const char* unit) {
-            if (v <= -199.0f) return std::string("--   ") + unit;
-            char b[32];
-            std::snprintf(b, sizeof b, "%6.1f %s", v, unit);
-            return std::string(b);
-        };
-        ImGui::PushFont(fonts().semibold);
-        ImGui::TextUnformatted("Sonoridad");
-        ImGui::PopFont();
-        ImGui::SameLine();
-        ImGui::TextDisabled("(?)");
-        ImGui::SetItemTooltip("Medida en directo del master según ITU-R BS.1770 (ponderación K):\n"
-                              "Momentánea = últimos 400 ms. Corto plazo = últimos 3 s.\n"
-                              "Integrada = desde Reiniciar, con las compuertas de -70 LUFS y -10 LU.\n"
-                              "Pico real (true peak) = sobremuestreo 4x, el mismo filtro que el limitador y la exportación.");
-        ImGui::PushFont(fonts().mono);
-        auto row = [&](const char* k, float v, const char* unit, unsigned c) {
-            ImGui::TextColored(vec(kText2), "%-12s", k);
-            ImGui::SameLine(0, 4 * s);
-            ImGui::TextColored(vec(c), "%s", fmt(v, unit).c_str());
-        };
-        auto lufsCol = [&](float v) {
-            if (v <= -199.0f) return kText2;
-            const float d = v - T.lufs;
-            return d > 1.0f ? kYellow : (d < -3.0f ? kText : kGreen);
-        };
-        row("Momentánea", L.m, "LUFS", lufsCol(L.m));
-        row("Corto plazo", L.s, "LUFS", lufsCol(L.s));
-        row("Integrada", L.i, "LUFS", lufsCol(L.i));
-        // Barra del corto plazo de -40 a 0 LUFS con la marca del objetivo.
-        {
-            const ImVec2 bp = ImGui::GetCursorScreenPos();
-            const float bw = 200 * s, bh = 8 * s;
-            auto xOf = [&](float v) { return bp.x + bw * std::clamp((v + 40.0f) / 40.0f, 0.0f, 1.0f); };
-            dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh), col(kBg), 2.0f);
-            if (L.s > -199.0f) dl->AddRectFilled(bp, ImVec2(xOf(L.s), bp.y + bh), col(lufsCol(L.s), 0.85f), 2.0f);
-            if (L.m > -199.0f) dl->AddLine(ImVec2(xOf(L.m), bp.y - 1), ImVec2(xOf(L.m), bp.y + bh + 1), col(kText), 1.5f);
-            dl->AddLine(ImVec2(xOf(T.lufs), bp.y - 3 * s), ImVec2(xOf(T.lufs), bp.y + bh + 3 * s), col(kViolet), 2.0f);
-            ImGui::Dummy(ImVec2(bw, bh + 4 * s));
-            ImGui::SetItemTooltip("Barra: corto plazo. Línea blanca: momentánea. Línea violeta: objetivo.");
-        }
-        row("Pico real", L.tp, "dBTP", L.tp > 0.0f ? kRed : (L.tp > T.tp ? kYellow : kText));
-        row("Pico muestra", L.sp, "dBFS", L.sp > 0.0f ? kRed : kText);
-        ImGui::TextColored(vec(kText2), "%-12s", "RMS");
-        ImGui::SameLine(0, 4 * s);
-        ImGui::TextColored(vec(kText2), "%s",
-                           fmt(app.masterRmsDb_ <= -119 ? -200.0f : float(app.masterRmsDb_), "dBFS").c_str());
-        ImGui::PopFont();
-        if (ImGui::SmallButton("Reiniciar")) {
-            app.resetLoudness();
-            app.masterClip_ = false;
-            app.masterMeter_.peakMax = -120;
-        }
-        ImGui::SetItemTooltip("Empieza de cero la integrada y los picos máximos (p. ej. antes de reproducir la canción entera)");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(150 * s);
-        if (ui::beginCombo("##target", T.name, ImGuiComboFlags_HeightSmall)) {
-            for (int k = 0; k < 4; ++k)
-                if (ImGui::Selectable(kTargets[k].name, k == app.loudTarget_)) app.loudTarget_ = k;
-            ImGui::EndCombo();
-        }
-        ImGui::SetItemTooltip("Objetivo de referencia: verde = cerca, amarillo = por encima. Solo colorea, no cambia el sonido.");
-        if (L.i > -199.0f && L.i > T.lufs + 1.0f)
-            ImGui::TextColored(vec(kYellow), "%.1f LU por encima:\nla plataforma lo bajará", L.i - T.lufs);
-        else if (L.tp > T.tp && L.tp > -199.0f)
-            ImGui::TextColored(vec(kYellow), "Pico real por encima de %.0f dBTP", T.tp);
-    }
-    ImGui::EndGroup();
+    if (!split || !touch) ImGui::SameLine(0, 14 * s), loudness();
     if (split) ImGui::EndChild();
     ImGui::End();
 }

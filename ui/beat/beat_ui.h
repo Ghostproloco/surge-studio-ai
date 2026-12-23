@@ -57,6 +57,7 @@ struct BeatUi {
 
     // ---- Cambiar la que hay ----
     int tab = 0;
+    int face = 0;                        // en el teléfono, lo que se ve: pedirla, las ideas o la que hay
     bool sawBeat = false;
     std::string change, readChange = "?";
     beat::ParsedRequest changeRead;

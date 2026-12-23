@@ -10,6 +10,8 @@
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/fx/fx.h"
+#include "ui/mobile/finger.h"
+#include "ui/mobile/phone.h"
 #include "ui/theme/theme.h"
 
 namespace surge::sections {
@@ -50,7 +52,7 @@ std::string shortName(const std::string& name) {
 }
 
 struct Drag {
-    bool active = false, moved = false;
+    bool active = false, moved = false, held = false;  // 'held': con el dedo, se ha mantenido pulsada
     std::string id;
     float mouseX0 = 0, grab = 0;
     int64_t target = -1;
@@ -99,7 +101,8 @@ void namePopup(App& app) {
         ImGui::OpenPopup("##parte");
     }
     if (!ImGui::BeginPopup("##parte")) return;
-    const float s = app.uiScale(), w = 128 * s;
+    const float s = app.uiScale(), w = phone::on() ? (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f : 128 * s;
+    if (phone::touch()) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 10 * s));
     ImGui::TextDisabled(g_menu.empty() ? "Nueva parte en el compás %.0f" : "Nombre de la parte", double(g_at) / app.project_.samplesPerBar() + 1);
     std::string pick;
     for (int i = 0; i < IM_ARRAYSIZE(kNames); ++i) {
@@ -111,10 +114,16 @@ void namePopup(App& app) {
         ImGui::PopID();
     }
     ImGui::SetNextItemWidth(2 * w + ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::IsWindowAppearing() && !g_menu.empty()) ImGui::SetKeyboardFocusHere();
+    if (ImGui::IsWindowAppearing() && !g_menu.empty() && mayFocus()) ImGui::SetKeyboardFocusHere();
     inputText("##otro", &g_text, "Otro nombre...");
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();  // de una vez, tambien si se esta escribiendo
     if (ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && !g_text.empty()) pick = g_text.substr(0, 40);
+    if (phone::touch()) {
+        ImGui::BeginDisabled(g_text.empty());
+        if (primaryButton("Ponerle ese nombre", ImVec2(-1, 0))) pick = g_text.substr(0, 40);
+        ImGui::EndDisabled();
+        ImGui::PopStyleVar();
+    }
     if (!pick.empty()) {
         if (g_menu.empty())
             create(app, g_at, pick);
@@ -205,6 +214,8 @@ void create(App& app, int64_t pos, const std::string& name) {
     app.endEdit();
 }
 
+void ask(App& app, int64_t pos) { askName(barAt(app, double(pos)), "", ""); }
+
 void draw(App& app, ImDrawList* dl, const View& v) {
     Project& P = app.project_;
     ImGuiIO& io = ImGui::GetIO();
@@ -219,7 +230,7 @@ void draw(App& app, ImDrawList* dl, const View& v) {
     const int64_t playPos = app.engine_.position();
 
     dl->AddRectFilled(ImVec2(v.headX, v.y0), ImVec2(v.laneX1, v.y1), col(kBg2));
-    dl->AddText(ImVec2(v.headX + 10 * s, textY), col(kText2), "Partes");
+    if (!phone::on()) dl->AddText(ImVec2(v.headX + 10 * s, textY), col(kText2), "Partes");
     dl->PushClipRect(ImVec2(v.laneX0, v.y0), ImVec2(v.laneX1, v.bottom), true);
     const Block* over = nullptr;
     bool onName = false;  // el raton esta sobre el nombre de la parte, y no mas alla
@@ -235,6 +246,7 @@ void draw(App& app, ImDrawList* dl, const View& v) {
         dl->AddRectFilled(p0, p1, col(b.color, lt ? a * 0.8f : a), 4 * s);
         dl->AddRectFilled(p0, ImVec2(std::min(x0 + 4 * s, p1.x), p1.y), col(b.color), 4 * s, ImDrawFlags_RoundCornersLeft);
         if (hover || playing) dl->AddRect(p0, p1, col(b.color), 4 * s, 0, 1.5f * s);
+        if (b.id == phone::state().section) dl->AddRect(p0, p1, col(kText), 4 * s, 0, 2 * s);
         dl->AddLine(ImVec2(x0, v.y1), ImVec2(x0, v.bottom), col(b.color, 0.28f));
         ImGui::PushFont(fonts().semibold);
         const float room = x1 - left - 12 * s;
@@ -253,12 +265,16 @@ void draw(App& app, ImDrawList* dl, const View& v) {
         if (fits && room > labelW + nw + 12 * s) dl->AddText(ImVec2(x1 - nw - 8 * s, textY), col(kText, 0.65f), n);
     }
     if (blocks.empty())
-        dl->AddText(ImVec2(v.laneX0 + 8 * s, textY), col(kText2, 0.8f), inBand ? "Doble clic: poner aquí una intro, un verso, un estribillo..." : "Doble clic para marcar las partes de la canción");
+        dl->AddText(ImVec2(v.laneX0 + 8 * s, textY), col(kText2, 0.8f), phone::touch() ? "Toca para poner intro, verso..." : inBand ? "Doble clic: poner aquí una intro, un verso, un estribillo..." : "Doble clic para marcar las partes de la canción");
     dl->PopClipRect();
 
     if (inBand && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         g_drag = Drag();
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        const bool touch = phone::touch();
+        g_drag.held = finger::held();
+        if (touch && !over) {
+            askName(barAt(app, smpAt(mouse.x)), "", "");
+        } else if (!touch && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             if (over && onName)
                 askName(over->from, over->id, over->name);
             else
@@ -313,9 +329,18 @@ void draw(App& app, ImDrawList* dl, const View& v) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         } else {
             const int64_t to = g_drag.target;
-            const bool moved = g_drag.moved;
+            const bool moved = g_drag.moved, still = g_drag.held && !moved;
             g_drag = Drag();
-            if (!moved) {
+            if (phone::touch() && !moved) {  // con el dedo se elige: lo que se le puede hacer sale abajo
+                app.clearClipSelection();
+                app.selectedTrack_.clear();
+                phone::state().section = b.id;
+            }
+            if (still) {
+                g_menu = b.id;
+                g_at = b.from;
+                ImGui::OpenPopup("##partectx");
+            } else if (!moved) {
                 app.seek(b.from);
             } else if (copy || to < b.from || to > b.to) {
                 app.beginEdit((copy ? "Copiar: " : "Mover: ") + b.name);
@@ -329,10 +354,16 @@ void draw(App& app, ImDrawList* dl, const View& v) {
                 app.toast((copy ? "Copiada: " : "Movida: ") + printable(b.name), kGreen, 3);
             }
         }
-    } else if (over && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
+    } else if (over && !phone::touch() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         const std::string twice = onName ? "cambiar el nombre" : "empezar otra parte en el compás " + std::to_string(std::llround(double(barAt(app, smpAt(mouse.x))) / bar) + 1);
         ImGui::SetTooltip("%s\nArrastrar: moverla con todo lo que tiene dentro. Con Ctrl: copiarla.\nDoble clic: %s. Clic derecho: más.", printable(over->name).c_str(), twice.c_str());
+    }
+    if (phone::state().menu == phone::Menu::Section) {  // lo pide la tira de abajo del telefono
+        phone::state().menu = phone::Menu::None;
+        g_menu = phone::state().section;
+        g_at = 0;
+        ImGui::OpenPopup("##partectx");
     }
     contextMenu(app, blocks);
     namePopup(app);

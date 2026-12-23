@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d12">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SURGE">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="app.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="icono-180.png">
 <title>SURGE STUDIO AI · Estudio en el navegador</title>
 <meta name="description" content="SURGE STUDIO AI en el navegador: importa audio, edita en la playlist, mezcla y exporta WAV. Todo se queda en tu dispositivo.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1 31 16 16 31 1 16Z' fill='%238965ff'/%3E%3Cpath d='M8 17l5-6 4 10 4-7 3 3' stroke='%23fff' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
@@ -14,8 +18,28 @@
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
   #canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; height: 100dvh; display: block;
     touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  #kbd { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+  @media (display-mode: standalone) { #canvas { height: 100vh; } }  /* en la pantalla de inicio, tambien debajo de la hora */
+  /* Arriba del todo: abajo lo taparia el teclado, y Safari moveria la pagina entera para ensenarlo. */
+  #kbd { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none;
     font-size: 16px; /* evita el zoom automatico de iOS */ }
+  #huecos { position: fixed; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  /* Encima del teclado: lo que no trae el del telefono. */
+  #tira { position: fixed; left: 0; right: 0; bottom: 0; height: 46px; z-index: 3; display: none; align-items: stretch; gap: 1px;
+    background: rgba(21, 25, 35, .98); /* del todo opaca, Chrome dejaba de pintar una franja del lienzo */ border-top: 1px solid #282f3e; }
+  #tira.on { display: flex; }
+  #tira button { flex: 1; border: 0; background: none; color: #dfe4ee; font: 500 15px system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+  #tira button:active { background: #282f3e; }
+  #tira .si { color: #a78bff; font-weight: 700; }
+  #hoja { position: fixed; inset: 0; z-index: 8; display: none; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .5); }
+  #hoja.on { display: flex; }
+  #hoja > div { box-sizing: border-box; width: 100%; max-width: 560px; max-height: 92%; overflow: auto; padding: 22px 20px calc(20px + env(safe-area-inset-bottom, 0px)); border-radius: 20px 20px 0 0;
+    background: #151923; border: 1px solid #282f3e; border-bottom: 0; }
+  #hoja h2 { margin: 0 0 8px; font-size: 19px; overflow-wrap: anywhere; }
+  #hoja p, #hoja li { margin: 0 0 10px; color: #b4bccc; font-size: 15px; line-height: 1.45; }
+  #hoja ol { margin: 4px 0 6px; padding-left: 22px; }
+  #hoja li { color: #f3f6fc; margin-bottom: 8px; }
+  #hoja .boton { display: block; width: 100%; margin-top: 8px; }
   #suelta { position: fixed; inset: 6px; z-index: 4; border: 2px solid #8965ff; border-radius: 14px; pointer-events: none; opacity: 0;
     box-shadow: 0 0 34px #8965ff88, inset 0 0 34px #39d5ff33; transition: opacity .12s; }
   #suelta.on { opacity: 1; }
@@ -48,12 +72,15 @@
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="huecos" aria-hidden="true"></div>
 <textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
 <input id="files" type="file" accept="audio/*,video/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg,.opus,.mp4,.mov,.mid,.midi,.txt,.lrc,.zip,.surge" multiple hidden>
 <input id="lyricsfile" type="file" accept=".lrc,.txt,text/plain" hidden>
 <input id="midifile" type="file" accept=".mid,.midi,audio/midi" hidden>
 <input id="projectfile" type="file" accept=".zip,.surge,application/zip" hidden>
 <div id="suelta" aria-hidden="true"></div>
+<div id="tira" role="toolbar" aria-label="Escribir"><button type="button" data-hace="pega">Pegar</button><button type="button" data-hace="todo">Elegir todo</button><button type="button" data-hace="copia">Copiar todo</button><button type="button" data-hace="listo" class="si">Listo</button></div>
+<div id="hoja" role="dialog" aria-modal="true" aria-labelledby="hoTitulo"><div><h2 id="hoTitulo"></h2><p id="hoTexto"></p><ol id="hoPasos"></ol><p id="hoOjo"></p><div id="hoBotones"></div></div></div>
 
 <div id="parada" class="tapa" role="alertdialog" aria-labelledby="paTitulo" aria-describedby="paTexto">
   <h2 id="paTitulo">El estudio se ha parado</h2>
@@ -92,6 +119,8 @@
   const $ = (id) => document.getElementById(id);
   const canvas = $('canvas'), kbd = $('kbd'), estado = $('status');
   const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform), IOS = APPLE && navigator.maxTouchPoints > 1;
+  const TACTIL = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const DEDO = navigator.maxTouchPoints > 0 && !!window.matchMedia && matchMedia('(pointer: coarse)').matches;  // telefono o tableta, no un portatil tactil
   const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
   const base = (ruta) => ruta.slice(ruta.lastIndexOf('/') + 1);
   let abierto = false;  // el estudio ya funciona
@@ -108,6 +137,18 @@
     } catch (e) { parada((e && e.message) || String(e), false); return 0; }
   }
   const avisa = (texto, nivel) => estudio('notice', texto, nivel || 0);
+
+  // Una hoja que sale desde abajo. Lo que hace cada boton corre dentro de la pulsacion: compartir y pegar solo se dejan asi.
+  function hoja({ titulo, texto = '', pasos = [], ojo = '', botones }) {
+    $('hoTitulo').textContent = titulo;
+    $('hoTexto').textContent = texto;
+    $('hoOjo').textContent = ojo;
+    $('hoPasos').hidden = !pasos.length;
+    $('hoPasos').replaceChildren(...pasos.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+    $('hoBotones').replaceChildren(...botones.map(([t, hace], i) => Object.assign(document.createElement('button'), { type: 'button', className: 'boton' + (i ? ' flojo' : ''), textContent: t, onclick: hace })));
+    $('hoja').classList.add('on');
+  }
+  function quitaHoja() { $('hoja').classList.remove('on'); canvas.focus({ preventScroll: true }); }
 
   function noArranca(texto, reintenta) {
     $('err').style.display = 'block';
@@ -406,6 +447,35 @@
     audio: (id) => obreros.get(id).audio,
     rate: (id) => obreros.get(id).frecuencia
   };
+
+  // ================================================================ MP3
+  // El codificador (LAME, LGPL) es otro programa, con su propia memoria: lame.js y lame.wasm. Se baja cuando el estudio ya está abierto, para que
+  // no retrase nada, y se pide otra vez si no llegó. El estudio le habla desde services/export/mp3_writer.cpp.
+  let mp3Va = null, mp3Fallo = 0;
+  function mp3() {   // 1: listo; 0: bajando; -1: no ha llegado (se vuelve a pedir pasados unos segundos)
+    if (window.surgeWeb.lame) return 1;
+    if (!mp3Va && mp3Fallo && Date.now() - mp3Fallo < 6000) return -1;
+    if (!mp3Va) mp3Va = bajaMp3().catch((e) => { console.warn('Sin MP3:', e); mp3Va = null; mp3Fallo = Date.now(); }).finally(() => estudio('wake'));
+    return 0;
+  }
+  async function bajaMp3() {
+    const u = await trae('lame.js');
+    try {
+      await new Promise((si, no) => {
+        const s = document.createElement('script');
+        s.src = u; s.onload = si; s.onerror = () => no(new Error('lame.js no arranca'));
+        document.body.appendChild(s);
+      });
+    } finally { URL.revokeObjectURL(u); }
+    const L = await window.SurgeLame({ locateFile: (p) => p + '?v=' + V });
+    let hueco = 0, cabe = 0;
+    L.sitio = (n) => {   // un trozo de su memoria para pasarle el audio y recoger lo que devuelve
+      if (n > cabe) { if (hueco) L._free(hueco); cabe = Math.max(n, 1 << 17); hueco = L._malloc(cabe); }
+      if (!hueco) cabe = 0;
+      return hueco;
+    };
+    window.surgeWeb.lame = L;
+  }
 
   // ================================================================ Si el estudio se para
   let sucio = 0;  // habia algo sin guardar la ultima vez que se pregunto
@@ -721,12 +791,29 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 120000);
   }
+  // En un telefono, la hoja de compartir del sistema: de ahi va a WhatsApp, al correo o a Archivos. Tiene que salir de una pulsacion, y lo
+  // que se exporta acaba solo: por eso se pregunta. Donde no se puede compartir un archivo, se descarga.
+  function entrega(blob, nombre) {
+    let f = null, puede = false;
+    try { f = new File([blob], nombre, { type: blob.type }); puede = DEDO && !!navigator.canShare && navigator.canShare({ files: [f] }); } catch (e) {}
+    if (!puede) return baja(blob, nombre);
+    const mb = blob.size / 1048576;
+    hoja({
+      titulo: 'Aquí está «' + nombre + '»',
+      texto: 'Ocupa ' + (mb < 10 ? mb.toFixed(1).replace('.', ',') : Math.round(mb)) + ' MB. Mándala por WhatsApp o por donde quieras, o guárdala en Archivos.',
+      botones: [
+        ['Compartir o guardar', () => navigator.share({ files: [f] }).then(quitaHoja, (e) => { if (e.name !== 'AbortError') { quitaHoja(); baja(blob, nombre); } })],
+        ['Solo descargarla', () => { quitaHoja(); baja(blob, nombre); }],
+        ['Cerrar', quitaHoja]
+      ]
+    });
+  }
   function download(ruta, nombre) {
     try {
-      const nodo = FS.lookupPath(ruta).node, tipo = { wav: 'audio/wav', flac: 'audio/flac', zip: 'application/zip', json: 'application/json', txt: 'text/plain' }[nombre.split('.').pop().toLowerCase()];
+      const nodo = FS.lookupPath(ruta).node, tipo = { wav: 'audio/wav', flac: 'audio/flac', mid: 'audio/midi', zip: 'application/zip', json: 'application/json', txt: 'text/plain', lrc: 'text/plain' }[nombre.split('.').pop().toLowerCase()];
       const blob = new Blob([nodo.contents.subarray(0, nodo.usedBytes)], { type: tipo || 'application/octet-stream' });
       FS.unlink(ruta);  // el navegador ya tiene su copia
-      baja(blob, nombre);
+      entrega(blob, nombre);
     } catch (e) {
       console.warn('No se ha podido descargar', ruta, e);
       Promise.resolve().then(() => avisa('No se ha podido descargar «' + nombre + '»: ' + (e.message || e), 2));
@@ -749,6 +836,22 @@
     tecla('keyup', 'KeyV', 'v', que);
     if (!con) tecla('keyup', mando[0], mando[1], { n: mando[2] });
     estudio('wake');
+  }
+  // Una letra con Ctrl (o Cmd), como si hubiera un teclado de verdad.
+  function atajo(code, key, n) {
+    const con = { n, ctrl: !APPLE, meta: APPLE }, m = APPLE ? ['MetaLeft', 'Meta', 91] : ['ControlLeft', 'Control', 17];
+    tecla('keydown', m[0], m[1], { ...con, n: m[2] });
+    tecla('keydown', code, key, con);
+    tecla('keyup', code, key, con);
+    tecla('keyup', m[0], m[1], { n: m[2] });
+  }
+  // Lo copiado en otra app. Hay que pedirlo dentro de la pulsacion; el iPhone ensena ademas su propio boton «Pegar».
+  function lee() {
+    if (!navigator.clipboard || !navigator.clipboard.readText) return Promise.reject(new Error('no se puede leer'));
+    return navigator.clipboard.readText();
+  }
+  function paste() {
+    lee().then((t) => estudio('pasted', t.replace(/\r\n?/g, '\n')), (e) => { console.warn('Sin portapapeles:', e); avisa('No me ha dejado leer lo copiado. Toca el cuadro y pégalo con el botón «Pegar» de encima del teclado.', 1); });
   }
   window.addEventListener('keydown', (e) => {
     if (!abierto || parado || !e.isTrusted || e.target === kbd || !(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -799,17 +902,53 @@
   canvas.addEventListener('webglcontextrestored', () => { clearInterval(sinGrafica); estudio('gl', 1); });
 
   // ================================================================ Teclado en pantalla (movil): al tocar un campo de texto
-  let conTeclado = false;
-  const TACTIL = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const TIRA = 46;
+  let conTeclado = false, tapa = 0;  // 'tapa': lo que ocupa el teclado
   function teclado() {
     if (!abierto || !TACTIL || parado) return;
     const quiere = !!estudio('wants_text');
-    if (quiere && !conTeclado) { campoLimpio(); kbd.focus(); conTeclado = true; }
-    else if (!quiere && conTeclado) { kbd.blur(); canvas.focus(); conTeclado = false; }
+    if (quiere && !conTeclado) { conTeclado = true; campoLimpio(); kbd.focus({ preventScroll: true }); mide(); }
+    else if (!quiere && conTeclado) { conTeclado = false; kbd.blur(); canvas.focus({ preventScroll: true }); mide(); }
   }
-  // El foco debe darse dentro del gesto del usuario (iOS): se comprueba al levantar el dedo.
-  canvas.addEventListener('touchend', () => { setTimeout(teclado, 0); teclado(); }, { passive: true });
+  // El sistema tambien lo cierra (su «Listo», tocar fuera): el cuadro se da por acabado.
+  kbd.addEventListener('blur', () => { if (!conTeclado) return; conTeclado = false; estudio('text_done'); mide(); });
   setInterval(() => { if (conTeclado) teclado(); }, 400);
+  // Lo que no se puede usar de la pantalla: la muesca, la barra de inicio y el teclado, que se nota en lo que queda a la vista.
+  function mide() {
+    if (!abierto) return;
+    const e = getComputedStyle($('huecos')), n = (x) => parseFloat(e['padding' + x]) || 0, v = window.visualViewport;
+    let arriba = n('Top'), alto = 0;
+    if (v && conTeclado && TACTIL) {
+      alto = Math.max(0, canvas.clientHeight - v.height - v.offsetTop);
+      if (alto < 100) {  // no hay teclado: es uno de verdad, o se ha escondido sin soltar el cuadro (Android)
+        if (tapa) { tapa = 0; return kbd.blur(); }
+        alto = 0;
+      }
+      arriba = Math.max(arriba, v.offsetTop);
+    }
+    tapa = alto;
+    $('tira').classList.toggle('on', alto > 0);
+    $('tira').style.transform = 'translateY(' + -alto + 'px)';
+    estudio('insets', arriba, n('Right'), n('Bottom'), n('Left'), alto ? alto + TIRA : 0);
+  }
+  if (window.visualViewport) for (const que of ['resize', 'scroll']) visualViewport.addEventListener(que, mide);
+  for (const que of ['resize', 'orientationchange']) window.addEventListener(que, () => { mide(); setTimeout(mide, 350); });
+  // Con un clic normal se soltaria el cuadro y se cerraria el teclado: se atiende al levantar el dedo.
+  const BOTONES = {
+    pega: () => lee().then(pega, () => avisa('No me ha dejado leer lo copiado.', 1)),
+    todo: () => atajo('KeyA', 'a', 65),
+    copia: () => { atajo('KeyA', 'a', 65); atajo('KeyC', 'c', 67); estudio('pump'); },
+    listo: () => kbd.blur()
+  };
+  for (const b of $('tira').children) for (const que of ['touchend', 'click']) b.addEventListener(que, (e) => { e.preventDefault(); BOTONES[b.dataset.hace](); });
+  $('tira').addEventListener('mousedown', (e) => e.preventDefault());
+  // Lo que toca el dedo se atiende al levantarlo, sin esperar al fotograma siguiente: el navegador solo deja sacar el teclado, abrir el
+  // selector de archivos y empezar a sonar mientras dura la pulsacion. Se engancha detras de SDL, que es quien le cuenta el toque al estudio.
+  function trasElDedo() {
+    canvas.addEventListener('touchend', (e) => { if (!e.touches.length) { estudio('pump'); teclado(); revive(true); } }, { passive: true });
+    canvas.addEventListener('touchcancel', () => estudio('fingers_lost'), { passive: true });
+  }
+  document.addEventListener('gesturestart', (e) => e.preventDefault());  // acercar es cosa del estudio, no de la pagina
   // Los teclados del movil corrigen y completan palabras, y el dictado las va cambiando: en cada paso se compara lo que hay en el campo con
   // lo que ya se ha escrito en el estudio, y se borra y se pone solo la diferencia. Delante va una letra invisible: si desaparece, es que se
   // ha borrado con el campo vacio.
@@ -853,39 +992,104 @@
   });
   // Al cambiar de app en el movil puede que la pagina no vuelva: se hace la copia y se guarda ya.
   // Al esconderse, el movil puede cerrar la pagina sin avisar: se guarda todo ya, tambien lo que se este grabando.
-  function seVa() { estudio('autosave'); if (abierto) { prisa = true; persist(); } }
+  function seVa() { estudio('fingers_lost'); estudio('autosave'); if (abierto) { prisa = true; persist(); } }
   // Escondida no hay fotogramas, pero lo que se graba, los trabajos y la copia automatica tienen que seguir.
   let latido = setInterval(() => {
     if (!abierto || parado) return;
     if (document.hidden) estudio('tick');
     sucio = estudio('is_dirty');
     despierto();
+    sinMicro();
   }, 1000);
-  // Mientras trabaja o graba, la pantalla no se apaga: con el movil dormido se para todo.
+  // Mientras suena, graba o trabaja, la pantalla no se apaga: con el movil dormido se para todo.
   let vela = null, pidiendo = false;
   async function despierto() {
-    const falta = !document.hidden && (estudio('jobs') > 0 || estudio('recording'));
+    const falta = !document.hidden && !!estudio('awake');
     if (!falta && vela) { vela.release().catch(() => {}); vela = null; }
     if (!falta || vela || pidiendo || !navigator.wakeLock) return;
     pidiendo = true;
     try { vela = await navigator.wakeLock.request('screen'); vela.addEventListener('release', () => { vela = null; }); } catch (e) {}
     pidiendo = false;
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) seVa(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) seVa(); else revive(); });
   window.addEventListener('pagehide', seVa);
+
+  // ================================================================ El sonido en el telefono
+  // En 'playback', un iPhone suena aunque tenga puesto el interruptor de silencio, pero no deja abrir el microfono; mientras se usa,
+  // 'play-and-record'. Fuera de Safari esto no existe, ni hace falta.
+  function sesion(t) { try { if (navigator.audioSession && navigator.audioSession.type !== t) navigator.audioSession.type = t; } catch (e) {} }
+  let micro = null, limpia = false;
+  const medios = navigator.mediaDevices;
+  if (medios && medios.getUserMedia) {
+    const pideMicro = medios.getUserMedia.bind(medios);
+    medios.getUserMedia = async (que) => {
+      if (que.audio && limpia) que = { ...que, audio: { ...(que.audio === true ? {} : que.audio), echoCancellation: true, noiseSuppression: true } };
+      sesion('play-and-record');
+      try { micro = await pideMicro(que); return micro; } catch (e) { sesion('playback'); throw e; }
+    };
+  }
+  sesion('playback');
+  function sinMicro() { if (micro && micro.getTracks().every((t) => t.readyState === 'ended')) { micro = null; sesion('playback'); } }
+
+  // Una llamada, el asistente del telefono o cambiar de app paran el sonido, y al volver no siempre sigue solo. Si ni tocando la pantalla revive,
+  // se abre otra vez. El estado 'interrupted' de Safari no esta en la norma: vale todo lo que no sea sonando o cerrado.
+  const contextos = () => ((window.miniaudio && window.miniaudio.devices) || []).filter((d) => d && d.webaudio).map((d) => d.webaudio);
+  const callado = (c) => c.state !== 'running' && c.state !== 'closed';
+  let reabierto = 0;
+  function revive(tocando) {
+    if (!abierto || parado || document.hidden) return;
+    const mudos = contextos().filter(callado);
+    for (const c of mudos) c.resume().catch(() => {});
+    if (!mudos.length || !tocando || Date.now() - reabierto < 6000) return;
+    reabierto = Date.now();
+    setTimeout(() => { if (!document.hidden && contextos().some((c) => mudos.includes(c) && callado(c))) estudio('sound_again'); }, 1500);
+  }
+  for (const que of ['focus', 'pageshow']) window.addEventListener(que, () => revive());
+
+  // ================================================================ En la pantalla de inicio
+  let instalador = null;  // Chrome la instala con un boton; en el iPhone hay que explicar como
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalador = e; });
+  const canInstall = () => DEDO && !instalada() && (IOS || !!instalador);
+  function install() {
+    const ventaja = 'Se abre como una app, a pantalla completa';
+    if (instalador) {
+      return hoja({ titulo: 'Pon SURGE en tu pantalla de inicio', texto: ventaja + ', y encuentras aquí mismo tus canciones.', botones: [
+        ['Ponerla', () => { quitaHoja(); instalador.prompt(); instalador = null; }],
+        ['Ahora no', quitaHoja]] });
+    }
+    const hay = [...visto.keys()].some((r) => /\.surge$/.test(r));
+    hoja({
+      titulo: 'Pon SURGE en tu pantalla de inicio',
+      texto: ventaja + ', y no se borra nada. Desde Safari, lo guardado se borra si pasas una semana sin entrar.',
+      pasos: ['Toca el botón de compartir de Safari.', 'Elige «Añadir a pantalla de inicio».', 'Ábrela siempre desde ahí.'],
+      ojo: hay ? 'Ojo: la de la pantalla de inicio empieza vacía. Antes de cambiarte, saca tus canciones con «Más > Sacar el proyecto entero» y ábrelas allí con «Mis canciones».' : '',
+      botones: [['Entendido', quitaHoja]]
+    });
+  }
+  // Se dice una sola vez, al guardar una cancion: es cuando hay algo que perder. Sonando o grabando no se interrumpe.
+  function offerInstall() {
+    try { if (!canInstall() || localStorage.getItem('surge-inicio')) return; } catch (e) { return; }
+    if (estudio('awake') || document.hidden) return;
+    try { localStorage.setItem('surge-inicio', '1'); } catch (e) { return; }
+    setTimeout(install, 1200);
+  }
 
   window.surgeWeb = {
     pickAudio: () => $('files').click(),
     pickLyrics: () => $('lyricsfile').click(),
     pickMidi: () => $('midifile').click(),
     pickProject: () => $('projectfile').click(),
-    download, persist, space, copied, work,
+    download, persist, space, copied, work, mp3, paste, canInstall, install, offerInstall,
+    cleanMic: (si) => { limpia = !!si; },
     stopped: (texto, copiado) => parada(texto, !!copiado),
     ready: () => {
       trasSdl();
+      trasElDedo();
+      mide();
       mideSitio();
       $('loader').style.display = 'none';
       canvas.focus();
+      setTimeout(mp3, 4000);
     }
   };
 

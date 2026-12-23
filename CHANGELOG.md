@@ -1,6 +1,26 @@
 # Cambios
 
-## 1.12.0-alpha.1 – 22-12-2026 (desarrollo hacia la 2.0, no publicada)
+## 1.13.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0, no publicada)
+SURGE en el teléfono, con una pantalla hecha para el dedo.
+
+### En el teléfono y en la tableta (versión web)
+- **Una pantalla hecha para el dedo**: una cosa a la vez, con una barra abajo (Pistas, Mezcla, Asistente, Crear y Más), botones grandes para oír y grabar, y cada herramienta a pantalla completa con
+  su ✕. De pie y tumbado, sin que la tapen la muesca ni la barra del teléfono.
+- **Nada se mueve sin querer**: deslizar recorre la canción, con inercia, y con dos dedos se acerca. Un toque elige; para mover un clip se mantiene pulsado, y el elegido saca sus asas para acortarlo.
+- **Todo a la vista**: lo que eliges enseña sus botones (dividir, duplicar, copiar, afinar, borrar...), mantener pulsado abre las opciones, y los menús salen desde abajo con filas altas.
+- **Mezclador en lista**, con volúmenes a todo lo ancho que van más finos si alejas el dedo. En el piano roll caben tres veces más notas, y hay teclado y batería para tocar con varios dedos.
+- **Escribir**: el teclado no tapa el cuadro y encima lleva «Pegar», «Elegir todo», «Copiar todo» y «Listo». Hay un botón «Pegar» para la letra, y cada verso se cambia con su lápiz.
+- **Mándala por WhatsApp, en MP3**: al sacar la canción o el proyecto sale la hoja de compartir del teléfono. Si no la tiene, se descarga.
+- **Ponla en la pantalla de inicio** y se abre como una app. Lo explica una sola vez, al guardar una canción: en Safari, lo guardado se borra si pasas una semana sin entrar.
+- **Sonido**: se recupera después de una llamada o de cambiar de app, la pantalla no se apaga mientras suena o graba, y al iPhone se le pide que suene aunque esté en silencio. La voz se graba tal cual; quitar
+  el ruido y el eco al grabar es una opción.
+- En una tableta, el programa de siempre con botones del tamaño de un dedo. En el ordenador no cambia nada.
+
+### Exportar
+- **La versión web también saca la canción en MP3**, a 320, a 192 y en V0. Y el asistente, cuando se le pide.
+- En todas partes, la ventana dice antes cuánto va a ocupar y para qué sirve cada formato.
+
+## 1.12.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0, no publicada)
 El asistente entiende como una persona, escucha la canción y arregla lo que falla con un botón.
 
 ### SURGE PRODUCER

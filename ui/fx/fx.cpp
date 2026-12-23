@@ -10,6 +10,7 @@
 
 #include "imgui_internal.h"
 #include "ui/fx/imgui_hooks.h"
+#include "ui/mobile/finger.h"
 #include "ui/theme/theme.h"
 
 namespace surge::fx {
@@ -403,7 +404,7 @@ bool isTip(const ImGuiWindow* w) { return (w->Flags & ImGuiWindowFlags_Tooltip) 
 bool isFloating(const ImGuiWindow* w) {
     if (!w->Active || w->Hidden || w->RootWindow != w || w->DockIsActive) return false;
     const ImVec2 v = ImGui::GetMainViewport()->Size;
-    return isPopup(w) || isTip(w) || w->Size.x < v.x * 0.92f;
+    return isPopup(w) || isTip(w) || (w->Size.x < v.x * 0.92f && !(w->Flags & ImGuiWindowFlags_NoMove));  // las fijas son las franjas del telefono
 }
 
 ImDrawList* layer() {
@@ -634,6 +635,7 @@ static void hookItemAdd(ImGuiContext* ctx, ImGuiID id, const ImRect& bb, const I
 
 static void hookItemInfo(ImGuiContext* ctx, ImGuiID id, ImGuiItemStatusFlags flags) {
     State& st = S();
+    if (flags & ImGuiItemStatusFlags_Inputable) finger::field();
     if (st.vtxId != id) return;
     st.vtxId = 0;
     Anim* a = find(id);

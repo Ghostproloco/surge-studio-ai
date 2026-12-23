@@ -27,6 +27,7 @@
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
 #include "ui/import/import_panel.h"
+#include "ui/mobile/phone.h"
 #include "ui/beat/beat_ui.h"
 #include "ui/song/song_ui.h"
 #include "ui/links/links_ui.h"
@@ -138,9 +139,16 @@ void App::init() {
     ImGui::GetIO().IniFilename = iniPath_.c_str();
     resetLayout_ = !fs::exists(pathFromUtf8(iniPath_), ec);
 
+    if (platform::webTouch()) {
+        phone::state().touch = true;
+        export_.format = 5;  // desde el móvil se manda a alguien: en MP3 pesa siete veces menos
+        settings_.inputEnabled = false;  // el microfono se abre al ir a grabar: antes, solo quita calidad a lo que se oye
+    }
+    platform::webMicCleanup(settings_.cleanMic);
     rebuildFonts();
     fontRebuild_ = false;
     fx::install();
+    phone::install();
     systemReducedMotion_ = fx::systemReducedMotion();
 
     // Al cerrar bien no queda nada: si hay una copia o una toma a medias, la vez anterior no se cerro bien.
@@ -169,7 +177,7 @@ void App::init() {
     if (!engine_.initContext(err)) toast(err, kRed, 8);
     startAudio();
     registerCommands();
-    showFirstRun_ = !settings_.firstRunDone;
+    showFirstRun_ = !settings_.firstRunDone && !platform::webTouch();  // en el movil no hay nada que elegir ahi, y lo de la privacidad esta en el inicio
 }
 
 void App::beforeNewFrame() {
@@ -182,6 +190,14 @@ void App::beforeNewFrame() {
     }
 }
 
+// Las medidas del tema: en el navegador, con un poco de holgura al pulsar; con el dedo, las suyas.
+void App::restyle() {
+    applyStyle(uiScale());
+    if (platform::kIsWeb) ImGui::GetStyle().TouchExtraPadding = ImVec2(3 * uiScale(), 3 * uiScale());
+    phone::style(uiScale());
+    styleRebuild_ = false;
+}
+
 void App::rebuildFonts() {
     // Pantallas de alta densidad (movil, web): las letras se rasterizan a la
     // densidad real y se dibujan a escala logica, para que se vean nitidas.
@@ -192,8 +208,7 @@ void App::rebuildFonts() {
     fx::bakeSprites(atlas);
     ImGui::GetIO().FontGlobalScale = 1.0f / fontRasterScale_;
     settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
-    applyStyle(uiScale());
-    if (platform::kIsWeb) ImGui::GetStyle().TouchExtraPadding = ImVec2(3 * uiScale(), 3 * uiScale());
+    restyle();
     fontRebuild_ = false;
 }
 
@@ -307,7 +322,7 @@ void App::dropToasts(const std::string& tag) {
 }
 
 void App::toast(const std::string& text, unsigned color, double seconds) {
-    toasts_.push_back({text, color, ImGui::GetTime() + seconds});
+    toasts_.push_back({ui::noKeys(text), color, ImGui::GetTime() + seconds});
     while (toasts_.size() > 5) {  // antes los que solo informan que los que esperan una respuesta
         const auto plain = std::find_if(toasts_.begin(), toasts_.end(), [](const Toast& t) { return t.actions.empty() && t.tag.empty(); });
         toasts_.erase(plain != toasts_.end() && std::next(plain) != toasts_.end() ? plain : toasts_.begin());
@@ -532,7 +547,7 @@ void App::copySelection(bool cut) {
 }
 
 bool App::beginSubmenu(const char* label, bool enabled) {
-    const bool inlineMode = narrowScreen() || ImGui::GetIO().MouseSource == ImGuiMouseSource_TouchScreen;
+    const bool inlineMode = narrowScreen() || phone::touch() || ImGui::GetIO().MouseSource == ImGuiMouseSource_TouchScreen;
     if (!inlineMode) {
         if (!ImGui::BeginMenu(label, enabled)) return false;
         submenuInline_.push_back(false);
@@ -620,7 +635,7 @@ void App::splitAtPlayhead() {
                 if (pos > c.start && pos < c.end()) targets.push_back(c.id);
     }
     if (targets.empty()) {
-        toast("Coloca el cursor sobre un clip seleccionado para dividirlo", kText2);
+        toast(phone::touch() ? "Toca otra vez el clip, justo donde quieras cortarlo, y pulsa «Dividir»." : "Coloca el cursor sobre un clip seleccionado para dividirlo", kText2);
         return;
     }
     // Tomas: se dividen todas las alternativas a la vez, para poder elegir una toma en cada parte.
@@ -714,6 +729,11 @@ std::string App::formatBarsBeats(int64_t pos) const {
 
 void App::play() {
     if (previewPath_.rfind("idea:", 0) == 0) stopPreview();  // una idea de instrumental que se estaba oyendo
+    // En un telefono, con el microfono abierto se oye peor, y con auriculares Bluetooth, mucho peor. Para escuchar, se suelta.
+    if (platform::kIsWeb && phone::touch() && settings_.inputEnabled && !settings_.monitorInput && !rec_.active && !lat_.running) {
+        settings_.inputEnabled = false;
+        applyAudioSettings();
+    }
     if (!engine_.playRequested()) {
         playStartPos_ = engine_.position();
         engine_.play();
@@ -1078,7 +1098,7 @@ void App::storageTick() {
         if (storageBad_) statusLine_ = "Ya está todo guardado en este navegador";
         storageBad_ = false;
         dropToasts("guardar");
-        if (mine) toast("Guardado en este navegador", kGreen, 2);
+        if (mine) toast("Guardado en este navegador", kGreen, 2), platform::webOfferInstall();
         if (then) isDirty() ? leaveProject(then, failed) : then();
         return;
     }
@@ -1495,8 +1515,9 @@ void App::startExport() {
     const bool flac = export_.format >= 3 && !mp3;
     if (mp3) {
         std::string why;
-        if (platform::kIsWeb || !mp3Available(&why)) {
-            toast(platform::kIsWeb ? "MP3: solo en la app de PC" : why, kRed, 8);
+        if (!mp3Available(&why)) {
+            toast(why, kRed, 8);
+            producerMissed();
             return;
         }
     }
@@ -1939,9 +1960,7 @@ void App::drawFrame() {
     backstage();
     if (styleRebuild_) {
         settings_.theme = setPalette(settings_.theme, settings_.accent, settings_.contrast);
-        applyStyle(uiScale());
-        if (platform::kIsWeb) ImGui::GetStyle().TouchExtraPadding = ImVec2(3 * uiScale(), 3 * uiScale());
-        styleRebuild_ = false;
+        restyle();
     }
     {
         std::vector<std::string> n;
@@ -1971,9 +1990,10 @@ void App::drawFrame() {
         lastTitle = title;
     }
 
-    drawTopBar();
+    phone::measure();
+    if (!phone::on()) drawTopBar();
     windowsNeedSong();
-    drawStatusBar();
+    if (!phone::on()) drawStatusBar();
     if (!testFail_.empty()) {
         ImGui::Begin("prueba");
         ImGui::BeginChild("dentro", ImVec2(100, 100));
@@ -1981,15 +2001,18 @@ void App::drawFrame() {
         if (testFail_.back() != '*') throw std::runtime_error(std::exchange(testFail_, {}));
         throw std::runtime_error(testFail_);  // en todos los fotogramas
     }
-    if (hasProject_)
-        drawDockspace();
-    else
-        drawHome();
-    if (showProducer_) drawProducer(*this);
-    if (showAppearance_) drawAppearance();
+    if (phone::on()) {
+        drawPhone();
+    } else {
+        if (hasProject_)
+            drawDockspace();
+        else
+            drawHome();
+        if (showProducer_) drawProducer(*this);
+        if (showAppearance_) drawAppearance();
+    }
     drawDialogs();
     drawToasts();
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) cancelClick_ = false;
     fx::endFrame();  // lo ultimo: responde a los controles dibujados en este fotograma
 }
 
@@ -2023,6 +2046,7 @@ void App::beginLights() {
 
 void App::drawToasts() {
     toastsDrawn_ = true;
+    if (phone::on()) return phoneToasts();
     const double now = ImGui::GetTime();
     // Minimizada, o con la pestaña escondida, nadie los ve: ese rato no cuenta.
     if (const double away = now - toastsSeen_; away > 0.5)
@@ -2142,6 +2166,16 @@ void App::buildDefaultLayout(unsigned dockId, const std::string& ws) {
         ImGui::DockBuilderDockWindow("###voicelab", center);
         ImGui::DockBuilderDockWindow("###playlist", bottom);
         showVoiceLab_ = showBrowser_ = showPlaylist_ = true;
+    } else if (phone::touch()) {  // una tableta: la cancion y el mezclador. Lo demas, a la derecha y bastante ancho, cuando se pide
+        const bool wide = ImGui::GetMainViewport()->WorkSize.x > 1000 * uiScale();
+        right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, wide ? 0.29f : 0.44f, nullptr, &center);
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, wide ? 0.46f : 0.40f, nullptr, &center);
+        for (const char* w : {"###inspector", "###browser", "###history"}) ImGui::DockBuilderDockWindow(w, right);
+        ImGui::DockBuilderDockWindow("###voicelab", center);
+        ImGui::DockBuilderDockWindow("###mixer", bottom);
+        ImGui::DockBuilderDockWindow("###playlist", center);
+        showMixer_ = showPlaylist_ = true;
+        showInspector_ = wide;
     } else {  // Produccion
         left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, nullptr, &center);
         right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.21f, nullptr, &center);
@@ -2184,6 +2218,7 @@ void App::drawDockspace() {
     ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
     if (!node || (node->IsLeafNode() && node->Windows.Size == 0)) resetLayout_ = true;
     if (!layoutChecked_ && !panelsKnown_ && !resetLayout_ && pendingWorkspace_.empty()) resetLayout_ = centreIsEmpty(dock, *this);
+    if (!layoutChecked_ || std::abs(vp->WorkSize.x - dockWidth_) > 1) dockLook_ = 4;
     layoutChecked_ = true;
     if (platform::kIsWeb) {
         // En el navegador la ventana es la pagina: al pasar de ancha a estrecha
@@ -2193,6 +2228,17 @@ void App::drawDockspace() {
             if (lastNarrow_ != -1 || narrow) pendingWorkspace_ = narrow ? "Movil" : "Produccion";
             lastNarrow_ = narrow;
         }
+    }
+    // Una tableta que se gira: las medidas de antes no valen. Se reparte de nuevo, con los paneles que hubiera abiertos. De pie, el
+    // Inspector se quita: tumbada sale solo, y aquí se llevaría media pantalla. Se abre con «Ajustes».
+    if (phone::touch() && node) {
+        const bool land = vp->WorkSize.x > vp->WorkSize.y, was = dockWidth_ > 0 ? dockLand_ : node->Size.x > node->Size.y;
+        if (land != was && !resetLayout_ && pendingWorkspace_.empty()) {
+            for (const auto& panel : panels())
+                if (*panel.second && (land || panel.second != &showInspector_)) wanted_.push_back(panel.second);
+            resetLayout_ = true;
+        }
+        dockLand_ = land;
     }
     if (resetLayout_ || !pendingWorkspace_.empty()) {
         buildDefaultLayout(dock, pendingWorkspace_.empty() ? "Produccion" : pendingWorkspace_);
@@ -2206,9 +2252,14 @@ void App::drawDockspace() {
     ImGuiDockNode* root = ImGui::DockBuilderGetNode(dock);
     const float before = dockWidth_ > 0 ? dockWidth_ : root ? root->Size.x : 0;
     if (root && before > 0 && (dockWidth_ <= 0 || std::abs(vp->WorkSize.x - before) > 1))
-        scaleSidePanels(root, vp->WorkSize.x / before, (vp->WorkSize.x >= 1200 * uiScale() ? 252 : 170) * uiScale());
+        scaleSidePanels(root, vp->WorkSize.x / before, (phone::touch() ? 310 : vp->WorkSize.x >= 1200 * uiScale() ? 252 : 170) * uiScale());
     dockWidth_ = vp->WorkSize.x;
     ImGui::DockSpaceOverViewport(dock, vp, ImGuiDockNodeFlags_None);
+    // En una tableta, con una distribución hecha en el ordenador o al girarla, los paneles de los lados podían dejar la canción en nada.
+    if (phone::touch() && dockLook_ > 0 && --dockLook_ == 0) {
+        const ImGuiWindow* const w = ImGui::FindWindowByName("Playlist###playlist");
+        if (w && w->DockNode && w->DockNode->Size.x < vp->WorkSize.x * 0.4f) resetLayout_ = true;
+    }
 
     if (showPlaylist_) drawPlaylist(*this);
     if (playlistFirst_ > 0) {  // su pestaña delante, sin quitarle el teclado a la ventana que lo tenga

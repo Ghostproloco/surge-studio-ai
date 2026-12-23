@@ -1,6 +1,6 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.12.0-alpha.1** (no publicada).
+Versión actual de la rama `development/surge-2.0`: **1.13.0-alpha.1** (no publicada).
 Última versión publicada: **1.0.0** (legendcourt.com/surge).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
@@ -107,6 +107,20 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Proyecto dañado que se abre desde su copia, audios cortados, grabación con huecos en su sitio | Probada automáticamente | Pruebas `proyecto_danado`, `archivo_cortado` y `grabacion_que_desborda` |
 | Todo lo anterior en Windows, con GPU, en Safari o en un teléfono | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md` |
 
+## 1.13 · Teléfono y tableta
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Entender el dedo: tocar, mantener pulsado, deslizar con inercia, dos dedos, varias teclas a la vez | Probada automáticamente | Pruebas `dedo_`; y a mano en Chromium con pantalla táctil simulada |
+| Reparto de la pantalla, de pie y tumbada, con la muesca, la barra de inicio y el teclado | Probada automáticamente | Pruebas `telefono_`: seis pantallas, con y sin avisos y barras; y con los márgenes de un iPhone simulados en Chromium |
+| Una canción entera con el dedo: crear la base o la canción desde su letra, grabar encima, cortar, mover, mezclar y sacarla | Probada manualmente | En Chromium a 390x844, con un micrófono simulado. Miradas también casi todas las pantallas a 360x640 y 844x390, y las principales a 820x1180 y 1180x820 |
+| Escribir con el teclado del teléfono, y la tira de «Pegar» | Probada manualmente | En Chromium, con un teclado simulado |
+| Mandar la canción o el proyecto con la hoja del sistema, o descargarlo | Probada manualmente | En Chromium, con la hoja simulada |
+| Ponerla en la pantalla de inicio | Implementada sin probar | Se ha visto la explicación, no la instalación |
+| Sonido: recuperarse de una interrupción, micrófono solo al grabar, interruptor de silencio | Implementada sin probar | Lo primero, parando el audio a mano en Chromium; lo del silencio solo existe en Safari |
+| En el ordenador no cambia nada | Probada manualmente | Dieciocho pantallas a 1440x900 comparadas píxel a píxel con las de antes |
+| En un iPhone, un iPad y un Android de verdad | Pendiente | Aquí no hay ninguno, ni Safari |
+
 ## 1.12 · El asistente que entiende y escucha
 
 | Función | Estado | Cómo se comprobó |
@@ -211,7 +225,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.10 Voces naturales, entrenar con un botón, enlaces, importar, editar y diseño | En desarrollo (1.10.0-alpha.1: ver 1.10) |
 | 1.11 Instrumentales a petición, canciones cantadas desde la letra y versión web que no pierde trabajo | En desarrollo (1.11.0-alpha.1: ver 1.11) |
 | 1.12 El asistente entiende como una persona, escucha la canción y arregla con un botón | En desarrollo (1.12.0-alpha.1: ver 1.12) |
-| 1.13 Versión web y móvil | En desarrollo |
+| 1.13 Versión web y móvil | En desarrollo (ver 1.13) |
 | 2.0 Beta / RC / Estable | Pendiente |
 
 ## Pruebas al día

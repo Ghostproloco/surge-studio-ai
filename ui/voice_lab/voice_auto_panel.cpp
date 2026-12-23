@@ -692,7 +692,7 @@ static void ownerStep(App& app) {
     }
     if (r.basis == "own" || r.basis == "written_permission") {
         const bool was = r.confirmed;
-        ImGui::Checkbox("##confirmo", &r.confirmed);
+        ui::checkbox("##confirmo", &r.confirmed);
         ImGui::SameLine();
         ImGui::BeginGroup();
         ImGui::AlignTextToFramePadding();
@@ -1014,7 +1014,7 @@ static void question(App& app) {
             if (p.chosen) fx::rgbBorder(dl, a, b, 10 * s, 1.5f * s, 3 * s, 6 * s, 0.9f);
             ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * s, a.y + (h - ImGui::GetFrameHeight()) * 0.5f));
             const std::string tone = p.tone <= 0 ? "" : p.tone < 135 ? " · voz grave" : p.tone < 190 ? " · voz media" : " · voz aguda";
-            ImGui::Checkbox(("Voz " + std::to_string(i + 1) + " · " + minutesText(p.seconds) + tone).c_str(), &p.chosen);
+            ui::checkbox(("Voz " + std::to_string(i + 1) + " · " + minutesText(p.seconds) + tone).c_str(), &p.chosen);
             float x = b.x - 12 * s;
             for (size_t k = p.samples.size(); k-- > 0;) {
                 const auto& m = p.samples[k];

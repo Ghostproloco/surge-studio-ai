@@ -12,10 +12,35 @@ enum class Icon {
     Play, Pause, Stop, Record, ToStart, Back, Forward, Loop, Metronome, Undo, Redo,
     Save, Export, Folder, File, Plus, Mic, Wave, Spark, Search, Gear, Up, Trash, Scissors,
     Copy, Mixer, Playlist, Monitor, Warning, Check, Cross, Keys, Download,
-    Stretch, Repeat
+    Stretch, Repeat, Pencil, Down, Share
 };
 
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color);
+
+// Con el dedo, lo que se pulsa mide al menos 44. 'px' es su medida para el ratón, que es la que se queda en el ordenador.
+float tap(float px);
+// Los de ImGui en el ordenador. Con el dedo, más grandes y con el texto en varias líneas si no cabe en una.
+bool checkbox(const char* label, bool* v);
+bool radio(const char* label, int* v, int value);
+bool radio(const char* label, bool on);
+bool smallButton(const char* label);
+// El nombre que va a la izquierda de un campo, a su altura. En el ordenador, donde estaba.
+void alignLabel();
+// El nombre de un campo de ImGui (InputText, InputInt...), que va a su derecha. En el teléfono se escribe encima.
+const char* titled(const char* label);
+// Tras un deslizador que no se escribe. Clic derecho: su valor de partida. Con el dedo, al tocarlo: a pasos cortos, y ese valor.
+bool fineTune(float* v, float lo, float hi, float def, bool log, const std::string& text);
+bool colorSquare(const char* label, unsigned* rgb);  // elegir un color
+// Con el dedo, las filas de una lista de Selectable miden 44. Vale hasta que acaba el bloque.
+struct TallRows {
+    TallRows();
+    ~TallRows();
+    TallRows(const TallRows&) = delete;
+    TallRows& operator=(const TallRows&) = delete;
+};
+std::string noKeys(std::string text);  // con el dedo, sin los «(Ctrl+Z...)» que llevan los avisos
+const char* keys(const char* shortcut);  // el atajo de una opción de un menú. Con el dedo no hay teclas: nada
+bool moreButton(const char* id);  // tres puntos: con el dedo, lo que con el ratón es el clic derecho
 
 // Boton cuadrado con icono. 'active' lo pinta resaltado; 'disabled' lo atenua
 // y no responde (con 'tooltip' explicando el motivo).
@@ -39,10 +64,13 @@ void menuTooltip(const char* text);  // lo que hace una opcion de un menu, al la
 bool mayFocus();
 void sameLineIfFits(float width);
 float buttonWidth(const char* label);
+float markWidth(const char* label);  // lo que ocupan checkbox y radio
 
 // Ventana de herramienta: la primera vez se abre centrada en la zona de trabajo y en cascada; titulo centrado,
 // icono a la izquierda y barra de titulo mas alta. Sustituye a SetNextWindowSize + Begin.
 bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindowFlags flags = 0);
+// Igual, para las que en el ordenador van acopladas: ImGui::Begin y nada más. En el teléfono, a pantalla completa.
+bool beginPanel(const char* name, bool* open, Icon icon, ImGuiWindowFlags flags = 0);
 
 // Boton de texto pequeno tipo "chip" (M, S, ...).
 bool chipButton(const char* label, bool active, unsigned activeColor, ImVec2 size, const char* tooltip = nullptr);
@@ -71,7 +99,7 @@ bool panKnob(const char* id, float* pan, float diameter, bool* started = nullptr
 // Medidor estereo vertical con retencion de pico (valores en dBFS).
 void levelMeter(ImVec2 size, float dbL, float dbR, float holdL, float holdR, bool clip);
 
-void helpMarker(const char* text);
+void helpMarker(const char* text);  // "(?)": al pasar el ratón, el texto. Con el dedo, al tocarlo
 
 // Caja de texto de varias lineas sobre un std::string. 'hint' se ve mientras esta vacia (admite un salto de linea).
 bool inputMultiline(const char* id, std::string* text, ImVec2 size, const char* hint = nullptr);

@@ -8,6 +8,7 @@
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/fx/fx.h"
@@ -129,6 +130,42 @@ static const ProjectGlimpse& glimpseOf(const fs::path& file) {
     return g;
 }
 
+// "hace 2 horas", de cuando se guardo.
+static std::string ageOf(const fs::path& p) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    if (ec) return {};
+    const auto d = fs::file_time_type::clock::now() - t;
+    return templates::relativeAge(int64_t(std::chrono::duration_cast<std::chrono::seconds>(d).count()));
+}
+
+// El dibujo de la cancion: sus pistas y clips de verdad, con el color de cada una.
+static void drawGlimpse(ImDrawList* dl, const ProjectGlimpse& gl, ImVec2 a, ImVec2 b, float s) {
+    const float rh = (b.y - a.y) / float(gl.rows);
+    dl->AddRectFilled(ImVec2(a.x - 6 * s, a.y - 5 * s), ImVec2(b.x + 6 * s, b.y + 5 * s), col(kBg, currentPalette().light ? 0.45f : 0.55f), 6 * s);
+    for (const auto& r : gl.bars)
+        dl->AddRectFilled(ImVec2(a.x + (b.x - a.x) * r.x0, a.y + rh * float(r.row) + 0.5f),
+                          ImVec2(std::max(a.x + (b.x - a.x) * r.x0 + 1.5f, a.x + (b.x - a.x) * r.x1 - 1), a.y + rh * float(r.row + 1) - 0.5f * s), col(r.color, 0.9f), std::min(2.0f * s, rh * 0.4f));
+}
+static std::string glimpseText(const ProjectGlimpse& gl) {
+    char info[96];
+    std::snprintf(info, sizeof info, "%d %s   %d:%02d   %.0f BPM", gl.tracks, gl.tracks == 1 ? "pista" : "pistas", int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
+    return info;
+}
+
+// Una pista de voz, armada y con el microfono abierto. Si no hay cancion, en una nueva.
+bool App::voiceReady() {
+    const bool fresh = !hasProject_;
+    if (fresh) newUntitledProject();
+    beginEdit("Nueva pista de voz");
+    const std::string tid = edit::addTrack(project_, "Voz", TrackRole::LeadVocal).id;
+    endEdit();
+    if (fresh) dirty_ = false;  // proyecto recien creado sin contenido: no pedir guardar aun
+    selectedTrack_ = revealTrack_ = tid;
+    armTrack(tid, true);
+    return ensureInput();
+}
+
 bool App::startFromTemplate(int k, std::string& error) {
     if (k < 0 || k >= int(templates::Kind::Count)) {
         error = "Esa plantilla no existe";
@@ -168,6 +205,38 @@ bool App::startFromTemplate(int k, std::string& error) {
     return true;
 }
 
+// Fondo: tres luces grandes que se desplazan muy despacio (una vuelta cada 20 s). Es decoracion, no un dato.
+static void backdrop(ImDrawList* dl, ImVec2 wp, ImVec2 ws, float s) {
+    const auto& L = fx::light();
+    const float br = L.brightness(), w0 = std::max(ws.x, 900 * s);
+    dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(mix(kBg, kViolet, 0.07f)), col(mix(kBg, kBlue, 0.05f)), col(kBg), col(kBg));
+    if (br <= 0) return;
+    fx::additive(dl);
+    for (int k = 0; k < 3; ++k) {
+        const float t = (L.drift() + float(k) / 3.0f) * 6.2831853f;
+        const ImVec2 c(wp.x + ws.x * (0.20f + 0.30f * float(k)) + std::cos(t) * 90 * s, wp.y + 40 * s + std::sin(t) * 50 * s);
+        fx::glowDot(dl, c, w0 * (0.30f + 0.05f * float(k)), col(L.colorAt(float(k) * 0.16f), (currentPalette().light ? 0.10f : 0.13f) * br));
+    }
+    fx::normal(dl);
+}
+
+// El nombre del programa con su luz: se tinen los vertices de las letras segun su posicion.
+static void litTitle(float s) {
+    const auto& L = fx::light();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::PushFont(fonts().title);
+    const int v0 = dl->VtxBuffer.Size;
+    const float tx = ImGui::GetCursorScreenPos().x;
+    ImGui::TextUnformatted("SURGE STUDIO AI");
+    if (!L.off())
+        for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
+            ImDrawVert& v = dl->VtxBuffer[i];
+            const unsigned c = mix(L.colorAt((v.pos.x - tx) / (900 * s)), currentPalette().light ? 0x000000 : 0xFFFFFF, currentPalette().light ? 0.25f : 0.45f);
+            v.col = (col(c) & ~IM_COL32_A_MASK) | (v.col & IM_COL32_A_MASK);
+        }
+    ImGui::PopFont();
+}
+
 void App::drawHome() {
     const float s = uiScale();
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -179,40 +248,13 @@ void App::drawHome() {
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    // Fondo: tres luces grandes que se desplazan muy despacio (una vuelta cada 20 s). Es decoracion, no un dato.
-    const auto& L = fx::light();
-    {
-        const float br = L.brightness(), w0 = std::max(ws.x, 900 * s);
-        dl->AddRectFilledMultiColor(wp, ImVec2(wp.x + ws.x, wp.y + ws.y * 0.55f), col(mix(kBg, kViolet, 0.07f)), col(mix(kBg, kBlue, 0.05f)), col(kBg), col(kBg));
-        if (br > 0) {
-            fx::additive(dl);
-            for (int k = 0; k < 3; ++k) {
-                const float t = (L.drift() + float(k) / 3.0f) * 6.2831853f;
-                const ImVec2 c(wp.x + ws.x * (0.20f + 0.30f * float(k)) + std::cos(t) * 90 * s, wp.y + 40 * s + std::sin(t) * 50 * s);
-                fx::glowDot(dl, c, w0 * (0.30f + 0.05f * float(k)), col(L.colorAt(float(k) * 0.16f), (currentPalette().light ? 0.10f : 0.13f) * br));
-            }
-            fx::normal(dl);
-        }
-    }
+    backdrop(dl, wp, ws, s);
     const bool narrow = ws.x < 700 * s;  // movil: una columna
     const float contentW = narrow ? ws.x - 28 * s : std::min(ws.x - 80 * s, 1080 * s);
     const float x0 = (ws.x - contentW) * 0.5f;
 
     ImGui::SetCursorPos(ImVec2(x0, (narrow ? 18 : 46) * s));
-    ImGui::PushFont(fonts().title);
-    {
-        // Titulo con la luz de la aplicacion: se tinen los vertices de las letras segun su posicion.
-        const int v0 = dl->VtxBuffer.Size;
-        const float tx = ImGui::GetCursorScreenPos().x;
-        ImGui::TextUnformatted("SURGE STUDIO AI");
-        if (!L.off())
-            for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
-                ImDrawVert& v = dl->VtxBuffer[i];
-                const unsigned c = mix(L.colorAt((v.pos.x - tx) / (900 * s)), currentPalette().light ? 0x000000 : 0xFFFFFF, currentPalette().light ? 0.25f : 0.45f);
-                v.col = (col(c) & ~IM_COL32_A_MASK) | (v.col & IM_COL32_A_MASK);
-            }
-    }
-    ImGui::PopFont();
+    litTitle(s);
     ImGui::SetCursorPosX(x0);
     ImGui::TextColored(vec(kVioletHi), "Tu estudio. Tu voz. Tu sonido.");
     ImGui::SetCursorPosX(x0);
@@ -233,13 +275,6 @@ void App::drawHome() {
     const ImVec2 card((contentW - gap * float(cols - 1)) / float(cols), 62 * s);
 
     // Continuar con el ultimo proyecto (si sigue en el disco).
-    auto ageOf = [](const fs::path& p) -> std::string {
-        std::error_code ec;
-        const auto t = fs::last_write_time(p, ec);
-        if (ec) return {};
-        const auto d = fs::file_time_type::clock::now() - t;
-        return templates::relativeAge(int64_t(std::chrono::duration_cast<std::chrono::seconds>(d).count()));
-    };
     if (!settings_.recentProjects.empty()) {
         const std::string& last = settings_.recentProjects.front();
         std::error_code ec;
@@ -260,14 +295,9 @@ void App::drawHome() {
             if (gl.rows > 0 && !narrow) {
                 // Mitad derecha: el arreglo de verdad, con el color de cada pista.
                 const ImVec2 a(c0.x + contentW * 0.52f, c0.y + 12 * s), b(c0.x + contentW - 14 * s, c0.y + ch - 26 * s);
-                const float rh = (b.y - a.y) / float(gl.rows);
-                dl->AddRectFilled(ImVec2(a.x - 6 * s, a.y - 5 * s), ImVec2(b.x + 6 * s, b.y + 5 * s), col(kBg, currentPalette().light ? 0.45f : 0.55f), 6 * s);
-                for (const auto& r : gl.bars)
-                    dl->AddRectFilled(ImVec2(a.x + (b.x - a.x) * r.x0, a.y + rh * float(r.row) + 0.5f),
-                                      ImVec2(std::max(a.x + (b.x - a.x) * r.x0 + 1.5f, a.x + (b.x - a.x) * r.x1 - 1), a.y + rh * float(r.row + 1) - 0.5f * s), col(r.color, 0.9f), std::min(2.0f * s, rh * 0.4f));
-                char info[96];
-                std::snprintf(info, sizeof info, "%d %s   %d:%02d   %.0f BPM", gl.tracks, gl.tracks == 1 ? "pista" : "pistas", int(gl.seconds) / 60, int(gl.seconds) % 60, gl.bpm);
-                dl->AddText(ImVec2(b.x - ImGui::CalcTextSize(info).x, b.y + 7 * s), col(kText2), info);
+                drawGlimpse(dl, gl, a, b, s);
+                const std::string info = glimpseText(gl);
+                dl->AddText(ImVec2(b.x - ImGui::CalcTextSize(info.c_str()).x, b.y + 7 * s), col(kText2), info.c_str());
             }
             ImGui::Dummy(ImVec2(0, 2 * s));
         }
@@ -356,14 +386,7 @@ void App::drawHome() {
          }},
         {"rec", Icon::Mic, "Grabar mi voz", "Pista armada, metrónomo y tomas", kRed, false,
          [this] {
-             newUntitledProject();
-             beginEdit("Nueva pista de voz");
-             const std::string tid = edit::addTrack(project_, "Voz", TrackRole::LeadVocal).id;
-             endEdit();
-             dirty_ = false;  // proyecto recien creado sin contenido: no pedir guardar aun
-             selectedTrack_ = tid;
-             armTrack(tid, true);
-             if (!ensureInput()) return;
+             if (!voiceReady()) return;
              showAudioSettings_ = true;
              toast(std::string("Pista «Voz» preparada. Mira que el nivel se mueva al hablar y pulsa el botón rojo (Ctrl+R).") +
                        (platform::kIsWeb ? " El navegador te pedirá permiso para el micrófono." : ""),
@@ -400,7 +423,7 @@ void App::drawHome() {
         ImGui::PopFont();
         ImGui::SameLine();
         ImGui::TextDisabled("pistas, cadenas de voz, buses y envíos ya preparados (sin audio)");
-        const int tc = narrow ? 2 : 4;
+        const int tc = narrow || (phone::touch() && contentW < 900 * s) ? 2 : 4;  // en una tableta de pie, de dos en dos: si no, el texto se sale
         const float tw = (contentW - gap * float(tc - 1)) / float(tc);
         const float ty = ImGui::GetCursorPosY() + 4 * s;
         struct T {
@@ -490,7 +513,9 @@ void App::drawHome() {
     auto row = [&](const char* k, const std::string& v, unsigned c) {
         ImGui::TextDisabled("%s", k);
         ImGui::SameLine(140 * s);
+        if (phone::touch()) ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(vec(c), "%s", v.c_str());
+        if (phone::touch()) ImGui::PopTextWrapPos();
     };
     row("Motor de audio", st.running ? (st.nullBackend ? "Activo sin hardware (silencioso)" : "Activo - " + st.backend)
                                      : "Detenido",
@@ -573,6 +598,117 @@ void App::drawHome() {
     ImGui::PopStyleColor();
 }
 
+// La misma pantalla en el telefono: una columna y todo a un toque. La canción que se dejó a medias, primero.
+void App::drawPhoneHome() {
+    const auto& P = phone::state();
+    const float s = uiScale(), gap = 10 * s;
+    const phone::Box at{P.at.body.x0, P.at.top.y0, P.at.body.x1, P.at.body.y1};
+    const ImVec2 screen = ImGui::GetMainViewport()->Size;
+    backdrop(ImGui::GetBackgroundDrawList(), ImVec2(0, 0), screen, s);  // tambien detras de la muesca
+    phone::beginBar("##inicio", at, kBg, true);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float W = ImGui::GetContentRegionAvail().x;
+    const bool wide = W > 560 * s;
+    std::function<void()> go;
+
+    litTitle(s);
+    ImGui::TextColored(vec(kVioletHi), "Tu estudio. Tu voz. Tu sonido.");
+    ImGui::Dummy(ImVec2(0, 4 * s));
+
+    std::error_code ec;
+    std::vector<std::string> recent;
+    for (const std::string& r : settings_.recentProjects)
+        if (fs::exists(pathFromUtf8(r), ec)) recent.push_back(r);
+    if (!recent.empty()) {
+        const fs::path last = pathFromUtf8(recent.front());
+        const ProjectGlimpse& gl = glimpseOf(last);
+        const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + W, a.y + (gl.rows > 0 ? 138 : 74) * s), m(a.x + 36 * s, a.y + 37 * s);
+        if (ImGui::InvisibleButton("##seguir", ImVec2(W, b.y - a.y))) go = [this, file = recent.front()] { openProject(file); };
+        fx::tintItem(kGreen);
+        const float pr = fx::pressOf(ImGui::GetItemID());
+        fx::gradientV(dl, a, b, mix(kPanelHi, kGreen, 0.12f + 0.12f * pr), mix(kPanel, kCyan, 0.05f), 15 * s);
+        dl->AddRect(a, b, col(mix(kBorder, kGreen, 0.45f)), 15 * s);
+        fx::gradientV(dl, ImVec2(m.x - 21 * s, m.y - 21 * s), ImVec2(m.x + 21 * s, m.y + 21 * s), mix(kGreen, 0xFFFFFF, 0.16f), mix(kGreen, 0x000000, 0.12f), 21 * s);
+        drawIcon(dl, Icon::Play, m, 20 * s, col(0x0B0D12));
+        const float x = a.x + 68 * s, room = b.x - x - 14 * s;
+        dl->AddText(ImVec2(x, a.y + 15 * s), col(kText2), fitText(("Seguir con esta, de " + ageOf(last)).c_str(), room).c_str());
+        ImGui::PushFont(fonts().semibold);
+        const float big = ImGui::GetFontSize() * 1.25f;
+        dl->AddText(ImGui::GetFont(), big, ImVec2(x, a.y + 34 * s), col(kText), fitText(pathToUtf8(last.stem()).c_str(), room / 1.25f).c_str());
+        ImGui::PopFont();
+        if (gl.rows > 0) {
+            drawGlimpse(dl, gl, ImVec2(a.x + 18 * s, a.y + 72 * s), ImVec2(b.x - 18 * s, b.y - 32 * s), s);
+            dl->AddText(ImVec2(a.x + 14 * s, b.y - 23 * s), col(kText2), glimpseText(gl).c_str());
+        }
+        ImGui::Dummy(ImVec2(0, 2 * s));
+    }
+
+    const ImVec2 hero(wide ? (W - gap) * 0.5f : W, 84 * s), half((W - gap * (wide ? 3 : 1)) / (wide ? 4 : 2), 116 * s);
+    const auto none = [](ImDrawList*, ImVec2, ImVec2, float) {};
+    if (heroCard("##cancion", Icon::Mic, "Canción desde la letra", "Tu letra, con su música y su melodía", hero, kPink, kViolet, none)) go = [this] { openSong(); };
+    if (wide) ImGui::SameLine(0, gap);
+    if (heroCard("##beat", Icon::Keys, "Una instrumental", "Di cómo la quieres, óyela y elige", hero, kViolet, kBlue, none)) go = [this] { openBeat(); };
+    if (phone::card("##voz", Icon::Record, kRed, "Grabar mi voz", "Con metrónomo y todas las tomas que quieras", half)) go = [this] {
+        if (voiceReady()) toast("La pista «Voz» está lista. Pulsa el botón rojo cuando quieras empezar.", kGreen, 8);
+    };
+    ImGui::SameLine(0, gap);
+    if (phone::card("##importar", Icon::Wave, kGreen, "Importar audio", "Canciones, bucles, vídeos o un ZIP", half)) go = [this] {
+        newUntitledProject();
+        requestImportDialog();
+    };
+    if (wide) ImGui::SameLine(0, gap);
+    if (phone::card("##asistente", Icon::Spark, kVioletHi, "El asistente", "Pídeselo con tus palabras", half)) go = [this] {
+        showProducer_ = true;
+        producer_.focusInput = mayFocus();
+    };
+    ImGui::SameLine(0, gap);
+    if (phone::card("##blanco", Icon::Plus, kBlue, "En blanco", "Una canción nueva, desde cero", half)) go = [this] { showNewProject_ = true; };
+
+    if (recent.size() > 1) phone::heading("Tus canciones");
+    std::string forget;
+    for (size_t i = 1; i < std::min<size_t>(recent.size(), 6); ++i) {
+        const fs::path f = pathFromUtf8(recent[i]);
+        ImGui::PushID(recent[i].c_str());
+        if (phone::row("##abrir", Icon::Playlist, kBlue, pathToUtf8(f.stem()).c_str(), ageOf(f).c_str(), 1)) go = [this, file = recent[i]] { openProject(file); };
+        if (ImGui::BeginPopupContextItem("##quitar")) {
+            if (ImGui::MenuItem("Quitar de esta lista (no la borra)")) forget = recent[i];
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+    if (!recent.empty() && phone::row("##todas", Icon::Folder, kBlue, "Mis canciones", "Todas las guardadas aquí: abrir o borrar", 1)) go = [this] { requestOpenProject(); };
+    if (recent.empty() && phone::row("##todas", Icon::Folder, kBlue, "Abrir una canción", "Las guardadas aquí, o un proyecto en ZIP", 1)) go = [this] { requestOpenProject(); };
+    if (!forget.empty()) {
+        std::erase(settings_.recentProjects, forget);
+        std::string err;
+        saveSettings(settings_, err);
+    }
+
+    phone::heading("Con las pistas ya preparadas");
+    constexpr Icon icons[] = {Icon::Mic, Icon::Keys, Icon::Mixer, Icon::Wave};
+    const unsigned colors[] = {kViolet, kYellow, kCyan, kGreen};
+    for (int i = 0; i < int(templates::Kind::Count); ++i) {
+        const auto inf = templates::info(templates::Kind(i));
+        ImGui::PushID(i);
+        if (phone::row("##plantilla", icons[i], colors[i], inf.name, inf.description, 0)) go = [this, i] {
+            std::string err;
+            if (!startFromTemplate(i, err)) toast(err, kRed, 8);
+        };
+        ImGui::PopID();
+    }
+
+    phone::heading("El programa");
+    if (phone::row("##audio", Icon::Gear, kText2, "Sonido y micrófono", nullptr, 1)) showAudioSettings_ = true;
+    if (phone::row("##luces", Icon::Spark, kPink, "Apariencia y luces", nullptr, 1)) showAppearance_ = true;
+    if (phone::row("##acerca", Icon::Monitor, kText2, "Acerca de SURGE STUDIO AI", nullptr, 1)) showAbout_ = true;
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    if (platform::kIsWeb) dimText("Tus canciones y tus audios se guardan solo aquí, en este teléfono: no se suben a ningún sitio.");
+    dimText("Versión %s. RICJURAM STUDIOS.", SURGE_VERSION_STRING);
+    ImGui::Dummy(ImVec2(0, P.in.bottom));
+    ImGui::End();
+    if (go) go();
+}
+
 void App::drawNewProjectDialog() {
     if (showNewProject_) {
         ImGui::OpenPopup("Nuevo proyecto");
@@ -585,7 +721,7 @@ void App::drawNewProjectDialog() {
     if (ImGui::BeginPopupModal("Nuevo proyecto", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextUnformatted("Nombre");
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::IsWindowAppearing() && mayFocus()) ImGui::SetKeyboardFocusHere();
         ImGui::InputText("##name", newProjName_, sizeof newProjName_);
         // En el navegador no hay carpetas que elegir: fuera de la suya no se guarda nada.
         if (platform::kIsWeb) {
@@ -602,18 +738,20 @@ void App::drawNewProjectDialog() {
             }
         }
         ImGui::Spacing();
-        ImGui::TextUnformatted("Frecuencia de muestreo");
-        labelGap(200);
-        ImGui::RadioButton("44,1 kHz", &newProjRate_, 0);
+        const auto label = [this](const char* text) {
+            if (phone::touch() && !narrowScreen()) ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            labelGap(200);
+        };
+        label("Frecuencia de muestreo");
+        ui::radio("44,1 kHz", &newProjRate_, 0);
         ImGui::SameLine();
-        ImGui::RadioButton("48 kHz", &newProjRate_, 1);
-        ImGui::TextUnformatted("Tempo");
-        labelGap(200);
-        ImGui::SetNextItemWidth(120 * s);
+        ui::radio("48 kHz", &newProjRate_, 1);
+        label("Tempo");
+        ImGui::SetNextItemWidth((phone::touch() ? 210 : 120) * s);
         ImGui::InputFloat("BPM##bpm", &newProjBpm_, 1.0f, 10.0f, "%.2f");
         newProjBpm_ = std::clamp(newProjBpm_, 20.0f, 999.0f);
-        ImGui::TextUnformatted("Compás");
-        labelGap(200);
+        label("Compás");
         ImGui::SetNextItemWidth(120 * s);
         ImGui::InputInt2("##ts", newProjTs_);
         newProjTs_[0] = std::clamp(newProjTs_[0], 1, 32);
@@ -632,7 +770,7 @@ void App::drawNewProjectDialog() {
         ImGui::Separator();
         bool ok = newProjName_[0] && newProjDir_[0];
         if (!ok) ImGui::BeginDisabled();
-        if (primaryButton("Crear proyecto", ImVec2(180 * s, 0)) ||
+        if (primaryButton(phone::on() ? "Crearla" : "Crear proyecto", ImVec2(180 * s, 0)) ||
             (ok && ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !ImGui::IsWindowAppearing() && !ImGui::IsItemActive())) {   // y no el Intro con el que se ha pedido
             const auto create = [this, name = std::string(newProjName_), dir = std::string(newProjDir_), rate = newProjRate_ == 0 ? 44100 : 48000, bpm = newProjBpm_, num = newProjTs_[0], den = newProjTs_[1]] {
                 newProject(name, dir, rate, bpm, num, den);
@@ -691,9 +829,9 @@ void App::drawFirstRun() {
         ImGui::TextUnformatted("Frecuencia");
         labelGap(200);
         int r = settings_.sampleRate == 44100 ? 0 : 1;
-        if (ImGui::RadioButton("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
+        if (ui::radio("44,1 kHz", &r, 0)) settings_.sampleRate = 44100;
         ImGui::SameLine();
-        if (ImGui::RadioButton("48 kHz", &r, 1)) settings_.sampleRate = 48000;
+        if (ui::radio("48 kHz", &r, 1)) settings_.sampleRate = 48000;
         if (!platform::kIsWeb) {
         ImGui::TextUnformatted("Búfer");
         labelGap(200);

@@ -9,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include <utility>
 
 #include "dsp/analysis/tempo_key.h"
 #include "engine/audio/media_decoder.h"
@@ -28,6 +29,7 @@
 #include "ui/components/widgets.h"
 #include "ui/fx/fx.h"
 #include "ui/heavy.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/timeline/clip_tools.h"
@@ -899,22 +901,26 @@ std::string detail(const App& app, const Row& r) {
     return t;
 }
 
+// En el teléfono, el tipo de pista va debajo: así el nombre se lee entero.
+float rowHeight(float s) { return (phone::on() ? 100 : phone::touch() ? 56 : 46) * s; }
+
 void rowUi(App& app, Box& b, size_t i, const analysis::TempoResult& group, bool same) {
     Row& r = b.rows[i];
-    const float s = app.uiScale(), h = 46 * s, w = ImGui::GetContentRegionAvail().x, lh = ImGui::GetTextLineHeight();
+    const bool ph = phone::on();
+    const float s = app.uiScale(), h = ph ? 50 * s : rowHeight(s), w = ImGui::GetContentRegionAvail().x, lh = ImGui::GetTextLineHeight();
     const bool narrow = w < 560 * s;
     ImGui::PushID(int(i));
-    const ImVec2 a = ImGui::GetCursorScreenPos(), e(a.x + w, a.y + h);
-    const bool hovered = ImGui::IsMouseHoveringRect(a, e) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    const ImVec2 a = ImGui::GetCursorScreenPos(), e(a.x + w, a.y + h), all(e.x, a.y + rowHeight(s));
+    const bool hovered = ImGui::IsMouseHoveringRect(a, all) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     const bool bad = r.state == State::Failed || r.state == State::Tools, on = r.use && !bad;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, e, col(kText, hovered ? 0.07f : on ? 0.045f : 0.02f), 9 * s);
+    dl->AddRectFilled(a, all, col(kText, hovered ? 0.07f : on ? 0.045f : 0.02f), 9 * s);
 
     const float fh = ImGui::GetFrameHeight();
     ImGui::SetCursorScreenPos(ImVec2(a.x + 9 * s, a.y + (h - fh) * 0.5f));
     ImGui::BeginDisabled(bad || b.wanted);
     bool use = r.use && !bad;
-    if (ImGui::Checkbox("##usar", &use)) r.use = use;
+    if (ui::checkbox("##usar", &use)) r.use = use;
     ImGui::EndDisabled();
     float x = a.x + 9 * s + fh + 8 * s;
     rowButton(app, r, ImVec2(x + 14 * s, a.y + h * 0.5f), s);
@@ -926,9 +932,9 @@ void rowUi(App& app, Box& b, size_t i, const analysis::TempoResult& group, bool 
     // A la derecha: el tipo de pista y, a su lado, lo medido.
     float right = e.x - 9 * s;
     if (!bad && !r.midi && r.words.empty()) {
-        const float cw = narrow ? 112 * s : 142 * s;
-        right -= cw;
-        ImGui::SetCursorScreenPos(ImVec2(right, a.y + (h - fh) * 0.5f));
+        const float cw = ph ? e.x - x - 9 * s : narrow ? 112 * s : 142 * s;
+        if (!ph) right -= cw;
+        ImGui::SetCursorScreenPos(ph ? ImVec2(x, e.y - 1 * s) : ImVec2(right, a.y + (h - fh) * 0.5f));
         ImGui::SetNextItemWidth(cw);
         ImGui::BeginDisabled(!r.use || b.wanted);
         if (beginCombo("##tipo", trackRoleName(r.role))) {
@@ -937,7 +943,7 @@ void rowUi(App& app, Box& b, size_t i, const analysis::TempoResult& group, bool 
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
-        right -= 8 * s;
+        if (!ph) right -= 8 * s;
     }
     if (!narrow && r.item && on) {
         auto put = [&](const std::string& t, unsigned c) {
@@ -967,7 +973,7 @@ void rowUi(App& app, Box& b, size_t i, const analysis::TempoResult& group, bool 
         }
     }
     ImGui::SetCursorScreenPos(a);
-    ImGui::Dummy(ImVec2(w, h));
+    ImGui::Dummy(ImVec2(w, rowHeight(s)));
     ImGui::PopID();
 }
 
@@ -1001,38 +1007,46 @@ void header(App& app, const Box& b, const analysis::TempoResult& t, bool same) {
         if (words) text += text.empty() ? "Una letra" : " y la letra";
         if (text.empty()) text = "Nada elegido";
     }
+    // En el teléfono, lo demás va debajo del título, y el botón a la derecha de las dos líneas.
+    const bool ph = phone::on(), pick = b.rows.size() > 1;
+    const float bw = 84 * s;
+    bool below = ph;
+    const auto beside = [&](float gap) {
+        if (!std::exchange(below, false)) ImGui::SameLine(0, gap * s);
+    };
+    if (ph) ImGui::BeginGroup(), ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - (pick ? bw + 10 * s : 0));
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted(text.c_str());
     ImGui::PopFont();
     if (bad) {
-        ImGui::SameLine(0, 10 * s);
+        beside(10);
         tag((noRoom == bad ? count(bad, "no cabe", "no caben") : count(bad, "no se ha podido abrir", "no se han podido abrir")).c_str(), kYellow);
         ImGui::SetItemTooltip("%s", names.c_str());
     }
     if (import::sure(t)) {
-        ImGui::SameLine(0, 10 * s);
+        beside(10);
         tag(bpmText(t.bpm).c_str(), kVioletHi);
     }
     int key = 0;
     bool minor = false;
     if (import::groupKey(ready(b), key, minor)) {
-        ImGui::SameLine(0, 6 * s);
+        beside(6);
         tag(analysis::projectKeyName(key, minor).c_str(), kCyan);
         ImGui::SetItemTooltip("Tonalidad que suena en estos audios");
     }
     if (busy) {
-        ImGui::SameLine(0, 10 * s);
+        beside(10);
         ImGui::TextDisabled("abriendo %d de %d", int(b.rows.size() - busy) + 1, int(b.rows.size()));
     } else if (b.measuring) {
-        ImGui::SameLine(0, 10 * s);
+        beside(10);
         ImGui::TextDisabled("midiendo el tempo...");
     }
-    if (b.rows.size() > 1) {
+    if (ph) ImGui::PopTextWrapPos(), ImGui::EndGroup();
+    if (pick) {
         const char* l = "Todos";
         bool all = true;
         for (const Row& r : b.rows) all = all && (r.use || !r.usable());
         if (all) l = "Ninguno";
-        const float bw = 84 * s;
         ImGui::SameLine(0, 10 * s);
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw));
         if (ImGui::Button(l, ImVec2(bw, 0)))
@@ -1064,9 +1078,9 @@ void options(App& app, Box& b, const analysis::TempoResult& t) {
     const float s = app.uiScale(), label = 84 * s;
     const Project& P = app.project_;
     auto line = [&](const char* name) {
-        ImGui::AlignTextToFramePadding();
+        if (!phone::on()) ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", name);
-        ImGui::SameLine(label + ImGui::GetStyle().WindowPadding.x);
+        if (!phone::on()) ImGui::SameLine(label + ImGui::GetStyle().WindowPadding.x);
     };
     size_t audio = 0;
     for (const Row& r : b.rows) audio += r.use && r.usable() && r.file.kind != Kind::Midi && r.words.empty();
@@ -1116,7 +1130,7 @@ void options(App& app, Box& b, const analysis::TempoResult& t) {
                 for (const auto& r : items) other = other || (r.keyKnown && r.role != TrackRole::Drums && import::semitonesBetween(r.key, r.minor, k % 12, k >= 12) != 0);
         if (other) {
             line("Tono");
-            ImGui::Checkbox(("Subir o bajar lo melódico a la tonalidad de la canción (" + P.key + ")").c_str(), &b.matchKey);
+            ui::checkbox(("Subir o bajar lo melódico a la tonalidad de la canción (" + P.key + ")").c_str(), &b.matchKey);
         } else {
             b.matchKey = false;
         }
@@ -1152,7 +1166,7 @@ void windowUi(App& app, Box& b) {
     if (ImGui::BeginChild("##lista", ImVec2(0, std::max(110 * s, ImGui::GetContentRegionAvail().y - foot)))) {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * s, 5 * s));
         ImGuiListClipper clip;
-        clip.Begin(int(b.rows.size()), 46 * s + 5 * s);
+        clip.Begin(int(b.rows.size()), rowHeight(s) + 5 * s);
         while (clip.Step())
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) rowUi(app, b, size_t(i), t, same);
         ImGui::PopStyleVar();
@@ -1171,7 +1185,7 @@ void windowUi(App& app, Box& b) {
         n += r.use && r.usable();
         if (r.use && r.item) bytes += double(r.item->buffer->frames) * r.item->buffer->numChannels() * 4;
     }
-    const float bh = 38 * s;
+    const float bh = tap(38 * s);
     if (ImGui::Button("Cancelar", ImVec2(120 * s, bh))) open = false;
     ImGui::SameLine(0, 10 * s);
     if (bytes > (platform::kIsWeb ? 0.6e9 : 3e9)) {
@@ -1260,6 +1274,8 @@ void window(App& app) {
                 if (r.path == playing) app.stopPreview();
     }
 }
+
+bool open() { return shownBox() != nullptr; }
 
 void reset() {
     for (const auto& b : g_boxes) discard(*b);

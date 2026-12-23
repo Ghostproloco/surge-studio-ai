@@ -8,6 +8,8 @@
 
 #include "imgui_internal.h"
 #include "ui/fx/fx.h"
+#include "ui/mobile/finger.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 
@@ -16,6 +18,8 @@ namespace surge::ui {
 using namespace surge::theme;
 
 static ImVec2 operator+(ImVec2 a, ImVec2 b) { return ImVec2(a.x + b.x, a.y + b.y); }
+
+float tap(float px) { return phone::touch() ? std::max(px, 44 * ImGui::GetFontSize() / 15.0f) : px; }
 
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 color) {
     const float h = s * 0.5f;
@@ -155,6 +159,23 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 color) {
         case Icon::Up:
             dl->AddTriangleFilled(c + ImVec2(-h * 0.55f, h * 0.3f), c + ImVec2(h * 0.55f, h * 0.3f),
                                   c + ImVec2(0, -h * 0.45f), color);
+            break;
+        case Icon::Down:
+            dl->AddTriangleFilled(c + ImVec2(-h * 0.55f, -h * 0.3f), c + ImVec2(0, h * 0.45f), c + ImVec2(h * 0.55f, -h * 0.3f), color);
+            break;
+        case Icon::Pencil:
+            dl->AddQuadFilled(c + ImVec2(h * 0.30f, -h * 0.66f), c + ImVec2(h * 0.66f, -h * 0.30f), c + ImVec2(-h * 0.24f, h * 0.60f), c + ImVec2(-h * 0.60f, h * 0.24f), color);
+            dl->AddTriangleFilled(c + ImVec2(-h * 0.66f, h * 0.34f), c + ImVec2(-h * 0.34f, h * 0.66f), c + ImVec2(-h * 0.76f, h * 0.76f), color);
+            break;
+        case Icon::Share:
+            dl->AddLine(c + ImVec2(0, -h * 0.72f), c + ImVec2(0, h * 0.22f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(-h * 0.32f, -h * 0.40f), c + ImVec2(0, -h * 0.74f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(h * 0.32f, -h * 0.40f), c + ImVec2(0, -h * 0.74f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(-h * 0.24f, -h * 0.14f), c + ImVec2(-h * 0.52f, -h * 0.14f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(-h * 0.52f, -h * 0.18f), c + ImVec2(-h * 0.52f, h * 0.70f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(-h * 0.56f, h * 0.70f), c + ImVec2(h * 0.56f, h * 0.70f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(h * 0.52f, h * 0.70f), c + ImVec2(h * 0.52f, -h * 0.18f), color, t * 1.2f);
+            dl->AddLine(c + ImVec2(h * 0.24f, -h * 0.14f), c + ImVec2(h * 0.52f, -h * 0.14f), color, t * 1.2f);
             break;
         case Icon::Trash:
             dl->AddRect(c + ImVec2(-h * 0.42f, -h * 0.4f), c + ImVec2(h * 0.42f, h * 0.65f), color, 1.0f, 0, t);
@@ -302,6 +323,7 @@ bool faderDb(const char* id, float* db, ImVec2 size, bool* started) {
     ImGui::PushID(id);
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##f", size);
+    finger::item(finger::Under::SlideY);
     bool changed = false;
     if (started) *started = ImGui::IsItemActivated();
     const float trackTop = p.y + 6, trackBot = p.y + size.y - 6, trackH = trackBot - trackTop;
@@ -360,6 +382,7 @@ bool panKnob(const char* id, float* pan, float d, bool* started) {
     ImGui::PushID(id);
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##k", ImVec2(d, d));
+    finger::item(finger::Under::Grab);
     bool changed = false;
     if (started) *started = ImGui::IsItemActivated();
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
@@ -463,6 +486,7 @@ bool primaryButton(const char* label, ImVec2 size) {
     if (size.x == 0) size.x = ts.x + 34 * s;
     if (size.y == 0) size.y = 32 * s;
     size = ImGui::CalcItemSize(size, 0, 0);
+    size.y = tap(size.y);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool hit = ImGui::InvisibleButton(label, size);
     const bool off = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
@@ -485,9 +509,139 @@ bool primaryButton(const char* label, ImVec2 size) {
     return hit;
 }
 
-bool sideButton(const char* label, float width) { return ImGui::Button(label, ImVec2(width, 32 * ImGui::GetFontSize() / 15.0f)); }
+bool sideButton(const char* label, float width) { return ImGui::Button(label, ImVec2(width, tap(32 * ImGui::GetFontSize() / 15.0f))); }
+
+// Una marca (cuadrada o redonda) con su texto al lado. Se pulsa toda la fila.
+static bool mark(const char* label, bool on, bool round) {
+    const float s = ImGui::GetFontSize() / 15.0f, d = 24 * s, gap = 10 * s;
+    const char* const end = ImGui::FindRenderedTextEnd(label);
+    const float room = std::max(40 * s, ImGui::GetContentRegionAvail().x - d - gap);
+    const ImVec2 ts = end == label ? ImVec2(0, 0) : ImGui::CalcTextSize(label, end, false, room);
+    const ImVec2 size(d + (ts.x > 0 ? gap + ts.x : 0) + 2 * s, std::max(tap(0), ts.y + 8 * s)), p = ImGui::GetCursorScreenPos();
+    const bool hit = ImGui::InvisibleButton(label, size);
+    const bool off = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 a(p.x, p.y + (size.y - d) * 0.5f), b(a.x + d, a.y + d), c(a.x + d * 0.5f, a.y + d * 0.5f);
+    const float r = round ? d * 0.5f : 7 * s, al = off ? 0.45f : 1.0f;
+    if (on && !round) fx::gradientV(dl, a, b, mix(kViolet, 0xFFFFFF, 0.14f), mix(kViolet, 0x000000, 0.10f), r, al);
+    else dl->AddRectFilled(a, b, col(currentPalette().light ? kPanelHi : kBg, al), r), dl->AddRect(a, b, col(on ? kViolet : kBorderHi, al), r, 0, on ? 2 * s : 1.3f * s);
+    if (on && round) dl->AddCircleFilled(c, d * 0.27f, col(kViolet, al));
+    else if (on) drawIcon(dl, Icon::Check, c, 16 * s, col(textOnAccent(), al));
+    if (ts.x > 0) dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(b.x + gap, p.y + (size.y - ts.y) * 0.5f), col(kText, al), label, end, room);
+    return hit;
+}
+bool checkbox(const char* label, bool* v) {
+    if (!phone::touch()) return ImGui::Checkbox(label, v);
+    if (!mark(label, *v, false)) return false;
+    *v = !*v;
+    return true;
+}
+bool radio(const char* label, bool on) { return phone::touch() ? mark(label, on, true) : ImGui::RadioButton(label, on); }
+bool radio(const char* label, int* v, int value) {
+    if (!phone::touch()) return ImGui::RadioButton(label, v, value);
+    if (!mark(label, *v == value, true) || *v == value) return false;
+    *v = value;
+    return true;
+}
+bool smallButton(const char* label) {
+    if (!phone::touch()) return ImGui::SmallButton(label);
+    const float s = ImGui::GetFontSize() / 15.0f;  // se ve de 36 y se pulsa en 44
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(11 * s, 10.5f * s));
+    const bool hit = ImGui::Button(label);
+    ImGui::PopStyleVar();
+    return hit;
+}
 
 float buttonWidth(const char* label) { return ImGui::CalcTextSize(label, nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x; }
+float markWidth(const char* label) {
+    const float s = ImGui::GetFontSize() / 15.0f, w = ImGui::CalcTextSize(label, nullptr, true).x;
+    return phone::touch() ? 36 * s + w : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + w;
+}
+void alignLabel() {
+    if (phone::touch()) ImGui::AlignTextToFramePadding();
+}
+bool fineTune(float* v, float lo, float hi, float def, bool log, const std::string& text) {
+    const bool asked = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    if (!phone::touch()) {
+        if (!asked || *v == def) return false;
+        *v = def;
+        return true;
+    }
+    if (asked) ImGui::OpenPopup("##fino");
+    if (!ImGui::BeginPopup("##fino")) return false;
+    bool hit = false;
+    const float s = ImGui::GetFontSize() / 15.0f, gap = ImGui::GetStyle().ItemSpacing.x, w = phone::on() ? (ImGui::GetContentRegionAvail().x - 3 * gap) / 4 : 64 * s;
+    ImGui::PushFont(fonts().semibold);
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopFont();
+    constexpr struct {
+        const char* label;
+        float by;  // de todo su recorrido
+    } steps[] = {{"\u2212\u2212", -0.1f}, {"\u2212", -0.01f}, {"+", 0.01f}, {"++", 0.1f}};
+    for (const auto& st : steps) {
+        if (&st != steps) ImGui::SameLine();
+        if (!ImGui::Button(st.label, ImVec2(w, 52 * s))) continue;
+        *v = std::clamp(log && lo > 0 ? *v * std::pow(hi / lo, st.by) : *v + (hi - lo) * st.by, std::min(lo, hi), std::max(lo, hi));
+        hit = true;
+    }
+    if (ImGui::MenuItem("Como venía", nullptr, false, *v != def)) *v = def, hit = true;
+    ImGui::EndPopup();
+    return hit;
+}
+bool colorSquare(const char* label, unsigned* rgb) {
+    if (!phone::touch()) {
+        float c[3] = {float((*rgb >> 16) & 0xFF) / 255.0f, float((*rgb >> 8) & 0xFF) / 255.0f, float(*rgb & 0xFF) / 255.0f};
+        if (!ImGui::ColorEdit3(label, c, ImGuiColorEditFlags_NoInputs)) return false;
+        *rgb = (unsigned(c[0] * 255 + 0.5f) << 16) | (unsigned(c[1] * 255 + 0.5f) << 8) | unsigned(c[2] * 255 + 0.5f);
+        return true;
+    }
+    const float s = ImGui::GetFontSize() / 15.0f, d = tap(0);
+    const auto square = [&](const char* id, unsigned c, bool on) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const bool hit = ImGui::InvisibleButton(id, ImVec2(d, d));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(p.x + 3 * s, p.y + 3 * s), ImVec2(p.x + d - 3 * s, p.y + d - 3 * s), col(c), 9 * s);
+        if (on) dl->AddRect(p, ImVec2(p.x + d, p.y + d), col(kText), 11 * s, 0, 2 * s);
+        return hit;
+    };
+    ImGui::PushID(label);
+    if (square("##color", *rgb, false)) ImGui::OpenPopup("##colores");
+    if (*label != '#') {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));
+    }
+    bool changed = false;
+    if (ImGui::BeginPopup("##colores")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6 * s, 6 * s));
+        const int cols = phone::on() ? std::max(1, int((ImGui::GetContentRegionAvail().x + 6 * s) / (d + 6 * s))) : 6;
+        for (int i = 0; i < 24; ++i) {
+            if (i % cols) ImGui::SameLine();
+            ImGui::PushID(i);
+            const unsigned c = fx::huePalette(float(i) / 24, currentPalette().light);
+            if (square("##c", c, c == *rgb)) *rgb = c, changed = true, ImGui::CloseCurrentPopup();
+            ImGui::PopID();
+        }
+        ImGui::PopStyleVar();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return changed;
+}
+TallRows::TallRows() {
+    const float y = ImGui::GetStyle().ItemSpacing.y;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, phone::touch() ? std::max(y, tap(0) - ImGui::GetTextLineHeight()) : y));
+}
+TallRows::~TallRows() { ImGui::PopStyleVar(); }
+std::string noKeys(std::string t) {
+    if (!phone::touch()) return t;
+    for (size_t a; (a = t.find(" (Ctrl+")) != std::string::npos;) {
+        const size_t b = t.find(')', a);
+        t.erase(a, b == std::string::npos ? b : b + 1 - a);
+    }
+    return t;
+}
+const char* keys(const char* shortcut) { return phone::touch() ? nullptr : shortcut; }
 
 MenuStyle::MenuStyle() {
     const float s = ImGui::GetFontSize() / 15.0f;
@@ -559,7 +713,20 @@ static void keepInside(const char* name, const ImGuiWindow* w, bool appearing, f
     if (at.x != pos.x || at.y != pos.y) ImGui::SetNextWindowPos(ImFloor(at));
 }
 
+bool moreButton(const char* id) {
+    const float s = ImGui::GetFontSize() / 15.0f, h = std::max(ImGui::GetFrameHeight(), tap(0)), w = 36 * s;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool hit = ImGui::InvisibleButton(id, ImVec2(w, h));
+    for (int i = -1; i <= 1; ++i) ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + w * 0.5f + float(i) * 6 * s, p.y + h * 0.5f), 2 * s, col(kText2), 12);
+    return hit;
+}
+
+bool beginPanel(const char* name, bool* open, Icon icon, ImGuiWindowFlags flags) {
+    return phone::on() ? phone::begin(name, open, icon, flags) : ImGui::Begin(name, open, flags);
+}
+
 bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindowFlags flags) {
+    if (phone::on()) return phone::begin(name, open, icon, flags);
     const float s = ImGui::GetFontSize() / 15.0f;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     // Hueco de trabajo: el nodo central del acoplamiento (la playlist); si no hay, toda la ventana.
@@ -766,8 +933,62 @@ std::string fitPath(const std::string& full, float width) {
     return fitText(("..." + (last == std::string::npos ? path : path.substr(last))).c_str(), width);
 }
 
+// En el teléfono no hay sitio para el nombre de un campo a su derecha: va encima, y el campo ocupa lo que se le pide o todo el ancho.
+static bool named(const char* label) { return phone::on() && ImGui::FindRenderedTextEnd(label) != label; }
+static float askedWidth() {
+    const float room = ImGui::GetContentRegionAvail().x;
+    return GImGui->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth ? std::min(ImGui::CalcItemWidth(), room) : room;
+}
+// Escribe el nombre y deja el cursor debajo. Lo que vaya al lado queda a la altura del campo; y si es otro campo, los nombres quedan iguales.
+static void nameAbove(const char* label) {
+    static struct {
+        ImGuiID window = 0;
+        int frame = 0;
+        float name = 0, field = 0, end = 0;
+    } last;
+    const float s = ImGui::GetFontSize() / 15.0f;
+    ImGuiWindow* const w = ImGui::GetCurrentWindow();
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    if (w->DC.IsSameLine && last.window == w->ID && last.frame == ImGui::GetFrameCount() && std::fabs(at.y - last.field) < 1) at = ImVec2(std::max(at.x, last.end + 10 * s), last.name);
+    ImGui::SetCursorScreenPos(at);
+    w->DC.CurrLineTextBaseOffset = 0;
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
+    ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));
+    ImGui::PopStyleColor();
+    last = {w->ID, ImGui::GetFrameCount(), at.y, ImGui::GetItemRectMax().y + 3 * s, ImGui::GetItemRectMax().x};
+    ImGui::SetCursorScreenPos(ImVec2(at.x, last.field));
+}
+
+const char* titled(const char* label) {
+    if (!named(label)) return label;
+    static std::string hidden;
+    hidden = std::string("##") + label;
+    const float w = askedWidth();
+    nameAbove(label);
+    ImGui::SetNextItemWidth(w);
+    return hidden.c_str();
+}
+
 bool beginCombo(const char* label, const char* preview, ImGuiComboFlags flags) {
     const ImGuiWindow* win = ImGui::GetCurrentWindow();
+    if (named(label) && !win->SkipItems) {
+        const float w = askedWidth(), h = ImGui::GetFrameHeight(), s = ImGui::GetFontSize() / 15.0f;
+        nameAbove(label);
+        const ImVec2 p = win->DC.CursorPos, q(p.x + w, p.y + h);
+        const bool hit = ImGui::InvisibleButton(label, ImVec2(w, h));
+        const ImGuiID popup = ImHashStr("##combo", 0, ImGui::GetItemID());
+        const ImGuiStyle& st = ImGui::GetStyle();
+        win->DrawList->AddRectFilled(p, q, ImGui::GetColorU32(ImGuiCol_FrameBg), st.FrameRounding);
+        win->DrawList->AddRect(p, q, ImGui::GetColorU32(ImGuiCol_Border), st.FrameRounding);
+        win->DrawList->AddText(ImVec2(p.x + st.FramePadding.x, p.y + st.FramePadding.y), ImGui::GetColorU32(ImGuiCol_Text), fitText(preview ? preview : "", w - 2 * st.FramePadding.x - 16 * s).c_str());
+        const ImVec2 m(q.x - 16 * s, p.y + h * 0.5f);
+        const ImVec2 v[3] = {ImVec2(m.x - 4 * s, m.y - 2 * s), ImVec2(m.x, m.y + 2 * s), ImVec2(m.x + 4 * s, m.y - 2 * s)};
+        win->DrawList->AddPolyline(v, 3, ImGui::GetColorU32(vec(kText2)), 0, 1.6f * s);
+        if (hit) ImGui::OpenPopupEx(popup);
+        if (!ImGui::BeginPopupEx(popup, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) return false;
+        ++GImGui->BeginComboDepth;  // lo cierra EndCombo, como a los demás
+        return true;
+    }
     const ImVec2 p = win->DC.CursorPos;
     const float w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight(), s = ImGui::GetFontSize() / 15.0f, room = std::min(h, 22 * s);
     ImDrawList* dl = win->DrawList;
@@ -802,7 +1023,7 @@ bool combo(const char* label, int* value, const char* const items[], int count) 
 bool segmented(const char* id, int* value, const char* const items[], int count, float width) {
     const float s = ImGui::GetFontSize() / 15.0f;
     if (width <= 0) width = ImGui::GetContentRegionAvail().x + width;
-    const float h = 30 * s, r = 8 * s, air = 12 * s;
+    const float h = tap(30 * s), r = 8 * s, air = 12 * s;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // Partes iguales si caben los textos; si no, a cada uno lo suyo; y si tampoco, en varias filas. Cortados no se sabe que se elige.
@@ -882,6 +1103,16 @@ void tag(const char* text, unsigned color) {
     ImGui::Dummy(size);
 }
 
+// Dónde está el tirador de un deslizador de ImGui: su mismo recorrido, con un margen de 2 px y medio tirador a cada lado.
+static float grabAt(float x0, float x1, double v, double l, double h, bool whole, ImGuiSliderFlags flags) {
+    const float usable = x1 - x0 - 4.0f, least = ImGui::GetStyle().GrabMinSize;
+    const float grab = std::min(whole ? std::max(usable / float(std::abs(h - l) + 1), least) : least, usable);
+    const float a = x0 + 2 + grab * 0.5f, b = x1 - 2 - grab * 0.5f;
+    if (h == l) return a;
+    const double t = (flags & ImGuiSliderFlags_Logarithmic) && l > 0 ? std::log(v / l) / std::log(h / l) : (v - l) / (h - l);
+    return a + (b - a) * float(t);
+}
+
 bool barSlider(const char* label, float* value, float lo, float hi, float rest, const char* format, ImGuiSliderFlags flags) {
     const float s = ImGui::GetFontSize() / 15.0f, w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight(), r = ImGui::GetStyle().FrameRounding;
     const ImVec2 p = ImGui::GetCursorScreenPos(), e(p.x + w, p.y + h);
@@ -902,6 +1133,8 @@ bool barSlider(const char* label, float* value, float lo, float hi, float rest, 
     for (ImGuiCol c : {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive}) ImGui::PushStyleColor(c, 0);
     const bool changed = ImGui::SliderFloat(label, value, lo, hi, format, flags);
     ImGui::PopStyleColor(5);
+    const ImVec2 grip(grabAt(p.x, e.x, std::clamp(double(*value), double(lo), double(hi)), lo, hi, false, flags), (p.y + e.y) * 0.5f);
+    finger::item(finger::Under::SlideX, &grip);
     return changed;
 }
 
@@ -910,6 +1143,12 @@ bool barSlider(const char* label, float* value, float lo, float hi, float rest, 
 static bool slider(const char* label, ImGuiDataType type, void* v, const void* lo, const void* hi, const char* fmt, ImGuiSliderFlags flags) {
     ImGuiWindow* win = ImGui::GetCurrentWindow();
     if (win->SkipItems) return false;
+    if (named(label)) {
+        const float w = askedWidth();
+        nameAbove(label);
+        ImGui::SetNextItemWidth(w);
+        return slider((std::string("##") + label).c_str(), type, v, lo, hi, fmt, flags);
+    }
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImGuiID id = win->GetID(label);
     const ImVec2 a = win->DC.CursorPos, b(a.x + ImGui::CalcItemWidth(), a.y + ImGui::GetFrameHeight());
@@ -930,15 +1169,10 @@ static bool slider(const char* label, ImGuiDataType type, void* v, const void* l
         const bool whole = type == ImGuiDataType_S32;
         auto num = [&](const void* p) { return whole ? double(*static_cast<const int*>(p)) : double(*static_cast<const float*>(p)); };
         const double l = num(lo), h = num(hi), x = std::clamp(num(v), std::min(l, h), std::max(l, h));
-        // El mismo recorrido que usa ImGui para arrastrar: margen de 2 px y medio tirador a cada lado.
-        const float usable = b.x - a.x - 4.0f, grab = std::min(whole ? std::max(usable / float(std::abs(h - l) + 1), st.GrabMinSize) : st.GrabMinSize, usable);
-        const float x0 = a.x + 2 + grab * 0.5f, x1 = b.x - 2 - grab * 0.5f;
-        auto at = [&](double q) {
-            if (h == l) return x0;
-            const double t = (flags & ImGuiSliderFlags_Logarithmic) && l > 0 ? std::log(q / l) / std::log(h / l) : (q - l) / (h - l);
-            return x0 + (x1 - x0) * float(t);
-        };
+        auto at = [&](double q) { return grabAt(a.x, b.x, q, l, h, whole, flags); };
         const float s = ImGui::GetFontSize() / 15.0f, px = at(x);
+        const ImVec2 grip(px, (a.y + b.y) * 0.5f);
+        finger::item(finger::Under::SlideX, &grip);
         const bool centred = l < 0 && h > 0 && std::min(-l, h) > 0.5 * std::max(-l, h);  // +-24 dB: desde el cero
         const float from = centred ? at(0) : a.x + 2, y0 = a.y + 2, y1 = b.y - 2;
         const bool lt = theme::currentPalette().light, off = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
@@ -980,8 +1214,28 @@ bool sliderInt(const char* label, int* v, int lo, int hi, const char* fmt, ImGui
 }
 
 void helpMarker(const char* text) {
-    ImGui::TextDisabled("(?)");
-    ImGui::SetItemTooltip("%s", text);
+    if (!phone::touch()) {
+        ImGui::TextDisabled("(?)");
+        ImGui::SetItemTooltip("%s", text);
+        return;
+    }
+    const float s = ImGui::GetFontSize() / 15.0f, d = 30 * s;
+    ImGui::PushID(text);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton("##ayuda", ImVec2(d, tap(0)))) ImGui::OpenPopup("ayuda");
+    const ImVec2 c(p.x + d * 0.5f, p.y + tap(0) * 0.5f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddCircle(c, 10 * s, col(kText2), 0, 1.4f * s);
+    dl->AddText(ImVec2(c.x - ImGui::CalcTextSize("?").x * 0.5f, c.y - ImGui::GetTextLineHeight() * 0.5f), col(kText2), "?");
+    if (ImGui::BeginPopup("ayuda")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * s, 6 * s));
+        ImGui::PushTextWrapPos(phone::on() ? 0.0f : 340 * s);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleVar();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
 }
 
 void pendingBadge(const char* text) {

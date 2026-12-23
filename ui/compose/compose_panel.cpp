@@ -8,6 +8,7 @@
 #include "services/compose/compose.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/theme/theme.h"
 
 namespace surge {
@@ -123,8 +124,9 @@ void drawCompose(App& app) {
         ImGui::End();
         return;
     }
-    ImGui::TextColored(vec(kViolet), "Composición por reglas");
-    ImGui::TextWrapped("Crea acordes, bajo, batería y melodía en pistas de instrumento, en el compás donde está el "
+    if (!phone::on()) ImGui::TextColored(vec(kViolet), "Composición por reglas");
+    if (phone::on()) ImGui::TextWrapped("Acordes, bajo, batería y melodía hechos por reglas de armonía y ritmo, en el compás donde está el cursor. Luego se retocan nota a nota.");
+    else ImGui::TextWrapped("Crea acordes, bajo, batería y melodía en pistas de instrumento, en el compás donde está el "
                        "cursor. Son reglas de armonía y ritmo (no un modelo entrenado): todo se puede editar después "
                        "en el piano roll y cada cosa se deshace con Ctrl+Z.");
     if (!app.hasProject_) {
@@ -133,13 +135,22 @@ void drawCompose(App& app) {
         return;
     }
     app.composeSync();
+    // En el teléfono, el botón de crear se queda abajo: no hay que recorrerlo todo para llegar a él.
+    const bool ph = phone::on();
+    const auto create = [&] {
+        if (!ui::primaryButton("Crear las partes marcadas", ImVec2(-1, 0))) return;
+        std::string err;
+        if (!app.composeAll(err)) app.toast(err, kRed, 6);
+        else app.toast("Partes creadas: dale al play", kGreen, 4);
+    };
+    if (ph) ImGui::BeginChild("##partes", ImVec2(0, -(tap(0) + ImGui::GetStyle().ItemSpacing.y)));
     ImGui::Separator();
 
     // ---- Tonalidad y progresion ----
     ImGui::TextColored(vec(kCyan), "Armonía");
     {
         ImGui::SetNextItemWidth(90 * s);
-        if (ui::beginCombo("##tonica", pitch::pitchClassName(C.s.key))) {
+        if (ui::beginCombo(ph ? "Tonalidad##tonica" : "##tonica", pitch::pitchClassName(C.s.key))) {
             for (int k = 0; k < 12; ++k)
                 if (ImGui::Selectable(pitch::pitchClassName(k), k == C.s.key)) C.s.key = k;
             ImGui::EndCombo();
@@ -148,7 +159,7 @@ void drawCompose(App& app) {
         int minor = compose::isMinorScale(C.s.scale) ? 1 : 0;
         ImGui::SetNextItemWidth(110 * s);
         const char* modes[] = {"mayor", "menor"};
-        if (ui::combo("Tonalidad", &minor, modes, 2)) {
+        if (ui::combo(ph ? "Modo" : "Tonalidad", &minor, modes, 2)) {
             C.s.scale = minor ? pitch::Scale::Minor : pitch::Scale::Major;
             if (C.preset >= 0) {
                 const auto& pr = compose::progressionPresets()[size_t(C.preset)];
@@ -156,7 +167,7 @@ void drawCompose(App& app) {
             }
         }
         if (!app.project_.key.empty()) {
-            ImGui::SameLine();
+            if (!ph) ImGui::SameLine();
             ImGui::TextDisabled("(la del proyecto: %s)", app.project_.key.c_str());
         }
     }
@@ -174,8 +185,8 @@ void drawCompose(App& app) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SetNextItemWidth(260 * s);
-    if (ImGui::InputText("Acordes", C.prog, sizeof C.prog)) C.preset = -1;
+    ImGui::SetNextItemWidth(ph ? ImGui::GetContentRegionAvail().x - 40 * s : 260 * s);
+    if (ImGui::InputText(titled("Acordes"), C.prog, sizeof C.prog)) C.preset = -1;
     ImGui::SameLine();
     helpMarker("Con grados: I V vi IV, i VI III VII, ii7 V7 Imaj7, bVII, IV/I (mayúscula = mayor, minúscula = "
                "menor). O con nombres: Am F C G, Lam Fa Do Sol, C/E, F#m7, Bbmaj7, Dsus4.");
@@ -193,22 +204,23 @@ void drawCompose(App& app) {
     }
     ImGui::SetNextItemWidth(120 * s);
     ui::sliderInt("Compases por acorde", &C.s.barsPerChord, 1, 4);
-    ImGui::SameLine();
+    sameLineIfFits(160 * s);
     ImGui::SetNextItemWidth(120 * s);
     ui::sliderInt("Repeticiones", &C.s.repeats, 1, 8);
 
     // ---- Partes ----
     ImGui::Separator();
     auto partHeader = [&](PartKind k, unsigned color, const char* text) {
-        ImGui::Checkbox((std::string("##part") + compose::partKindKey(k)).c_str(), &C.part[int(k)]);
+        ui::checkbox((std::string("##part") + compose::partKindKey(k)).c_str(), &C.part[int(k)]);
         ImGui::SameLine();
+        alignLabel();
         ImGui::TextColored(vec(color), "%s", text);
     };
     auto partButton = [&](PartKind k) {
         ImGui::SameLine();
         ImGui::PushID(int(k));
         const bool replace = C.replaceLast && app.project_.findClip(C.lastClip[int(k)]);
-        if (ImGui::SmallButton(replace ? "Sustituir" : "Crear")) {
+        if (ui::smallButton(replace ? "Sustituir" : "Crear")) {
             std::string err;
             if (!app.composePart(k, err)) app.toast(err, kRed, 6);
             else app.toast(std::string(compose::partKindName(k)) + (replace ? " cambiada" : " creada"), kGreen, 3);
@@ -261,23 +273,24 @@ void drawCompose(App& app) {
         }
         const int bpm = compose::drumStyleBpm(C.s.drumStyle);
         if (std::lround(app.project_.bpm) != bpm) {
-            ImGui::SameLine();
             char b[48];
             std::snprintf(b, sizeof b, "Tempo a %d bpm", bpm);
-            if (ImGui::SmallButton(b)) app.setTempo(bpm);
+            sameLineIfFits(buttonWidth(b));
+            if (ui::smallButton(b)) app.setTempo(bpm);
         }
-        ImGui::Checkbox("Redobles cada 4 compases", &C.s.drums.fills);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(110 * s);
+        ui::checkbox("Redobles cada 4 compases", &C.s.drums.fills);
+        sameLineIfFits(160 * s);
+        ImGui::SetNextItemWidth((ph ? 160 : 110) * s);
         float sw = C.s.drums.swing * 100.0f;
         if (ui::sliderFloat("Swing", &sw, 0, 100, "%.0f %%")) C.s.drums.swing = sw / 100.0f;
-        ImGui::SetNextItemWidth(110 * s);
+        if (ph) sameLineIfFits(140 * s);
+        ImGui::SetNextItemWidth((ph ? 140 : 110) * s);
         float hu = C.s.drums.humanize * 100.0f;
         if (ui::sliderFloat("Humanizar", &hu, 0, 100, "%.0f %%")) C.s.drums.humanize = hu / 100.0f;
-        ImGui::SameLine();
+        sameLineIfFits(170 * s);
         int seed = int(C.s.drums.seed);
-        ImGui::SetNextItemWidth(90 * s);
-        if (ImGui::InputInt("Variación##bat", &seed)) C.s.drums.seed = uint32_t(std::clamp(seed, 1, 99999));
+        ImGui::SetNextItemWidth((phone::touch() ? 170 : 90) * s);
+        if (ImGui::InputInt(titled("Variación##bat"), &seed)) C.s.drums.seed = uint32_t(std::clamp(seed, 1, 99999));
     }
     ImGui::Unindent();
 
@@ -288,12 +301,12 @@ void drawCompose(App& app) {
         ImGui::SetNextItemWidth(160 * s);
         float d = C.s.melody.density * 100.0f;
         if (ui::sliderFloat("Notas", &d, 0, 100, d < 34 ? "pocas" : d < 67 ? "normal" : "muchas")) C.s.melody.density = d / 100.0f;
-        ImGui::SameLine();
+        sameLineIfFits(170 * s);
         int seed = int(C.s.melody.seed);
-        ImGui::SetNextItemWidth(90 * s);
-        if (ImGui::InputInt("Variación##mel", &seed)) C.s.melody.seed = uint32_t(std::clamp(seed, 1, 99999));
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Otra melodía")) {
+        ImGui::SetNextItemWidth((phone::touch() ? 170 : 90) * s);
+        if (ImGui::InputInt(titled("Variación##mel"), &seed)) C.s.melody.seed = uint32_t(std::clamp(seed, 1, 99999));
+        sameLineIfFits(buttonWidth("Otra melodía"));
+        if (ui::smallButton("Otra melodía")) {
             C.s.melody.seed = C.s.melody.seed % 99999 + 1;
             const bool keep = C.replaceLast;
             C.replaceLast = app.project_.findClip(C.lastClip[int(PartKind::Melody)]) != nullptr;
@@ -303,7 +316,7 @@ void drawCompose(App& app) {
         }
         int lo = C.s.melody.low, hi = C.s.melody.high;
         ImGui::SetNextItemWidth(220 * s);
-        if (ImGui::DragIntRange2("Registro", &lo, &hi, 0.2f, 36, 96, "%d", "%d")) {
+        if (ImGui::DragIntRange2(titled("Registro"), &lo, &hi, 0.2f, 36, 96, "%d", "%d")) {
             C.s.melody.low = std::clamp(lo, 36, 84);
             C.s.melody.high = std::clamp(hi, C.s.melody.low + 12, 96);
         }
@@ -313,13 +326,10 @@ void drawCompose(App& app) {
     ImGui::Unindent();
 
     ImGui::Separator();
-    ImGui::Checkbox("Sustituir lo último generado (en lugar de añadir otro clip)", &C.replaceLast);
+    ui::checkbox("Sustituir lo último generado (en lugar de añadir otro clip)", &C.replaceLast);
     ImGui::TextDisabled("Se pone en el compás %s.", app.formatBarsBeats(barAtCursor(app)).c_str());
-    if (ui::primaryButton("Crear las partes marcadas", ImVec2(-1, 0))) {
-        std::string err;
-        if (!app.composeAll(err)) app.toast(err, kRed, 6);
-        else app.toast("Partes creadas: dale al play", kGreen, 4);
-    }
+    if (ph) ImGui::EndChild();
+    create();
     ImGui::End();
 }
 

@@ -109,7 +109,7 @@
 80. El mastering automático es una ayuda con reglas fijas (sonoridad, techo, pendiente tonal y compresión suave), no un ingeniero: no corrige una mezcla desequilibrada ni decide el carácter. Revisa siempre el resultado con A/B.
 81. Con un limitador true peak en el master o en un bus, al empezar a reproducir o al saltar con el cursor los primeros ~2 ms salen en silencio (la anticipación se llena). La exportación no lo tiene (se ceba antes de empezar).
 82. El MP3 sube algo los picos al codificar (en una prueba, −1,02 dBTP en la mezcla y −0,77 dBFS releído). Por eso el techo por defecto del mastering es −1 dBTP; con techos más altos el diálogo avisa.
-83. **MP3 solo en la app de PC**: en la web el formato no aparece (PENDIENTE: codificador en WebAssembly). En Linux usa la `libmp3lame` del sistema (paquete `libmp3lame0`).
+83. MP3: en Linux usa la `libmp3lame` del sistema (paquete `libmp3lame0`). En la web (desde la 1.13.0-alpha.1) el codificador se baja al abrir el estudio: sin conexión en ese momento, no hay MP3 hasta que vuelva.
 84. SURGE PRODUCER entiende con reglas propias (1.12): una petición muy rebuscada, o que mezcla muchas cosas en una frase larga, puede no entenderla; entonces lo dice y pregunta. Conectar un **modelo de lenguaje externo** (opcional, con clave propia y sin enviar audio) está **PENDIENTE**.
 85. Resuelto en 1.1.0-alpha.1: Ctrl+Alt+Z deshace el proyecto también mientras escribes (Ctrl+Z sigue siendo del texto).
 86. La mezcla automática solo ajusta volumen, panorama de dobles/armonías, cadena de voz y reverb; no toca el EQ ni la compresión de las pistas que ya tienen efectos. Si alguna voz está grabada muy baja, todas las pistas quedan por debajo de su objetivo (para que ningún fader pase de 0 dB) y el mastering pone el volumen final.
@@ -211,7 +211,7 @@
 158. La letra la pone la persona: SURGE no escribe letras. Está pensado para español; una letra entera en inglés no se canta bien.
 159. Mover, meter o quitar compases con las herramientas de tiempo después de crear la canción: suena bien, pero esos versos ya no se pueden volver a cantar sin deshacerlo (avisa). Los puntos de automatización de volumen de las voces no se mueven con ellas.
 160. Cambiar el tempo del proyecto con las voces ya cantadas obliga a cantarlas otra vez. No hay cambios de tempo ni de tono a mitad de canción.
-161. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay MP3, plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
+161. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
 162. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.
 163. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.
 164. Versión web: el sonido y el dibujo comparten hilo. En un equipo lento, o sin tarjeta gráfica, puede haber tirones al reproducir (en las pruebas, sin gráfica y con ocho pistas, un 14 % del tiempo). Subir el búfer a 4096 ayuda.

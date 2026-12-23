@@ -590,9 +590,9 @@ static void newTrainingForm(App& app) {
     ImGui::Spacing();
     ImGui::TextWrapped("Solo se puede entrenar con una voz propia o con autorización expresa de su dueño. Esta "
                        "declaración se guarda dentro del modelo exportado.");
-    ImGui::RadioButton("Es mi propia voz", &vt.newConsent, 0);
-    ImGui::RadioButton("Tengo autorización expresa de la persona dueña de la voz", &vt.newConsent, 1);
-    ImGui::Checkbox("Confirmo que lo anterior es cierto", &vt.newConfirm);
+    ui::radio("Es mi propia voz", &vt.newConsent, 0);
+    ui::radio("Tengo autorización expresa de la persona dueña de la voz", &vt.newConsent, 1);
+    ui::checkbox("Confirmo que lo anterior es cierto", &vt.newConfirm);
     const bool ok = vt.newConsent >= 0 && vt.newConfirm && vt.newName[0] != 0;
     ImGui::BeginDisabled(!ok);
     if (ImGui::Button("Crear", ImVec2(110 * s, 0))) app.voiceTrainCreate();
@@ -663,7 +663,7 @@ static void sourcesBlock(App& app) {
         if (secs > 0) total += secs;
         ImGui::PushID(name.c_str());
         ImGui::BeginDisabled(!idle);
-        if (ImGui::SmallButton("Quitar")) remove = pathToUtf8(f);
+        if (ui::smallButton("Quitar")) remove = pathToUtf8(f);
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::TextUnformatted(label.c_str());
@@ -947,7 +947,7 @@ void drawVoiceTrain(App& app) {
     ImGui::SetItemTooltip("Un solo botón: escucha, limpia, elige y entrena sin que tengas que ajustar nada.");
     ImGui::EndDisabled();
     if (vt.hasCur) {
-        if (ImGui::SmallButton("Abrir carpeta del entrenamiento")) platform::revealInFileManager(pathToUtf8(vt.cur.dir));
+        if (ui::smallButton("Abrir carpeta del entrenamiento")) platform::revealInFileManager(pathToUtf8(vt.cur.dir));
         const json c = vt.cur.meta.value("consent", json::object());
         ImGui::SameLine();
         ImGui::TextDisabled("%s  -  %s", vt.cur.meta.value("sample_rate", std::string("40k")).c_str(),

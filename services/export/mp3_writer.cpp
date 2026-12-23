@@ -11,19 +11,15 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif !defined(__EMSCRIPTEN__)
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#else
 #include <dlfcn.h>
 #endif
 
 namespace surge {
 
 namespace {
-
-#if defined(__EMSCRIPTEN__)
-constexpr bool kHasLoader = false;
-#else
-constexpr bool kHasLoader = true;
-#endif
 
 // API minima de LAME 3.100 (include/lame.h). Se declara aqui para no depender de sus cabeceras.
 using lame_t = void*;
@@ -57,7 +53,77 @@ std::string g_why;
 std::string g_dir;
 LameApi g_api;
 
-#if !defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
+// En el navegador LAME es otro modulo de WebAssembly, con su propia memoria (build/lame/web). Lo carga la pagina la primera vez que hace falta
+// (web/app.html, surgeWeb.mp3) y aqui se le pasa el audio, copiado a un hueco suyo.
+int at(const void* p) { return int(reinterpret_cast<intptr_t>(p)); }
+int call(const char* name, lame_t l, double v = 0) {
+    return EM_ASM_INT({ return globalThis.surgeWeb.lame['_' + UTF8ToString($0)]($1, $2); }, name, at(l), v);
+}
+int callText(const char* name, lame_t l, const char* text) {
+    return EM_ASM_INT({
+        const L = globalThis.surgeWeb.lame;
+        const p = L.sitio($3 + 1);
+        if (!p) return -1;
+        L.HEAPU8.set(HEAPU8.subarray($2, $2 + $3 + 1), p);
+        return L['_' + UTF8ToString($0)]($1, p);
+    }, name, at(l), text, int(std::strlen(text)));
+}
+// Lo que devuelve bytes: los deja en 'out'. Sin sitio en su memoria, -2, que es como lo dice LAME.
+int callBytes(const char* name, lame_t l, unsigned char* out, int cap) {
+    return EM_ASM_INT({
+        const L = globalThis.surgeWeb.lame;
+        const p = L.sitio($3);
+        if (!p) return -2;
+        const n = L['_' + UTF8ToString($0)]($1, p, $3);
+        if (n > 0) HEAPU8.set(L.HEAPU8.subarray(p, p + Math.min(n, $3)), $2);
+        return n;
+    }, name, at(l), out, cap);
+}
+int encode(lame_t l, const float* a, const float* b, int n, unsigned char* out, int cap) {
+    return EM_ASM_INT({
+        const L = globalThis.surgeWeb.lame;
+        const p = L.sitio($3 * 8 + $5);
+        if (!p) return -2;
+        L.HEAPF32.set(HEAPF32.subarray($1 >> 2, ($1 >> 2) + $3), p >> 2);
+        L.HEAPF32.set(HEAPF32.subarray($2 >> 2, ($2 >> 2) + $3), (p >> 2) + $3);
+        const n = L._lame_encode_buffer_ieee_float($0, p, p + $3 * 4, $3, p + $3 * 8, $5);
+        if (n > 0) HEAPU8.set(L.HEAPU8.subarray(p + $3 * 8, p + $3 * 8 + n), $4);
+        return n;
+    }, at(l), a, b, n, out, cap);
+}
+const char* versionText() {
+    static char text[32] = {};
+    EM_ASM({
+        const L = globalThis.surgeWeb.lame;
+        const p = L._get_lame_version();
+        for (let i = 0; i < 31 && L.HEAPU8[p + i]; ++i) HEAPU8[$0 + i] = L.HEAPU8[p + i];
+    }, text);
+    return text;
+}
+void bindJs() {
+    g_api.init = [] { return reinterpret_cast<lame_t>(intptr_t(EM_ASM_INT({ return globalThis.surgeWeb.lame._lame_init(); }))); };
+    g_api.set_in_samplerate = [](lame_t l, int v) { return call("lame_set_in_samplerate", l, v); };
+    g_api.set_out_samplerate = [](lame_t l, int v) { return call("lame_set_out_samplerate", l, v); };
+    g_api.set_num_channels = [](lame_t l, int v) { return call("lame_set_num_channels", l, v); };
+    g_api.set_mode = [](lame_t l, int v) { return call("lame_set_mode", l, v); };
+    g_api.set_brate = [](lame_t l, int v) { return call("lame_set_brate", l, v); };
+    g_api.set_VBR = [](lame_t l, int v) { return call("lame_set_VBR", l, v); };
+    g_api.set_VBR_quality = [](lame_t l, float v) { return call("lame_set_VBR_quality", l, double(v)); };
+    g_api.set_quality = [](lame_t l, int v) { return call("lame_set_quality", l, v); };
+    g_api.set_bWriteVbrTag = [](lame_t l, int v) { return call("lame_set_bWriteVbrTag", l, v); };
+    g_api.init_params = [](lame_t l) { return call("lame_init_params", l); };
+    g_api.encode_float = encode;
+    g_api.encode_flush = [](lame_t l, unsigned char* out, int cap) { return callBytes("lame_encode_flush", l, out, cap); };
+    g_api.get_lametag_frame = [](lame_t l, unsigned char* out, size_t cap) { return size_t(callBytes("lame_get_lametag_frame", l, out, int(cap))); };
+    g_api.close = [](lame_t l) { return call("lame_close", l); };
+    g_api.version = versionText;
+    g_api.id3_init = [](lame_t l) { call("id3tag_init", l); };
+    g_api.id3_v2_only = [](lame_t l) { call("id3tag_v2_only", l); };
+    g_api.id3_title = [](lame_t l, const char* t) { callText("id3tag_set_title", l, t); };
+    g_api.id3_comment = [](lame_t l, const char* t) { callText("id3tag_set_comment", l, t); };
+}
+#else
 void* openLib(const std::string& path) {
 #if defined(_WIN32)
     return (void*)LoadLibraryW(pathFromUtf8(path).wstring().c_str());
@@ -76,12 +142,15 @@ void* sym(void* h, const char* name) {
 
 bool load() {
     if (g_tried) return g_ok;
+#if defined(__EMSCRIPTEN__)
+    // 0: se está bajando (se pide la primera vez que se pregunta); 1: listo; -1: no ha llegado.
+    const int how = EM_ASM_INT({ const w = globalThis.surgeWeb; return w && w.mp3 ? w.mp3() : -1; });
+    g_why = how == 0 ? "Preparando el MP3. Prueba otra vez en un momento." : "No se ha podido preparar el MP3: mira la conexión y prueba otra vez, o saca la canción en WAV.";
+    if (how != 1) return false;
+    g_tried = g_ok = true;
+    bindJs();
+#else
     g_tried = true;
-    if (!kHasLoader) {
-        g_why = "En la versión web no hay MP3 (PENDIENTE): exporta WAV o FLAC.";
-        return false;
-    }
-#if !defined(__EMSCRIPTEN__)
 #if defined(_WIN32)
     const char* libName = "libmp3lame-0.dll";
 #else
@@ -249,7 +318,7 @@ public:
         // Cabecera LAME: sustituye al primer fotograma (reservado), justo despues de la etiqueta ID3v2.
         std::vector<unsigned char> tag(4096);
         const size_t tagLen = g_api.get_lametag_frame(lame_, tag.data(), tag.size());
-        if (tagLen > 0 && tagLen <= tag.size()) {
+        if (tagLen > 0 && tagLen <= tag.size()) {  // sin sitio en la web: -2, que aquí es enorme
             std::fstream& f = file_.out();
             f.flush();
             f.seekg(0);

@@ -441,7 +441,7 @@ void videoPicker(App& app, App::LinksUi& lk, links::Link& l) {
     for (const auto& v : l.videos) can += v.available, n += v.available && v.chosen;
     ImGui::PushID(l.id.c_str());
     ImGui::Indent(20 * s);
-    if (ImGui::SmallButton(n == can ? "Ninguno" : "Todos"))
+    if (ui::smallButton(n == can ? "Ninguno" : "Todos"))
         for (auto& v : l.videos) v.chosen = v.available && n != can;
     ImGui::SameLine();
     ImGui::TextDisabled("%d de %d elegidos", n, int(l.videos.size()));
@@ -451,7 +451,7 @@ void videoPicker(App& app, App::LinksUi& lk, links::Link& l) {
             auto& v = l.videos[i];
             ImGui::PushID(int(i));
             ImGui::BeginDisabled(!v.available);
-            ImGui::Checkbox("##si", &v.chosen);
+            ui::checkbox("##si", &v.chosen);
             ImGui::SameLine();
             const std::string right = v.available ? (v.seconds > 0 ? links::mmss(v.seconds) : std::string()) : v.reason;
             const float rw = ImGui::CalcTextSize(right.c_str()).x;
@@ -516,7 +516,7 @@ static void rightsAndFormat(App& app) {
     voiceui::title("¿Por qué puedes usarlo?");
     const char* why[] = {"Es mío", "Tengo permiso por escrito", "Su licencia lo permite"};
     segmented("motivo", &lk.rights.basis, why, 3);
-    ImGui::Checkbox("Confirmo que es verdad. Se guarda junto al audio.", &lk.rights.confirmed);
+    ui::checkbox("Confirmo que es verdad. Se guarda junto al audio.", &lk.rights.confirmed);
     ImGui::Spacing();
     std::string noMp3;
     const bool mp3 = mp3Available(&noMp3);
