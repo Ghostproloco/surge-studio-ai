@@ -1542,7 +1542,7 @@ std::vector<std::string> examples(const ProducerContext& c) {
     else if (!c.beat.empty()) v = {"Más triste y sin piano", "Cambia solo la melodía", "Hazla más larga", "Crea una pista para grabar mi voz", "Déjala lista para Spotify"};
     else if (voice) v = {"Mezcla la canción", "Sube un poco la voz", "El beat tapa la voz", "Ponle eco a la voz", "Quita las respiraciones", "¿Qué tal suena?"};
     else if (full) v = {"¿En qué tono está?", "Crea una pista para grabar mi voz", "Más graves", "Déjala lista para Spotify"};
-    else v = {"Hazme un trap triste a 140 con guitarra", "Quiero una canción con mi letra", "Quiero grabar mi voz", "Importa un audio", "Entrena mi voz"};
+    else v = {"Hazme un trap triste a 140 con guitarra", "Quiero una canción con mi letra", "Quiero grabar mi voz", "Importa un audio", c.web ? "Hazme un reggaetón romántico" : "Entrena mi voz"};   // en un navegador no se entrena
     if (full) v.push_back("Expórtala en MP3");
     v.push_back("¿Qué puedes hacer?");
     return v;

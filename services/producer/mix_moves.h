@@ -24,6 +24,9 @@ Result removeFx(Project& p, const std::string& trackId, const std::string& fx);
 Result bypassFx(Project& p, const std::string& trackId, const std::string& fx, bool off);
 // Más o menos del mismo efecto. 1 es un paso que se nota sin pasarse; con -1, menos.
 Result nudgeFx(Project& p, const std::string& trackId, const std::string& fx, double steps);
+// Pone una afinación automática en el tono de la canción. Si no se sabe, al semitono más cercano: así no lleva la voz a notas que no son.
+// Dice si el tono se sabía.
+bool tuneToSong(const Project& p, Effect& e);
 Result copyFx(Project& p, const std::string& fromId, const std::string& toId);   // los mismos efectos, en lugar de los que tenga
 Result setFx(Project& p, const std::string& trackId, const std::string& fx, const std::string& param, float value);
 

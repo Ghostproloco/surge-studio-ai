@@ -7,6 +7,7 @@
 #include <string>
 
 #include "dsp/pitch/pitch.h"
+#include "services/producer/mix_moves.h"
 #include "services/projects/fx_presets.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
@@ -293,6 +294,7 @@ void drawFxChain(App& app, std::vector<Effect>& chain, const char* id, bool comp
                 if (ImGui::MenuItem(fi.name)) {
                     app.beginEdit(std::string("Añadir ") + fi.name);
                     const std::string nid = edit::addEffect(chain, FxType(t));
+                    if (!nid.empty() && FxType(t) == FxType::Tune) moves::tuneToSong(app.project_, chain.back());
                     app.selectedFx_ = nid;
                     app.showFxEditor_ = true;
                     app.focusFxEditor_ = true;

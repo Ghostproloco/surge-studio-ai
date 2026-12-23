@@ -34,7 +34,7 @@ public:
     ~PartFile();
     // 'size': lo que va a ocupar, si se sabe. En el navegador el disco es memoria: creciendo a trozos, a ratos ocuparía el doble.
     bool open(const fs::path& path, uint64_t size, std::string& error);
-    bool commit(std::string& error);
+    bool commit(std::string& error, uint64_t size = 0);  // 'size': lo que ocupa de verdad, si se le dio más sitio
     std::fstream& out() { return f_; }
 
 private:

@@ -80,8 +80,10 @@ static bool heroCard(const char* id, Icon icon, const char* title, const char* t
     drawIcon(dl, icon, ImVec2((i0.x + i1.x) * 0.5f, (i0.y + i1.y) * 0.5f), ic * (0.54f + 0.04f * hv), col(0xFFFFFF));
     ImFont* const tf = fonts().title;
     const float full = tf->FontSize * ImGui::GetIO().FontGlobalScale;  // en alta densidad, las letras se preparan al doble de grandes
-    const float ts = size.x < 640 * u ? std::floor(full * 0.68f) : full;  // a media pantalla, sitio para el dibujo
-    const float x = i1.x + 15 * u, ty = a.y + (size.y - ts - ImGui::GetTextLineHeight() - 5 * u) * 0.5f;
+    const float x = i1.x + 15 * u, room = b.x - 12 * u - x;
+    float ts = size.x < 640 * u ? std::floor(full * 0.68f) : full;  // a media pantalla, sitio para el dibujo
+    if (const float w = tf->CalcTextSizeA(ts, FLT_MAX, 0, title).x; w > room) ts = std::floor(ts * room / w);
+    const float ty = a.y + (size.y - ts - ImGui::GetTextLineHeight() - 5 * u) * 0.5f;
     dl->PushClipRect(a, ImVec2(b.x - 10 * u, b.y), true);
     dl->AddText(tf, ts, ImVec2(x, ty), col(kText), title);
     dl->AddText(ImVec2(x, ty + ts + 5 * u), col(kText2), text);
@@ -193,10 +195,10 @@ bool App::startFromTemplate(int k, std::string& error) {
             toast("Plantilla lista. Composición: elige estilo y tonalidad y pulsa \"Crear las partes marcadas\"", kViolet, 8);
             break;
         case templates::Kind::VocalOverBeat:
-            toast("Plantilla lista. Arrastra el beat a su pista y graba la voz (pista Voz seleccionada)", kViolet, 8);
+            toast(phone::touch() ? "Plantilla lista. Mantén pulsada la pista «Beat» para importar en ella tu base. Para cantar, el botón rojo: graba en «Voz»." : "Plantilla lista. Arrastra el beat a su pista y graba la voz (pista Voz seleccionada)", kViolet, 8);
             break;
         case templates::Kind::StemsMix:
-            toast("Plantilla lista. Arrastra cada stem a su pista (voz, batería, bajo y otros)", kViolet, 8);
+            toast(phone::touch() ? "Plantilla lista. Mantén pulsada cada pista para importar en ella la suya (voz, batería, bajo y otros)." : "Plantilla lista. Arrastra cada stem a su pista (voz, batería, bajo y otros)", kViolet, 8);
             break;
         default:
             toast("Plantilla lista. Arma la pista Voz 1 y graba (Ctrl+R)", kViolet, 8);

@@ -1768,18 +1768,26 @@ afterClick:
         ImGui::EndPopup();
     }
 afterTrackCtx:
-    if (ImGui::BeginPopup("##rename")) {
+    // El nombre escrito vale con Intro, con el «Listo» del teclado del móvil y tocando fuera; con Escape, no.
+    static bool renaming = false;
+    const bool wasRenaming = std::exchange(renaming, ImGui::BeginPopup("##rename"));
+    bool named = wasRenaming && !renaming;
+    if (renaming) {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        if (ImGui::InputText("##rn", g_renameBuf, sizeof g_renameBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
-            if (Track* t = P.findTrack(g_renameTrack); t && g_renameBuf[0]) {
-                app.beginEdit("Renombrar pista");
-                t->name = g_renameBuf;
-                app.endEdit();
-            }
-            ImGui::CloseCurrentPopup();
-        }
+        if (touch) ImGui::SetNextItemWidth(-1);
+        named = ImGui::InputText("##rn", g_renameBuf, sizeof g_renameBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) g_renameTrack.clear();
+        else named |= ImGui::IsItemDeactivatedAfterEdit();
+        if (touch) named |= primaryButton("Ponerle ese nombre", ImVec2(-1, 0));
+        if (named) ImGui::CloseCurrentPopup(), renaming = false;
         ImGui::EndPopup();
     }
+    if (named)
+        if (Track* t = P.findTrack(g_renameTrack); t && g_renameBuf[0] && t->name != g_renameBuf) {
+            app.beginEdit("Renombrar pista");
+            t->name = g_renameBuf;
+            app.endEdit();
+        }
 
     // Arrastrar desde el Navegador.
     ImGui::SetCursorScreenPos(origin);

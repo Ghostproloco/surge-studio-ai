@@ -642,6 +642,9 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
                                                   return 0;
                                               },
                                               &sg.editingText);
+        // Con el dedo, el cursor al final y sin nada elegido: se viene a corregir una palabra, y la primera letra no puede borrar el verso.
+        if (touch && ImGui::IsItemActivated())
+            if (ImGuiInputTextState* const st = ImGui::GetInputTextState(ImGui::GetItemID())) st->ClearSelection();
         const bool left = !sg.editingFocus && ImGui::IsItemDeactivated();
         sg.editingFocus = false;
         if (sg.editingText != (wait ? wait->now : song::lyricLine(d.request.lyrics, l.line.source)))
@@ -737,6 +740,24 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
     heading("Verso a verso");
     toRight(ImGui::CalcTextSize("Cambiar la letra entera").x + (phone::touch() ? 22 : 14) * s);
     if (ui::smallButton("Cambiar la letra entera")) sg.whole = true, sg.wholeText = d.request.lyrics;
+    if (phone::touch()) {  // con el dedo no hay globos que lo expliquen
+        const struct {
+            Icon icon;
+            const char* text;
+        } keys[] = {{Icon::Play, "Oírlo"}, {Icon::Pencil, "Cambiar la letra"}, {Icon::Spark, "Otra melodía"}};
+        ImDrawList* const dl = ImGui::GetWindowDrawList();
+        const float lh = ImGui::GetTextLineHeight();
+        bool first = true;
+        for (const auto& k : keys) {
+            const float w = 20 * s + ImGui::CalcTextSize(k.text).x;
+            if (!first) flow(w, 16 * s);
+            first = false;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            drawIcon(dl, k.icon, ImVec2(p.x + 7 * s, p.y + lh * 0.5f), 13 * s, col(kText2));
+            dl->AddText(ImVec2(p.x + 20 * s, p.y), col(kText2), k.text);
+            ImGui::Dummy(ImVec2(w, lh));
+        }
+    }
     ImGui::BeginChild("##versos", ImVec2(0, 0), phone::on() ? ImGuiChildFlags_AutoResizeY : 0);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 1 * s));
     const double head = headTick(app);

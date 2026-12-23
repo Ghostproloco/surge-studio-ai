@@ -208,11 +208,12 @@ bool begin(const char* name, bool* open, Icon icon, ImGuiWindowFlags flags) {
             drawIcon(dl, icon, ImVec2(x + 14 * s, cy), 17 * s, col(textOnAccent()));
             const char* end = std::strstr(name, "##");
             const std::string title(name, end ? end : name + std::strlen(name));
+            if (open && barButton("cerrar", Icon::Cross, nullptr, ImVec2(top.x1 - cross, top.y0), ImVec2(cross, top.h()))) *open = false;
+            const float right = open && S.tools ? S.tools(top, top.x1 - cross) : top.x1 - cross;
             ImGui::PushFont(fonts().semibold);
-            const float size = ImGui::GetFontSize() * 1.15f, room = top.x1 - cross - x - 44 * s;
+            const float size = ImGui::GetFontSize() * 1.15f, room = right - x - 44 * s;
             dl->AddText(ImGui::GetFont(), size, ImVec2(x + 38 * s, cy - size * 0.5f), col(kText), fitText(title.c_str(), room / 1.15f).c_str());
             ImGui::PopFont();
-            if (open && barButton("cerrar", Icon::Cross, nullptr, ImVec2(top.x1 - cross, top.y0), ImVec2(cross, top.h()))) *open = false;
             dl->AddRectFilled(ImVec2(top.x0, top.y1 - 1), ImVec2(top.x1, top.y1), col(kBorder));
             ImGui::End();
         }

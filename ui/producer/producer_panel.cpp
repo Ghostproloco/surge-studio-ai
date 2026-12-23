@@ -838,7 +838,7 @@ void drawProducer(App& app) {
         const float bh = tap(32 * s), top = p.y + (phone::touch() ? 0 : 5) * s;
         const float listenW = !app.hasProject_ || ph ? 0.0f : wide ? buttonWidth("Escuchar la canción") + 26 * s : 32 * s;
         ImGui::SetCursorScreenPos(ImVec2(p.x + 50 * s, p.y + 22 * s));
-        ImGui::TextDisabled("%s", fitText(platform::kIsWeb ? "Dímelo como te salga. No sale nada de este navegador." : "Dímelo como te salga. Todo se queda en tu ordenador.", width - 68 * s - bh - listenW).c_str());
+        ImGui::TextDisabled("%s", fitText(ph ? "Nada sale de este teléfono." : platform::kIsWeb ? "Dímelo como te salga. No sale nada de este navegador." : "Dímelo como te salga. Todo se queda en tu ordenador.", width - 68 * s - bh - listenW).c_str());
         if (app.hasProject_ && !ph) {
             const ImVec2 q(p.x + width - bh - 8 * s - listenW, top);
             ImGui::SetCursorScreenPos(q);

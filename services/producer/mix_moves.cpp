@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 
+#include "dsp/pitch/pitch.h"
 #include "engine/timeline/clip_grid.h"
 #include "engine/timeline/edit_time.h"
 #include "services/producer/language_internal.h"
@@ -142,6 +143,15 @@ Result bypassFx(Project& p, const std::string& trackId, const std::string& fx, b
     if (found) return {false, inQuotes(t->name) + (off ? " ya lo tiene apagado." : " ya lo tiene encendido.")};
     if (std::any_of(t->sends.begin(), t->sends.end(), [&](const Send& s) { return fxBus(p, s.busId, fx); })) return {false, "A " + inQuotes(t->name) + " le llega desde un bus: pídeme que la quite o que baje."};
     return {false, inQuotes(t->name) + " no tiene " + (fx == "todos" ? "ningún efecto." : fxName(fx) + ".")};
+}
+
+bool tuneToSong(const Project& p, Effect& e) {
+    int key = 0;
+    pitch::Scale scale = pitch::Scale::Minor;
+    const bool known = pitch::parseKey(p.key, key, scale);
+    if (known) e.params[fxp::TuneKey] = float(key);
+    e.params[fxp::TuneScale] = float(int(known ? scale : pitch::Scale::Chromatic));
+    return known;
 }
 
 Result nudgeFx(Project& p, const std::string& trackId, const std::string& fx, double steps) {

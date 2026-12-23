@@ -4,13 +4,17 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <random>
 
 #include "engine/audio/media_decoder.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "json.hpp"
 #include "services/beat/beat_phrase.h"
 #include "services/producer/producer.h"
+#include "services/projects/project_io.h"
+#include "services/util/paths.h"
 #include "services/vocal/vocal_analysis.h"
 #include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
@@ -711,7 +715,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     }
 
     // Botones de la derecha.
-    const float bh = (ph ? 44 : 30) * s, use = ph ? w - 2 * pad - 52 * s : 98 * s, by = ph ? b.y - pad - bh : a.y + pad + 3 * s;
+    const float likeW = ph ? buttonWidth("Otra parecida") : 0, bh = (ph ? 44 : 30) * s, use = ph ? w - 2 * pad - 8 * s - likeW : 98 * s, by = ph ? b.y - pad - bh : a.y + pad + 3 * s;
     float right = b.x - pad;
     if (can) {
         ImGui::SetCursorScreenPos(ImVec2(right - use, by));
@@ -720,8 +724,8 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
         ImGui::SetItemTooltip("%s", app.hasProject_ && !app.project_.beat.empty() ? "La mete en la canción en lugar de la instrumental que hay. Se puede deshacer."
                                                                                 : "La mete en la canción con cada instrumento en su pista.");
         ImGui::SameLine(0, 0);
-        ImGui::SetCursorScreenPos(ImVec2(right - use - (ph ? 8 : 6) * s - bh, by));
-        if (iconButton("otra", Icon::Loop, bh, false, false, "Otra parecida: los mismos sonidos con otras notas")) act = Act::Again;
+        ImGui::SetCursorScreenPos(ph ? ImVec2(a.x + pad, by) : ImVec2(right - use - 6 * s - bh, by));
+        if (ph ? sideButton("Otra parecida", likeW) : iconButton("otra", Icon::Loop, bh, false, false, "Otra parecida: los mismos sonidos con otras notas")) act = Act::Again;
         if (!ph) right -= use + 12 * s + bh;
     } else {
         ImGui::SetCursorScreenPos(ImVec2(right - bh, a.y + pad + 3 * s));
@@ -1342,9 +1346,63 @@ bool beatui::waiting(const std::string& what, float s) {
     return iconButton("##quitar", Icon::Cross, tap(26 * s), false, false, "Quitar este cambio");
 }
 
+bool beatui::making(const App& app) {
+    const auto& bt = *app.bt_;
+    return bt.changing || std::any_of(bt.ideas.begin(), bt.ideas.end(), [](const BeatIdea& d) { return d.state == State::Making || d.state == State::Waiting; });
+}
+
+void beatui::saveDraft(App& app) {
+    auto& bt = *app.bt_;
+    if (!platform::kIsWeb || !bt.loaded) return;
+    using nlohmann::json;
+    json ideas = json::array();
+    // Con una ya en la canción, las demás no hacen falta.
+    if (std::none_of(bt.ideas.begin(), bt.ideas.end(), [&](const BeatIdea& d) { return inSong(app, d); }))
+        for (const BeatIdea& d : bt.ideas)
+            if (d.id > 0 && d.state != State::Failed) ideas.push_back({{"recipe", requestToText(d.request)}, {"title", d.plan.title}, {"song", d.toSong}});
+    json j = {{"text", bt.text}, {"count", bt.count}, {"ideas", ideas}};
+    const std::string now = j.dump(-1, ' ', false, json::error_handler_t::replace);
+    if (now == bt.saved) return;
+    j["when"] = int64_t(std::time(nullptr));
+    std::string error;
+    if (!writeFileAtomic(configDirectory() / "instrumental.json", j.dump(-1, ' ', false, json::error_handler_t::replace), error)) return;
+    bt.saved = now;
+    platform::persistStorage();
+}
+
+void beatui::loadDraft(App& app) {
+    auto& bt = *app.bt_;
+    if (std::exchange(bt.loaded, true)) return;
+    using nlohmann::json;
+    std::string text, error;
+    std::error_code e;
+    const fs::path file = configDirectory() / "instrumental.json";
+    if (!fs::exists(file, e) || !readFileToString(file, text, error)) return;
+    const json j = json::parse(text, nullptr, false);
+    if (!j.is_object()) return;
+    if (j.contains("text") && j["text"].is_string()) bt.text = j["text"].get<std::string>();
+    if (j.contains("count") && j["count"].is_number_integer()) bt.count = std::clamp(j["count"].get<int>(), 1, 3);
+    const int64_t when = j.contains("when") && j["when"].is_number_integer() ? j["when"].get<int64_t>() : 0;
+    if (int64_t(std::time(nullptr)) - when > 24 * 3600 || !j.contains("ideas") || !j["ideas"].is_array()) return;
+    // El sonido no se guarda: con la receta vuelven a salir iguales.
+    for (const json& x : j["ideas"]) {
+        BeatRequest r;
+        if (!x.is_object() || bt.ideas.size() >= kMaxIdeas || !x.contains("recipe") || !x["recipe"].is_string() || !requestFromText(x["recipe"].get<std::string>(), r)) continue;
+        BeatIdea d = ideaOf(bt, r, x.contains("song") && x["song"].is_boolean() && x["song"].get<bool>());
+        if (x.contains("title") && x["title"].is_string()) d.plan.title = x["title"].get<std::string>();
+        bt.ideas.push_back(std::move(d));
+    }
+    if (bt.ideas.empty()) return;
+    bt.face = 1;
+    app.offer(bt.ideas.size() == 1 ? "Tienes una idea de instrumental sin usar: «" + bt.ideas[0].plan.title + "»." : "Tienes " + std::to_string(bt.ideas.size()) + " ideas de instrumental sin usar.",
+              {{"Seguir con ellas", [&app] { app.openBeat(); }}}, kViolet, 40);
+}
+
 void beatui::window(App& app) {
     auto& bt = *app.bt_;
     const float s = app.uiScale();
+    next(app);   // las que se quedaron en la cola al cerrarse la página
+    if (const double t = ImGui::GetTime(); t > bt.saveAt) bt.saveAt = t + 2, saveDraft(app);
     if (!beginTool("Crear una instrumental", &app.showBeat_, ImVec2(1040 * s, 700 * s), Icon::Keys)) {
         ImGui::End();
         return;

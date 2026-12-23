@@ -171,6 +171,9 @@ public:
     int typingFrame_ = -10;
     std::string selectedTrack_, selectedClip_;
     std::string revealTrack_;   // la que tiene que quedar a la vista
+    bool memoryTold_ = false;   // en el telefono: ya se ha dicho que la cancion pesa mucho
+    std::vector<std::pair<std::string, double>> shortMedia_;  // audios de esta cancion a los que les falta el final, y cuantos segundos
+    std::chrono::steady_clock::time_point lastEdit_{};        // el ultimo cambio: en el telefono, la copia va detras
     std::vector<std::string> multiSel_;
     edit::ClipClipboard clipboard_;
     std::vector<std::shared_ptr<MediaItem>> clipMedia_;  // sus audios: se pueden pegar en otra cancion
@@ -267,7 +270,7 @@ public:
     // Guarda y, cuando esta guardada de verdad, sigue. En el navegador eso se sabe un momento despues: si no ha cabido, la cancion
     // sigue abierta, que es donde se puede hacer algo.
     void saveThen(std::function<void()> then, std::function<void()> failed = {});
-    void loadMedia(const std::shared_ptr<MediaItem>& item);  // lee ese audio aparte y, cuando esta, suena
+    void loadMedia(const std::shared_ptr<MediaItem>& item, int64_t frames = 0, int rateThen = 0);  // lee ese audio aparte y, cuando esta, suena; lo otro, lo que duraba al guardarlo
     void backupSoon();  // lo que acaba de entrar costaria repetirlo: la copia automatica, ya
     // La copia automatica, si toca. 'force': ahora mismo. Falso si no se ha podido hacer.
     bool autosaveTick(bool force = false);
@@ -342,8 +345,10 @@ public:
         std::chrono::steady_clock::time_point kept{};  // web: la ultima vez que se mando guardar lo grabado
         int64_t stopAt = -1;         // parada automatica tras el pinchazo (-1 = no)
         bool latencyMeasured = false;
+        std::string cut;             // por que se ha parado sola ("Se ha cortado el micrófono"): se dice al cerrar la toma
         std::vector<float> scratch;  // captura intercalada (inCh canales) aun sin repartir
     } rec_;
+    int takeNoteTicket_ = 0;  // web: la nota de la toma se borra cuando el navegador confirma que su audio esta guardado
     recovery::Take takeLeft_;  // lo grabado que esta en el disco pero no ha cabido en la memoria: su nota no se borra
     bool isRecordingTrack(const std::string& id) const {
         if (!rec_.active) return false;
@@ -384,12 +389,17 @@ public:
     void rescueTake(recovery::Take t);  // una que se quedo a medias al cerrarse el programa
     bool latencyTold_ = false;       // lo de medir la latencia se dice una vez, no en cada toma
     double micWait_ = 0;             // web: hasta cuando se espera el permiso del microfono para empezar a grabar
+    double micDrop_ = 0;             // en el telefono: cuando se suelta el microfono, un rato despues de grabar
+    bool micDropped_ = false;        // y ya se ha soltado: al reproducir, el sonido se abre otra vez sin el
+    void micLost();                  // web: se ha cortado (los auriculares, una llamada). Si se grababa, se cierra la toma y se dice
+    void soundAgain();               // web: el sonido no ha vuelto solo despues de una llamada: se abre otra vez
     bool ensureInput();              // abre la entrada si hace falta; false si no hay
     std::string latencyKey() const;  // configuracion actual (la latencia medida solo vale para ella)
     int64_t latencyCompensation(bool& measured) const;
     void startLatencyMeasurement();
     std::string webMicState() const; // web: "", "pending", "ok" o "error: ..."
     void drawRecordingSection();
+    int audioAtMic_ = 0;  // fotogramas que faltan para llevar la ventana de audio a la parte del micrófono
     void beginLights();              // color, nivel y golpe de este fotograma
     bool reducedMotion() const { return settings_.reduceMotion < 0 ? systemReducedMotion_ : settings_.reduceMotion == 1; }
     bool systemReducedMotion_ = false;

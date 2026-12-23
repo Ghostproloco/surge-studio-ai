@@ -28,6 +28,7 @@
 #include "services/jobs/remote_work.h"
 #include "services/util/failure.h"
 #include "ui/app.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/fx/fx.h"
 #include "ui/mobile/finger.h"
 #include "ui/mobile/phone.h"
@@ -317,7 +318,7 @@ EMSCRIPTEN_KEEPALIVE int surge_web_is_dirty() {
 }
 // Se esta preparando un archivo para descargarlo: si se cierra la pagina, no llega.
 EMSCRIPTEN_KEEPALIVE int surge_web_exporting() {
-    return g_loop && !g_loop->broken && (g_loop->app->export_.running || g_loop->app->export_.waiting || g_loop->app->zipping_) ? 1 : 0;
+    return g_loop && !g_loop->broken && (g_loop->app->export_.running || g_loop->app->export_.waiting || g_loop->app->zipping_ || surge::beatui::making(*g_loop->app)) ? 1 : 0;
 }
 // Trabajos en marcha: mientras los haya, la pagina no deja que el movil se duerma.
 EMSCRIPTEN_KEEPALIVE int surge_web_jobs() { return g_loop && !g_loop->broken ? int(g_loop->app->jobs_.active().size()) : 0; }
@@ -329,6 +330,7 @@ EMSCRIPTEN_KEEPALIVE int surge_web_autosave() {
     if (g_loop) g_loop->guard([&] {
         g_loop->app->settingsTick(true);
         surge::songui::saveDraft(*g_loop->app);
+        surge::beatui::saveDraft(*g_loop->app);
         ok = g_loop->app->settings_.autosaveMinutes > 0 && g_loop->app->autosaveTick(true);
     });
     return ok ? 1 : 0;
@@ -391,7 +393,13 @@ EMSCRIPTEN_KEEPALIVE void surge_web_pump() {
         SDL_Event ev;
         g_loop->resume();
         while (SDL_PollEvent(&ev)) g_loop->feed(ev);
-        for (int i = 0; i < 4 && !g_loop->broken; ++i) g_loop->render(false), g_loop->resume();
+        // Un lápiz que abre un cuadro lo dibuja en el siguiente, y el cuadro coge el cursor en otro: si lo está pidiendo, se le espera, o el
+        // navegador ya no dejaría sacar el teclado.
+        const auto asks = [] {
+            const ImGuiContext& g = *ImGui::GetCurrentContext();
+            return !g.IO.WantTextInput && (g.NavMoveSubmitted || g.NavNextActivateId != 0 || g.WantTextInputNextFrame > 0);
+        };
+        for (int i = 0; i < (asks() ? 8 : 4) && !g_loop->broken; ++i) g_loop->render(false), g_loop->resume();
     });
     g_loop->busyFrames = 10;
     g_loop->lastInput = emscripten_get_now();
@@ -422,7 +430,12 @@ EMSCRIPTEN_KEEPALIVE int surge_web_awake() {
 }
 // El sonido no ha vuelto solo despues de una llamada: se abre otra vez.
 EMSCRIPTEN_KEEPALIVE void surge_web_sound_again() {
-    if (g_loop) g_loop->guard([] { g_loop->app->applyAudioSettings(); });
+    if (g_loop) g_loop->guard([] { g_loop->app->soundAgain(); });
+    surge_web_wake();
+}
+// El microfono se ha cortado sin que nadie lo cierre: unos auriculares que se desconectan, una llamada u otra app.
+EMSCRIPTEN_KEEPALIVE void surge_web_mic_lost() {
+    if (g_loop) g_loop->guard([] { g_loop->app->micLost(); });
     surge_web_wake();
 }
 }

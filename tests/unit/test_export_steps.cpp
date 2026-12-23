@@ -151,6 +151,53 @@ TEST(exportar_a_pasos_escribe_lo_mismo) {
     }
 }
 
+TEST(exportar_no_acaba_con_segundos_de_silencio) {
+    // Un golpe corto en una muestra larga que suena entera: la cola se calcula por lo alto, y el archivo acababa con diez segundos mudos.
+    Project p;
+    MediaPool pool;
+    const auto shot = std::make_shared<AudioBuffer>();
+    shot->allocate(1, 48000 * 3, 48000);
+    for (int64_t i = 0; i < 48000; ++i) shot->channels[0][size_t(i)] = 0.5f * std::sin(float(i) * 0.05f) * (1 - float(i) / 48000);
+    const auto m = mediaFrom(shot, "golpe.wav");
+    pool.add(m);
+    Track& t = edit::addInstrumentTrack(p, "golpe", InstrumentType::Sampler);
+    t.instrument.sampleMediaId = m->id;
+    t.instrument.params[size_t(instp::SaOneShot)] = 1;
+    Clip c;
+    c.id = newId(), c.midi = true, c.start = 0, c.length = 48000 * 2;
+    c.notes.push_back({0, 4800, 60, 100});
+    t.clips.push_back(c);
+    TrackSlots slots;
+    const auto g = buildRenderGraph(p, pool, slots);
+    CHECK(g->tailFrames > 48000 * 8);
+    const fs::path dir = tempDir("export_cola");
+    for (int kind = 0; kind < 3; ++kind) {
+        ExportRequest req;
+        req.end = p.contentEnd() + g->tailFrames;
+        req.flac = kind == 1;
+        req.wav.format = WavFormat::Pcm16;
+        if (kind == 2) req.sampleRate = 44100;
+        req.path = dir / (kind == 1 ? "x.flac" : "x" + std::to_string(kind) + ".wav");
+        const ExportResult whole = exportMix(*g, req);
+        CHECK(whole.verify.seconds > 10);  // sin decir dónde acaba la canción, entero
+        req.music = p.contentEnd();
+        const ExportResult r = exportMix(*g, req);
+        CHECK(r.ok && r.verify.allOk());
+        CHECK_NEAR(r.verify.seconds, 2.0, 0.1);
+        CHECK_NEAR(r.levels.samplePeakDb, whole.levels.samplePeakDb, 0.05);
+    }
+    // Y si después del final suena algo, llega hasta que se apaga, con el hueco de en medio en su sitio.
+    p.tracks[0].clips[0].notes[0].start = int64_t(48000 * 1.9);
+    const auto late = buildRenderGraph(p, pool, slots);
+    ExportRequest req;
+    req.end = p.contentEnd() + late->tailFrames;
+    req.music = p.contentEnd();
+    req.path = dir / "tarde.wav";
+    const ExportResult r = exportMix(*late, req);
+    CHECK(r.verify.allOk());
+    CHECK_NEAR(r.verify.seconds, 2.9, 0.12);
+}
+
 TEST(exportar_y_parar_a_medias_no_deja_nada) {
     const Song s;
     const auto g = s.graph();

@@ -14,11 +14,23 @@ SURGE en el teléfono, con una pantalla hecha para el dedo.
 - **Ponla en la pantalla de inicio** y se abre como una app. Lo explica una sola vez, al guardar una canción: en Safari, lo guardado se borra si pasas una semana sin entrar.
 - **Sonido**: se recupera después de una llamada o de cambiar de app, la pantalla no se apaga mientras suena o graba, y al iPhone se le pide que suene aunque esté en silencio. La voz se graba tal cual; quitar
   el ruido y el eco al grabar es una opción.
+- **Grabando no se pierde nada sin decirlo**: si se corta el micrófono (unos auriculares que se desconectan, una llamada), la toma se cierra, queda en su pista y te dice en qué segundo fue. Y si a una grabación
+  le falta un trozo porque ya no quedaba sitio en el navegador, lo dice al abrir la canción.
+- **La copia automática se hace a los pocos segundos de cada cambio**, por si el teléfono cierra la página. Las ideas de instrumental que tengas a medias también vuelven.
+- **Deshacer, en cada herramienta** (piano roll, SURGE TUNE, efectos...). Y tumbado, los botones de oír, grabar y parar están siempre a la vista.
+- «Navegador» enseña todas tus grabaciones y lo que has importado, con la canción de la que es cada uno.
 - En una tableta, el programa de siempre con botones del tamaño de un dedo. En el ordenador no cambia nada.
 
 ### Exportar
 - **La versión web también saca la canción en MP3**, a 320, a 192 y en V0. Y el asistente, cuando se le pide.
 - En todas partes, la ventana dice antes cuánto va a ocupar y para qué sirve cada formato.
+- **El archivo acaba cuando se apaga lo último que suena**: ya no sobran diez segundos de silencio al final.
+- Si al comprimirla en MP3 los picos se pasan del tope, la escribe otra vez un poco más baja, para que no suene rota.
+- Los MP3 que importas entran con toda su calidad: antes se redondeaban a 16 bits y, si iban muy fuertes, se recortaban sus picos.
+
+### Voz
+- El autotune puesto a mano entra en el tono de la canción, y no siempre en La menor. Si no se sabe cuál es, corrige al semitono más cercano.
+- Quitar silencios y respiraciones funciona también en una toma que ya has partido.
 
 ## 1.12.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0, no publicada)
 El asistente entiende como una persona, escucha la canción y arregla lo que falla con un botón.

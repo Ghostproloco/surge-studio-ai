@@ -102,6 +102,7 @@ bool webCanInstall();
 void webInstall();
 void webOfferInstall();  // una sola vez en la vida, al guardar a mano una canción
 void webMicCleanup(bool on);  // que el navegador quite ruido y eco al grabar
+void webMicDrop();            // cierra el microfono sin tocar lo que suena
 bool webStorageAtRisk();  // Safari borra lo guardado tras una semana sin entrar, si no esta en la pantalla de inicio
 void storageDone(int ticket, int code, const std::string& what);  // lo llama la pagina
 // El portapapeles del ordenador y el del estudio, el mismo.

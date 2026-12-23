@@ -697,6 +697,7 @@ bool webCanInstall() { return EM_ASM_INT({ return window.surgeWeb && window.surg
 void webInstall() { EM_ASM({ if (window.surgeWeb && window.surgeWeb.install) window.surgeWeb.install(); }); }
 void webOfferInstall() { EM_ASM({ if (window.surgeWeb && window.surgeWeb.offerInstall) window.surgeWeb.offerInstall(); }); }
 void webMicCleanup(bool on) { EM_ASM({ if (window.surgeWeb && window.surgeWeb.cleanMic) window.surgeWeb.cleanMic($0); }, on ? 1 : 0); }
+void webMicDrop() { EM_ASM({ if (window.surgeWeb && window.surgeWeb.dropMic) window.surgeWeb.dropMic(); }); }
 #else
 void askClipboard(std::function<void(const std::string&)> then) {
     const char* const text = ImGui::GetClipboardText();
@@ -706,6 +707,7 @@ bool webCanInstall() { return false; }
 void webInstall() {}
 void webOfferInstall() {}
 void webMicCleanup(bool) {}
+void webMicDrop() {}
 #endif
 
 }  // namespace surge::platform

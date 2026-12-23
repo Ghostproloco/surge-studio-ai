@@ -4,9 +4,11 @@
 #include <cctype>
 #include <cstring>
 
+#include "services/util/sysinfo.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
 #include "ui/mobile/phone.h"
+#include "ui/platform/file_dialogs.h"
 #include "ui/fx/fx.h"
 #include "ui/theme/theme.h"
 
@@ -20,9 +22,17 @@ static std::string lowerStr(std::string s) {
     return s;
 }
 
+static void filesList(App& app);
+
 static void filesTab(App& app) {
-    const float s = app.uiScale();
     const float b = ImGui::GetFrameHeight();
+    if (platform::kIsWeb) {
+        if (ImGui::IsWindowAppearing()) app.browseTo({});
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##filter", "Buscar entre tus audios...", app.browseFilter_, sizeof app.browseFilter_);
+        filesList(app);
+        return;
+    }
     if (iconButton("up", Icon::Up, b, false, app.browseDir_.empty(), "Carpeta superior")) {
         fs::path p = pathFromUtf8(app.browseDir_);
         if (p.has_parent_path() && p.parent_path() != p) app.browseTo(pathToUtf8(p.parent_path()));
@@ -55,7 +65,11 @@ static void filesTab(App& app) {
     ImGui::TextDisabled("%s", fitPath(app.browseDir_, ImGui::GetContentRegionAvail().x).c_str());
     ImGui::SetItemTooltip("%s", app.browseDir_.c_str());
     if (!app.browseError_.empty()) ImGui::TextColored(vec(kRed), "%s", app.browseError_.c_str());
+    filesList(app);
+}
 
+static void filesList(App& app) {
+    const float s = app.uiScale();
     std::string filt = lowerStr(app.browseFilter_);
     ImGui::BeginChild("##files", ImVec2(0, 0), ImGuiChildFlags_None);
     std::string navigateTo;
@@ -71,7 +85,8 @@ static void filesTab(App& app) {
         for (auto& e : app.browseEntries_) {
             if (!filt.empty() && lowerStr(e.name).find(filt) == std::string::npos) continue;
             ImGui::PushID(e.path.c_str());
-            const float w = ImGui::GetContentRegionAvail().x, h = 44 * s, add = e.isDir ? 0 : 48 * s;
+            const bool two = platform::kIsWeb;  // y debajo, de qué canción es
+            const float w = ImGui::GetContentRegionAvail().x, h = (two ? 52 : 44) * s, add = e.isDir ? 0 : 48 * s;
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const bool playing = app.previewPath_ == e.path && app.engine_.previewActive();
             if (ImGui::InvisibleButton("##fila", ImVec2(w - add, h))) {
@@ -81,7 +96,9 @@ static void filesTab(App& app) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), col(kText, 0.03f + 0.08f * fx::pressOf(ImGui::GetItemID())), 9 * s);
             drawIcon(dl, e.isDir ? Icon::Folder : playing ? Icon::Pause : Icon::Play, ImVec2(p.x + 20 * s, p.y + h * 0.5f), 15 * s, col(e.isDir ? kYellow : kCyan));
-            dl->AddText(ImVec2(p.x + 42 * s, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), col(kText), fitText(e.name.c_str(), w - add - 50 * s).c_str());
+            const float ty = p.y + (h - ImGui::GetTextLineHeight() * (two ? 2 : 1)) * 0.5f;
+            dl->AddText(ImVec2(p.x + 42 * s, ty), col(kText), fitText(e.name.c_str(), w - add - 50 * s).c_str());
+            if (two) dl->AddText(ImVec2(p.x + 42 * s, ty + ImGui::GetTextLineHeight()), col(kText2), fitText((e.from.empty() ? formatBytes(e.size) : "«" + e.from + "»  ·  " + formatBytes(e.size)).c_str(), w - add - 50 * s).c_str());
             if (!e.isDir && phone::barButton("##poner", Icon::Plus, nullptr, ImVec2(p.x + w - add, p.y), ImVec2(add, h), false, false, kGreen)) put(e.path);
             ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + 4 * s));
             ImGui::PopID();
@@ -135,7 +152,7 @@ static void filesTab(App& app) {
     }
     if (app.browseEntries_.empty() && app.browseError_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-        ImGui::TextWrapped("No hay audio compatible (WAV, FLAC, MP3) en esta carpeta.");
+        ImGui::TextWrapped("%s", platform::kIsWeb ? "Todavía no hay ninguno. Aquí salen tus grabaciones y lo que importes." : "No hay audio compatible (WAV, FLAC, MP3) en esta carpeta.");
         ImGui::PopStyleColor();
     }
     ImGui::EndChild();

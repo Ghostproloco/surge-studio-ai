@@ -47,6 +47,38 @@ std::vector<DirEntry> listAudioDirectory(const fs::path& dir, std::string& error
     return out;
 }
 
+std::vector<DirEntry> findAudio(const fs::path& root, size_t most) {
+    struct Found {
+        DirEntry entry;
+        fs::file_time_type made;
+    };
+    std::vector<Found> all;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        const fs::path& p = it->path();
+        const std::string name = pathToUtf8(p.filename());
+        std::error_code e;
+        if (it->is_directory(e)) {
+            if (name.empty() || name[0] == '.' || name == "Edited" || name == "Converted" || name == "Backups") it.disable_recursion_pending();
+            continue;
+        }
+        if (name.empty() || name[0] == '.' || !isSupportedAudioExtension(p)) continue;
+        Found f{{name, pathToUtf8(p), false, it->file_size(e), {}}, it->last_write_time(e)};
+        for (fs::path up = p.parent_path(); up.has_filename() && up != root; up = up.parent_path())   // la carpeta de la canción es la que tiene dentro «Audio»
+            if (up.filename() == "Audio" || up.filename() == "Exports") {
+                f.entry.from = pathToUtf8(up.parent_path().filename());
+                break;
+            }
+        all.push_back(std::move(f));
+    }
+    std::stable_sort(all.begin(), all.end(), [](const Found& a, const Found& b) { return a.made > b.made; });
+    if (all.size() > most) all.resize(most);
+    std::vector<DirEntry> out;
+    for (Found& f : all) out.push_back(std::move(f.entry));
+    return out;
+}
+
 std::vector<DirEntry> suggestedRoots() {
     std::vector<DirEntry> r;
     std::error_code ec;
@@ -58,7 +90,7 @@ std::vector<DirEntry> suggestedRoots() {
     fs::path home = h ? fs::path(h) : fs::path("/");
 #endif
     auto add = [&](const std::string& label, const fs::path& p) {
-        if (!p.empty() && fs::is_directory(p, ec)) r.push_back({label, pathToUtf8(p), true, 0});
+        if (!p.empty() && fs::is_directory(p, ec)) r.push_back({label, pathToUtf8(p), true, 0, {}});
     };
     add("Carpeta personal", home);
     add("Música", home / "Music");

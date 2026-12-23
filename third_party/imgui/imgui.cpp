@@ -8289,7 +8289,10 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
             // Mark them as collapsed so commands are skipped earlier (we can't manually collapse them because they have no title bar).
             IM_ASSERT((flags & ImGuiWindowFlags_NoTitleBar) != 0 || window->DockIsActive);
             const bool nav_request = (window->ChildFlags & ImGuiChildFlags_NavFlattened) && (g.NavAnyRequest && g.NavWindow && g.NavWindow->RootWindowForNav == window->RootWindowForNav);
-            if (!g.LogEnabled && !nav_request)
+            // SURGE STUDIO PATCH: si dentro se esta escribiendo, no se salta aunque quede fuera de la vista. En un telefono, al salir el teclado la
+            // ventana encoge y el cuadro se queda debajo: sin esto dejaba de estar activo y el teclado se cerraba antes de poder llevarlo a la vista.
+            const bool has_active = g.ActiveId != 0 && (window->ChildId == g.ActiveId || (g.ActiveIdWindow != NULL && IsWindowChildOf(g.ActiveIdWindow, window, false, false)));
+            if (!g.LogEnabled && !nav_request && !has_active)
                 if (window->OuterRectClipped.Min.x >= window->OuterRectClipped.Max.x || window->OuterRectClipped.Min.y >= window->OuterRectClipped.Max.y)
                 {
                     if (window->AutoFitFramesX > 0 || window->AutoFitFramesY > 0)

@@ -79,12 +79,20 @@ struct BeatUi {
     std::string planRecipe = "?";        // receta de la que se ha sacado 'plan'
     beat::BeatPlan plan;
 
+    // ---- En el navegador, donde la página se puede cerrar sola: la frase y las recetas de las ideas ----
+    bool loaded = false;
+    std::string saved;
+    double saveAt = 0;
+
     BeatIdea* find(int id);
 };
 
 namespace beatui {
 
 void window(App& app);
+bool making(const App& app);      // se está haciendo una idea, o rehaciendo la instrumental que hay
+void saveDraft(App& app);
+void loadDraft(App& app);         // y ofrece volver a las ideas que se quedaron sin usar
 // Cada fotograma, esté o no la ventana: en cuanto termina un cambio, hace el que se quedó esperando.
 void tick(App& app);
 // «Al terminar: más lenta», con su botón de quitar. true si se ha pulsado.

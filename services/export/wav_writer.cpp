@@ -97,11 +97,12 @@ public:
     }
 
     bool finish(std::string& error) override {
+        const std::vector<uint8_t> head = header(written_);
         if (written_ != shape_.frames) {
             file_.out().seekp(0);
-            put(header(written_));
+            put(head);
         }
-        return file_.commit(error);
+        return file_.commit(error, head.size() + dataBytes(written_));
     }
 
 private:

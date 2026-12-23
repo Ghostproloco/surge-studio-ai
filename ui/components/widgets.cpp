@@ -423,6 +423,26 @@ bool panKnob(const char* id, float* pan, float d, bool* started) {
     return changed;
 }
 
+void levelBar(ImVec2 size, float dbL, float dbR, float holdL, float holdR) {
+    const float s = ImGui::GetFontSize() / 15.0f, gap = 2 * s, h = (size.y - gap) * 0.5f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(size);
+    ImDrawList* const dl = ImGui::GetWindowDrawList();
+    const auto at = [&](float db) { return p.x + size.x * std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f); };
+    const float db[2] = {dbL, dbR}, hold[2] = {holdL, holdR};
+    const struct {
+        float from, to;
+        unsigned color;
+    } zones[] = {{-60, -12, kGreen}, {-12, -3, kYellow}, {-3, 0, kRed}};
+    for (int c = 0; c < 2; ++c) {
+        const float y = p.y + float(c) * (h + gap);
+        dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + size.x, y + h), col(currentPalette().light ? mix(kPanelHi, kBorder, 0.35f) : displayBg()), 2 * s);
+        for (const auto& z : zones)
+            if (db[c] > z.from) dl->AddRectFilled(ImVec2(at(z.from), y), ImVec2(at(std::min(db[c], z.to)), y + h), col(z.color));
+        if (hold[c] > -60) dl->AddRectFilled(ImVec2(at(hold[c]) - 2 * s, y), ImVec2(at(hold[c]), y + h), col(hold[c] > -3 ? kRed : kText));
+    }
+}
+
 void levelMeter(ImVec2 size, float dbL, float dbR, float holdL, float holdR, bool clip) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::Dummy(size);
@@ -494,17 +514,19 @@ bool primaryButton(const char* label, ImVec2 size) {
     const ImVec2 c(p.x + size.x * 0.5f, p.y + size.y * 0.5f + 0.6f * pr), hf(size.x * 0.5f * k, size.y * 0.5f * k);
     const ImVec2 a(c.x - hf.x, c.y - hf.y), b(c.x + hf.x, c.y + hf.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float r = 8 * s, al = off ? 0.45f : 1.0f;
+    const float r = 8 * s;
     if (!off && !fx::light().cfg.highContrast) {
         fx::additive(dl);
         fx::glow(dl, ImVec2(a.x, a.y + 1 * s), ImVec2(b.x, b.y), (11 + 6 * hv) * s, col(kViolet, 0.30f + 0.22f * hv), r);
         fx::normal(dl);
     }
-    fx::gradientV(dl, a, b, mix(kViolet, 0xFFFFFF, 0.14f + 0.08f * hv), mix(kViolet, 0x000000, 0.10f), r, al);
-    dl->AddRect(a, b, col(mix(kViolet, 0xFFFFFF, 0.38f), 0.65f * al), r);
+    // Apagado dice por qué no se puede («Falta la letra»): se tiene que leer.
+    if (off) fx::gradientV(dl, a, b, mix(kPanelHi, kViolet, 0.16f), mix(kPanelHi, kViolet, 0.10f), r);
+    else fx::gradientV(dl, a, b, mix(kViolet, 0xFFFFFF, 0.14f + 0.08f * hv), mix(kViolet, 0x000000, 0.10f), r);
+    dl->AddRect(a, b, col(off ? mix(kBorder, kViolet, 0.35f) : mix(kViolet, 0xFFFFFF, 0.38f), 0.65f), r);
     ImGui::PushFont(fonts().semibold);
     const ImVec2 t2 = ImGui::CalcTextSize(label, nullptr, true);
-    dl->AddText(ImVec2(c.x - t2.x * 0.5f, c.y - t2.y * 0.5f), col(textOnAccent(), off ? 0.7f : 1.0f), label, ImGui::FindRenderedTextEnd(label));
+    dl->AddText(ImVec2(c.x - t2.x * 0.5f, c.y - t2.y * 0.5f), col(off ? mix(kText2, kText, 0.35f) : textOnAccent()), label, ImGui::FindRenderedTextEnd(label));
     ImGui::PopFont();
     return hit;
 }
@@ -639,6 +661,10 @@ std::string noKeys(std::string t) {
         const size_t b = t.find(')', a);
         t.erase(a, b == std::string::npos ? b : b + 1 - a);
     }
+    // Lo que en el ordenador se arrastra. Lo dicen también partes del programa que no saben que es un teléfono.
+    static const std::pair<std::string_view, std::string_view> kSwaps[] = {{"descomprímelo y arrastra la carpeta", "descomprímelo en «Archivos» y elige los audios que lleva dentro"}};
+    for (const auto& [mouse, finger] : kSwaps)
+        if (const size_t a = t.find(mouse); a != std::string::npos) t.replace(a, mouse.size(), finger);
     return t;
 }
 const char* keys(const char* shortcut) { return phone::touch() ? nullptr : shortcut; }

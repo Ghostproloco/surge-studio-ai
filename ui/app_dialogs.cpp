@@ -325,7 +325,7 @@ void App::drawExportDialog() {
             if (tail > 0.0) {
                 ImGui::Dummy(ImVec2(1, 0));
                 labelGap(160);
-                ImGui::TextDisabled("Incluye %.1f s de cola de reverb/delay tras el último clip", tail);
+                ImGui::TextDisabled("Acaba cuando se apaga lo último que suena");
             }
         }
         label("Formato");
@@ -1108,15 +1108,9 @@ void App::registerCommands() {
              }
              beginEdit(std::string("Añadir ") + fxInfo(type).name);
              const std::string id = edit::addEffect(t->inserts, type);
-             int key = 0;
-             pitch::Scale scale = pitch::Scale::Minor;
              std::string how;
              if (!id.empty() && type == FxType::Tune && std::none_of(knobs.begin(), knobs.end(), [](const auto& k) { return k.first == "scale"; })) {
-                 // En el tono de la canción. Si no se sabe, al semitono más cercano: así no lleva la voz a notas que no son.
-                 const bool known = pitch::parseKey(project_.key, key, scale);
-                 if (known) t->inserts.back().params[fxp::TuneKey] = float(key);
-                 t->inserts.back().params[fxp::TuneScale] = float(int(known ? scale : pitch::Scale::Chromatic));
-                 if (!known) how = "La canción no tiene puesta la tonalidad: el autotune corrige al semitono más cercano. Si me dices en qué tono va, lo afino a sus notas.";
+                 if (!moves::tuneToSong(project_, t->inserts.back())) how = "La canción no tiene puesta la tonalidad: el autotune corrige al semitono más cercano. Si me dices en qué tono va, lo afino a sus notas.";
              }
              if (!id.empty() && much != 0) moves::nudgeFx(project_, t->id, arg, std::clamp(much, -3.0f, 3.0f));
              if (!id.empty())
@@ -2301,25 +2295,28 @@ void App::drawQuitConfirm() {
     centreNext(520);
     if (ImGui::BeginPopupModal("Cambios sin guardar", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
         const bool quit = !leaveThen_;  // cerrar el programa, y no solo esta cancion
+        // En un teléfono, uno debajo de otro: con los tres en fila, «Cancelar» quedaba fuera de la pantalla.
+        const bool stack = ImGui::GetContentRegionAvail().x < 470 * s;
+        const auto w = [&](float x) { return stack ? -1.0f : x * s; };
         ImGui::TextWrapped("«%s» tiene cambios sin guardar.", project_.name.c_str());
         if (quit && voiceTrainingNow()) ImGui::TextDisabled("El entrenamiento de voz en curso se pausará y se guardará.");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        if (primaryButton(quit ? "Guardar y salir" : "Guardar y seguir", ImVec2(170 * s, 0))) {
+        if (primaryButton(quit ? "Guardar y salir" : "Guardar y seguir", ImVec2(w(170), 0))) {
             if (quit) go = saveProject();
             else saveThen(std::exchange(leaveThen_, {}), std::exchange(leaveCancelled_, {}));
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (sideButton(quit ? "Salir sin guardar" : "Seguir sin guardar", 170 * s)) {
+        if (!stack) ImGui::SameLine();
+        if (sideButton(quit ? "Salir sin guardar" : "Seguir sin guardar", w(170))) {
             recovery::clear(desk_.dir());  // ha dicho que no lo quiere: que no se le ofrezca luego
             pendingSafe();
             go = true;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (sideButton("Cancelar", 110 * s)) {
+        if (!stack) ImGui::SameLine();
+        if (sideButton("Cancelar", w(110))) {
             leaveThen_ = {};
             exportQuit_ = false;  // se queda: si vuelve a cerrar con algo a medias, se le pregunta otra vez
             if (const auto cancelled = std::exchange(leaveCancelled_, {})) cancelled();
@@ -2463,8 +2460,12 @@ void App::drawProjectList() {
     std::string open;
     const auto& list = shelf.items();
     const float rowH = (phone::touch() ? 62 : 50) * s, small = tap(28 * s);
+    // La pregunta de borrar, en un teléfono, con el nombre y la advertencia enteros y los botones debajo.
+    const bool tall = phone::on() && asking >= 0 && asking < int(list.size());
+    const std::string sure = tall ? "¿Borrar «" + list[size_t(asking)].name + "»? Se liberan " + formatBytes(shelf.frees(size_t(asking), keep)) + ". No se puede deshacer." : std::string();
+    const float sureW = ImGui::GetContentRegionAvail().x - 34 * s, sureH = tall ? ImGui::CalcTextSize(sure.c_str(), nullptr, false, sureW).y + 74 * s : 0;
     const float most = std::max(rowH * 2, ImGui::GetMainViewport()->WorkSize.y - 250 * s);
-    ImGui::BeginChild("##plist", ImVec2(0, std::clamp(rowH * float(list.size()), 34 * s, std::min(400 * s, most))));
+    ImGui::BeginChild("##plist", ImVec2(0, std::clamp(rowH * float(list.size()) + (tall ? sureH - rowH : 0), 34 * s, std::min(400 * s, most))));
     if (list.empty()) ImGui::TextDisabled("Todavía no hay proyectos guardados.");
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (size_t i = 0; i < list.size(); ++i) {
@@ -2473,14 +2474,19 @@ void App::drawProjectList() {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x, lh = ImGui::GetTextLineHeight();
         const bool here = hasProject_ && it.file == projectFile_;
-        if (asking == int(i)) {
-            const float bw = 92 * s, left = w - bw * 2 - 26 * s;
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 4 * s), col(kRed, 0.12f), 8 * s);
+        const bool ask = asking == int(i);
+        if (ask) {
+            const float high = tall ? sureH : rowH, bw = tall ? (w - 26 * s) * 0.5f : 92 * s, left = w - bw * 2 - 26 * s;
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + high - 4 * s), col(kRed, 0.12f), 8 * s);
             ImFont* f = ImGui::GetFont();
-            dl->AddText(f, ImGui::GetFontSize(), ImVec2(p.x + 10 * s, p.y + 6 * s), col(kText), fitText(("¿Borrar «" + it.name + "»?").c_str(), left).c_str());
-            dl->AddText(f, ImGui::GetFontSize() * 0.9f, ImVec2(p.x + 10 * s, p.y + 8 * s + lh), col(kText2),
-                        fitText(("Se liberan " + formatBytes(shelf.frees(i, keep)) + ". No se puede deshacer.").c_str(), left).c_str());
-            ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw * 2 - 14 * s, p.y + (rowH - 4 * s - ImGui::GetFrameHeight()) / 2));
+            if (tall) {
+                dl->AddText(f, ImGui::GetFontSize(), ImVec2(p.x + 10 * s, p.y + 8 * s), col(kText), sure.c_str(), nullptr, sureW);
+            } else {
+                dl->AddText(f, ImGui::GetFontSize(), ImVec2(p.x + 10 * s, p.y + 6 * s), col(kText), fitText(("¿Borrar «" + it.name + "»?").c_str(), left).c_str());
+                dl->AddText(f, ImGui::GetFontSize() * 0.9f, ImVec2(p.x + 10 * s, p.y + 8 * s + lh), col(kText2),
+                            fitText(("Se liberan " + formatBytes(shelf.frees(i, keep)) + ". No se puede deshacer.").c_str(), left).c_str());
+            }
+            ImGui::SetCursorScreenPos(tall ? ImVec2(p.x + 10 * s, p.y + high - 10 * s - ImGui::GetFrameHeight()) : ImVec2(p.x + w - bw * 2 - 14 * s, p.y + (rowH - 4 * s - ImGui::GetFrameHeight()) / 2));
             ImGui::PushStyleColor(ImGuiCol_Text, vec(kRed));
             const bool yes = ImGui::Button("Borrar", ImVec2(bw, 0));
             ImGui::PopStyleColor();
@@ -2513,7 +2519,7 @@ void App::drawProjectList() {
             }
             ImGui::PopID();
         }
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rowH));
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + (ask && tall ? sureH : rowH)));
     }
     ImGui::Dummy(ImVec2(0, 0));
     ImGui::EndChild();

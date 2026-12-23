@@ -18,7 +18,11 @@ El mismo programa compilado con Emscripten (`tools/build_web.sh` → `dist/web/a
 - `recovery::Desk` da a cada ventana su carpeta (`Recovery`, `Recovery-2`…), con un candado del sistema. Lo que quedó de un cierre malo se aparta al arrancar en `pendiente/` y de ahí no se mueve hasta que la persona
   conteste y lo recuperado tenga otra copia.
 - `Recovery/autosave.surge` es la copia automática y `recovery.json` dice de qué proyecto sale. Solo se ofrece si es más nueva que el proyecto. Es igual en el PC.
-- `Recovery/toma.json` se escribe al empezar a grabar: pistas, archivos, posición, bucle, pinchazo y latencia. Desaparece cuando la toma está en una copia o en el proyecto.
+- `Recovery/toma.json` se escribe al empezar a grabar: pistas, archivos, posición, bucle, pinchazo y latencia. Desaparece cuando la toma está en una copia o en el proyecto, y el navegador ha confirmado
+  que su audio ha entrado.
+- En un teléfono la copia se hace a los cuatro segundos del último cambio (veinte si está sonando), y no cada minuto: el sistema cierra la página sin avisar, aunque se esté mirando.
+- El proyecto guarda lo que duraba cada audio. Si al abrirlo su archivo dura menos (no quedaba sitio), se dice cuánto falta.
+- Las recetas de las instrumentales que se estaban haciendo van en `instrumental.json`: el sonido no se guarda, pero con la receta vuelve a salir igual.
 - Si el programa falla dibujando, cierra ventanas y sigue; si no puede, hace la copia, para y muestra una pantalla con «Recargar» y, si la copia no se pudo hacer, «Descargar una copia».
 
 ## Memoria y trabajos largos
@@ -47,7 +51,8 @@ El mismo programa compilado con Emscripten (`tools/build_web.sh` → `dist/web/a
 - **Pantalla de inicio**: `app.webmanifest` y los iconos (`tools/make_icon.py --web`). Se propone una sola vez, al guardar una canción, y está siempre en «Más». En el iPhone la app de la pantalla de
   inicio **no comparte lo guardado con Safari**: empieza vacía, y se avisa de sacar antes los proyectos.
 - **Sonido**: `navigator.audioSession` en `playback` para que suene con el interruptor de silencio, y en `play-and-record` mientras se usa el micrófono, que con lo otro no se abre. Tras una llamada, el audio
-  queda `interrupted` (solo en Safari): se reanuda al volver y al tocar la pantalla, y si en segundo y medio no revive se abre otra vez. El micrófono se suelta al dejar de grabar y al reproducir.
+  queda `interrupted` (solo en Safari): se reanuda al volver y al tocar la pantalla, y si en segundo y medio no revive se abre otra vez. El micrófono se suelta ocho segundos después de grabar (por si se repite la
+  toma) y al reproducir. Si se corta sin que lo cierre el estudio (`ended` en su pista), la página lo dice con `surge_web_mic_lost`: la toma se cierra y la próxima vez se pide otra vez.
 - `SURGE_PHONE=390x844 ./SurgeStudio` abre la versión de escritorio como un teléfono, con el ratón de dedo.
 
 ## Lo que no hay en la web

@@ -41,11 +41,13 @@ bool PartFile::open(const fs::path& path, uint64_t size, std::string& error) {
     return true;
 }
 
-bool PartFile::commit(std::string& error) {
+bool PartFile::commit(std::string& error, uint64_t size) {
     f_.flush();
     bool ok = bool(f_);
     f_.close();
     ok = ok && f_;
+    std::error_code sized;
+    if (ok && size > 0 && fs::file_size(part_, sized) > size) fs::resize_file(part_, size, sized), ok = !sized;
     if (!ok) error = "No se ha podido escribir el audio: el disco está lleno o no deja escribir";
     if (!ok || !replaceFileAtomic(part_, path_, error)) return false;  // el destructor borra lo escrito
     part_.clear();

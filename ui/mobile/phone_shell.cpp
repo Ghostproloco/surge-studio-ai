@@ -34,6 +34,10 @@ namespace {
 
 using Act = std::function<void()>;
 
+// Las herramientas que cambian la canción: llevan deshacer en su barra.
+constexpr bool App::* kEdits[] = {&App::showSong_, &App::showBeat_, &App::showCompose_, &App::showVocal_, &App::showSmartEdit_, &App::showMaster_, &App::showFxEditor_, &App::showTune_,
+                                  &App::showRestore_, &App::showPianoRoll_, &App::showLyrics_, &App::showInspector_, &App::showProducer_};
+
 void small(ImDrawList* dl, ImFont* f, float size, ImVec2 at, unsigned c, const std::string& text) { dl->AddText(f, ImGui::GetFontSize() * size, at, col(c), text.c_str()); }
 
 }  // namespace
@@ -95,8 +99,25 @@ void App::drawPhone() {
     if (importing) {
         importui::window(*this);
     } else if (tool) {
+        // Las que cambian la canción llevan deshacer a mano. Y tumbado, donde el transporte va arriba, oír, grabar y parar no se pierden nunca.
+        const bool edits = std::any_of(std::begin(kEdits), std::end(kEdits), [&](const auto& m) { return tool == &(this->*m); });
+        if (hasProject_) P.tools = [this, edits](const Box& r, float right) {
+            const float s = uiScale(), b = 44 * s;
+            if (edits) {
+                if (phone::barButton("rehacer", Icon::Redo, nullptr, ImVec2(right - b, r.y0), ImVec2(b, r.h()), false, !history_.canRedo())) redo();
+                if (phone::barButton("deshacer", Icon::Undo, nullptr, ImVec2(right - 2 * b, r.y0), ImVec2(b, r.h()), false, !history_.canUndo())) undo();
+                right -= 2 * b;
+            }
+            if (phone::state().at.land) {
+                const float w = std::min(right - r.x0 - 180 * s, 372 * s);
+                right -= w;
+                phoneTransport(ImVec2(right, r.y0), ImVec2(w, r.h()), true);
+            }
+            return right;
+        };
         for (const auto& t : tools)
             if (t.open == tool) t.draw();
+        P.tools = nullptr;
     } else if (!hasProject_) {
         drawPhoneHome();
     } else {
@@ -223,7 +244,8 @@ void App::phoneTransport(ImVec2 at, ImVec2 size, bool slim) {
     small(dl, fonts().mono, slim ? 1.15f : 1.3f, ImVec2(at.x + 10 * s, cy - (slim ? 18 : 21) * s), engine_.inCountIn() ? kYellow : rec ? kRed : playing ? kGreen : kText, t);
     small(dl, fonts().regular, 0.85f, ImVec2(at.x + 10 * s, cy + 3 * s), kText2, fitText((std::string(b) + (project_.key.empty() ? "" : " · " + project_.key)).c_str(), (tw - 8 * s) / 0.85f));
     // En medio, lo grande.
-    const float left = at.x + tw, right = at.x + size.x - 2 * side - 2 * s, gap = std::min(12 * s, (right - left - big - 2 * mid) * 0.25f);
+    const bool extras = size.x > 320 * s;  // en lo más estrecho, sin el bucle ni el metrónomo: están en el tempo
+    const float left = at.x + tw, right = at.x + size.x - (extras ? 2 * side + 2 * s : 0), gap = std::min(12 * s, (right - left - big - 2 * mid) * 0.25f);
     const float x = (left + right) * 0.5f;
     if (roundButton("inicio", Icon::ToStart, ImVec2(x - big * 0.5f - gap - mid * 0.5f, cy), mid, kText, false, rec, side)) {
         if (engine_.playRequested()) stopTransport();
@@ -232,8 +254,8 @@ void App::phoneTransport(ImVec2 at, ImVec2 size, bool slim) {
     if (roundButton("oir", playing ? Icon::Pause : Icon::Play, ImVec2(x, cy), big, kGreen, true, rec)) playing ? pause() : play();
     const bool blink = rec && std::fmod(ImGui::GetTime(), 1.0) < 0.5;
     if (roundButton("grabar", rec ? Icon::Stop : Icon::Record, ImVec2(x + big * 0.5f + gap + mid * 0.5f, cy), mid, kRed, rec && !blink, lat_.running, side)) toggleRecord();
-    if (phone::barButton("bucle", Icon::Loop, nullptr, ImVec2(right, at.y), ImVec2(side, size.y), project_.loopEnabled, false, kCyan)) toggleLoop();
-    if (phone::barButton("metronomo", Icon::Metronome, nullptr, ImVec2(right + side, at.y), ImVec2(side, size.y), settings_.metronome, false, kCyan)) settings_.metronome = !settings_.metronome;
+    if (extras && phone::barButton("bucle", Icon::Loop, nullptr, ImVec2(right, at.y), ImVec2(side, size.y), project_.loopEnabled, false, kCyan)) toggleLoop();
+    if (extras && phone::barButton("metronomo", Icon::Metronome, nullptr, ImVec2(right + side, at.y), ImVec2(side, size.y), settings_.metronome, false, kCyan)) settings_.metronome = !settings_.metronome;
     if (!rec) return;
     // Lo que entra por el micrófono, a todo lo ancho.
     const float db = std::max(inputMeter_.db[0], inputMeter_.db[1]), n = std::clamp((db + 60) / 60, 0.0f, 1.0f);
@@ -308,7 +330,7 @@ void App::phoneStrip(const Box& r) {
         if (c->midi && n == 1) items.push_back({"Notas", Icon::Keys, [this, id = c->id] { pianoOpen(id); }, false, false, kCyan});
         items.push_back({"Dividir", Icon::Scissors, [this] { splitAtPlayhead(); }});
         items.push_back({"Duplicar", Icon::Repeat, [this] { duplicateSelection(); }});
-        items.push_back({"Copiar", Icon::Copy, [this] { copySelection(false), toast("Copiado. Pon el cursor donde quieras y pégalo.", kGreen, 3); }});
+        items.push_back({"Copiar", Icon::Copy, [this] { copySelection(false); }});
         if (n > 1) items.push_back({"Unir", Icon::Stretch, [this] { clips::consolidate(*this); }});
         else if (!c->midi) items.push_back({"Afinar", Icon::Wave, [this, id = c->id] { tuneOpen(id); }, false, false, kCyan});
         items.push_back({"Borrar", Icon::Trash, [this] { deleteSelection(); }, false, false, kRed});
@@ -428,7 +450,7 @@ void App::phoneMore() {
     if (phone::row("##buscar", Icon::Search, kVioletHi, "Buscar una orden", "Escribe lo que quieres hacer", 1)) go = [this] { showCommandPalette_ = true; };
 
     phone::heading("Grabar");
-    if (phone::row("##entrada", Icon::Mic, kRed, "Micrófono y retardo", "Entrada, nivel, cuenta previa y compensación", 1)) go = [this] { showAudioSettings_ = true; };
+    if (phone::row("##entrada", Icon::Mic, kRed, "Micrófono y retardo", "Entrada, nivel, cuenta previa y compensación", 1)) go = [this] { showAudioSettings_ = true, audioAtMic_ = 3; };
     const bool region = project_.punchOut > project_.punchIn;
     if (toggle("##pinchazo", Icon::Record, kRed, "Pinchazo automático", region ? "Graba solo dentro de la región roja" : "Primero marca la región: usa la zona de bucle", project_.punchEnabled && region) && region && !rec_.active) {
         beginEdit("Pinchazo");
@@ -487,7 +509,7 @@ void App::phoneSong() {
         endEdit();
     }
     if (ImGui::MenuItem(projectFile_.empty() ? "Guardar en este teléfono" : "Guardar")) saveProject();
-    if (ImGui::MenuItem("Sacarla en WAV o mandarla")) showExport_ = true;
+    if (ImGui::MenuItem("Sacarla en MP3 o WAV, o mandarla")) showExport_ = true;
     if (ImGui::MenuItem("Sacar el proyecto entero (.zip)", nullptr, false, !zipping_)) downloadProject();
     if (ImGui::MenuItem("Guardar con otro nombre")) askSaveAs();
     if (ImGui::MenuItem("Historial y revisiones")) showHistory_ = true;
@@ -583,7 +605,12 @@ void App::phoneToasts() {
         Toast& t = toasts_[i];
         ImGui::PushID(int(i));
         const float cross = 44 * s, room = r.w() - 26 * s - cross, th = ImGui::CalcTextSize(t.text.c_str(), nullptr, false, room).y;
-        const float bh = t.actions.empty() ? 0 : 44 * s;
+        // Uno al lado de otro si caben con su texto entero; si no, uno debajo de otro.
+        const float inner = r.w() - 40 * s, one = 44 * s;
+        float wide = -8 * s;
+        for (const auto& [name, act] : t.actions) wide += buttonWidth(name.c_str()) + 8 * s;
+        const bool stack = wide > inner;
+        const float rows = stack ? float(t.actions.size()) : t.actions.empty() ? 0.0f : 1.0f, bh = rows * one + std::max(0.0f, rows - 1) * 6 * s;
         const float h = std::max(44 * s, th + 18 * s) + (bh > 0 ? bh + 10 * s : 0);
         const ImVec2 a(r.x0 + 6 * s, y), b(r.x1 - 6 * s, y + h);
         dl->AddRectFilled(a, b, col(kPanelHi), 11 * s);
@@ -591,11 +618,13 @@ void App::phoneToasts() {
         dl->AddRectFilled(ImVec2(a.x + 5 * s, a.y + 9 * s), ImVec2(a.x + 8 * s, b.y - 9 * s), col(t.color), 2 * s);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + 16 * s, y + (std::max(44 * s, th + 18 * s) - th) * 0.5f), col(kText), t.text.c_str(), nullptr, room);
         if (phone::barButton("cerrar", Icon::Cross, nullptr, ImVec2(b.x - cross, y), ImVec2(cross, 44 * s))) t.until = 0;
-        ImGui::SetCursorScreenPos(ImVec2(a.x + 14 * s, b.y - bh - 8 * s));
+        float bx = a.x + 14 * s, by = b.y - bh - 8 * s;
         for (size_t k = 0; k < t.actions.size(); ++k) {
-            if (k) ImGui::SameLine(0, 8 * s);
-            const float w = std::min(buttonWidth(t.actions[k].first.c_str()), (b.x - a.x - 28 * s - 8 * s * float(t.actions.size() - 1)) / float(t.actions.size()));
-            if (k == 0 ? primaryButton(t.actions[k].first.c_str(), ImVec2(w, bh)) : sideButton(t.actions[k].first.c_str(), w)) chosen = t.actions[k].second, t.until = 0;
+            const char* const name = t.actions[k].first.c_str();
+            const float w = stack ? inner : std::min(buttonWidth(name), inner);
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (k == 0 ? primaryButton(name, ImVec2(w, one)) : sideButton(name, w)) chosen = t.actions[k].second, t.until = 0;
+            stack ? by += one + 6 * s : bx += w + 8 * s;
         }
         y += h + 4 * s;
         ImGui::PopID();

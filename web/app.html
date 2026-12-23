@@ -810,7 +810,7 @@
   }
   function download(ruta, nombre) {
     try {
-      const nodo = FS.lookupPath(ruta).node, tipo = { wav: 'audio/wav', flac: 'audio/flac', mid: 'audio/midi', zip: 'application/zip', json: 'application/json', txt: 'text/plain', lrc: 'text/plain' }[nombre.split('.').pop().toLowerCase()];
+      const nodo = FS.lookupPath(ruta).node, tipo = { mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac', mid: 'audio/midi', zip: 'application/zip', json: 'application/json', txt: 'text/plain', lrc: 'text/plain' }[nombre.split('.').pop().toLowerCase()];
       const blob = new Blob([nodo.contents.subarray(0, nodo.usedBytes)], { type: tipo || 'application/octet-stream' });
       FS.unlink(ruta);  // el navegador ya tiene su copia
       entrega(blob, nombre);
@@ -1024,12 +1024,29 @@
     const pideMicro = medios.getUserMedia.bind(medios);
     medios.getUserMedia = async (que) => {
       if (que.audio && limpia) que = { ...que, audio: { ...(que.audio === true ? {} : que.audio), echoCancellation: true, noiseSuppression: true } };
+      micro = null;  // el de antes lo ha cerrado el estudio: que no se tome por uno que se ha cortado
       sesion('play-and-record');
-      try { micro = await pideMicro(que); return micro; } catch (e) { sesion('playback'); throw e; }
+      try {
+        const suyo = micro = await pideMicro(que);
+        for (const t of suyo.getTracks()) t.addEventListener('ended', () => { if (micro === suyo) sinMicro(); });
+        return suyo;
+      } catch (e) { sesion('playback'); throw e; }
     };
   }
   sesion('playback');
-  function sinMicro() { if (micro && micro.getTracks().every((t) => t.readyState === 'ended')) { micro = null; sesion('playback'); } }
+  // Se ha cortado sin que lo cierre el estudio (unos auriculares que se desconectan, una llamada u otra app): se le dice, y deja de grabar silencio.
+  function sinMicro() {
+    if (!micro || micro.getTracks().some((t) => t.readyState !== 'ended')) return;
+    micro = null;
+    sesion('playback');
+    estudio('mic_lost');
+  }
+  function dropMic() {
+    const m = micro;
+    micro = null;
+    if (m) for (const t of m.getTracks()) t.stop();
+    sesion('playback');
+  }
 
   // Una llamada, el asistente del telefono o cambiar de app paran el sonido, y al volver no siempre sigue solo. Si ni tocando la pantalla revive,
   // se abre otra vez. El estado 'interrupted' de Safari no esta en la norma: vale todo lo que no sea sonando o cerrado.
@@ -1081,6 +1098,7 @@
     pickProject: () => $('projectfile').click(),
     download, persist, space, copied, work, mp3, paste, canInstall, install, offerInstall,
     cleanMic: (si) => { limpia = !!si; },
+    dropMic,
     stopped: (texto, copiado) => parada(texto, !!copiado),
     ready: () => {
       trasSdl();

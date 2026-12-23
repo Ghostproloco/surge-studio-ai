@@ -618,10 +618,14 @@ void inspector(App& app, const Clip& c) {
         ImGui::TextDisabled("midiendo...");
     } else {
         float v = g_bpm > 0 ? g_bpm : it != g_tempo.end() && it->second.ok ? float(it->second.bpm) : 0.0f;
-        if (ImGui::InputFloat("##bpm", &v, 0, 0, v > 0 ? "%.1f BPM" : "¿BPM?", ImGuiInputTextFlags_EnterReturnsTrue) && v >= 20 && v <= 400) {
-            g_bpm = v;
-            fitTempo(app, v);
+        // El número escrito vale al salir del cuadro: el teclado de un móvil acaba con «Listo», no con Intro.
+        static float typed = 0;
+        if (ImGui::InputFloat("##bpm", &v, 0, 0, v > 0 ? "%.1f BPM" : "¿BPM?")) typed = v;
+        if (ImGui::IsItemDeactivatedAfterEdit() && typed >= 20 && typed <= 400) {
+            g_bpm = typed;
+            fitTempo(app, typed);
         }
+        if (ImGui::IsItemActivated()) typed = 0;
         ImGui::SetItemTooltip("Si lo sabes, escríbelo y pulsa Intro: el clip pasa a ir a %s BPM", bpmText(app.project_.bpm).c_str());
     }
     if (!c.stretch.empty()) {

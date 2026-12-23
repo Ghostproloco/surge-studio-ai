@@ -179,6 +179,40 @@ TEST(mp3_exportar_proyecto_y_verificar) {
     CHECK(size > 40000 && size < 60000);
 }
 
+TEST(mp3_no_se_pasa_del_tope) {
+    if (!needLame()) {
+        CHECK(false);
+        return;
+    }
+    // Una mezcla apretada contra el tope: al comprimirla, los picos suben y sonaría rota.
+    Project p;
+    MediaPool pool;
+    const auto b = std::make_shared<AudioBuffer>();
+    b->allocate(2, 48000 * 3, 48000);
+    uint32_t r = 9;
+    for (auto& ch : b->channels)
+        for (float& x : ch) x = (r = r * 1664525u + 1013904223u) >> 31 ? 0.97f : -0.97f;
+    const auto m = mediaFrom(b, "ruido.wav");
+    pool.add(m);
+    edit::addClip(p, edit::addTrack(p, "Voz", TrackRole::Instrumental).id, *m, 0);
+    ExportRequest req;
+    req.path = tempDir("mp3") / "tope.mp3";
+    req.mp3 = true;
+    req.mp3opt.bitrateKbps = 192;
+    req.end = p.contentEnd();
+    TrackSlots slots;
+    const auto g = buildRenderGraph(p, pool, slots);
+    MixExport x(*g, req);
+    double last = 0;
+    bool back = false;
+    while (x.step()) back = back || x.fraction() < last - 1e-9, last = x.fraction();
+    CHECK(!back);
+    CHECK(x.result().ok && x.result().verify.reopened);
+    std::printf("  pico de la mezcla %.1f dB, del MP3 %.1f dB\n", x.result().levels.samplePeakDb, x.result().verify.peakReadDb);
+    CHECK(x.result().levels.samplePeakDb < -1.0);  // se ha escrito otra vez, más baja
+    CHECK(x.result().verify.peakReadDb < 0.6);
+}
+
 TEST(mp3_error_claro_si_no_hay_lame) {
     // Ruta inexistente: tras el primer intento real ya cargado no se puede probar en el mismo
     // proceso, asi que solo se comprueba que el error de escritura en una carpeta inexistente es claro.

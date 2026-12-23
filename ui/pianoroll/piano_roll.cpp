@@ -146,11 +146,11 @@ std::string App::addInstrumentTrack(InstrumentType type, const InstrumentPreset*
     Track& made = edit::addInstrumentTrack(project_, name, type);
     if (sound) made.instrument.params = sound->params;
     const std::string id = made.id;
-    selectedTrack_ = id;
+    selectedTrack_ = revealTrack_ = id;
     selectedClip_.clear();
     endEdit();
     if (type == InstrumentType::Sampler)
-        toast("Sampler creado: arrastra un audio sobre su pista o usa \"Cargar muestra\" en el Inspector", kCyan, 7);
+        toast(phone::touch() ? "Sampler creado. Ponle un sonido en «Ajustes», con «Cargar muestra»." : "Sampler creado: arrastra un audio sobre su pista o usa \"Cargar muestra\" en el Inspector", kCyan, 7);
     return id;
 }
 

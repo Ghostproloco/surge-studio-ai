@@ -34,6 +34,7 @@ struct State {
     bool inside = false;       // tirar de un clip mueve su audio por dentro
     std::string section, point;  // la parte y el punto de automatización elegidos con el dedo
     const char* sheet = nullptr;  // la hoja que piden las barras: «##cancion» o «##tempo»
+    std::function<float(const Box&, float)> tools;  // en la barra del título, a la izquierda de 'x': deshacer y, tumbado, el transporte. Devuelve dónde empieza
     bool blank = true;            // aún no hay nada en la canción
 };
 State& state();

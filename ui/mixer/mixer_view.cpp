@@ -184,7 +184,8 @@ void drawMixer(App& app) {
             if (ImGui::IsWindowAppearing()) std::snprintf(buf, sizeof buf, "%s", bus->name.c_str());
             ImGui::TextDisabled("Nombre del bus");
             ImGui::SetNextItemWidth(180 * s);
-            if (ImGui::InputText("##busname", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue) && buf[0]) {
+            const bool enter = ImGui::InputText("##busname", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue);
+            if ((enter || (ImGui::IsItemDeactivatedAfterEdit() && !ImGui::IsKeyPressed(ImGuiKey_Escape, false))) && buf[0] && bus->name != buf) {  // también con el «Listo» del móvil
                 app.beginEdit("Renombrar bus");
                 bus->name = buf;
                 app.endEdit();

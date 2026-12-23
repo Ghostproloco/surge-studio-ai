@@ -26,6 +26,7 @@ struct ExportRequest {
     Mp3Options mp3opt;
     int64_t start = 0;
     int64_t end = 0;               // exclusivo
+    int64_t music = 0;             // donde acaba la cancion: detras va la cola, y solo se escribe mientras suene (0: hasta 'end', suene o no)
     int sampleRate = 0;            // 0 = la del proyecto; con otra, se convierte antes de normalizar y medir
     bool normalize = false;        // normalizar a 'normalizeTargetDb' de pico de muestra
     float normalizeTargetDb = -1.0f;

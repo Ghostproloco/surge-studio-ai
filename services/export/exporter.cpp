@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <optional>
 
 #include "dsp/util/resampler.h"
 #include "engine/audio/media_decoder.h"
@@ -71,12 +73,14 @@ std::shared_ptr<AudioBuffer> renderOffline(const RenderGraph& graph, int64_t sta
 // suba los picos, la ganancia depende de la cancion entera: antes hace falta otra pasada que solo mida.
 struct MixExport::State {
     static constexpr size_t kReadBack = 16384;
+    static constexpr float kSilence = 3.2e-5f;  // -90 dBFS
     enum class Phase { Begin, Survey, Write, Verify, Done };
 
     State(const RenderGraph& g, const ExportRequest& r) : graph(g), req(r), out(r.mp3 ? mp3OutputRate(asked(g, r)) : asked(g, r)), t0(std::chrono::steady_clock::now()) {
         result.path = r.path;
         total = r.end - r.start;
         expected = (total * out + g.sampleRate / 2) / std::max(1, g.sampleRate);  // los que da el conversor
+        if (r.music > r.start) music = ((r.music - r.start) * out + g.sampleRate - 1) / std::max(1, g.sampleRate);
     }
     static int asked(const RenderGraph& g, const ExportRequest& r) { return r.sampleRate > 0 ? r.sampleRate : g.sampleRate; }
 
@@ -94,13 +98,17 @@ struct MixExport::State {
     std::vector<dsp::Resampler> conv;
     std::vector<float> in[2], wet[2];
     float gain = 1.0f;
+    bool again = false;  // el MP3 se pasaba del tope al volver a oírlo, y se está escribiendo otra vez más bajo
 
     std::unique_ptr<TruePeakMeter> tpBefore, tpAfter;  // solo al medir
     float peak = 0;
     std::unique_ptr<LevelMeter> meter;
     std::unique_ptr<AudioSink> sink;
+    // La cola se calcula por lo alto (una muestra que suena entera cuenta hasta 30 s), y el archivo acabaría con segundos de silencio.
+    int64_t music = std::numeric_limits<int64_t>::max();  // a partir de aquí, en fotogramas del archivo, lo callado espera por si vuelve a sonar algo
+    std::vector<float> held[2];
 
-    MediaReader back;
+    std::optional<MediaReader> back;
     MediaInfo backInfo;
     std::vector<float> chunk;
     float backPeak = 0;
@@ -202,17 +210,28 @@ struct MixExport::State {
         if (gain != 1.0f)
             for (auto& w : wet)
                 for (float& x : w) x *= gain;
-        const float* ch[2] = {wet[0].data(), wet[1].data()};
-        const int64_t n = int64_t(wet[0].size());
-        meter->process(ch, n);
-        result.verify.framesWritten += n;
         std::string err;
-        if (!sink->write(ch, n, err)) return fail(err);
+        const auto put = [&](const std::vector<float>* x) {
+            const float* ch[2] = {x[0].data(), x[1].data()};
+            const int64_t n = int64_t(x[0].size());
+            meter->process(ch, n);
+            result.verify.framesWritten += n;
+            return sink->write(ch, n, err);
+        };
+        bool silent = result.verify.framesWritten + int64_t(held[0].size()) >= music;
+        for (size_t c = 0; c < 2 && silent; ++c) silent = std::none_of(wet[c].begin(), wet[c].end(), [](float x) { return std::fabs(x) > kSilence; });
+        if (silent) {
+            for (size_t c = 0; c < 2; ++c) held[c].insert(held[c].end(), wet[c].begin(), wet[c].end());
+        } else {
+            if (!held[0].empty() && !put(held)) return fail(err);
+            for (auto& h : held) h.clear();
+            if (!put(wet)) return fail(err);
+        }
         if (more) return true;
+        for (auto& h : held) h = {};
         if (!sink->finish(err)) return fail(err);
         sink.reset();
-        mix.reset();
-        kept.reset();
+        if (!req.mp3 || again) mix.reset(), kept.reset();  // el MP3 aún puede tener que repetirse
         result.levels = meter->finish();
         backInfo = probeMedia(req.path);
         chunk.resize(kReadBack * 2);
@@ -220,7 +239,8 @@ struct MixExport::State {
         ExportVerification& v = result.verify;
         v.seconds = double(v.framesWritten) / out;
         v.peakRenderedDb = std::min(0.0, result.levels.samplePeakDb);
-        if (!back.open(req.path, backInfo, err)) {
+        back.emplace();
+        if (!back->open(req.path, backInfo, err)) {
             v.detail = "No se pudo volver a abrir: " + err;
             return finish();
         }
@@ -230,7 +250,7 @@ struct MixExport::State {
 
     // Vuelve a leer lo escrito, por trozos.
     bool verify() {
-        const size_t got = back.read(chunk.data(), kReadBack);
+        const size_t got = back->read(chunk.data(), kReadBack);
         const size_t n = got * (backInfo.channels == 1 ? 1 : 2);
         for (size_t i = 0; i < n; ++i) backPeak = std::max(backPeak, std::fabs(chunk[i])), backSum += double(chunk[i]) * chunk[i];
         backCount += int64_t(n);
@@ -238,8 +258,21 @@ struct MixExport::State {
         return got > 0 || finish();
     }
 
+    // Comprimir sube los picos: una canción que no pasaba del tope puede sonar rota en el MP3. Entonces se escribe otra vez, más baja lo justo.
+    bool quieter() {
+        again = true;
+        gain *= 0.98f / backPeak;
+        back.reset();  // en Windows, abierto no se puede reemplazar
+        result.verify = {};
+        backPeak = 0, backSum = 0, backCount = 0;
+        return openFile();
+    }
+
     bool finish() {
         ExportVerification& v = result.verify;
+        if (req.mp3 && !again && v.reopened && backPeak > 1.0f && result.levels.samplePeakDb <= 0) return quieter();
+        mix.reset();
+        kept.reset();
         if (v.reopened) {
             v.channelsOk = backInfo.channels == 2;
             v.sampleRateOk = backInfo.sampleRate == out;
@@ -276,11 +309,13 @@ struct MixExport::State {
         const bool two = req.normalize || converts();
         // Lo que cuesta es calcular la mezcla. Si la segunda pasada la tiene guardada, va mucho mas deprisa.
         const double survey = !two ? 0 : (kept || keeping) ? 0.65 : 0.48;
+        const double read = std::min(1.0, double(result.verify.framesRead) / double(std::max<int64_t>(1, result.verify.framesWritten)));
+        const double most = req.mp3 ? 0.80 : 0.95;  // puede que haya que escribirlo dos veces
         switch (phase) {
             case Phase::Begin: return 0;
-            case Phase::Survey: return survey * part;
-            case Phase::Write: return survey + (0.95 - survey) * part;
-            case Phase::Verify: return 0.95 + 0.05 * std::min(1.0, double(result.verify.framesRead) / double(std::max<int64_t>(1, result.verify.framesWritten)));
+            case Phase::Survey: return survey * most / 0.95 * part;
+            case Phase::Write: return again ? 0.85 + 0.12 * part : survey * most / 0.95 + (most - survey * most / 0.95) * part;
+            case Phase::Verify: return again ? 0.97 + 0.03 * read : most + 0.05 * read;
             case Phase::Done: return 1;
         }
         return 0;

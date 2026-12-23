@@ -178,6 +178,7 @@ void App::init() {
     if (!engine_.initContext(err)) toast(err, kRed, 8);
     startAudio();
     registerCommands();
+    if (platform::kIsWeb) beatui::loadDraft(*this);
     showFirstRun_ = !settings_.firstRunDone && !platform::webTouch();  // en el movil no hay nada que elegir ahi, y lo de la privacidad esta en el inicio
 }
 
@@ -323,7 +324,9 @@ void App::dropToasts(const std::string& tag) {
 }
 
 void App::toast(const std::string& text, unsigned color, double seconds) {
-    toasts_.push_back({ui::noKeys(text), color, ImGui::GetTime() + seconds});
+    const std::string clean = ui::noKeys(text);
+    std::erase_if(toasts_, [&](const Toast& t) { return t.text == clean; });  // el mismo aviso, una vez
+    toasts_.push_back({clean, color, ImGui::GetTime() + seconds});
     while (toasts_.size() > 5) {  // antes los que solo informan que los que esperan una respuesta
         const auto plain = std::find_if(toasts_.begin(), toasts_.end(), [](const Toast& t) { return t.actions.empty() && t.tag.empty(); });
         toasts_.erase(plain != toasts_.end() && std::next(plain) != toasts_.end() ? plain : toasts_.begin());
@@ -364,7 +367,8 @@ void App::startAudio() {
 }
 
 void App::applyAudioSettings() {
-    if (rec_.active) {  // reiniciar el dispositivo corta la toma: se cierra bien antes
+    const bool recording = rec_.active;
+    if (recording) {  // reiniciar el dispositivo corta la toma: se cierra bien antes
         engine_.pause();
         finishRecording();
     }
@@ -372,8 +376,8 @@ void App::applyAudioSettings() {
         engine_.startLatencyTest(nullptr, 0);
         lat_.running = false;
     }
-    bool wasPlaying = engine_.isPlaying();
-    int64_t pos = engine_.position();
+    const bool wasPlaying = !recording && engine_.isPlaying();  // si se grababa, que siguiera sonando haria creer que se sigue grabando
+    const int64_t pos = engine_.position();
     engine_.pause();
     startAudio();
     engine_.seek(pos);
@@ -388,6 +392,16 @@ void App::applyAudioSettings() {
 // ---------------------------------------------------------------------------
 
 void App::republish() {
+    if (platform::kIsWeb && phone::touch() && !memoryTold_) {
+        // Con la canción abierta, cada audio ocupa su archivo y su sonido ya abierto. A partir de aquí un teléfono puede cerrar la página.
+        uint64_t bytes = 0;
+        for (const auto& [id, m] : pool_.items())
+            if (m->buffer) bytes += uint64_t(m->buffer->frames) * uint64_t(m->buffer->numChannels()) * sizeof(float);
+        if (bytes > 350'000'000) {
+            memoryTold_ = true;
+            offer("Esta canción ya lleva mucho audio para un teléfono. Si la página se cierra sola no pierdes lo guardado, pero conviene seguirla en un ordenador: «Más», «Sacar el proyecto entero».", {}, kYellow, 20);
+        }
+    }
     engine_.publish(buildRenderGraph(project_, pool_, slots_, &fxReg_, &instReg_));
     // Grabando, el bucle es el que habia al empezar: la toma se reparte con el. Al acabar se vuelve a pasar por aqui.
     if (!rec_.active) engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
@@ -413,6 +427,7 @@ void App::pushEdit(const Project& before, const std::string& label) {
 
 void App::endEdit() {
     dirty_ = true;
+    lastEdit_ = std::chrono::steady_clock::now();
     dropToasts("deshacer");
     republish();
 }
@@ -456,7 +471,7 @@ std::string App::addTrack(TrackRole role, const std::string& name) {
     std::string n = name.empty() ? std::string(trackRoleName(role)) + " " + std::to_string(project_.tracks.size() + 1)
                                  : name;
     std::string id = edit::addTrack(project_, n, role).id;
-    selectedTrack_ = id;
+    selectedTrack_ = revealTrack_ = id;
     selectedClip_.clear();
     endEdit();
     return id;
@@ -543,8 +558,8 @@ void App::copySelection(bool cut) {
         endEdit();
     }
     toast(std::to_string(clipboard_.items.size()) + (clipboard_.items.size() == 1 ? " clip " : " clips ") +
-              (cut ? "cortado" : "copiado") + (clipboard_.items.size() == 1 ? "" : "s") + ": se pega en el cursor (Ctrl+V o menú Edición de clips)",
-          kText2, 3);
+              (cut ? "cortado" : "copiado") + (clipboard_.items.size() == 1 ? "" : "s") + (phone::on() ? ". Pon el cursor donde quieras y pégalo." : ": se pega en el cursor (Ctrl+V o menú Edición de clips)"),
+          phone::on() ? kGreen : kText2, 3);
 }
 
 bool App::beginSubmenu(const char* label, bool enabled) {
@@ -715,8 +730,9 @@ std::string App::formatBarsBeats(int64_t pos) const {
     const double bar = project_.samplesPerBar();
     const double beat = project_.samplesPerBeat() * (4.0 / std::max(1, project_.timeSigDen));
     if (bar <= 0 || beat <= 0) return "1.1.000";
-    int64_t b = int64_t(std::floor(double(pos) / bar));
-    double rem = double(pos) - double(b) * bar;
+    const double at = double(pos) + 0.5;  // las posiciones se redondean a una muestra: que un clip del compás 17 no diga 16.4.999
+    int64_t b = int64_t(std::floor(at / bar));
+    double rem = at - double(b) * bar;
     int64_t bt = int64_t(std::floor(rem / beat));
     double frac = (rem - double(bt) * beat) / beat;
     char buf[48];
@@ -731,8 +747,8 @@ std::string App::formatBarsBeats(int64_t pos) const {
 void App::play() {
     if (previewPath_.rfind("idea:", 0) == 0) stopPreview();  // una idea de instrumental que se estaba oyendo
     // En un telefono, con el microfono abierto se oye peor, y con auriculares Bluetooth, mucho peor. Para escuchar, se suelta.
-    if (platform::kIsWeb && phone::touch() && settings_.inputEnabled && !settings_.monitorInput && !rec_.active && !lat_.running) {
-        settings_.inputEnabled = false;
+    if (platform::kIsWeb && phone::touch() && (settings_.inputEnabled || micDropped_) && !settings_.monitorInput && !rec_.active && !lat_.running) {
+        settings_.inputEnabled = micDropped_ = false;
         applyAudioSettings();
     }
     if (!engine_.playRequested()) {
@@ -829,6 +845,7 @@ static void resetSession(App& a) {
     a.scrollY_ = 0;
     a.playStartPos_ = 0;
     a.trackMeters_.clear();
+    a.shortMedia_.clear();
     a.dirty_ = false;
     a.tuneReset();
     a.restoreReset();
@@ -950,20 +967,31 @@ bool App::readableProject(const std::string& file) {
     return false;
 }
 
-void App::loadMedia(const std::shared_ptr<MediaItem>& item) {
-    jobs_.submit("Cargando " + item->name, [this, item, rate = project_.sampleRate](Job& job) -> std::function<void()> {
+void App::loadMedia(const std::shared_ptr<MediaItem>& item, int64_t frames, int rateThen) {
+    jobs_.submit("Cargando " + item->name, [this, item, frames, rateThen, rate = project_.sampleRate](Job& job) -> std::function<void()> {
         DecodeProgress prog;
         std::string e;
         MediaInfo info;
         auto buf = decodeMedia(pathFromUtf8(item->path), rate, e, &prog, &info);
         job.progress.store(0.9);
         std::shared_ptr<PeakCache> peaks = buf ? std::make_shared<PeakCache>(buf) : nullptr;
-        return [this, item, buf, peaks, info, e]() {
+        // Duraba más: no cupo entero en el navegador, o el archivo se ha cortado. Dura lo mismo en la canción, con el final en silencio.
+        const double cut = buf && !item->derived && rateThen > 0 && rateThen == info.sampleRate ? double(frames - info.frames) / rateThen : 0;
+        return [this, item, buf, peaks, info, e, cut]() {
             item->missing = !buf;
             item->error = e;
             if (!buf) {
                 toast("No se pudo cargar " + item->name + ": " + e, kRed, 8);
             } else {
+                if (cut > 0.5) {
+                    shortMedia_.push_back({item->name, cut});
+                    const double most = std::max_element(shortMedia_.begin(), shortMedia_.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->second;
+                    const std::string secs = most < 1.5 ? "un segundo" : std::to_string(int(most + 0.5)) + " segundos";
+                    dropToasts("cortados");
+                    offer((shortMedia_.size() == 1 ? "A «" + shortMedia_[0].first + "» le faltan " + secs + " del final" : "A " + std::to_string(shortMedia_.size()) + " audios de esta canción les falta un trozo del final (al que más, " + secs + ")") +
+                              ": ahí hay silencio. " + (platform::kIsWeb ? "Cuando se grabó no quedaba sitio en este navegador." : "El archivo está cortado en el disco."), {}, kYellow, 60);
+                    toasts_.back().tag = "cortados";
+                }
                 item->buffer = buf;
                 item->peaks = peaks;
                 item->info = info;
@@ -1026,7 +1054,7 @@ bool App::openProject(std::string file) {
             continue;
         }
         pool_.add(item);
-        loadMedia(item);
+        loadMedia(item, r.frames, r.sampleRate);
     }
     republish();
     if (missing) {
@@ -1088,6 +1116,13 @@ void App::storageTick() {
     const platform::Storage& st = platform::storage();
     if (st.done == storageSeen_) return;
     storageSeen_ = st.done;
+    if (takeNoteTicket_ && st.done >= takeNoteTicket_) {
+        takeNoteTicket_ = 0;
+        if (st.code == 0 && !rec_.active && takeLeft_.lanes.empty()) {  // el audio ya esta a salvo: su nota sobra
+            recovery::clearTake(desk_.dir());
+            platform::persistStorage();
+        }
+    }
     const bool mine = saveTicket_ != 0 && st.done >= saveTicket_;
     std::function<void()> then, failed;
     if (mine) {
@@ -1185,7 +1220,11 @@ void App::closeProject() {
 bool App::autosaveTick(bool force) {
     if (!isDirty()) return true;
     const auto now = std::chrono::steady_clock::now();
-    if (!force && (settings_.autosaveMinutes <= 0 || now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes))) return true;
+    // En un teléfono el sistema cierra la página sin avisar, aunque se esté mirando: la copia se hace a los pocos segundos de cada cambio.
+    // Sonando se espera más, porque el sonido sale de este mismo hilo, y a medio escribir algo, también.
+    using std::chrono::seconds;
+    const bool soon = platform::kIsWeb && phone::touch() && lastEdit_ > lastAutosave_ && now - lastEdit_ > seconds(engine_.isPlaying() ? 20 : 4) && now - lastAutosave_ > seconds(12) && !ImGui::GetIO().WantTextInput;
+    if (!force && (settings_.autosaveMinutes <= 0 || (!soon && now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes)))) return true;
     takeTyped();
     lastAutosave_ = now;
     const fs::path& dir = desk_.dir();
@@ -1235,7 +1274,7 @@ void App::downloadProject() {
                 return;
             }
             std::string text = (platform::kIsWeb ? "Proyecto descargado (" : "Copia guardada en " + pathToUtf8(zip) + " (") + formatBytes(r->bytes) + ").";
-            text += platform::kIsWeb ? " Para abrirlo en otro sitio: menú, «Abrir proyecto...» y «Abrir un archivo...»." : "";
+            if (platform::kIsWeb) text += phone::on() ? " Para abrirlo en otro sitio: «Más», «Mis canciones» y «Abrir un archivo»." : " Para abrirlo en otro sitio: menú, «Abrir proyecto...» y «Abrir un archivo...».";
             if (!r->missing.empty()) text += r->missing.size() == 1 ? " Falta dentro un audio que no se encuentra: " + r->missing[0] + "."
                                                                    : " Faltan dentro " + std::to_string(r->missing.size()) + " audios que no se encuentran.";
             if (platform::kIsWeb) platform::webDownloadFile(pathToUtf8(zip), pathToUtf8(zip.filename()));
@@ -1444,6 +1483,11 @@ void App::stopPreview() {
 
 void App::browseTo(const std::string& dir) {
     browseError_.clear();
+    if (platform::kIsWeb) {  // las carpetas de aquí son del programa: se enseña lo que hay guardado, sin rutas
+        browseEntries_ = findAudio(defaultDocumentsDirectory());
+        browseDir_.clear();
+        return;
+    }
     browseEntries_ = listAudioDirectory(pathFromUtf8(dir), browseError_);
     browseDir_ = dir;
     settings_.lastBrowseDir = dir;
@@ -1559,6 +1603,7 @@ void App::startExport() {
     ExportRequest req;
     req.start = start;
     req.end = end;
+    if (export_.range == 0 && !stems) req.music = project_.contentEnd();  // las pistas sueltas, todas igual de largas
     req.flac = flac;
     req.mp3 = mp3;
     req.mp3opt.vbr = export_.format == 6;

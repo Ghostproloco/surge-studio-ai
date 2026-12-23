@@ -1170,7 +1170,7 @@ void windowUi(App& app, Box& b) {
         while (clip.Step())
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) rowUi(app, b, size_t(i), t, same);
         ImGui::PopStyleVar();
-        for (const auto& p : b.problems) voiceui::note(kYellow, p);
+        for (const auto& p : b.problems) voiceui::note(kYellow, noKeys(p));
         if (b.skipped) ImGui::TextDisabled("%s", (count(size_t(b.skipped), "archivo de otro tipo que no se importa.", "archivos de otro tipo que no se importan.")).c_str());
     }
     ImGui::EndChild();

@@ -25,6 +25,8 @@ struct MediaRef {
     std::string relativePath;   // relativa a la carpeta del proyecto
     std::string absolutePath;   // ruta absoluta en el momento de guardar
     std::string resolvedPath;   // ruta que existe ahora (vacia si falta)
+    int64_t frames = 0;         // lo que duraba al guardarla, a 'sampleRate': si ahora dura menos, su archivo esta cortado
+    int sampleRate = 0;
 };
 
 // Los audios de los que depende la cancion: los de los clips, las muestras y los originales de lo afinado, limpiado o estirado.

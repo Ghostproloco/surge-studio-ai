@@ -8,6 +8,7 @@
 #include "services/util/failure.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 
@@ -79,9 +80,28 @@ void App::setPunchRange(int64_t in, int64_t out, bool enable) {
     endEdit();
 }
 
+// Se ha cortado el micrófono: unos auriculares que se desconectan, una llamada, otra app. Lo cantado hasta ahora vale; seguir «grabando»
+// silencio, no. La próxima vez se vuelve a pedir.
+void App::micLost() {
+    if (!settings_.inputEnabled) return;
+    settings_.inputEnabled = false;
+    micDropped_ = true;
+    if (!rec_.active) return;
+    rec_.cut = "Se ha cortado el micrófono";
+    engine_.pause();  // el cursor se queda ahí, para seguir desde donde se cortó
+    animating_ = true;
+}
+
+void App::soundAgain() {
+    if (rec_.active) rec_.cut = "La llamada ha cortado la grabación";
+    applyAudioSettings();
+}
+
 bool App::ensureInput() {
+    micDrop_ = 0;
     if (!settings_.inputEnabled) {
         settings_.inputEnabled = true;
+        micDropped_ = false;
         applyAudioSettings();
     }
     if (!engine_.inputActive()) {
@@ -123,11 +143,12 @@ bool App::startRecording() {
     if (platform::kIsWeb) {
         const std::string mic = webMicState();
         if (mic == "pending") {
-            if (micWait_ == 0) toast("Permite el micrófono en el navegador y empiezo a grabar.", kYellow, 10);
+            if (micWait_ == 0) toast("Permite el micrófono en el navegador y empiezo a grabar.", kYellow, 60), toasts_.back().tag = "permiso";
             micWait_ = ImGui::GetTime() + 60;
             return false;
         }
         micWait_ = 0;
+        dropToasts("permiso");
         if (mic.rfind("error", 0) == 0) {
             toast(mic.find("NotFound") != std::string::npos ? "No encuentro ningún micrófono."
                   : mic.find("NotAllowed") != std::string::npos || mic.find("Permission") != std::string::npos
@@ -234,6 +255,7 @@ bool App::startRecording() {
     if (rec_.take.punch) msg = "Pinchazo " + formatBarsBeats(rec_.take.punchIn) + " - " + formatBarsBeats(rec_.take.punchOut) + ". " + msg;
     else if (settings_.countInBars > 0 && !wasPlaying) msg = "Cuenta previa... " + msg;
     toast(msg, kRed, 4);
+    revealTrack_ = rec_.lanes.front().trackId;  // con muchas pistas, la que graba puede quedar fuera de la pantalla
     return true;
 }
 
@@ -275,6 +297,20 @@ void App::recordTick() {
         if (ImGui::GetTime() > micWait_) micWait_ = 0;
         else if (webMicState() != "pending") startRecording();
         animating_ = true;
+    }
+    // En un teléfono no se deja abierto: gasta, enciende su aviso y con auriculares Bluetooth todo se oye peor. Unos segundos después de
+    // grabar, por si se repite la toma enseguida.
+    if (micDrop_ > 0) {
+        if (rec_.active || lat_.running || settings_.monitorInput || !settings_.inputEnabled) {
+            micDrop_ = 0;
+        } else if (ImGui::GetTime() > micDrop_) {
+            micDrop_ = 0;
+            settings_.inputEnabled = false;
+            micDropped_ = true;
+            platform::webMicDrop();
+        } else {
+            animating_ = true;
+        }
     }
 
     captureTick();
@@ -556,9 +592,13 @@ void App::finishRecording() {
     }
     if (anyEmpty) toast("Alguna pista no recibió audio", kYellow, 6);
     const Placed done = placeTakes(rec_.take, items, items.size() > 1 ? "Grabar tomas (" + std::to_string(items.size()) + " pistas)" : "Grabar toma");
-    // En la cancion ya esta, pero solo aqui dentro: hasta que haya copia, la nota de la toma se queda.
-    if (settings_.autosaveMinutes > 0 && autosaveTick(true) && takeLeft_.lanes.empty()) recovery::clearTake(notes);
-    platform::persistStorage();
+    // En la cancion ya esta, pero solo aqui dentro: hasta que haya copia, la nota de la toma se queda. En el navegador, hasta que confirme
+    // que el audio ha entrado: puede no quedar sitio.
+    const bool copied = settings_.autosaveMinutes > 0 && autosaveTick(true) && takeLeft_.lanes.empty();
+    if (copied && !platform::kIsWeb) recovery::clearTake(notes);
+    const int ticket = platform::persistStorage();
+    if (copied && platform::kIsWeb) takeNoteTicket_ = ticket;
+    if (platform::kIsWeb && phone::touch()) micDrop_ = ImGui::GetTime() + 8;
 
     const size_t placed = done.tracks, maxTakes = done.takes;
     if (placed == 0) {
@@ -566,6 +606,15 @@ void App::finishRecording() {
                                  "del proyecto"
                                : "La toma era demasiado corta para crear un clip",
               kYellow, 10);
+        rec_ = RecordState();
+        return;
+    }
+    if (!rec_.cut.empty()) {
+        const double at = double(rec_.take.start + frames) / sr;
+        char when[24];
+        std::snprintf(when, sizeof when, " en %d:%02d", int(at) / 60, int(at) % 60);
+        offer(rec_.cut + (rec_.take.loop ? "" : when) + ". Lo que has cantado hasta ahí está en su pista. Para seguir, pulsa grabar.", {}, kYellow, 20);
+        revealTrack_ = selectedTrack_;
         rec_ = RecordState();
         return;
     }
@@ -630,6 +679,7 @@ void App::drawRecordingSection() {
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Entrada y grabación");
     ImGui::PopFont();
+    if (audioAtMic_ > 0) --audioAtMic_, ImGui::SetScrollHereY(0);  // el primer fotograma aún no sabe lo que mide la ventana
     bool en = settings_.inputEnabled;
     if (ui::checkbox("Activar entrada de audio", &en)) {
         settings_.inputEnabled = en;
@@ -641,7 +691,7 @@ void App::drawRecordingSection() {
                                 : "Abre la entrada junto con la salida (modo dúplex). El audio grabado se guarda solo "
                                   "en este equipo.");
     if (!settings_.inputEnabled) {
-        ImGui::TextDisabled("Activala para grabar, monitorizar y medir la latencia.");
+        ImGui::TextDisabled("Actívala para grabar, oírte y medir la latencia.");
         return;
     }
 
@@ -701,8 +751,7 @@ void App::drawRecordingSection() {
 
     ImGui::TextUnformatted("Nivel de entrada");
     labelGap(170);
-    levelMeter(ImVec2(std::min(ImGui::GetContentRegionAvail().x, 320 * s), 14 * s), inputMeter_.db[0], inputMeter_.db[1],
-               inputMeter_.hold[0], inputMeter_.hold[1], inputMeter_.hold[0] > -0.1f || inputMeter_.hold[1] > -0.1f);
+    levelBar(ImVec2(std::min(ImGui::GetContentRegionAvail().x - 90 * s, 320 * s), 14 * s), inputMeter_.db[0], inputMeter_.db[1], inputMeter_.hold[0], inputMeter_.hold[1]);
     ImGui::SameLine();
     ImGui::TextDisabled("%s", formatDb(std::max(inputMeter_.hold[0], inputMeter_.hold[1])).c_str());
 

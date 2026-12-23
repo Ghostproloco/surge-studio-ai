@@ -458,6 +458,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             r.name = jm.value("name", "");
             r.relativePath = jm.value("path", "");
             r.absolutePath = jm.value("absolutePath", "");
+            r.frames = jm.value("originalFrames", int64_t(0));
+            r.sampleRate = jm.value("originalSampleRate", 0);
             std::error_code ec;
             if (!r.relativePath.empty()) {
                 fs::path cand = (projectDir / pathFromUtf8(r.relativePath)).lexically_normal();

@@ -66,11 +66,11 @@ smartedit::TransientOptions transientOptions(const App::SmartEditUi& S) {
     return o;
 }
 
-// Clips con varias tomas del mismo grupo: dividirlos rompe el comping.
+// Clips con varias tomas del mismo grupo: dividirlos rompe el comping. Los trozos de una sola toma no son varias.
 bool isMultiTake(const Track& t, const Clip& c) {
     if (c.takeGroup.empty()) return false;
     for (const Clip& o : t.clips)
-        if (o.id != c.id && o.takeGroup == c.takeGroup) return true;
+        if (o.id != c.id && o.takeGroup == c.takeGroup && o.takeNo != c.takeNo) return true;
     return false;
 }
 

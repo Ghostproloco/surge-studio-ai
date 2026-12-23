@@ -327,7 +327,17 @@ void App::producerCommands() {
     onTrack("fx.set", "Cambiar un ajuste de un efecto de la pista", "tune speed 0", "Ajustar efecto", [=, this](auto& id, auto& a) {
         const Strs w = split(a, ' ');
         double n = 0;
-        return w.size() == 3 && number(w[2], n) ? moves::setFx(project_, id, w[0], w[1], float(n)) : say(false, "Escribe el efecto, el ajuste y el valor: «tune speed 0»");
+        if (w.size() != 3 || !number(w[2], n)) return say(false, "Escribe el efecto, el ajuste y el valor: «tune speed 0»");
+        moves::Result r = moves::setFx(project_, id, w[0], w[1], float(n));
+        // Un autotune en otro tono que la canción lleva la voz a notas que no son, y más cuanto más se note: se pone en el suyo.
+        if (r.ok && w[0] == "tune" && w[1] == "speed")
+            if (Track* const t = project_.findTrack(id))
+                for (Effect& e : t->inserts)
+                    if (e.type == FxType::Tune && int(e.params[fxp::TuneScale]) != int(pitch::Scale::Chromatic)) {
+                        Effect right = e;
+                        if (moves::tuneToSong(project_, right) && right.params != e.params) e = right, r.text += " Estaba en otro tono: lo he puesto en el de la canción.";
+                    }
+        return r;
     });
     onTrack("fx.copy", "Poner en la pista los efectos de otra", "pista", "Copiar efectos", [=, this](auto& id, auto& a) {
         for (const Track& t : project_.tracks)

@@ -5,6 +5,7 @@
 #include "engine/audio/media_decoder.h"
 #include "engine/timeline/history.h"
 #include "services/export/wav_writer.h"
+#include "services/library/file_index.h"
 #include "services/projects/project_io.h"
 #include "test_framework.h"
 #include "test_helpers.h"
@@ -80,6 +81,50 @@ TEST(proyecto_guardar_y_abrir_conserva_todo) {
     CHECK(media.size() == 1);
     CHECK(!media.empty() && !media[0].resolvedPath.empty());
     CHECK(!media.empty() && media[0].relativePath == "Audio/Originals/voz ñ.wav");
+}
+
+TEST(proyecto_recuerda_lo_que_duraba_cada_audio) {
+    // Sin sitio, el navegador se queda con el principio de una toma: al abrir hay que saber que falta el resto.
+    const auto base = tempDir("proyecto_duraba");
+    std::string err;
+    const fs::path file = createProjectFolder(base, "Toma", err);
+    MediaPool pool;
+    const Project p = sampleProject(pool, file.parent_path() / "Audio" / "Originals" / "voz.wav");
+    CHECK(saveProjectFile(file, p, pool, err));
+    Project q;
+    std::vector<MediaRef> media;
+    CHECK(loadProjectFile(file, q, media, err));
+    CHECK(media.size() == 1);
+    if (media.empty()) return;
+    CHECK(media[0].frames == pool.items().begin()->second->info.frames && media[0].frames > 0);
+    CHECK(media[0].sampleRate == 48000);
+}
+
+TEST(los_audios_guardados_salen_con_su_cancion) {
+    const auto root = tempDir("mis_audios");
+    std::string err;
+    int age = 0;
+    const auto put = [&](const fs::path& rel) {
+        fs::create_directories((root / rel).parent_path());
+        CHECK(writeFileAtomic(root / rel, "RIFF", err));
+        fs::last_write_time(root / rel, fs::file_time_type::clock::now() - std::chrono::hours(++age));
+    };
+    put(pathFromUtf8("Proyectos/Luna/Audio/Recordings/Voz_2.wav"));
+    put(pathFromUtf8("Proyectos/Luna/Audio/Originals/base.mp3"));
+    put(pathFromUtf8("Grabaciones/suelta.wav"));
+    put(pathFromUtf8("Proyectos/Mañana/Exports/Mañana.flac"));
+    put(pathFromUtf8("Proyectos/Luna/Audio/Edited/afinada.wav"));   // esto lo calcula el programa
+    put(pathFromUtf8("Proyectos/Luna/.oculto/no.wav"));
+    put(pathFromUtf8("Proyectos/Luna/Luna.surge"));
+    const std::vector<DirEntry> all = findAudio(root);
+    CHECK(all.size() == 4);
+    if (all.size() != 4) return;
+    CHECK(all[0].name == "Voz_2.wav" && all[0].from == "Luna");   // las últimas, primero
+    CHECK(all[1].name == "base.mp3" && all[1].from == "Luna");
+    CHECK(all[2].name == "suelta.wav" && all[2].from.empty());
+    CHECK(all[3].from == "Mañana");
+    CHECK(findAudio(root, 2).size() == 2);
+    CHECK(findAudio(root / "no existe").empty());
 }
 
 TEST(guardar_no_se_cae_con_bytes_raros_en_un_nombre) {

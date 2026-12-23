@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "dsp/pitch/pitch.h"
 #include "engine/rendering/render_graph.h"
 #include "services/export/exporter.h"
 #include "services/producer/mix_moves.h"
@@ -42,6 +43,22 @@ int efx(const Track& t, FxType type) {
 }
 
 }  // namespace
+
+TEST(producer_autotune_en_el_tono_de_la_cancion) {
+    Project p;
+    Effect e;
+    e.type = FxType::Tune;
+    e.params = fxDefaults(FxType::Tune);
+    p.key = "Cm";
+    CHECK(moves::tuneToSong(p, e));
+    CHECK(e.params[fxp::TuneKey] == 0 && int(e.params[fxp::TuneScale]) == int(pitch::Scale::Minor));
+    p.key = "F#";
+    CHECK(moves::tuneToSong(p, e));
+    CHECK(e.params[fxp::TuneKey] == 6 && int(e.params[fxp::TuneScale]) == int(pitch::Scale::Major));
+    p.key.clear();   // no se sabe: al semitono más cercano, que no lleva la voz a notas que no son
+    CHECK(!moves::tuneToSong(p, e));
+    CHECK(int(e.params[fxp::TuneScale]) == int(pitch::Scale::Chromatic));
+}
 
 TEST(producer_arreglos_efectos) {
     Song s;

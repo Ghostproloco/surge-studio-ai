@@ -98,6 +98,7 @@ bool panKnob(const char* id, float* pan, float diameter, bool* started = nullptr
 
 // Medidor estereo vertical con retencion de pico (valores en dBFS).
 void levelMeter(ImVec2 size, float dbL, float dbR, float holdL, float holdR, bool clip);
+void levelBar(ImVec2 size, float dbL, float dbR, float holdL, float holdR);  // tumbado: se llena de izquierda a derecha
 
 void helpMarker(const char* text);  // "(?)": al pasar el ratón, el texto. Con el dedo, al tocarlo
 
