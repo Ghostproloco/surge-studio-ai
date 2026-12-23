@@ -325,8 +325,8 @@ double understood(double vowels, double consonants) {
 }
 constexpr double kMuddy = 0.555, kClear = 0.60;   // por debajo de una se sube la voz hasta la otra: con el margen, los 0,54 que da por buenos la escucha
 constexpr double kBuried = -2, kLevel = 0.5;      // lo mismo en LUFS respecto a la música: aunque se entienda, no puede ir por detrás (como en song::planVoices)
-constexpr double kApart = 0.80, kClose = 0.74;    // y por encima suena separada de la música
-constexpr double kNormal = 5;                     // dB que una pista suelta se puede apartar de lo habitual en su papel sin que esté mal: cada canción es distinta
+constexpr double kApart = 0.86, kClose = 0.80;    // y por encima suena separada de la música (los mismos que la escucha)
+constexpr double kNormal = 6;                     // dB que una pista suelta se puede apartar de lo habitual en su papel sin que esté mal: cada canción es distinta
 constexpr double kHot = -18;                      // sin un máster que ponga el tope, la mezcla no pasa de aquí (LUFS)
 
 void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs, const Project* now) {
@@ -386,9 +386,11 @@ void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs,
     }
 
     // ---- Las demás voces, detrás de la principal.
+    size_t front = 0;
     if (!voices.empty()) {
         const auto rank = [](const Part& x) { return std::tuple(x.group(), x.u->role == TrackRole::LeadVocal, x.loud); };
         const auto lead = std::max_element(voices.begin(), voices.end(), [&](const Part& a, const Part& b) { return rank(a) < rank(b); });
+        front = size_t(lead - voices.begin());
         for (Part& x : voices) {
             if (&x == &*lead || x.group()) continue;
             const double behind = x.loud - lead->loud - (autoMixTargetLufs(x.u->role) - autoMixTargetLufs(TrackRole::LeadVocal));
@@ -399,7 +401,7 @@ void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs,
     // ---- Y la voz, respecto a la suma de la música: que se entienda.
     double moved = 0;
     if (!voices.empty() && !music.empty()) {
-        const double vowels = total(voices, 0) - total(music, 0), consonants = total(voices, 1) - total(music, 1), ahead = total(voices) - total(music);
+        const double vowels = total(voices, 0) - total(music, 0), consonants = total(voices, 1) - total(music, 1), ahead = voices[front].loud - total(music);
         const auto reach = [&](double clear) {   // lo que hay que moverla para que se entienda así
             double low = -14, high = 14;
             for (int i = 0; i < 12; ++i) (understood(vowels + (low + high) / 2, consonants + (low + high) / 2) < clear ? low : high) = (low + high) / 2;

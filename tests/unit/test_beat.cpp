@@ -8,7 +8,9 @@
 #include <vector>
 
 #include "dsp/effects/fx_params.h"
+#include "engine/timeline/edit_time.h"
 #include "engine/timeline/history.h"
+#include "engine/timeline/midi_edit.h"
 #include "services/beat/beat.h"
 #include "services/beat/beat_internal.h"
 #include "services/midi/smf.h"
@@ -1113,7 +1115,7 @@ TEST(beat_los_cambios_respetan_la_mezcla_de_la_persona) {
         if (same) {
             const Track& t = track(p, "arpegio");
             CHECK(t.sends.size() == 1 && t.sends[0].busId == reverb && near(t.sends[0].levelDb, track(start, "arpegio").sends[0].levelDb + 5));
-            CHECK(id(p, "contramelodia").empty());   // la borró: no vuelve
+            CHECK(!p.findTrack(id(p, "contramelodia")));   // la borró: no vuelve
         }
         // Lo demás es lo del programa: los efectos y su automatización siguen enlazados.
         for (const Track& t : p.tracks)
@@ -1125,6 +1127,7 @@ TEST(beat_los_cambios_respetan_la_mezcla_de_la_persona) {
         const BeatBuild c = made(parseRequest("más rápida", &again, 12).request, -7);
         CHECK(apply(p, c, {}, r, err));
         CHECK(near(track(p, "melodia").volumeDb, fader(c, "melodia") + 3) && near(track(p, "charles").volumeDb, fader(c, "charles") - 4));
+        if (same) CHECK(!p.findTrack(id(p, "contramelodia")));   // ni a la segunda
     }
     // Un cambio de una sola parte: la que cambia de sonido también se queda con lo suyo.
     {
@@ -1153,8 +1156,92 @@ TEST(beat_los_cambios_respetan_la_mezcla_de_la_persona) {
         Project p = touched;
         const BeatBuild b = made(parseRequest("hazme un trap triste", nullptr, 99).request, -9);
         CHECK(apply(p, b, {}, r, err));
-        CHECK(track(p, "melodia").volumeDb == fader(b, "melodia") && track(p, "bajo").name != "Mi 808" && !id(p, "contramelodia").empty());
+        CHECK(track(p, "melodia").volumeDb == fader(b, "melodia") && track(p, "bajo").name != "Mi 808" && p.findTrack(id(p, "contramelodia")));
     }
+}
+
+// Se quita, se repite o se mueve una parte con las herramientas de la canción y después se le piden cambios: van sobre las partes que hay, y todas las pistas
+// siguen casando. Antes, «cambia solo la batería» volvía con el verso quitado y se descuadraba.
+TEST(beat_los_cambios_van_sobre_las_partes_que_hay) {
+    for (const char* text : {"trap triste a 140 con puente", "reggaeton a 92", "boom bap a 90", "corrido tumbado a 130"}) {
+        const BeatBuild a = quick(parseRequest(text, nullptr, 7).request);
+        Project start;
+        ApplyResult r;
+        std::string err;
+        CHECK(apply(start, a, {}, r, err));
+        CHECK(!formChanged(start));
+        const double bar = start.samplesPerBar();
+        const auto& s = a.plan.sections;
+        const auto at = [&](size_t k) { return int64_t(std::llround(s[k].firstBar * bar)); };
+        const size_t mid = s.size() / 2;
+        const int64_t from = at(mid), to = from + int64_t(std::llround(s[mid].bars * bar));
+        for (int how = 0; how < 5; ++how) {
+            Project p = start;
+            if (how == 0) CHECK(edit::deleteTime(p, from, to));
+            if (how == 1) CHECK(!edit::duplicateTime(p, from, to, to).empty());
+            if (how == 2) CHECK(edit::moveTime(p, from, to, at(1)) || mid == 1);
+            if (how == 3) CHECK(edit::deleteTime(p, 0, at(1)));                             // sin intro
+            if (how == 4) CHECK(edit::insertTime(p, 0, int64_t(std::llround(4 * bar))));   // y con cuatro compases de silencio delante
+            BeatRequest now;
+            CHECK(currentRequest(p, now));
+            CHECK(formChanged(p) == (how != 4 && !(how == 2 && mid == 1)));
+            const BeatPlan plan = beat::compose(now);
+            const int bars = a.plan.bars() + (how == 0 ? -s[mid].bars : how == 1 ? s[mid].bars : how == 3 ? -s[0].bars : 0);
+            CHECK(plan.bars() == bars);
+            const int64_t first = how == 4 ? int64_t(std::llround(4 * bar)) : 0;
+            // Cada pista llega hasta donde llega su parte, y ninguna se sale.
+            const auto fits = [&](const Project& q, const BeatPlan& now) {
+                for (const auto& [part, id] : q.beat.tracks) {
+                    const Track* t = q.findTrack(id);
+                    const PartPlan* x = nullptr;
+                    for (const PartPlan& y : now.parts)
+                        if (part == partKey(y.part)) x = &y;
+                    if (!t || !x) return false;
+                    for (size_t k = 0; k < now.sections.size(); ++k) {
+                        const int64_t a = first + int64_t(std::llround(now.sections[k].firstBar * bar)), b = a + int64_t(std::llround(now.sections[k].bars * bar));
+                        const bool sounds = std::any_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) {
+                            for (const midi::AbsNote& n : midi::audibleNotes(c))
+                                if (n.start >= a - 2 && n.start < b - 2) return true;
+                            return false;
+                        });
+                        if (sounds != !x->notes[k].empty()) return false;
+                    }
+                }
+                return true;
+            };
+            for (const char* change : {"cambia solo la batería", "más oscura"}) {
+                Project q = p;
+                const ParsedRequest c = parseRequest(change, &now, 33);
+                ApplyOptions o;
+                o.only = changedParts(now, c.request);
+                const BeatBuild b = quick(c.request);
+                CHECK(apply(q, b, o, r, err));
+                BeatRequest after;
+                CHECK(currentRequest(q, after) && after == b.plan.request && !formChanged(q));
+                CHECK(b.plan.bars() == bars);
+                if (o.only.empty()) {   // cambia entera: sus marcas son las de ahora, sin las de antes
+                    CHECK(q.markers.size() == b.plan.sections.size());
+                    CHECK(fits(q, b.plan));
+                } else {
+                    for (const auto& [part, id] : q.beat.tracks)
+                        if (std::none_of(o.only.begin(), o.only.end(), [&](Part x) { return part == partKey(x); })) CHECK(dump(*q.findTrack(id)) == dump(*p.findTrack(id)));
+                    int64_t end = 0;
+                    for (const auto& [part, id] : q.beat.tracks)
+                        for (const Clip& x : q.findTrack(id)->clips) end = std::max(end, x.end());
+                    CHECK(std::llabs(end - first - int64_t(std::llround(bars * bar))) < 48000 / 20);
+                }
+            }
+        }
+    }
+    // Con marcas que no son de partes, o que no caen en un compás, se queda la receta.
+    Project p;
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, quick(parseRequest("trap a 140", nullptr, 7).request), {}, r, err));
+    p.markers[1].position += 9000;
+    CHECK(!formChanged(p));
+    p.markers.clear();
+    CHECK(!formChanged(p));
 }
 
 // «Sube el tempo a 150» con una voz grabada encima: las partes siguen en su compás, y la voz se va con la suya.

@@ -85,7 +85,25 @@ void joinSeams(Project& p, int64_t at) {
     }
 }
 
+// Pegado al principio de la cancion, lo que no cabe se recorta.
+void keepInside(Clip& c) {
+    if (c.start >= 0) return;
+    c.offset -= c.start;
+    c.length += c.start;
+    c.start = 0;
+}
+
 }  // namespace
+
+void (*beforeTimeEdit)(Project&) = nullptr;
+
+int64_t leadIn(const Project& p, int64_t at) {
+    int64_t most = 0;
+    for (const Track& t : p.tracks)
+        for (const Clip& c : t.clips)
+            if (!c.muted && c.start < at && isAfter(p, c, at)) most = std::max(most, at - c.start);
+    return most;
+}
 
 int splitAllAt(Project& p, int64_t at) {
     std::vector<std::string> ids;
@@ -100,6 +118,7 @@ int splitAllAt(Project& p, int64_t at) {
 
 bool insertTime(Project& p, int64_t at, int64_t len) {
     if (len <= 0 || at < 0) return false;
+    if (beforeTimeEdit) beforeTimeEdit(p);
     const int64_t step = secondsToSamples(p, kAutoStepSec);
     splitAllAt(p, at);
     for (Track& t : p.tracks) {
@@ -134,13 +153,15 @@ bool insertTime(Project& p, int64_t at, int64_t len) {
 
 bool deleteTime(Project& p, int64_t from, int64_t to) {
     if (to <= from || from < 0) return false;
+    if (beforeTimeEdit) beforeTimeEdit(p);
     const int64_t len = to - from, step = secondsToSamples(p, kAutoStepSec);
     splitAllAt(p, from);
     splitAllAt(p, to);
     for (Track& t : p.tracks) {
         std::erase_if(t.clips, [&](const Clip& c) { return isAfter(p, c, from) && !isAfter(p, c, to); });
         for (Clip& c : t.clips)
-            if (isAfter(p, c, to)) c.start -= len;
+            if (isAfter(p, c, to)) c.start -= len, keepInside(c);
+        std::erase_if(t.clips, [](const Clip& c) { return c.length <= 0; });
         eachLane(t, [&](const std::string&, Points& v) {
             if (v.empty()) return;
             const float before = arrivingValue(v, from, step), after = valueAt(v, to + step);
@@ -227,11 +248,7 @@ std::vector<std::string> pasteTime(Project& p, const TimeRange& r, int64_t at, b
                 }
             }
             c.start += at;
-            if (c.start < 0) {  // anacrusa pegada al principio de la cancion: lo que no cabe se recorta
-                c.offset -= c.start;
-                c.length += c.start;
-                c.start = 0;
-            }
+            keepInside(c);
             if (c.length <= 0) continue;
             ids.push_back(c.id);
             t->clips.push_back(std::move(c));
@@ -267,6 +284,7 @@ std::vector<std::string> pasteTime(Project& p, const TimeRange& r, int64_t at, b
 }
 
 std::vector<std::string> duplicateTime(Project& p, int64_t from, int64_t to, int64_t at) {
+    if (beforeTimeEdit) beforeTimeEdit(p);
     const TimeRange r = copyTime(p, from, to);
     if (r.length <= 0 || !insertTime(p, at, r.length)) return {};
     return pasteTime(p, r, at, true);
@@ -274,6 +292,7 @@ std::vector<std::string> duplicateTime(Project& p, int64_t from, int64_t to, int
 
 bool moveTime(Project& p, int64_t from, int64_t to, int64_t dest) {
     if (to <= from || from < 0 || dest < 0 || (dest >= from && dest <= to)) return false;
+    if (beforeTimeEdit) beforeTimeEdit(p);
     const TimeRange r = copyTime(p, from, to);
     deleteTime(p, from, to);
     const int64_t at = dest > from ? dest - r.length : dest;

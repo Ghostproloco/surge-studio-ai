@@ -22,6 +22,11 @@ struct Block {
     unsigned color = 0;
 };
 std::vector<Block> list(const Project& p);  // en orden
+// Quita la parte y junta lo demás. Si con ella empieza la canción y la voz de después entra antes de su compás, se queda un compás delante para que quepa.
+// Devuelve lo que ha hecho, para contarlo.
+std::string remove(Project& p, const Block& b);
+// Lo mismo al llevar una parte al principio: abre ahí un compás si le hace falta, y devuelve lo que mide.
+int64_t makeRoom(Project& p, const Block& b);
 
 struct View {
     float headX = 0, laneX0 = 0, laneX1 = 0;  // la cabecera y el carril

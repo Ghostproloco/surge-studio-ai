@@ -99,6 +99,7 @@ struct SongUi {
     std::set<std::string> changed;       // versos que acaban de cambiar, para señalarlos un momento
     double changedAt = -10;
     std::vector<std::string> warnings;   // de la última vez que se cantó
+    bool reform = false;                 // el cambio que viene devuelve la canción a la forma de la letra: ya se ha dicho que sí
     voice::SungRange range;
     std::string editingId, editingText;  // línea que se está reescribiendo
     bool editingFocus = false;

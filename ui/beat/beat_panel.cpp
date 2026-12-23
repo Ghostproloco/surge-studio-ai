@@ -994,7 +994,7 @@ void changing(App& app, float width) {
     const float s = app.uiScale();
     BeatRequest now;
     if (!currentRequest(app.project_, now)) return;
-    if (bt.planRecipe != app.project_.beat.recipe) bt.planRecipe = app.project_.beat.recipe, bt.plan = beat::compose(now), bt.readChange = bt.change + "?";
+    if (const std::string recipe = requestToText(now); bt.planRecipe != recipe) bt.planRecipe = recipe, bt.plan = beat::compose(now), bt.readChange = bt.change + "?";
     ImGui::BeginChild("##cambios", ImVec2(width, 0), phone::on() ? ImGuiChildFlags_AutoResizeY : 0);
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted(fitText(bt.plan.title.c_str(), ImGui::GetContentRegionAvail().x).c_str());

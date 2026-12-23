@@ -58,6 +58,7 @@ const char* snapModeName(SnapMode m) {
 App::App(SDL_Window* window, std::string assetsDir, std::string baseDir)
     : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)), bt_(std::make_shared<BeatUi>()), sg_(std::make_shared<SongUi>()) {
     mp3SetSearchDir(baseDir_);  // libmp3lame-0.dll va junto al ejecutable
+    edit::beforeTimeEdit = song::cutByParts;
 }
 
 App::~App() = default;
@@ -1643,15 +1644,28 @@ void App::startExport() {
             // Lo que se pasa del tope queda recortado: el archivo está bien escrito, pero suena roto.
             for (const ExportResult& r : w->results)
                 if (export_.format != 2 && r.levels.samplePeakDb > 0.05) over = std::max(over, r.levels.samplePeakDb);
-            if (over <= 0) toast("Exportación terminada y verificada", kGreen, 5);
+            char db[32], down[32];
+            const std::string as = export_.format >= 5 ? "mp3" : export_.format >= 3 ? "flac" : "wav";
+            // El máster se hizo para un volumen: si no sale a ese, la mezcla ha cambiado después.
+            const MasteringInfo& m = project_.mastering;
+            const double lufs = w->results[0].levels.integratedLufs, wanted = m.targetLufs;
+            const bool old = m.active && !masteringBypassed() && !export_.normalize && !export_.stems && export_.range == 0 && lufs > -70 && std::fabs(lufs - wanted) > 1.5;
+            if (over <= 0 && old) {
+                std::snprintf(db, sizeof db, "%.1f", lufs), std::snprintf(down, sizeof down, "%.0f", wanted);
+                std::replace(db, db + std::strlen(db), '.', ',');
+                const std::string text = "Exportada, pero a " + std::string(db) + " LUFS y el máster era para " + down + ": has cambiado la mezcla después.";
+                toast(text + " Vuelve a masterizarla y sácala otra vez.", kYellow, 14);
+                if (producer_.running) {
+                    producerSay(text, kYellow);
+                    producer_.log.back().options = {{"Masterizarla y exportarla otra vez", "masteriza la cancion y exportala en " + as}};
+                }
+            } else if (over <= 0) toast("Exportación terminada y verificada", kGreen, 5);
             else {
-                char db[32], down[32];
                 std::snprintf(db, sizeof db, "%.1f", over), std::snprintf(down, sizeof down, "%.1f", std::ceil(over * 2) / 2 + 0.5);
                 for (char* t : {db, down}) std::replace(t, t + std::strlen(t), '.', ',');
                 const std::string text = "Exportada, pero se pasa " + std::string(db) + " dB del tope: sonará rota.";
                 toast(text + " Baja el volumen general o masterízala, y vuelve a exportarla.", kYellow, 14);
                 if (producer_.running && !export_.stems) {
-                    const std::string as = export_.format >= 5 ? "mp3" : export_.format >= 3 ? "flac" : "wav";
                     producerSay(text, kYellow);
                     producer_.log.back().options = {{"Masterizarla y exportarla otra vez", "masteriza la cancion y exportala en " + as}, {"Solo bajarla y exportarla", "baja el volumen general " + std::string(down) + " dB y exportala en " + as}};
                 }

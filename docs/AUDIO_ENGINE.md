@@ -107,10 +107,15 @@ reordenar pistas.
   entrada del limitador se busca simulando la cadena (método de la secante sobre los LUFS integrados, ≤ 8
   pasadas, ±0,1 LU). Las pruebas comprueban que lo exportado desde el proyecto es igual que la simulación (dif.
   máx. 0) y que todos los objetivos se alcanzan (−14,00 / −9,06 / −16,05 LUFS) sin pasar el techo.
-- **Mezcla automática** (`services/producer/producer.*`): cada pista se renderiza sola (con sus efectos, sin
-  envíos, fader a 0 dB) y se miden sus LUFS; el fader se pone en `objetivo(papel) − medido` (voz −19, beat −20,
-  segunda voz −23, dobles −25, armonías −26, adlibs −24, batería −22, bajo −23); si alguna necesitaría más de
-  0 dB, todas bajan lo mismo para conservar el equilibrio.
+- **Mezcla automática** (`services/producer/producer.*`, desde la 1.12 por grupos). La instrumental de SURGE y las voces que
+  canta el programa son dos bloques: se miden enteros, con sus buses, y se mueven enteros. Lo suelto se mide pista a pista, con
+  sus efectos y el fader a 0 dB. De cada cosa se miden los LUFS y, si hay voz y música, también dos zonas (0,7 a 2,8 kHz y 2,8
+  a 11 kHz), que es donde están las palabras.
+  - Música suelta: se compara con lo habitual en su papel (bombo −22, bajo −23...) y solo se mueve la que se aparta más de 5 dB.
+  - Voz: `understood()` calcula lo que se entenderá con lo que va por delante en cada zona. Por debajo de 0,555 sube hasta
+    0,60; por encima de 0,80 baja hasta 0,74; y nunca queda por detrás de la música.
+  - Límites: ningún fader pasa de +6 dB y, sin un limitador en el master, la suma no pasa de −18 LUFS: si hace falta, baja todo
+    lo mismo. Si nada se sale, no se toca nada y se dice.
 
 ## Mezcla (1.5)
 - **Bus a bus** (`Bus::outputBus`, vacío = master): `edit::setBusOutput` rechaza el propio bus, buses que no

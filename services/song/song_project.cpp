@@ -42,7 +42,7 @@ std::vector<Clip> melodyClips(const Project& p, const Song& s, int64_t start) {
         Clip c;
         c.midi = true;
         c.name = s.sections[i].name;
-        c.start = at(cut[i]);
+        c.start = std::max<int64_t>(0, at(cut[i]));
         c.length = std::max<int64_t>(1, at(cut[i + 1]) - c.start);
         for (const SungLine& l : lines) {
             if (l.section != int(i)) continue;
@@ -50,8 +50,8 @@ std::vector<Clip> melodyClips(const Project& p, const Song& s, int64_t start) {
                 for (size_t j = 0; j < l.notes[n].size(); ++j) {
                     const SungNote& q = l.notes[n][j];
                     MidiNote m;
-                    m.start = at(q.start) - c.start;
-                    m.length = std::max<int64_t>(midi::kMinNoteLength, at(q.end()) - at(q.start));
+                    m.start = std::max<int64_t>(0, at(q.start) - c.start);
+                    m.length = std::max<int64_t>(midi::kMinNoteLength, at(q.end()) - c.start - m.start);
                     m.pitch = q.pitch;
                     m.velocity = std::clamp(q.velocity, 1, 127);
                     m.text = j ? "-" : labelOf(l.line.syllables[n]);
@@ -110,7 +110,7 @@ Place placeAt(const Project& p, const Song& s, const std::vector<midi::AbsNote>&
         if (i - from + 1 > most) most = i - from + 1, at = (i + from) / 2;
     }
     const bool moved = std::llabs(off[at]) > p.sampleRate / 50 && most > n;
-    return {moved ? std::max<int64_t>(0, p.song.start + off[at]) : p.song.start, bpm, most};
+    return {moved ? p.song.start + off[at] : p.song.start, bpm, most};   // sin su intro, la canción empieza antes del compás 1
 }
 
 Place placeOf(const Project& p, const Song& s) {
@@ -459,6 +459,43 @@ std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::s
     return readEdits(p, s, warnings, moved);
 }
 
+std::set<std::string> astray(const Project& p) {
+    std::set<std::string> moved;
+    if (Song s; !p.song.empty() && songFromText(p.song.recipe, s)) readEdits(p, s, nullptr, moved);
+    return moved;
+}
+
+void cutByParts(Project& p) {
+    Song s;
+    if (p.song.tracks.empty() || p.song.empty() || !songFromText(p.song.recipe, s)) return;
+    std::set<std::string> moved;
+    readEdits(p, s, nullptr, moved);
+    if (!moved.empty()) return;   // ya se han movido partes: entonces se partió
+    const double k = ticksToSamples(p, s.bpm);
+    const int64_t start = placeOf(p, s).start;
+    const auto ticks = [&](double seconds) { return int(std::lround(seconds * s.bpm / 60.0 * beat::kTicksPerBeat)); };
+    for (const auto& [part, id] : p.song.tracks) {
+        const auto v = std::find_if(s.parts.begin(), s.parts.end(), [&](const VoicePart& x) { return x.id == part; });
+        if (v == s.parts.end() || !p.findTrack(id)) continue;
+        for (size_t i = 1; i < s.sections.size(); ++i) {
+            int before = 0, after = s.ticks();   // donde acaba la última frase de antes y donde empieza la primera de después
+            for (const SungLine& l : v->lines)
+                if (!l.empty()) (l.section < int(i) ? before = std::max(before, l.end()) : after = std::min(after, l.start()));
+            const int lo = before + ticks(0.2), hi = after - ticks(0.25), bar = s.sections[i].firstBar * s.barTicks();   // que suelte la última nota, y que coja aire
+            const int64_t cut = start + int64_t(std::llround(double(lo <= hi ? std::clamp(bar, lo, hi) : before + (after - before) * 35 / 100) * k));
+            std::vector<std::string> cross;
+            for (const Clip& c : p.findTrack(id)->clips)
+                if (!c.midi && c.start < cut && c.end() > cut && sungByUs(p.song, c)) cross.push_back(c.id);
+            for (const std::string& c : cross) edit::splitClip(p, c, cut);
+        }
+    }
+}
+
+void clearSung(Project& p) {
+    for (const auto& [part, id] : p.song.tracks)
+        if (Track* const t = p.findTrack(id)) std::erase_if(t->clips, [&](const Clip& c) { return sungByUs(p.song, c); });
+}
+
 namespace {
 
 std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings, std::set<std::string>& moved) {
@@ -781,8 +818,11 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
                 if (over) c.muted = hidden = true;
                 else free.push_back({c.start, c.end()});
             }
-            const std::string cid = edit::addClip(p, id, media, base);
-            if (Clip* c = p.findClip(cid)) c->name = part.name;
+            const std::string cid = edit::addClip(p, id, media, std::max<int64_t>(0, base));
+            if (Clip* c = p.findClip(cid)) {
+                c->name = part.name;
+                if (base < 0) c->offset = -base, c->length = std::max<int64_t>(1, media.buffer->frames + base);   // la canción ya no tiene su intro
+            }
             const std::set<std::string> only{media.id};
             for (const auto& [a, b] : free) silence(p, id, a, b, &only);
             if (hidden) out.tell.push_back("En «" + part.name + "» habías grabado encima de la letra: lo he dejado callado en su pista, sin borrarlo.");
@@ -792,7 +832,7 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
                 if (l.empty() || !asked.count(l.id)) continue;
                 const auto [a, b] = windowOf(s, part.lines, i);
                 // El audio de unas líneas sueltas puede empezar después que su hueco.
-                const int64_t in = std::max(at(a), base), to = std::min(at(b), base + media.buffer->frames);
+                const int64_t in = std::max({at(a), base, int64_t(0)}), to = std::min(at(b), base + media.buffer->frames);
                 if (to <= in) continue;
                 quiet(id, part.lines, l, in, to);
                 const edit::TakeSegment seg{base, 0, media.buffer->frames};
@@ -845,7 +885,8 @@ Mixdown musicMix(Project p, const MediaPool& pool) {
     Mixdown m;
     Song s;
     const bool known = songFromText(p.song.recipe, s) && !s.parts.empty();
-    m.from = known ? placeOf(p, s).start : 0, m.to = known ? m.from + int64_t(s.seconds() * p.sampleRate) : p.contentEnd();
+    const int64_t start = known ? placeOf(p, s).start : 0;
+    m.from = std::max<int64_t>(0, start), m.to = known ? start + int64_t(s.seconds() * p.sampleRate) : p.contentEnd();
     const auto sung = [&](const std::string& id) { return id == p.song.melodyId || std::any_of(p.song.tracks.begin(), p.song.tracks.end(), [&](const auto& x) { return x.second == id; }); };
     for (Track& t : p.tracks) {
         t.solo = false;

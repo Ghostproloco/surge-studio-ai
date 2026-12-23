@@ -128,6 +128,9 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Entender lo que se pide, con faltas y dictado, y seguir la conversación | Probada automáticamente | Prueba `producer_frases`: más de 1.400 frases en nueve bancos, ninguna falla. Sin probar con personas que no la conozcan |
 | Escuchar la canción: qué está bien, qué no y dónde | Probada automáticamente | Pruebas `producer_escucha_`: una canción sana sin ningún aviso y la misma con veinticuatro fallos puestos a propósito, uno cada vez, todos encontrados. Seis canciones cantadas y catorce instrumentales del programa, sanas |
 | Arreglar con un botón o todo de una vez, volver a escuchar y deshacer | Probada manualmente | En la app (Linux), con una canción estropeada a propósito: la voz pasa de 25 a 53 sobre 100, deja de pasarse del tope y queda a −14,1 LUFS; «Deshacer» la deja como estaba |
+| La mezcla automática no empeora lo que ya estaba bien | Probada automáticamente | Pruebas `producer_mezcla_automatica_`; y medido con la escucha del programa: reggaetón y trap cantados, que antes bajaban de 57 a 35 y de 67 a 45 sobre 100, se quedan en 57 y 67. Voz y beat importados: de 34 a 56 |
+| Una base al tempo y al tono de una voz grabada | Probada automáticamente | Prueba `beat_el_tempo_de_una_voz_sola`; y medido con once voces cantadas por el programa: ocho acertadas y tres en las que pregunta en vez de equivocarse. Sin probar con una voz grabada en casa |
+| Cambiar la instrumental sin perder lo de la persona: partes, volúmenes, efectos y lo grabado encima | Probada automáticamente | Pruebas `beat_los_cambios_` y `beat_cambiar_el_tempo_` |
 | La ventana, en ancho, estrecho y tema claro | Probada manualmente | En la app (Linux) |
 | Que los consejos sean buenos para un oído | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md`: hace falta una canción de verdad y una persona |
 

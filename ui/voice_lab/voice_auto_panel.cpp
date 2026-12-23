@@ -598,8 +598,9 @@ static void step(int n, const char* text, bool ok) {
 }
 
 static std::string minutesText(double seconds) {
-    const int m = int(std::lround(seconds / 60));
-    if (seconds < 90) return std::to_string(int(std::lround(seconds))) + " s";
+    const int m = int(std::lround(seconds / 60)), t = int(std::lround(seconds));
+    if (t < 90) return std::to_string(t) + " s";
+    if (t < 600) return std::to_string(t / 60) + " min" + (t % 60 ? " " + std::to_string(t % 60) + " s" : "");
     return m < 60 ? std::to_string(m) + " min" : std::to_string(m / 60) + " h" + (m % 60 ? " " + std::to_string(m % 60) + " min" : "");
 }
 
@@ -1080,7 +1081,7 @@ static void finished(App& app) {
     curve(app, va.cur.meta.value("history", json()));
     for (const auto& tip : va.done.tips) note(kText2, tip);
     ImGui::Spacing();
-    if (ImGui::Button("Abrir la carpeta")) platform::revealInFileManager(pathToUtf8(pathFromUtf8(va.done.output).parent_path()));
+    if (sideButton("Abrir la carpeta")) platform::revealInFileManager(pathToUtf8(pathFromUtf8(va.done.output).parent_path()));
     ImGui::SameLine();
     if (sideButton("Añadir audio y mejorarla")) {
         va.finished = false;

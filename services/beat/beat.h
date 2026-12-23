@@ -299,7 +299,9 @@ bool retime(Project& p, double bpm);
 std::vector<Part> changedParts(const BeatRequest& before, const BeatRequest& after);
 // Si con las dos sale exactamente la misma: no hay nada que cambiar.
 bool sameBeat(const BeatRequest& before, const BeatRequest& after);
-// La receta de la instrumental que hay en el proyecto, si la hay.
+// La receta de la instrumental que hay en el proyecto, si la hay, con las partes que tiene ahora: si se ha quitado, repetido o movido alguna con las
+// herramientas de partes, lo que se le pida despues va sobre esas.
 bool currentRequest(const Project& p, BeatRequest& out);
+bool formChanged(const Project& p);  // y si no son las que puso la receta
 
 }  // namespace surge::beat

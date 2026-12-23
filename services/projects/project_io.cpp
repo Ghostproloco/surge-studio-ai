@@ -739,7 +739,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             const json& js = j["song"];
             SongInfo s;
             s.recipe = js.value("recipe", "");
-            s.start = std::max<int64_t>(0, js.value("start", int64_t(0)));
+            s.start = js.value("start", int64_t(0));   // negativo si se le quitó la intro
             s.melodyId = js.value("melody", "");
             for (auto& x : js.value("tracks", json::array()))
                 if (x.is_array() && x.size() == 2 && x[0].is_string() && x[1].is_string()) s.tracks.emplace_back(x[0].get<std::string>(), x[1].get<std::string>());

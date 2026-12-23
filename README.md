@@ -66,8 +66,8 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
   verificado tras escribir.
 - **SURGE PRODUCER** (v1.0, también en la web): pídelo con palabras en español ("produce la canción", "sube la voz
   2 dB y ponle reverb", "masteriza para Spotify", "exporta en mp3"). Enseña el plan, lo ejecuta al confirmar con los
-  comandos internos y se deshace de una vez. **Mezcla automática**: cadena de voz, bus de reverb y nivel de cada
-  pista según su papel medido en LUFS, y después mastering. Sin internet: intérprete propio, nada sale del equipo.
+  comandos internos y se deshace de una vez. **Mezcla automática**: cadena de voz, bus de reverb y
+  equilibrio medido para que la voz se entienda, sin tocar lo que ya estaba bien, y después mastering. Sin internet: intérprete propio, nada sale del equipo.
 - Instalador de Windows (v1.0): por usuario, sin permisos de administrador, con desinstalador que no toca tus
   proyectos. Sin firma digital todavía.
 

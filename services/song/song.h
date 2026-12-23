@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -357,6 +358,13 @@ bool currentSong(const Project& p, Song& out, std::vector<std::string>* warnings
 std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings = nullptr);
 // Guarda en el proyecto el estado de la canción (tras cantar o cambiar una línea).
 void store(Project& p, const Song& s);
+// Versos que ya no están donde dice la canción, porque se han quitado, repetido o movido partes en la línea de tiempo: sueltos no se pueden volver a
+// cantar, que caerían encima de otros.
+std::set<std::string> astray(const Project& p);
+// La voz cantada es un clip que ocupa la canción: aquí se parte entre frase y frase, por donde empieza cada parte. Suena igual. Es para antes de mover partes.
+void cutByParts(Project& p);
+// Quita de las pistas lo que ha cantado el programa. Lo que haya grabado ahí la persona se queda.
+void clearSung(Project& p);
 // La canción ha cambiado de forma (una parte con más compases, un verso nuevo): lo ya cantado se va con su verso y sigue
 // valiendo. El audio de las líneas que han cambiado o ya no están se quita de la pista. Antes de apply(), con la canción que
 // hay en el proyecto y la nueva. Devuelve cuántas líneas cantadas se conservan (0: no había nada que mover).

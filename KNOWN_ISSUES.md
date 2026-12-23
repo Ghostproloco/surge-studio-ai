@@ -112,7 +112,7 @@
 83. MP3: en Linux usa la `libmp3lame` del sistema (paquete `libmp3lame0`). En la web (desde la 1.13.0-alpha.1) el codificador se baja al abrir el estudio: sin conexión en ese momento, no hay MP3 hasta que vuelva.
 84. SURGE PRODUCER entiende con reglas propias (1.12): una petición muy rebuscada, o que mezcla muchas cosas en una frase larga, puede no entenderla; entonces lo dice y pregunta. Conectar un **modelo de lenguaje externo** (opcional, con clave propia y sin enviar audio) está **PENDIENTE**.
 85. Resuelto en 1.1.0-alpha.1: Ctrl+Alt+Z deshace el proyecto también mientras escribes (Ctrl+Z sigue siendo del texto).
-86. La mezcla automática solo ajusta volumen, panorama de dobles/armonías, cadena de voz y reverb; no toca el EQ ni la compresión de las pistas que ya tienen efectos. Si alguna voz está grabada muy baja, todas las pistas quedan por debajo de su objetivo (para que ningún fader pase de 0 dB) y el mastering pone el volumen final.
+86. La mezcla automática solo ajusta volumen, panorama de dobles/armonías, cadena de voz y reverb; no toca el EQ ni la compresión de las pistas que ya tienen efectos. Ningún fader pasa de +6 dB: si una voz está grabada muy baja, baja la música, y el mastering pone el volumen final. Si dos pistas ya se tapan por su contenido (una guitarra en la zona de la voz), el volumen no siempre basta: la escucha lo avisa.
 87. **Instalador sin firma digital**: Windows SmartScreen avisará ("Más información" > "Ejecutar de todas formas"). Firmarlo requiere un certificado de pago (decisión del propietario). El instalador no se ha probado en un Windows real (ver `DEVELOPMENT_STATE.md`).
 
 ## Desarrollo 2.0 (1.1.0-alpha.1)
@@ -209,7 +209,7 @@
 156. La voz entrenada se entiende un poco peor que la voz guía: pierde de 2 a 5 palabras más de cada cien, casi siempre por una «r». Se avisa si la canción queda muy fuera de lo que practicó esa voz.
 157. Cantar en la CPU tarda alrededor de 1,1 s por segundo de voz, o más si el ordenador está ocupado. Sin probar en Windows ni con tarjeta gráfica.
 158. La letra la pone la persona: SURGE no escribe letras. Está pensado para español; una letra entera en inglés no se canta bien.
-159. Mover, meter o quitar compases con las herramientas de tiempo después de crear la canción: suena bien, pero esos versos ya no se pueden volver a cantar sin deshacerlo (avisa). Los puntos de automatización de volumen de las voces no se mueven con ellas.
+159. Una canción cantada a la que se le quitan, repiten o mueven partes con las herramientas de tiempo suena bien, pero no se puede cambiar (otro estilo, otra letra, otra voz) sin que vuelva a la forma de su letra: lo pregunta antes. Los versos que siguen en su sitio sí se pueden volver a cantar sueltos. Los puntos de automatización de volumen de las voces no se mueven con ellas.
 160. Cambiar el tempo del proyecto con las voces ya cantadas obliga a cantarlas otra vez. No hay cambios de tempo ni de tono a mitad de canción.
 161. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
 162. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.

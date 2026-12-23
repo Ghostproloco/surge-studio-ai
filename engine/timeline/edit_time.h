@@ -16,12 +16,18 @@ namespace surge::edit {
 
 constexpr double kSeamXfadeSec = 0.010;  // cruce en las uniones nuevas (el mismo de App para el comping)
 constexpr double kAutoStepSec = 0.005;   // un salto de automatizacion se escribe como una rampa de 5 ms
-constexpr double kSpillBeats = 1.0;      // una frase que se sale menos que esto de su tramo no se corta
+constexpr double kSpillBeats = 2.0;      // una frase que se sale menos que esto de su tramo no se corta
 
 // Divide en 'at' los clips de todas las pistas que lo cruzan. No divide una frase que solo se sale un poco (hasta
 // kSpillBeats y hasta la cuarta parte de su duracion): esa va entera con el tramo donde esta casi toda. Devuelve
 // cuantos divide.
 int splitAllAt(Project& p, int64_t at);
+
+// Se llama antes de insertar, quitar, copiar o mover tiempo. Lo pone el programa al abrirse: la voz que canta es un solo clip, y aqui se parte entre frase
+// y frase (song::cutByParts) para que cada una se vaya entera con su parte, tambien si entra antes de su compas.
+extern void (*beforeTimeEdit)(Project&);
+// Lo que se adelanta a 'at' lo que ya es de despues: una voz que coge carrerilla. 0 si nada.
+int64_t leadIn(const Project& p, int64_t at);
 
 // Abre un hueco de 'len' muestras en 'at'.
 bool insertTime(Project& p, int64_t at, int64_t len);

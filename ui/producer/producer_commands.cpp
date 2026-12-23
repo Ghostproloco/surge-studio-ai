@@ -498,9 +498,9 @@ void App::producerCommands() {
     part("section.copy", "Repetir una parte de la canción al final", [copy, this](const sections::Block& b, std::string& r) { return copy(b, std::max(b.to, project_.contentEnd()), r); });
     part("section.delete", "Quitar una parte de la canción y juntar lo demás", [this](const sections::Block& b, std::string& r) {
         beginEdit("Quitar: " + b.name);
-        edit::deleteTime(project_, b.from, b.to);
+        r = sections::remove(project_, b);
         endEdit();
-        return r = b.name + " quitada", true;
+        return true;
     });
     part("section.halve", "Dejar una parte de la canción en la mitad", [this](const sections::Block& b, std::string& r) {
         const double bar = project_.samplesPerBar(), bars = std::round(double(b.to - b.from) / bar);
@@ -731,7 +731,8 @@ void App::producerCommands() {
         const auto v = partsOf(*this, names, error);
         if (v.empty()) return say(false, error);
         const int64_t to = bars > 0 ? std::min(v[0].to, v[0].from + int64_t(std::llround(bars * project_.samplesPerBar()))) : v[0].to;
-        if (edit::duplicateTime(project_, v[0].from, to, 0).empty()) return say(false, "Ahí no hay nada que copiar");
+        const int64_t room = sections::makeRoom(project_, v[0]);   // si la voz entra antes de su compás, que quepa
+        if (edit::duplicateTime(project_, v[0].from + room, to + room, room).empty()) return say(false, "Ahí no hay nada que copiar");
         return say(true, "Ahora empieza con " + v[0].name);
     });
 
@@ -740,7 +741,8 @@ void App::producerCommands() {
         std::string error = "Escribe la parte, «antes» o «despues», y la otra: «Puente|antes|Estribillo 2»";
         const auto v = w.size() == 3 ? partsOf(*this, w[0], error) : std::vector<sections::Block>(), to = v.empty() ? v : partsOf(*this, w[2], error);
         if (to.empty()) return say(false, error);
-        return edit::moveTime(project_, v[0].from, v[0].to, w[1] == "despues" ? to[0].to : to[0].from) ? say(true, v[0].name + ", en su sitio nuevo") : say(false, "Ya está ahí");
+        const int64_t dest = w[1] == "despues" ? to[0].to : to[0].from, room = dest == 0 ? sections::makeRoom(project_, v[0]) : 0;
+        return edit::moveTime(project_, v[0].from + room, v[0].to + room, dest + room) ? say(true, v[0].name + ", en su sitio nuevo") : say(false, "Ya está ahí");
     });
 
     // ---- Tomas, grupos y preguntas ----

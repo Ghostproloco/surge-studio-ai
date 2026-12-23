@@ -668,6 +668,62 @@ void keepTouches(const Track& was, const Track& mine, Track& next, const std::ma
     next.sends = std::move(sends);
 }
 
+// ---- Las partes que hay de verdad ----
+// En la canción se puede haber quitado, repetido o movido una parte con sus herramientas, que no saben de instrumentales. Mandan las marcas.
+struct Stands {
+    int64_t start = 0;
+    std::vector<SectionKind> kinds;
+    std::vector<int> bars;
+    std::vector<std::string> markers;
+};
+bool kindOf(const std::string& name, SectionKind& out) {
+    static const std::pair<const char*, SectionKind> also[] = {{"Coro", SectionKind::Chorus}, {"Hook", SectionKind::Chorus}, {"Estrofa", SectionKind::Verse}, {"Precoro", SectionKind::PreChorus}, {"Outro", SectionKind::Outro}};
+    const auto is = [&](const std::string& word) { return name.rfind(word, 0) == 0 && name.find_first_not_of(" 0123456789", word.size()) == std::string::npos; };
+    for (int k = 0; k < int(SectionKind::Count); ++k)
+        if (is(sectionName(SectionKind(k)))) return out = SectionKind(k), true;
+    for (const auto& [word, k] : also)
+        if (is(word)) return out = k, true;
+    return false;
+}
+// false si no se leen como compases enteros de partes conocidas, desde la primera hasta donde acaba la instrumental.
+bool standing(const Project& p, Stands& out) {
+    int64_t from = INT64_MAX, end = 0;
+    for (const auto& [part, id] : p.beat.tracks)
+        if (const Track* t = p.findTrack(id))
+            for (const Clip& c : t->clips) from = std::min(from, c.start), end = std::max(end, c.end());
+    const double bar = p.samplesPerBar();
+    const int64_t slack = p.sampleRate / 50;
+    std::vector<std::pair<int64_t, SectionKind>> at;
+    for (const Marker& m : p.markers)
+        if (SectionKind k; m.position > from - int64_t(bar * 64) && m.position < end - slack && kindOf(m.name, k)) at.push_back({m.position, k}), out.markers.push_back(m.id);
+    std::stable_sort(at.begin(), at.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (at.empty() || at[0].first > from + slack) return false;
+    out.start = at[0].first;
+    for (size_t i = 0; i < at.size(); ++i) {
+        const double n = double((i + 1 < at.size() ? at[i + 1].first : end) - at[i].first) / bar;
+        const int whole = i + 1 < at.size() ? int(std::lround(n)) : int(std::ceil(n - 0.02));   // la última puede acabar antes de que acabe su compás
+        if (whole < 1 || whole > 64 || (i + 1 < at.size() && std::fabs(n - whole) > 0.02)) return false;
+        out.kinds.push_back(at[i].second);
+        out.bars.push_back(whole);
+    }
+    return true;
+}
+// La receta, con esas partes. Si no se pueden leer, como estaba.
+bool adoptForm(const Project& p, BeatRequest& r, Stands& now) {
+    now = {};
+    if (r.loop || !standing(p, now)) return false;
+    const std::vector<SectionPlan> was = planForm(r, genreDef(r.genre), r.bpm > 0 ? r.bpm : p.bpm);
+    if (std::equal(was.begin(), was.end(), now.kinds.begin(), now.kinds.end(), [](const SectionPlan& a, SectionKind b) { return a.kind == b; }) &&
+        std::equal(was.begin(), was.end(), now.bars.begin(), now.bars.end(), [](const SectionPlan& a, int b) { return a.bars == b; })) return true;
+    r.sections = now.kinds;
+    r.sectionBars = now.bars;
+    r.heldForm = true;
+    r.addSections.clear();
+    r.dropSections.clear();
+    r.startWithChorus = false;
+    return true;
+}
+
 bool sameSound(const PartPlan& x, const PartPlan& y) { return x.preset == y.preset && x.params == y.params && x.chain == y.chain; }
 
 bool masterIsOurs(const Project& p) {
@@ -716,7 +772,11 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
         if (!p.key.empty() && pitch::parseKey(p.key, key, scale) && projectKey(key, scale) != b.project.key)
             out.notes.push_back("La instrumental está en " + b.plan.keyText() + " y el proyecto en otra tonalidad (" + p.key + "). Pídela en esa si quieres que casen.");
     }
+    BeatRequest recipe;
+    Stands parts;   // las que hay ahora en la canción
+    const bool read = again && requestFromText(p.beat.recipe, recipe), stands = read && adoptForm(dst, recipe, parts);
     int64_t start = again ? p.beat.start : std::max<int64_t>(0, o.at);
+    if (stands && std::llabs(parts.start - start) > p.sampleRate / 50) start = parts.start;   // se ha metido tiempo delante
     if (!again) {
         const double bar = p.samplesPerBar();
         start = int64_t(std::floor(double(start) / bar + 0.5) * bar + 0.5);
@@ -731,10 +791,9 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
     // Que cambia de verdad en una parte: se compara con lo que puso la receta anterior y no con la pista, porque la
     // persona puede haberle tocado el sonido y eso se respeta.
     // Con otra idea se empieza de cero; con un cambio de la misma, lo suyo se queda.
-    BeatRequest recipe;
     BeatPlan before;
     Project put;   // las pistas y los buses como los dejó el programa
-    const bool known = again && requestFromText(p.beat.recipe, recipe) && recipe.seeds.idea == b.plan.request.seeds.idea;
+    const bool known = read && recipe.seeds.idea == b.plan.request.seeds.idea;
     if (known) {
         before = compose(recipe);
         put = makeProject(before, p.sampleRate);
@@ -888,7 +947,8 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
 
     // Marcadores de las partes.
     if (!partial) {
-        if (again) std::erase_if(p.markers, [&](const Marker& m) { return std::find(p.beat.markerIds.begin(), p.beat.markerIds.end(), m.id) != p.beat.markerIds.end(); });
+        const auto in = [](const std::vector<std::string>& v, const std::string& id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+        if (again) std::erase_if(p.markers, [&](const Marker& m) { return in(p.beat.markerIds, m.id) || in(parts.markers, m.id); });   // también las de las partes repetidas
         for (const Marker& m : b.project.markers) {
             const Marker n{newId(), m.name, pl.at(m.position)};
             info.markerIds.push_back(n.id);
@@ -969,7 +1029,15 @@ bool sameBeat(const BeatRequest& before, const BeatRequest& after) {
 // Si se han borrado todas sus pistas (para poner otra música), la instrumental ya no está, aunque quede apuntado cómo se hizo.
 bool currentRequest(const Project& p, BeatRequest& out) {
     const bool there = p.beat.tracks.empty() || std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return p.findTrack(x.second) != nullptr; });
-    return there && !p.beat.empty() && requestFromText(p.beat.recipe, out);
+    if (!there || p.beat.empty() || !requestFromText(p.beat.recipe, out)) return false;
+    Stands now;
+    adoptForm(p, out, now);
+    return true;
+}
+
+bool formChanged(const Project& p) {
+    BeatRequest was, now;
+    return requestFromText(p.beat.recipe, was) && currentRequest(p, now) && !(was == now);
 }
 
 // ---- La receta en texto ----

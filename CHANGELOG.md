@@ -43,9 +43,22 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 - **«Sin coros» los calla del todo**, también si después cambias la letra o la cantas con la pista de la voz borrada. Al irse un eco ya no se lleva el «(dímelo)» del verso de al lado.
 - **Lo que grabas tú en la pista de la voz no se borra** al volver a cantar la canción entera: suena si cae entre versos y queda callado, sin perderse, si lo tapa uno.
 - Si borras la instrumental para cantar sobre otra música, no vuelve al cambiar la letra. Los dobles que borraste tampoco vuelven por repetir un verso.
+- **Quitar la intro, repetir el estribillo o mover una parte ya no corta la primera sílaba** de la frase que entra antes de su compás: cada frase se va entera con su parte. Y si después cambias la canción o pides otra
+  toma de un verso que ya no está, lo pregunta en vez de cantarlo encima de otro.
 - Meter o quitar compases ya no hace que versos cantados salgan como pendientes. En canciones de antes, probar otra voz en un verso no da la canción entera por cantada con ella.
 - La letra pegada con acordes en español («LAm  FA») se los salta. «Arreglar» un verso largo con «(x2)» repite las dos mitades.
 - Lo que estás escribiendo en un verso o en «La letra entera» entra al guardar, y al cerrar pregunta.
+
+### Mezcla automática e instrumentales
+- **La mezcla automática ya no estropea lo que sonaba bien**: la instrumental y las voces cantadas de SURGE se mueven enteras, sin deshacer su equilibrio, y con una voz delante se asegura de que se entienda. Lo que ya
+  estaba bien se queda igual, y lo dice. Tarda bastante menos.
+- **Una base para tu voz va a su tempo y en su tono**: la escucha antes de hacerla. Si no está claro a qué tempo cantas, te lo pregunta con botones en vez de hacerla a 120. También en «Crear una instrumental».
+- **«Súbela a 150» ya no cambia el orden de las partes**, y lo que tengas grabado encima va con la canción, sin cambiar de tono.
+- **Si quitas, repites o mueves una parte, los cambios que pidas después van sobre lo que hay**: «cambia solo la batería» ya no vuelve con el verso que habías quitado.
+- **Tus volúmenes, silencios y efectos se quedan** al pedir cambios de la instrumental. La pista que borras no vuelve si no la pides.
+- «Sin piano, con guitarra» o «cambia el piano por una guitarra»: la guitarra toca lo mismo que tocaba el piano, y lo demás ni se mueve. «Un 808 más gordo» le da más cuerpo al que hay.
+- «Reguetón perreo», «trap drill» o «trapsoul» son un solo estilo, y ya no avisa de que has pedido dos.
+- Al importar un beat con varias tomas de voz, el tono y el tempo los pone el beat.
 
 ### Grabar
 - La lista de tomas ya no enseña trozos de un instante como si fueran tomas.
@@ -60,7 +73,7 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 - Las notas copiadas a una canción de otra frecuencia (44,1 y 48 kHz) caen en su compás.
 - Con una pregunta delante, o escribiéndole al asistente cuando abre otra ventana, las teclas ya no tocan la canción de detrás. La copia interna de recuperación no sale en Recientes.
 - Exportar justo después de cambiar una afinación o una limpieza espera a que esté hecha.
-- **Si lo exportado se pasa del tope, lo dice claro: sonará roto.** Y el asistente ofrece arreglarlo y sacarlo otra vez.
+- **Si lo exportado se pasa del tope, lo dice claro: sonará roto.** Y el asistente ofrece arreglarlo y sacarlo otra vez. También avisa si has cambiado la mezcla después de masterizarla y ya no sale a su volumen.
 
 ### También
 - **Las instrumentales con sub limpio (reggaetón romántico, trap melódico, R&B) se oyen también en un móvil**: el bajo lleva armónicos, con los mismos graves y el mismo volumen.

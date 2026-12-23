@@ -168,7 +168,7 @@ void contextMenu(App& app, const std::vector<Block>& blocks) {
     }
     item("Duplicar a continuación", "Duplicar: " + b.name, [&] { app.setClipSelection(edit::duplicateTime(P, b.from, b.to, b.to)); });
     item("Insertar 4 compases antes", "Insertar 4 compases", [&] { edit::insertTime(P, b.from, std::llround(4 * bar)); });
-    item("Borrar y cerrar el hueco", "Borrar: " + b.name, [&] { edit::deleteTime(P, b.from, b.to); });
+    item("Borrar y cerrar el hueco", "Borrar: " + b.name, [&] { app.toast(remove(P, b) + ".", kText2, 5); });
     ImGui::Separator();
     item("Repetir en bucle", "Zona de bucle", [&] {
         P.loopStart = b.from;
@@ -198,6 +198,24 @@ std::vector<Block> list(const Project& p) {
         out.push_back({m.id, m.name, m.position, to, k ? k->color : kOther});
     }
     return out;
+}
+
+std::string remove(Project& p, const Block& b) {
+    if (edit::beforeTimeEdit) edit::beforeTimeEdit(p);
+    const int64_t bar = std::llround(p.samplesPerBar());
+    const bool room = edit::leadIn(p, b.to) > b.from && b.to - b.from > bar;
+    edit::deleteTime(p, b.from, room ? b.to - bar : b.to);
+    if (!room) return b.name + " quitada";
+    p.markers.insert(p.markers.begin(), {b.id, b.name, b.from});
+    std::stable_sort(p.markers.begin(), p.markers.end(), [](const Marker& x, const Marker& y) { return x.position < y.position; });
+    return b.name + " quitada. Dejo un compás delante, porque la voz entra un poco antes";
+}
+
+int64_t makeRoom(Project& p, const Block& b) {
+    if (edit::beforeTimeEdit) edit::beforeTimeEdit(p);
+    if (edit::leadIn(p, b.from) <= 0) return 0;
+    const int64_t bar = std::llround(p.samplesPerBar());
+    return edit::insertTime(p, 0, bar) ? bar : 0;
 }
 
 void create(App& app, int64_t pos, const std::string& name) {

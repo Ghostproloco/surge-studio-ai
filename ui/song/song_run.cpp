@@ -149,7 +149,8 @@ bool sameTune(const Song& a, const Song& b) {
 
 // Mete en el proyecto la canción (con su instrumental, si viene), en un solo paso de deshacer. 'follow': el proyecto toma el
 // tempo y el tono de la canción; se decide al pedirla, no con lo que haya cuando está hecha.
-bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Part>& only, const std::string& label, bool fresh, bool follow) {
+// 'back': la canción vuelve a la forma de su letra, después de haberle quitado o movido partes a mano.
+bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Part>& only, const std::string& label, bool fresh, bool follow, bool back = false) {
     Project copy = app.project_;   // se prueba en una copia: si no se puede, no ha cambiado nada
     std::string error;
     std::vector<std::string> notes;
@@ -159,7 +160,7 @@ bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Par
     if (fresh) {   // la voz de la canción anterior no pinta nada en esta
         for (const auto& [part, id] : copy.song.tracks) edit::removeTrack(copy, id);
         copy.song.tracks.clear();
-    } else if (had) {
+    } else if (had && !back) {
         song::moveSung(copy, was, s);   // si ahora hay más o menos compases, lo cantado se va con su verso
     }
     if (b) {
@@ -176,7 +177,9 @@ bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Par
         notes.insert(notes.end(), r.notes.begin(), r.notes.end());
     }
     song::ApplyResult r;
-    if (!song::apply(copy, s, {}, r, error)) {
+    song::ApplyOptions where;
+    if (back) where.at = copy.beat.empty() ? copy.song.start : copy.beat.start;
+    if (!song::apply(copy, s, where, r, error)) {
         fail(app, error);
         return false;
     }
@@ -184,9 +187,8 @@ bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Par
     // Si no queda ninguna línea que case con lo que ya estaba cantado, esa voz va por otro lado: se quita de las pistas (con
     // Ctrl+Z vuelve) y suena otra vez la melodía de guía hasta que se cante. Si las notas son las mismas (más autotune, otro
     // acento), la que hay sigue valiendo mientras tanto; y si se vuelve atrás, no hay que cantarla otra vez.
-    if (song::pendingLines(s).size() >= songui::verses(s).size() && !(had && sameTune(was, s))) {
-        for (const auto& [part, id] : copy.song.tracks)
-            if (Track* t = copy.findTrack(id)) t->clips.clear();
+    if (back || (song::pendingLines(s).size() >= songui::verses(s).size() && !(had && sameTune(was, s)))) {
+        song::clearSung(copy);
         if (Track* t = copy.findTrack(copy.song.melodyId)) t->mute = false;
     }
     app.beginEdit(label);
@@ -203,14 +205,14 @@ bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Par
 }
 
 // Hace la instrumental que pide la canción y lo mete todo. Sin 'music', la música se queda como está y es al momento.
-void build(App& app, const Song& s, const std::string& label, bool music, bool fresh, bool thenSing) {
+void build(App& app, const Song& s, const std::string& label, bool music, bool fresh, bool thenSing, bool back = false) {
     auto& sg = *app.sg_;
     sg.warnings.clear();
     sg.range = {};
     const std::string done = label == "Cambiar la letra" ? "La letra nueva ya está en la canción." : "La canción ya está cambiada.";
     const bool follow = !fresh || !sg.toSong || !beatui::hasOwnMaterial(app.project_);
     if (!music) {
-        if (!put(app, s, nullptr, {}, label, fresh, follow)) return;
+        if (!put(app, s, nullptr, {}, label, fresh, follow, back)) return;
         if (thenSing) songui::sing(app);
         else tellBack(app, done);
         return;
@@ -250,7 +252,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
             }
         }
         const bool playing = app.engine_.isPlaying();
-        if (!put(app, next, b, o.only, label, fresh, follow)) return;
+        if (!put(app, next, b, o.only, label, fresh, follow, back)) return;
         app.backupSoon();
         sg.tab = 0;
         if (fresh) {
@@ -268,6 +270,25 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
 }
 
 void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan);
+
+// La voz va sobre la forma de la letra. Si se le han quitado o movido partes a la canción con sus herramientas, lo que se cante caería en otro sitio:
+// antes se pregunta. 'then' lo hace con la canción ya de vuelta en su forma.
+void askShape(App& app, const std::string& yes, std::function<void()> then) {
+    const std::string text = "Has quitado o movido partes de la canción a mano, y la voz va sobre la forma de la letra. Para esto la canción vuelve a esa forma, y hay que cantarla otra vez.";
+    app.dropToasts("forma de la letra");
+    app.offer(text, {{yes, std::move(then)}, {"Dejarla como está", [] {}}}, kYellow, 40);
+    app.toasts_.back().tag = "forma de la letra";
+    if (app.sg_->tell) app.producerMissed();
+    tellBack(app, text + " Si quieres, dilo en el aviso de abajo.", kYellow);
+}
+void askShape(App& app, bool thenSing) {
+    askShape(app, thenSing ? "Volver a su forma y cantarla" : "Volver a su forma", [&app, thenSing] {
+        songui::look(app, true);
+        if (!app.sg_->now.has || songui::busy(*app.sg_)) return;
+        app.sg_->reform = true;
+        songui::change(app, app.sg_->now.song.request, "Volver a la forma de la letra", thenSing);
+    });
+}
 
 // Un trozo de asentar la voz, en su hilo: 'work' cuenta lo que lleva, de 'from' a 'to' del total. Si falla o se cancela, lo cantado no se
 // pierde: entra tal cual, sin el máster nuevo.
@@ -357,6 +378,12 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
         next = now;
         song::landSung(next, t->base, t->sent, t->rewritten, t->job);
         if (t->job.lines.empty()) return lost("La canción ha cambiado mientras cantaba y lo cantado ya no casa con ella. No se ha tocado nada: vuelve a pedirlo.");
+    }
+    // Mientras cantaba se puede haber quitado o movido una parte: lo de esos versos no tiene dónde ir.
+    if (const std::set<std::string> gone = song::astray(app.project_); std::erase_if(t->job.lines, [&](const std::string& id) { return gone.count(id) != 0; }) > 0) {
+        t->whole = false;
+        if (t->job.lines.empty()) return lost("Has quitado o movido esa parte mientras cantaba, y lo cantado ya no tiene su sitio. No se ha tocado nada.");
+        app.toast("Has quitado o movido partes mientras cantaba: lo de esos versos no lo he puesto.", kYellow, 9);
     }
     song::PlaceResult r;
     std::string error;
@@ -750,17 +777,20 @@ void create(App& app) {
 void change(App& app, const SongRequest& r, const std::string& label, bool thenSing) {
     auto& sg = *app.sg_;
     if (busy(sg)) return;
+    const bool back = std::exchange(sg.reform, false);
     look(app, true);
     if (!sg.now.has) return;
+    if (!back && beat::formChanged(app.project_))
+        return askShape(app, "Cambiarla así", [&app, r, label, thenSing] { app.sg_->reform = true, change(app, r, label, thenSing); });
     const Song before = sg.now.song;
     Song next = song::recompose(r, before);
     if (!next.ok) return app.toast(next.error, kYellow, 8), tellBack(app, next.error, kYellow);
-    if (next == before) return app.toast("La canción ya estaba así.", kText2, 4), tellBack(app, "La canción ya estaba así.", kText2);
+    if (next == before && !back) return app.toast("La canción ya estaba así.", kText2, 4), tellBack(app, "La canción ya estaba así.", kText2);
     // Si se ha borrado la instrumental (para cantar sobre otra música), no se vuelve a hacer sola.
     beat::BeatRequest music;
     bool rebuild = beat::currentRequest(app.project_, music) && !(next.beat == music);
     if (rebuild) rebuild = !song::keepMusic(next, before, music);
-    build(app, next, label, rebuild, false, thenSing && blocked(app).empty() && singer(app));
+    build(app, next, label, rebuild, false, thenSing && blocked(app).empty() && singer(app), back);
 }
 
 // Otra letra, lo que pide una frase, o las dos cosas a la vez (así la música se hace una sola vez).
@@ -852,6 +882,7 @@ void sing(App& app, std::vector<std::string> lines) {
     const Song s = sg.now.song;
     if (lines.empty()) lines = song::pendingLines(s, card->path);
     if (lines.empty()) return app.toast("Esta voz ya la ha cantado entera.", kText2, 4), tellBack(app, "Esa voz ya la ha cantado entera. Si algo no te gusta, pídeme otra toma.", kText2);
+    if (const std::set<std::string> gone = song::astray(app.project_); std::any_of(lines.begin(), lines.end(), [&](const std::string& id) { return gone.count(id) != 0; })) return askShape(app, true);
     perform(app, s, s, lines, {}, "Poner las voces");
 }
 
@@ -869,6 +900,7 @@ void again(App& app, const std::string& line, bool melody) {
     if (busy(sg)) return;
     look(app, true);
     if (!sg.now.has) return;
+    if (melody ? beat::formChanged(app.project_) : song::astray(app.project_).count(line) != 0) return askShape(app, false);
     const Song before = sg.now.song;
     Song s = before;
     // En un estribillo la melodía cambia en todas sus vueltas: si no, dejaría de ser el estribillo.

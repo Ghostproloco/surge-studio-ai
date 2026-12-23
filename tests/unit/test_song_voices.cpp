@@ -241,6 +241,117 @@ TEST(cancion_meter_compases_no_da_versos_por_perdidos) {
     }
 }
 
+// Quitar o repetir una parte con las herramientas de la canción deja versos sin su sitio: se sabe cuáles, para no cantarlos encima de otros.
+TEST(cancion_se_sabe_que_versos_ya_no_estan_en_su_sitio) {
+    Studio s("pop");
+    s.sing(s.song(), {}, 1);
+    const Song cur = s.song();
+    CHECK(astray(s.p).empty());
+    const double bar = s.p.samplesPerBar();
+    const auto at = [&](size_t k) { return s.p.song.start + int64_t(std::llround(cur.sections[k].firstBar * bar)); };
+    size_t verse = 0;
+    while (verse + 1 < cur.sections.size() && cur.sections[verse].kind != beat::SectionKind::Verse) ++verse;
+    const auto inside = [&](const SungLine& l, size_t k) { return l.section == int(k); };
+    const int64_t a = at(verse), b = at(verse + 1);
+    {
+        Project p = s.p;
+        CHECK(edit::deleteTime(p, a, b));
+        const std::set<std::string> gone = astray(p);
+        for (const SungLine& l : cur.parts[0].lines)
+            if (!l.empty() && inside(l, verse)) CHECK(gone.count(l.id));
+        CHECK(beat::formChanged(p));
+    }
+    {   // la intro no lleva voz: todo se corre igual, y nada se queda sin sitio
+        Project p = s.p;
+        if (cur.sections[0].kind == beat::SectionKind::Intro) {
+            CHECK(edit::deleteTime(p, at(0), at(1)));
+            CHECK(astray(p).empty() && beat::formChanged(p));
+        }
+    }
+    // Lo cantado se puede quitar sin llevarse lo que haya grabado la persona.
+    const std::string lead = s.track("principal")->id;
+    const auto m = s.audio(48000, [](double) { return 7.0f; });
+    edit::addClip(s.p, lead, *m, 0);
+    clearSung(s.p);
+    CHECK(s.p.findTrack(lead)->clips.size() == 1 && s.p.findTrack(lead)->clips[0].mediaId == m->id);
+    CHECK(pendingLines(s.song(), kAna).size() == size_t(std::count_if(cur.parts[0].lines.begin(), cur.parts[0].lines.end(), [](const SungLine& l) { return !l.empty(); })) || !pendingLines(s.song(), kAna).empty());
+}
+
+// Al quitar, repetir o mover una parte, cada frase se va entera con la suya, también la que entra antes de su compás: ni se corta la primera sílaba ni se
+// queda suelta al final de la parte de antes.
+TEST(cancion_mover_partes_no_corta_silabas) {
+    edit::beforeTimeEdit = cutByParts;
+    int early = 0;
+    for (const char* style : {"pop", "reggaeton", "balada"}) {
+        Studio s(style);
+        s.sing(s.song(), {}, 1);
+        const Song cur = s.song();
+        const double bar = s.p.samplesPerBar(), rate = s.p.sampleRate;
+        const int64_t origin = s.p.song.start;
+        const auto at = [&](size_t k) { return origin + int64_t(std::llround((k < cur.sections.size() ? cur.sections[k].firstBar : cur.bars()) * bar)); };
+        // Cada verso de esa voz, entero en su sitio nuevo: 'where' dice cuánto se ha movido su parte (vacío: ya no está; dos: repetida).
+        const auto check = [&](const Project& p, const std::function<std::vector<int64_t>(int section)>& where) {
+            Studio t = s;
+            t.p = p;
+            int bad = 0;
+            for (const VoicePart& v : cur.parts) {
+                const Track* const track = t.track(v.id);
+                if (!track) continue;
+                const Spans h = t.heard(*track, 1);
+                for (const SungLine& l : v.lines) {
+                    if (l.empty()) continue;
+                    early += &v == &cur.parts[0] && l.start() < cur.sections[size_t(l.section)].firstBar * cur.barTicks();
+                    for (const int64_t by : where(l.section)) {
+                        const double a = double(origin + by) / rate + cur.secondsOf(l.start()), b = double(origin + by) / rate + cur.secondsOf(l.end());
+                        if (std::none_of(h.begin(), h.end(), [&](const auto& x) { return x.first <= a + 0.012 && x.second >= b - 0.012; })) ++bad;
+                    }
+                }
+            }
+            return bad;
+        };
+        CHECK(check(s.p, [](int) { return std::vector<int64_t>{0}; }) == 0);
+        for (size_t k = 1; k + 1 < cur.sections.size(); k += 2) {
+            const int64_t a = at(k), b = at(k + 1), len = b - a;
+            Project cut = s.p, twice = s.p, first = s.p;
+            CHECK(edit::deleteTime(cut, a, b));
+            CHECK(check(cut, [&](int x) { return x == int(k) ? std::vector<int64_t>{} : std::vector<int64_t>{x > int(k) ? -len : 0}; }) == 0);
+            CHECK(!edit::duplicateTime(twice, a, b, b).empty());
+            CHECK(check(twice, [&](int x) { return x == int(k) ? std::vector<int64_t>{0, len} : std::vector<int64_t>{x > int(k) ? len : 0}; }) == 0);
+            if (k > 1) {
+                CHECK(edit::moveTime(first, a, b, at(1)));
+                CHECK(check(first, [&](int x) { return std::vector<int64_t>{x == int(k) ? at(1) - a : x >= 1 && x < int(k) ? len : 0}; }) == 0);
+            }
+        }
+        // Sin la intro la canción empieza antes del compás 1: se sigue sabiendo dónde va cada verso, y otra toma cae en el suyo.
+        if (cur.sections[0].kind == beat::SectionKind::Intro && cur.sections[0].bars > 1) {
+            Project p = s.p;
+            const int64_t len = at(1) - at(0) - int64_t(std::llround(bar));   // queda un compás para la que entra antes
+            CHECK(edit::deleteTime(p, 0, len));
+            CHECK(check(p, [&](int x) { return x == 0 ? std::vector<int64_t>{} : std::vector<int64_t>{-len}; }) == 0);
+            CHECK(astray(p).empty());
+            Studio t = s;
+            t.p = p;
+            const Song now = t.song();
+            for (const std::string& id : pendingLines(now, kAna))   // solo lo de la intro, que se ha ido con ella
+                for (const VoicePart& v : now.parts)
+                    for (const SungLine& l : v.lines) CHECK(l.id != id || l.section == 0);
+            const std::string id = now.parts[0].lines[1].id;
+            Song next = now;
+            CHECK(anotherTake(next, id));
+            t.sing(next, {id}, 2);
+            const Spans h = t.heard(*t.track("principal"), 2);
+            const double from = double(origin - len) / rate + cur.secondsOf(cur.find(id)->start());
+            CHECK(!h.empty() && std::fabs(h[0].first - from) < 0.012);
+            t.sing(t.song(), {}, 3, kBeto);   // y entera, con otra voz
+            CHECK(check(t.p, [](int) { return std::vector<int64_t>{}; }) == 0);
+            const Spans all = t.heard(*t.track("principal"), 3);
+            CHECK(!all.empty() && std::fabs(all[0].first - (double(origin - len) / rate + cur.secondsOf(cur.parts[0].lines[0].start()))) < 0.012);
+        }
+    }
+    CHECK(early > 4);   // que la prueba vea frases que se adelantan
+    edit::beforeTimeEdit = nullptr;
+}
+
 TEST(cancion_lo_grabado_encima_se_queda) {
     Studio s("trap");
     s.sing(s.song(), {}, 1);
