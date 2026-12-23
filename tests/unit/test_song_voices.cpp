@@ -310,23 +310,32 @@ TEST(cancion_sobre_una_base_fuerte_se_oye_la_voz) {
     CHECK_NEAR(double(normal[0].volumeDb) + 11, double(loud[0].volumeDb - loud[0].musicDb), 0.1);   // tan por encima de la música como siempre
     for (size_t i = 1; i < loud.size(); ++i) CHECK_NEAR(double(normal[i].volumeDb - normal[0].volumeDb), double(loud[i].volumeDb - loud[0].volumeDb), 0.1);   // y los coros, a la misma distancia
 
-    // En el proyecto baja la música, y se dice.
-    Studio t(q);
-    SingJob job;
-    std::string error;
-    voice::VoiceCard c;
-    c.path = kAna, c.name = "yo", c.rights = {"own", "", "2026-12-22", "", "", true};
-    SingOptions o;
-    o.outDir = "/salida";
-    Song now = t.song();
-    CHECK(makeSingJob(now, c, o, job, error));
-    std::map<std::string, float> was;
-    for (const Track& x : t.p.tracks) was[x.id] = x.volumeDb;
-    PlaceResult r;
-    CHECK(placeVoices(t.p, now, job, files, loud, r, error));
-    for (const Track& x : t.p.tracks)
-        if (was.count(x.id) && x.id != t.p.song.melodyId) CHECK_NEAR(double(was[x.id] + loud[0].musicDb), double(x.volumeDb), 0.01);
-    CHECK(r.tell.size() == 1 && r.tell[0].find("La música estaba muy fuerte") != std::string::npos);
+    // En el proyecto baja la música. Si es la del programa es su mezcla, y no hay nada que contar; si es de la persona, se dice.
+    for (const bool own : {true, false}) {
+        Studio t(q);
+        if (!own) {
+            const auto tape = std::make_shared<AudioBuffer>();
+            tape->allocate(2, 48000 * 4, 48000);
+            const auto m = mediaFrom(tape, "Mi base.wav");
+            t.pool.add(m);
+            edit::addClip(t.p, edit::addTrack(t.p, "Mi base", TrackRole::Instrumental).id, *m, 0);
+        }
+        SingJob job;
+        std::string error;
+        voice::VoiceCard c;
+        c.path = kAna, c.name = "yo", c.rights = {"own", "", "2026-12-22", "", "", true};
+        SingOptions o;
+        o.outDir = "/salida";
+        Song now = t.song();
+        CHECK(makeSingJob(now, c, o, job, error));
+        std::map<std::string, float> was;
+        for (const Track& x : t.p.tracks) was[x.id] = x.volumeDb;
+        PlaceResult r;
+        CHECK(placeVoices(t.p, now, job, files, loud, r, error));
+        for (const Track& x : t.p.tracks)
+            if (was.count(x.id) && x.id != t.p.song.melodyId) CHECK_NEAR(double(was[x.id] + loud[0].musicDb), double(x.volumeDb), 0.01);
+        CHECK(own ? r.tell.empty() : r.tell.size() == 1 && r.tell[0].find("La música estaba muy fuerte") != std::string::npos);
+    }
 }
 
 TEST(cancion_la_instrumental_borrada_no_vuelve) {

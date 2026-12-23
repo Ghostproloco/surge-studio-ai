@@ -154,7 +154,9 @@ void App::init() {
         editGroup_ = 0;
         keepSpareMemory();
         republish();
-        toast("«" + label + "» se ha quedado sin terminar. " + why, kRed, 12);
+        const std::string text = "«" + label + "» se ha quedado sin terminar. " + why;
+        if (retry_) offer(text, {{"Volver a intentarlo", std::exchange(retry_, nullptr)}}, kRed, 20);
+        else toast(text, kRed, 12);
     };
 
     browseDir_ = settings_.lastBrowseDir;
@@ -1854,6 +1856,7 @@ void App::sizeJobs() {
 void App::backstage() {
     recordTick();  // lo primero: la cola de lo que entra por el microfono no puede llenarse
     if (platform::kIsWeb && jobSlice_ < 0.1) sizeJobs();  // escondida lleva casi todo el tiempo (surge_web_tick)
+    retry_ = nullptr;
     jobs_.poll(jobSlice_);
     engine_.collectGarbage();
     importui::tick(*this);

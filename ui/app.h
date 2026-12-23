@@ -237,6 +237,7 @@ public:
     // Avisos desde hilos de trabajo (p. ej. "notice" del motor de voz): se muestran en el siguiente fotograma.
     void postNotice(const std::string& text);
     void dropToasts(const std::string& tag);
+    std::function<void()> retry_;          // como repetir el trabajo que acaba de fallar: su aviso lleva el boton
     std::mutex noticeM_;
     std::vector<std::string> pendingNotices_;
     void republish();                      // reconstruye y publica el grafo

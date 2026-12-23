@@ -85,8 +85,10 @@ bool App::derivedReady(DerivedAudio& d, DerivedRequest q) {
             it = d.order.erase(it);
         }
         republish();
-    }, [&d, id = q.id, session = d.session](const std::string&) {
-        if (session == d.session) d.rendering.erase(id), d.progress.erase(id), d.failed.insert(id);
+    }, [this, &d, id = q.id, session = d.session](const std::string&) {
+        if (session != d.session) return;
+        d.rendering.erase(id), d.progress.erase(id), d.failed.insert(id);
+        retry_ = [&d, id] { d.failed.erase(id); };
     });
     return false;
 }

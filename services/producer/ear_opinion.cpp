@@ -24,6 +24,23 @@ std::string joined(const std::vector<std::string>& v) {
 }
 std::string positive(double db) { return spoken(std::fabs(db)) + " dB"; }
 double half(double v) { return std::round(v * 2) / 2; }
+// Lo que se anula al juntar los dos lados. Algo puesto a un lado, o muy abierto, se queda en la mitad (3 dB), y eso es normal: cuenta
+// lo que pasa de ahí, rato a rato. En la suma de toda la canción, un beat que se anula entero bajo una voz se queda en esos mismos 3 dB.
+struct Cancel {
+    double much = 0, db = 0, often = 0;   // de toda la energía, la que se anula; lo que baja en esos ratos; y qué parte de la canción son
+};
+Cancel cancelled(const Heard& h) {
+    double all = 0, gone = 0, both = 0, one = 0;
+    int on = 0, bad = 0;
+    for (size_t i = 0; i < std::min(h.power.size(), h.mono.size()); ++i) {
+        const double p = double(h.power[i]), m = double(h.mono[i]);
+        all += p, on += p > 1e-7;
+        if (m > 0.4 * p) continue;
+        gone += p / 2 - m, both += p, one += m, bad += p > 1e-7;
+    }
+    if (gone <= 0) return {};
+    return {gone / all, 10 * std::log10(both / std::max(one, both * 1e-3)), double(bad) / std::max(1, on)};
+}
 int percent(double v) { return int(std::lround(v * 100)); }
 constexpr double kBassOnPhone = -24;   // por debajo, el bajo no se nota: un 808 limpio se queda en -38 dB y uno saturado, en -19
 
@@ -253,7 +270,7 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
         }
         o.phone.push_back(std::move(f));
     }
-    if (const double lost = lufs(s.mix.power) - lufs(s.mix.mono); lost > 4) add(Level::Warn, 58, "mono", "En un móvil se pierde parte de la música", "Al sonar por un solo altavoz desaparecen " + positive(lost) + ": alguna pista tiene los dos lados en contra.");
+    if (const Cancel c = cancelled(s.mix); c.much > 0.08) add(Level::Warn, 58, "mono", "En un móvil se pierde parte de la música", "Al sonar por un solo altavoz " + std::string(c.often > 0.9 ? "" : "hay ratos en que ") + "desaparecen " + positive(c.db) + ": alguna pista tiene los dos lados en contra.");
     else if (o.phone.empty()) o.good.push_back("en un móvil no se pierde nada");
 
     // ---- El volumen para publicarla ----

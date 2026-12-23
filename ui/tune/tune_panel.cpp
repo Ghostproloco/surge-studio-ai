@@ -295,7 +295,9 @@ void drawTune(App& app) {
         ImGui::TextColored(ImColor(col(kYellow)), "Calculando... %d %%",
                            int(100 * T.audio.progressOf(want)));
     } else if (T.audio.failed.count(want)) {
-        ImGui::TextColored(ImColor(col(kRed)), "Error al calcular");
+        ImGui::TextColored(ImColor(col(kRed)), "No se ha podido calcular");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Volver a intentarlo##calcular")) T.audio.failed.erase(want);
     } else {
         ImGui::TextColored(ImColor(col(c->tune.active ? kGreen : kText2)), c->tune.active ? "Suena: afinado" : "Suena: original");
     }

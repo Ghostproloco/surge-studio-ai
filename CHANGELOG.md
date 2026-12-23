@@ -45,6 +45,7 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 - La mezcla automática no pisa lo que cambies en una pista mientras mide: la deja como está y lo dice.
 - Los avisos que salen con la ventana minimizada siguen ahí al volver. Cerrar desde la barra de tareas enseña la pregunta.
 - «Quitar silencios», «Bajar respiraciones» y las demás no dejan un paso de deshacer si no había nada que hacer.
+- Si limpiar, afinar o estirar un audio no se puede calcular, el aviso lleva «Volver a intentarlo».
 - El autotune, sin la tonalidad puesta, corrige al semitono más cercano en vez de llevar la voz a La menor.
 - En «Voz inteligente», cambiar dos opciones seguidas propone la cadena de las dos.
 

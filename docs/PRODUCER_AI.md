@@ -41,8 +41,10 @@ oye) y por qué importa, y cada cosa lleva el botón que la arregla. «Arreglar 
   se guarda; en el navegador va a pasos (`JobManager::submitSteps`). Los solos no cuentan. Las tomas de voz (hasta tres; las que canta el propio programa, no) se miran sin sus efectos con
   `vocal::analyze`.
 - **Cuánto se entiende la voz**: índice de inteligibilidad por octavas (ANSI S3.5), de 0 a 100. Por debajo de 45 se avisa; el arreglo busca 54.
-- **En un móvil** (`onPhone`): lo que se pierde al sonar por un solo altavoz y si el bajo llega por uno pequeño, que por debajo de 200 Hz no da casi nada. Un 808 limpio se queda 38 dB por debajo de lo
-  demás y uno saturado, 19; el aviso sale por debajo de 24 y se arregla con saturación. Lo del bajo solo se dice si se pregunta por el móvil.
+- **En un móvil** (`onPhone`): lo que se anula al sonar por un solo altavoz (cada 100 ms, lo que baja de los 3 dB que son normales en algo puesto a un lado o muy abierto; así se ve también un beat que se
+  anula bajo la voz) y si el bajo llega por uno pequeño, que por debajo de 200 Hz no da casi nada. Un 808 limpio se queda 38 dB por debajo de lo demás y uno saturado, 19; el aviso sale por debajo de 24 y se
+  arregla con saturación. Lo del bajo solo se dice si se pregunta por el móvil.
+- **El ruido** se mide en los ratos en que la voz calla de verdad: seguidos, flojos y sin tono. Quien no deja huecos no recibe el aviso, porque lo más flojo es su propia voz.
 - **Cuál suena más fuerte** (`producer.listen pistas`): mide cada pista sola, con sus efectos y su fader, y las ordena.
 - **`ear_opinion.cpp`, las reglas.** Cada hallazgo es una frase, su porqué, dónde pasa y las órdenes de la paleta que lo arreglan. Lo que no puede arreglar el programa no lleva botón. Se avisa de: solos
   puestos, saturación, voz tapada o demasiado delante, voz sin tratar, golpes, ruido, eses, desafinación, autotune en otro tono, estribillo que no levanta, silencios, huecos, final cortado, graves y agudos,

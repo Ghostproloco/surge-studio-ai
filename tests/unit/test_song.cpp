@@ -1501,6 +1501,7 @@ TEST(cancion_la_musica_cede_y_master_con_voz) {
     SongRequest q = requestFrom("[Coro]\nDejé la puerta abierta por si vienes\ncon la maleta llena de canciones\ndejé la luz prendida en los andenes\ny una guitarra para tus razones", "pop alegre sin coros", 3);
     q.voice = {165, 233, 392};
     Project p = projectWith(song::compose(q));
+    for (Track& t : p.tracks) t.volumeDb -= 8;   // que a la voz le quede sitio: si no, además de ceder, la música baja
     Song s;
     CHECK(currentSong(p, s));
     SingJob job;

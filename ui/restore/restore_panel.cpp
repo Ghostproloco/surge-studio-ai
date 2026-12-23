@@ -153,7 +153,8 @@ void drawRestore(App& app) {
         ImGui::TextColored(ImColor(col(kYellow)), "Calculando... %d %%",
                            int(100 * R.audio.progressOf(want)));
     } else if (R.audio.failed.count(want)) {
-        ImGui::TextColored(ImColor(col(kRed)), "Error al calcular");
+        ImGui::TextColored(ImColor(col(kRed)), "No se ha podido calcular");
+        if (ImGui::SmallButton("Volver a intentarlo")) R.audio.failed.erase(want);
     } else {
         ImGui::TextColored(ImColor(col(c->restore.active ? kGreen : kText2)),
                            c->restore.active ? "Suena: restaurado" : "Suena: original");
