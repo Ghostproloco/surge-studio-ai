@@ -97,33 +97,43 @@ static std::vector<std::string> split(const std::string& path) {
 
 static bool junk(const std::string& name) { return name.rfind("__MACOSX/", 0) == 0 || name.find("/._") != std::string::npos || name.rfind("._", 0) == 0; }
 
-const ZipEntry* projectInZip(const std::vector<ZipEntry>& entries) {
-    // Las copias de seguridad y las revisiones van en carpetas de dentro: la cancion es la que esta mas afuera, venga en el orden que venga.
-    const ZipEntry* best = nullptr;
-    size_t depth = 0, same = 0;
+static std::string folderOf(const std::string& name) {
+    const size_t slash = name.find_last_of("/\\");
+    return slash == std::string::npos ? std::string() : name.substr(0, slash + 1);
+}
+
+std::vector<const ZipEntry*> projectsInZip(const std::vector<ZipEntry>& entries) {
+    std::map<std::string, std::vector<const ZipEntry*>> in;   // carpeta -> los .surge que tiene
     for (const ZipEntry& e : entries) {
         std::string low = e.name;
         std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         if (e.directory || junk(e.name) || low.size() < 7 || low.compare(low.size() - 6, 6, ".surge") != 0) continue;
-        const size_t d = split(e.name).size();
-        if (!best || d < depth) best = &e, depth = d, same = 1;
-        else if (d == depth) ++same;
+        in[folderOf(e.name)].push_back(&e);
     }
-    return same == 1 ? best : nullptr;  // varias canciones sueltas: no es la carpeta de un proyecto
+    std::vector<const ZipEntry*> out;
+    std::vector<std::string> taken;   // de fuera a dentro: un nombre va siempre antes que los que empiezan por el
+    for (const auto& [folder, songs] : in) {
+        if (std::any_of(taken.begin(), taken.end(), [&, f = folder](const std::string& x) { return f.compare(0, x.size(), x) == 0; })) continue;
+        taken.push_back(folder);
+        if (songs.size() == 1) out.push_back(songs[0]);   // varias en la misma carpeta: no es la de un proyecto
+    }
+    return out;
 }
 
-fs::path unpackProject(const fs::path& zip, const fs::path& parentDir, std::string& error, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+fs::path unpackProject(const fs::path& zip, const fs::path& parentDir, std::string& error, const std::atomic<bool>* cancel, std::atomic<double>* progress, const std::string& which) {
     std::vector<ZipEntry> entries;
     if (!zipList(zip, entries, error)) return {};
-    const ZipEntry* song = projectInZip(entries);
+    const std::vector<const ZipEntry*> songs = projectsInZip(entries);
+    const auto it = std::find_if(songs.begin(), songs.end(), [&](const ZipEntry* e) { return e->name == which; });
+    const ZipEntry* const song = it != songs.end() ? *it : which.empty() && songs.size() == 1 ? songs[0] : nullptr;
     if (!song) {
-        error = "Dentro no hay un proyecto de SURGE";
+        error = songs.size() > 1 && which.empty() ? "Dentro hay " + std::to_string(songs.size()) + " proyectos" : "Dentro no hay un proyecto de SURGE";
         return {};
     }
-    const size_t slash = song->name.find_last_of("/\\");
-    const std::string root = slash == std::string::npos ? std::string() : song->name.substr(0, slash + 1);
+    const std::string root = folderOf(song->name);
     uint64_t total = 0;
     for (const ZipEntry& e : entries) {
+        if (e.name.compare(0, root.size(), root) != 0) continue;
         if (e.encrypted) {
             error = "Tiene contraseña: descomprímelo antes";
             return {};

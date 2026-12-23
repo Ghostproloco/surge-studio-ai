@@ -22,11 +22,12 @@ struct Packed {
 Packed packProject(const Project& p, const MediaPool& pool, const fs::path& zip, const std::atomic<bool>* cancel = nullptr,
                    std::atomic<double>* progress = nullptr);
 
-// La entrada .surge de la cancion si el ZIP es de un proyecto; nullptr si no lo es.
-const ZipEntry* projectInZip(const std::vector<ZipEntry>& entries);
+// La entrada .surge de cada cancion que haya en el ZIP, de la A a la Z: una si es de un proyecto, varias si es la carpeta donde se guardan. Las copias
+// de seguridad y las revisiones, que van dentro de la carpeta de su cancion, no cuentan.
+std::vector<const ZipEntry*> projectsInZip(const std::vector<ZipEntry>& entries);
 
-// Crea la carpeta del proyecto en 'parentDir' y saca ahi todo. Devuelve su archivo .surge, o vacio con el motivo en 'error'.
+// Crea la carpeta del proyecto en 'parentDir' y saca ahi todo. Devuelve su archivo .surge, o vacio con el motivo en 'error'. 'song' dice cual, si hay varias.
 fs::path unpackProject(const fs::path& zip, const fs::path& parentDir, std::string& error, const std::atomic<bool>* cancel = nullptr,
-                       std::atomic<double>* progress = nullptr);
+                       std::atomic<double>* progress = nullptr, const std::string& song = {});
 
 }  // namespace surge

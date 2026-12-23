@@ -1,7 +1,7 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.13.0-alpha.1** (no publicada).
-Última versión publicada: **1.0.0** (legendcourt.com/surge).
+Versión actual de la rama `development/surge-2.0`: **1.14.0-alpha.1** (no publicada).
+Última versión publicada: **1.13.0-alpha.1** (legendcourt.com/surge, 23-12-2026).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
 Probada manualmente · Validada en Windows · Bloqueada por dependencia · Experimental · Completada.
@@ -106,6 +106,20 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Un verso cantado de nuevo, o cambiado por otro más corto, suena solo él | Probada automáticamente | Prueba `cancion_un_verso_cantado_de_nuevo_suena_solo`: cuatro estilos y más de treinta versos |
 | Proyecto dañado que se abre desde su copia, audios cortados, grabación con huecos en su sitio | Probada automáticamente | Pruebas `proyecto_danado`, `archivo_cortado` y `grabacion_que_desborda` |
 | Todo lo anterior en Windows, con GPU, en Safari o en un teléfono | Pendiente | Ver `docs/WINDOWS_TEST_PLAN.md` |
+
+## 1.14 · IA de música
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Motor de música en Python (ACE-Step 1.5, por etapas, sin internet después de instalar) | Probada manualmente | 22 pruebas con redes diminutas que hacen todo el recorrido; con la red de verdad, en CPU: trap, reguetón, corrido y balada a piano. Medidas en `docs/MUSIC_AI.md` |
+| «Que suene de verdad»: tocar la instrumental de SURGE con la IA, varias versiones, puntuadas y comparables | Probada manualmente | En la app de Linux, con pantalla virtual y sin salida de sonido: crear, oír por el medidor, usar, volver a SURGE, otra versión |
+| Rehacer solo una parte, y cada familia en su pista | Probada manualmente | En la app: el resto queda idéntico muestra a muestra; en las tres pistas, el espectro de cada una es de su familia |
+| La versión de la IA se da por antigua si cambia la instrumental | Probada automáticamente | `tests/unit/test_music_ai.cpp`; visto también en la app |
+| Instalación guiada (Python propio, archivos fijados a su huella SHA-256) | Probada automáticamente | Con un lanzador de procesos simulado. La descarga de los pesos, con los de verdad; la instalación entera desde la ventana, no |
+| Las voces (RVC) aparte: motor, ventana, menú y grupo de inicio propios | Probada manualmente | Instalar o quitar una no toca la carpeta de la otra (prueba); la pantalla de inicio, vista |
+| «Solo a piano», «trap solo con guitarra y 808», «versión acústica» | Probada automáticamente | `beat_solo_con_esos_instrumentos`, `beat_frase_solo_estos`; el botón «Solo estos», en la app |
+| Con tarjeta NVIDIA | Pendiente | No hay GPU en el entorno de desarrollo. Ver `docs/WINDOWS_TEST_PLAN.md` |
+| Que suene mejor que otros programas | Pendiente | Hace falta oírlo a ciegas; hay una prueba preparada |
 
 ## 1.13 · Teléfono y tableta
 

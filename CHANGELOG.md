@@ -29,6 +29,9 @@ Tus instrumentales, con sonido de producción.
 - «Sube la voz en el estribillo y ponle reverb»: avisa de que la reverb va en toda la canción. «El lado derecho» ya no se confunde con los derechos de autor.
 - «Que suene solo la melodía» y «deja solo la batería y el bajo» son para oírlas así; no escriben otra instrumental.
 
+### Proyectos
+- **Un ZIP con varias canciones se abre entero**: cada una va a su carpeta en «Mis proyectos» y se abre la primera. Antes solo se podía con una.
+
 ### Voces
 - **Suelta una voz entrenada (.pth) en cualquier parte de la ventana** y se guarda en «Mis voces» con su índice.
 

@@ -220,7 +220,7 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
             out.problems.push_back(label + ": " + error);
             return;
         }
-        if (const ZipEntry* e = alone ? projectInZip(entries) : nullptr; e && !e->encrypted) {
+        if (const auto songs = projectsInZip(entries); alone && !songs.empty() && !songs[0]->encrypted) {
             out.project = zip;
             return;
         }

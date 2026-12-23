@@ -26,6 +26,11 @@ static void put(const fs::path& f, const std::string& text) {
     std::ofstream(f, std::ios::binary) << text;
 }
 
+static const ZipEntry* onlySong(const std::vector<ZipEntry>& in) {
+    const std::vector<const ZipEntry*> v = projectsInZip(in);
+    return v.size() == 1 ? v[0] : nullptr;
+}
+
 TEST(zip_escrito_se_lee_igual) {
     const fs::path d = tempDir("zip_escrito"), zip = d / pathFromUtf8("Canción ñ.zip");
     std::string big;
@@ -100,7 +105,7 @@ TEST(proyecto_en_un_zip_ida_y_vuelta) {
     std::vector<ZipEntry> in;
     CHECK(zipList(d / "x.zip", in, err));
     CHECK((in.size()) == (size_t(3)));  // la canción y sus dos audios; el que no se usa no va
-    CHECK(projectInZip(in) != nullptr);
+    CHECK(onlySong(in) != nullptr);
     // Al importarlo se reconoce como proyecto, no como audios sueltos.
     const auto scan = import::scan({pathToUtf8(d / "x.zip")});
     CHECK(!scan.project.empty());
@@ -157,14 +162,14 @@ TEST(zip_que_no_es_un_proyecto) {
         e.name = name;
         return e;
     };
-    CHECK(!projectInZip({entry("voz.wav"), entry("bajo.wav")}));
-    CHECK(!projectInZip({entry("a.surge"), entry("b.surge")}));  // dos sueltas
-    CHECK(!projectInZip({entry("__MACOSX/x/._x.surge"), entry("voz.wav")}));
+    CHECK(!onlySong({entry("voz.wav"), entry("bajo.wav")}));
+    CHECK(!onlySong({entry("a.surge"), entry("b.surge")}));  // dos sueltas
+    CHECK(!onlySong({entry("__MACOSX/x/._x.surge"), entry("voz.wav")}));
     const std::vector<ZipEntry> deep = {entry("X/Revisions/vieja.surge"), entry("X/X.SURGE"), entry("X/Audio/a.wav")};
-    CHECK(projectInZip(deep) == &deep[1]);
+    CHECK(onlySong(deep) == &deep[1]);
     // Hecho a mano, por orden alfabético: las copias de seguridad van delante de la canción.
     const std::vector<ZipEntry> byHand = {entry("Tema/Audio/a.wav"), entry("Tema/Backups/Tema_1.surge"), entry("Tema/Backups/Tema_2.surge"), entry("Tema/Backups/Tema_3.surge"), entry("Tema/Tema.surge")};
-    CHECK(projectInZip(byHand) == &byHand[4]);
+    CHECK(onlySong(byHand) == &byHand[4]);
 
     // Un ZIP malicioso no escribe fuera de la carpeta del proyecto.
     const fs::path d = tempDir("zip_malo");
@@ -177,6 +182,35 @@ TEST(zip_que_no_es_un_proyecto) {
     CHECK(!file.empty());
     CHECK((slurp(file.parent_path() / "Audio" / "bien.txt")) == (std::string("si")));
     CHECK(!fs::exists(d / "fuera.txt") && !fs::exists(d / "dentro" / "fuera.txt") && !fs::exists(d / "dentro" / "mas" / "fuera.txt"));
+}
+
+// La carpeta donde se guardan las canciones, en un ZIP: salen todas, cada una con lo suyo.
+TEST(varias_canciones_en_un_zip) {
+    const fs::path d = tempDir("zip_varias"), zip = d / "canciones.zip";
+    const auto song = [](const char* name) { return std::string("{\"format\":\"surge-project\",\"version\":1,\"name\":\"") + name + "\"}"; };
+    {
+        ZipWriter w(zip);
+        CHECK(w.add("Mis canciones/Verano/Verano.surge", song("Verano")) && w.add("Mis canciones/Verano/Audio/voz.wav", "aaaa"));
+        CHECK(w.add("Mis canciones/Verano/Backups/Verano_1.surge", song("copia")) && w.add("Mis canciones/Verano/Backups/Verano_2.surge", song("copia")));
+        CHECK(w.add("Mis canciones/Otra/Noche/Noche.surge", song("Noche")) && w.add("Mis canciones/Otra/Noche/Audio/voz.wav", "bbbb"));
+        CHECK(w.add("__MACOSX/Mis canciones/Verano/._Verano.surge", "x"));
+        CHECK(w.finish());
+    }
+    std::vector<ZipEntry> in;
+    std::string err;
+    CHECK(zipList(zip, in, err));
+    const std::vector<const ZipEntry*> songs = projectsInZip(in);
+    CHECK(songs.size() == 2 && songs[0]->name == "Mis canciones/Otra/Noche/Noche.surge" && songs[1]->name == "Mis canciones/Verano/Verano.surge");
+    CHECK(unpackProject(zip, d / "fuera", err).empty() && err.find("2 proyectos") != std::string::npos);   // hay que decir cuál
+    err.clear();
+    for (const ZipEntry* e : songs) {
+        const fs::path f = unpackProject(zip, d / "fuera", err, nullptr, nullptr, e->name);
+        CHECK(!f.empty() && err.empty());
+        CHECK(slurp(f.parent_path() / "Audio" / "voz.wav") == (e == songs[0] ? "bbbb" : "aaaa"));
+        CHECK(fs::exists(f.parent_path() / "Backups" / "Verano_1.surge") == (e == songs[1]));   // sus copias, con ella
+    }
+    // Arrastrado al programa, es para abrirlo, no un montón de audios.
+    CHECK(surge::import::scan({pathToUtf8(zip)}).project == pathToUtf8(zip));
 }
 
 TEST(borrar_un_proyecto_no_toca_el_audio_de_otro) {

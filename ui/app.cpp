@@ -1402,16 +1402,30 @@ void App::openProjectZip(const std::string& zip) {
     const fs::path dir = pathFromUtf8(settings_.projectsDir);
     jobs_.submit("Abriendo " + name, [this, zip, name, dir](Job& job) -> std::function<void()> {
         auto err = std::make_shared<std::string>();
-        const fs::path file = unpackProject(pathFromUtf8(zip), dir, *err, &job.cancel, &job.progress);
+        std::vector<ZipEntry> entries;
+        std::vector<std::string> songs;   // casi siempre una; varias si es la carpeta donde se guardan las canciones
+        if (zipList(pathFromUtf8(zip), entries, *err))
+            for (const ZipEntry* e : projectsInZip(entries)) songs.push_back(e->name);
+        std::vector<fs::path> files;
+        if (songs.empty() && err->empty()) *err = "Dentro no hay un proyecto de SURGE";
+        for (size_t k = 0; k < songs.size() && !job.cancel; ++k) {
+            std::string why;
+            if (const fs::path f = unpackProject(pathFromUtf8(zip), dir, why, &job.cancel, songs.size() == 1 ? &job.progress : nullptr, songs[k]); !f.empty()) files.push_back(f);
+            else if (err->empty()) *err = why;
+            job.progress.store(double(k + 1) / double(songs.size()));
+        }
         std::error_code ec;
         if (platform::kIsWeb) fs::remove(pathFromUtf8(zip), ec);  // es una copia nuestra
-        return [this, file, name, err, cancelled = job.cancel.load()] {
-            if (!file.empty()) switchProject(pathToUtf8(file), [file] {  // no la quiere: lo que se acaba de descomprimir, fuera
+        return [this, files, name, err, count = songs.size(), cancelled = job.cancel.load()] {
+            if (!files.empty()) switchProject(pathToUtf8(files[0]), [files] {  // no la quiere: lo que se acaba de descomprimir, fuera
                 std::error_code e;
-                fs::remove_all(file.parent_path(), e);
+                for (const fs::path& f : files) fs::remove_all(f.parent_path(), e);
                 platform::persistStorage();
             });
-            else if (!cancelled) toast("No se ha podido abrir " + name + ". " + *err + ".", kRed, 10);
+            const std::string where = platform::kIsWeb ? "«Mis canciones»" : "«Mis proyectos»";
+            if (files.empty() && !cancelled) toast("No se ha podido abrir " + name + ". " + *err + ".", kRed, 10);
+            else if (files.size() > 1) toast("En el ZIP había " + std::to_string(files.size()) + " canciones. Se abre la primera; las demás están en " + where + ".", kGreen, 10);
+            if (!files.empty() && files.size() < count && !cancelled) toast("Del ZIP faltan " + std::to_string(count - files.size()) + " por sacar. " + *err + ".", kYellow, 10);
             platform::persistStorage();
         };
     });
