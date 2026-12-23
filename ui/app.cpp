@@ -225,7 +225,7 @@ void App::shutdown() {
     engine_.setPreview(nullptr);
     engine_.stopDevice();
     std::string err;
-    ImGui::SaveIniSettingsToDisk(iniPath_.c_str());
+    if (!phone::on()) ImGui::SaveIniSettingsToDisk(iniPath_.c_str());
     saveSettings(settings_, err);
     platform::persistStorage();
     recovery::clear(desk_.dir(), !takeLeft_.lanes.empty());  // cierre limpio: la copia automatica ya no hace falta
@@ -2060,6 +2060,8 @@ void App::drawFrame() {
         if (testFail_.back() != '*') throw std::runtime_error(std::exchange(testFail_, {}));
         throw std::runtime_error(testFail_);  // en todos los fotogramas
     }
+    // Lo que se ve en un teléfono no es la distribución de los paneles: que no se guarde encima de la de la pantalla grande.
+    ImGui::GetIO().IniFilename = phone::on() ? nullptr : iniPath_.c_str();
     if (phone::on()) {
         drawPhone();
     } else {
