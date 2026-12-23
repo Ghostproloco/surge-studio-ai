@@ -49,6 +49,7 @@ std::string clock(double seconds);         // "2:05"
 std::string keyText(const std::string& key);      // "Am" -> "La menor"
 const std::set<std::string>& callWords();        // "bro", "klk", "oye": se quitan de delante
 class Clause;
+bool toldTake(const Clause& c);            // "he grabado la voz", "la voz que he grabado": lo cuenta, no lo pide
 bool loops(const Clause& c);                     // "en bucle", "loopéalo", "una y otra vez": para oírlo sin parar, no para copiarlo
 bool ordinal(const std::string& w);             // "primer", "segunda", "ultimo"
 int person(const std::string& w);                // 1, una mujer: "tia", "chica"; -1, un hombre: "tio", "man"; 0, nadie

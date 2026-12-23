@@ -512,9 +512,15 @@ const GrooveDef& pickGroove(const Ctx& c) {
     return v[size_t(rng.below(int(v.size())))];
 }
 
+// «Solo guitarra y palmas»: de la batería, las piezas que se han pedido y ninguna más.
+bool somePieces(const BeatRequest& r) {
+    return r.only && r.noDrums && std::any_of(r.want.begin(), r.want.end(), [](Sound s) { return s >= Sound::Congas && s <= Sound::OpenHats; });
+}
+
 void composeDrums(Ctx& c) {
     BeatPlan& p = c.plan;
-    if (c.r.noDrums) return;
+    const bool some = somePieces(c.r);
+    if (c.r.noDrums && !some) return;
     const bool corrido = c.g.genre == Genre::Corrido;
     const GrooveDef& gr = pickGroove(c);
     const uint32_t seed = c.r.seeds.drums;
@@ -552,7 +558,7 @@ void composeDrums(Ctx& c) {
         if (x.part != Part::Kick && x.part != Part::Snare && x.part != Part::Hats && x.part != Part::Perc) continue;
         for (size_t i = 0; i < p.sections.size(); ++i) {
             const int end = p.sections[i].bars * c.bar - p.sections[i].cut;
-            std::erase_if(x.notes[i], [&](const Note& n) { return n.start >= end; });
+            std::erase_if(x.notes[i], [&](const Note& n) { return n.start >= end || (some && !asked(c.r, pieceSound(n.pitch))); });
         }
     }
 }

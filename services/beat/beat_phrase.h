@@ -26,6 +26,7 @@ std::string withGenre(const std::string& text, Genre g);
 std::string withMood(const std::string& text, Mood m);              // Mood::None: sin ambiente
 std::string withSound(const std::string& text, Sound s, bool on);   // false: se deja de nombrar (no es "sin piano")
 std::string withoutPart(const std::string& text, Facet part, bool off);  // Melody, Drums o Bass: "sin melodía"
+std::string withOnly(const std::string& text, bool on);             // "solo con piano": los que se nombran y nadie mas
 std::string withGlide(const std::string& text, bool on);
 std::string withTempo(const std::string& text, int bpm);            // 0: el del genero
 std::string withKey(const std::string& text, int key, int mode);    // key -1: la que mejor vaya; mode 1 mayor, 2 menor

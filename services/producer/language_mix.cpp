@@ -558,13 +558,14 @@ bool Reader::muteSolo(Clause& c) {
     const bool does = std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Up || x.verb == Do::Down || x.verb == Do::Soften || x.verb == Do::Move || x.verb == Do::Tune || x.verb == Do::Compress || x.verb == Do::Record; });   // "nomás bájale a la guitarra"
     const bool out = c.has("fuera") && !c.any({"como si fuera", "fuera de"});   // "los dobles fuera"
     if (c.any({"solo se oye", "solo se oyen", "solo se escucha", "solo se escuchan", "solo suena", "solo oigo", "solo escucho"}) && noun) return false;   // "solo se oye la guitarra": se queja
-    const bool solo = c.any({"en solo", "el solo", "los solos"}) || (noun && !does && c.any({"solo", "sola", "solas", "solos", "solamente"}) && (c.verb({Do::Leave, Do::Hear, Do::Want, Do::Add, Do::Play}) || c.t[0].w == "solo" || c.t[0].w == "solamente" || c.size() <= 3 || (c.size() <= 5 && (c.t[0].w == "ahora" || c.t[0].w == "y" || c.t[0].w == "ahi")))) ||
+    const bool solo = c.any({"en solo", "el solo", "los solos"}) || (noun && !does && c.any({"solo", "sola", "solas", "solos", "solamente"}) && (c.verb({Do::Leave, Do::Hear, Do::Want, Do::Add, Do::Play}) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Sound && x.wish; }) || c.t[0].w == "solo" || c.t[0].w == "solamente" || c.size() <= 3 || (c.size() <= 5 && (c.t[0].w == "ahora" || c.t[0].w == "y" || c.t[0].w == "ahi")))) ||
                       (noun && c.size() <= 5 && c.verb({Do::Want}) && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Hear && x.infinitive && x.w != "sentir" && x.w != "notar"; }) && !c.any({"mas", "mejor", "bien", "sin", "no", "menos"}));   // "quiero escuchar la voz"
     const bool back = (c.verb({Do::Back}) && (noun || c.any({"a poner", "a activar", "a encender", "a meter", "a sonar"}))) || c.verb({Do::On}) || (off && c.any({"mute", "muteado", "silencio"}));
     // "que no suene la guitarra", "no quiero oír el piano". "Que no suene tanto" es bajarla
     const bool unheard = noun && !does && !c.question && !c.first(Kind::Section) && !c.first(Kind::Fx) && !c.first(Kind::Tone) && c.any({"que no suene", "que no suenen", "no quiero que suene", "no quiero que suenen", "no quiero oir", "no quiero escuchar", "que no se oiga", "que no se oigan", "que no se escuche", "que no se escuchen", "no quiero que se oiga", "no quiero que se oigan", "no quiero que se escuche", "no quiero que se escuchen"}) &&
                          !c.any({"tanto", "tanta", "tantos", "tantas", "tan", "mas", "mucho", "mucha", "demasiado", "bien", "mal", "asi", "menos", "cuando"});
     const bool mute = !back && (unheard || c.verb({Do::Mute}) || c.any({"en silencio", "muteado"}) || (c.verb({Do::Off}) && noun) || (c.verb({Do::Extra}) && noun && !c.first(Kind::Tone)) || (out && noun && !does) || (c.verb({Do::Remove, Do::Take}) && !c.first(Kind::Format) && noun && c.size() <= 6 && !amount(c).has && !c.any({"pista", "pistas", "ruido", "todo", "volumen", "nivel", "mas"})));
+    if (solo && !ctx_.beat.empty() && c.any({"solo de", "solo a", "solo con"}) && std::any_of(found.begin(), found.end(), [](const Hit& h) { return h.missing(); })) return false;   // "que la instrumental sea solo de piano": eso es escribirla de otra forma
     if (solo) c.any({"a pelo", "pelo", "nada", "mas"});   // "quiero oír el beat a pelo"
     if (!solo && !back && !mute && !dry) return false;
     if (!needProject()) return true;
@@ -592,6 +593,14 @@ bool Reader::muteSolo(Clause& c) {
     }
     if (solo) {
         if (!targets(c, ids, Aim::Any, false)) return true;
+        while (!off && next() && next()->join == "y" && next()->size() <= 4 && std::all_of(next()->t.begin(), next()->t.end(), [](const Token& x) { return x.verb == Do::None && (x.noun() || x.kind == Kind::Filler); })) {   // "deja solo la melodía y el bajo"
+            Strs also;
+            for (const Hit& h : hits(*next()))
+                if (!h.all && !h.missing()) also.insert(also.end(), h.ids.begin(), h.ids.end());
+            if (also.empty()) break;
+            ids.insert(ids.end(), also.begin(), also.end());
+            ++i_, cl_[i_].done();
+        }
         for (const std::string& id : ids) {
             ProducerTrack* t = track(id);
             if (t->solo == !off) {

@@ -1,5 +1,6 @@
 // La IA de música, por el lado de C++: cómo se le pide, cómo se instala (con un lanzador de procesos simulado), cómo se juzga lo que devuelve y cómo
 // convive en el proyecto con las pistas de SURGE. La red tiene sus propias pruebas en ai/worker/tests/test_music.py.
+#include <numbers>
 #include <cmath>
 #include <fstream>
 #include <set>
@@ -39,8 +40,8 @@ AudioBuffer fake(const BeatPlan& p, double seconds, double shift = 0, int up = 0
         const int bar = int(std::max(0.0, t) / (beat * 4)) % 4;
         r = r * 1664525u + 1013904223u;
         const double noise = double(int32_t(r)) / 2147483648.0;
-        double v = t < 0 ? 0 : 0.5 * std::exp(-in * 40) * noise + 0.4 * std::exp(-in * 18) * std::sin(2 * M_PI * 60 * in);
-        for (int n : chords[bar]) v += 0.07 * std::sin(2 * M_PI * 440 * std::pow(2.0, (n + up - 69) / 12.0) * t);
+        double v = t < 0 ? 0 : 0.5 * std::exp(-in * 40) * noise + 0.4 * std::exp(-in * 18) * std::sin(2 * std::numbers::pi * 60 * in);
+        for (int n : chords[bar]) v += 0.07 * std::sin(2 * std::numbers::pi * 440 * std::pow(2.0, (n + up - 69) / 12.0) * t);
         b.channels[0][size_t(i)] = b.channels[1][size_t(i)] = float(v);
     }
     return b;
@@ -368,7 +369,10 @@ TEST(ia_musica_convive_con_las_pistas) {
     CHECK(sounding(x.p, false) == 0 && sounding(x.p, true) == 1);
     const Track& t = x.p.tracks[0];   // delante de las suyas
     CHECK(t.name == "IA · Instrumental" && t.clips.size() == 1 && t.clips[0].start == x.p.beat.start);
-    CHECK_NEAR(double(t.clips[0].length), x.build.plan.bars() * x.p.samplesPerBar(), 1.0);   // ni un pelo más que la instrumental
+    CHECK(double(t.clips[0].length) > x.build.plan.bars() * x.p.samplesPerBar() + 40000);   // con su cola...
+    CHECK(!beat::formChanged(x.p));                                                          // ...que no cuenta como otra parte
+    beat::BeatRequest now;
+    CHECK(beat::currentRequest(x.p, now) && !now.heldForm && beat::compose(now).bars() == x.build.plan.bars());
     // Volver a las de SURGE: suenan todas menos la que estaba callada.
     beat::soundAi(x.p, false);
     CHECK(sounding(x.p, true) == 0 && sounding(x.p, false) == int(before) - 1);
@@ -385,6 +389,13 @@ TEST(ia_musica_convive_con_las_pistas) {
     CHECK(!beat::putAi(empty, {audioFor(x)}, error) && !error.empty());
 }
 
+TEST(ia_musica_un_bucle_dura_sus_compases) {
+    Placed x = placed("trap a 140, bucle de 4 compases");
+    std::string error;
+    CHECK(beat::putAi(x.p, {audioFor(x)}, error));
+    CHECK_NEAR(double(x.p.tracks[0].clips[0].length), 4 * x.p.samplesPerBar(), 1.0);
+}
+
 TEST(ia_musica_otra_version_hereda_lo_retocado) {
     Placed x = placed("trap a 140");
     std::string error;
@@ -396,6 +407,37 @@ TEST(ia_musica_otra_version_hereda_lo_retocado) {
     CHECK(x.p.tracks.size() == n);
     CHECK(x.p.tracks[0].id == id && x.p.tracks[0].volumeDb == -3.5f);
     CHECK(sounding(x.p, false) == 0);
+}
+
+TEST(ia_musica_baja_cuando_canta_la_voz) {
+    Placed x = placed("trap a 140 en fa menor");
+    Track voice;
+    voice.id = newId();
+    voice.name = "Voz";
+    voice.role = TrackRole::LeadVocal;
+    x.p.tracks.push_back(voice);
+    Effect duck;
+    duck.id = newId();
+    duck.type = FxType::Compressor;
+    duck.params = fxDefaults(FxType::Compressor);
+    duck.sidechain = voice.id;
+    CHECK(!x.p.beat.busIds.empty());
+    x.p.findBus(x.p.beat.busIds.back())->inserts.push_back(duck);
+    std::string error;
+    CHECK(beat::putAi(x.p, {audioFor(x)}, error));
+    int heard = 0;
+    for (const Effect& e : x.p.tracks[0].inserts) heard += e.sidechain == voice.id && e.id != duck.id;
+    CHECK(heard == 1);
+    CHECK(beat::putAi(x.p, {audioFor(x)}, error));   // otra versión: el mismo, no dos
+    CHECK(x.p.tracks[0].inserts.size() == 1);
+}
+
+TEST(ia_musica_solo_a_piano) {
+    const beat::BeatPlan p = beat::compose(beat::parseRequest("una balada triste solo a piano", nullptr, 3).request);
+    const std::string c = musicai::caption(p, musicai::Stem::All);
+    CHECK(c.find("solo ") != std::string::npos && c.find("piano") != std::string::npos);
+    CHECK(c.find("no drums") != std::string::npos && c.find("no bass") != std::string::npos);
+    CHECK(!musicai::hasStem(p, musicai::Stem::Drums) && !musicai::hasStem(p, musicai::Stem::Bass) && musicai::hasStem(p, musicai::Stem::Music));
 }
 
 TEST(ia_musica_por_familias) {

@@ -171,6 +171,7 @@ struct Parser {
     const BeatRequest* prev;
 
     // Lo que se ha visto (para decidir si es nueva, otra o un cambio).
+    bool acoustic = false;   // "una balada acústica"
     bool genreSeen = false, another = false, similar = false, convert = false, anyChange = false, whole = false;
     bool changeMelody = false, changeDrums = false, changeBass = false, changeChords = false, changeSound = false, changeForm = false;
     bool moodSeen = false, soundSeen = false, tempoSeen = false;
@@ -276,6 +277,8 @@ struct Parser {
     BeatTouch& touchOf(Part p);
     bool stillAbout(size_t i) const;
     void onlyAbout();
+    void onlyThese();
+    void unplug(bool bare);
     void exceptAbout();
     size_t character(size_t i, size_t (Parser::*read)(size_t));
     size_t plainMood(size_t i) { return mood(i, sense < 0 && i > 0 && !t[i - 1].stop ? -1 : 0); }   // "sin piano, triste": detras de una coma ya no se quita nada
@@ -1133,6 +1136,125 @@ void Parser::onlyAbout() {
     }
 }
 
+// «Una balada solo a piano», «trap solo con guitarra y 808», «piano solo», «a guitarra y voz»: una instrumental nueva con esos y nadie más. «Un solo de
+// guitarra» es otra cosa, y «que empiece solo con piano» habla de la intro.
+void Parser::onlyThese() {
+    const auto lone = [&](size_t k) { return any(k, {"solo", "solamente", "unicamente", "exclusivamente", "nomas", "sola", "solos", "solas", "solito", "solita"}); };
+    const auto pass = [&](size_t k, std::initializer_list<const char*> l) {
+        while (any(k, l)) ++k;
+        return k;
+    };
+    // En un cambio, «solo el piano» a secas es «cambia solo el piano»: tiene que decir que se quede así.
+    const std::initializer_list<const char*> keeps = {"sea", "sean", "hazla", "hazlo", "ponla", "ponlo", "dejala", "dejalo", "deja", "dejame", "conviertela", "conviertelo", "pasala", "pasalo", "tocala", "tocalo", "quede", "queden", "suene", "suenen", "toque", "toquen", "version", "quiero", "oiga", "oigan"};
+    bool drops = false, changes = false;   // «solo el piano y sin bajo»: sin decir que se cambie nada, también es quedarse con él
+    for (size_t k = 0; k < t.size(); ++k) drops = drops || is(k, "sin"), changes = changes || any(k, {"cambia", "cambiame", "cambiale", "otra", "otro", "otras", "otros", "rehaz", "mas", "menos", "varia", "modifica"});
+    const auto stays = [&](size_t k) { return !prev || (drops && !changes) || is(k + 1, "a") || (k > 0 && any(k - 1, keeps)) || (any(k + 1, keeps) && !any(k + 1, {"deja", "dejame", "quiero"})); };
+    bool voice = false;
+    const auto list = [&](size_t k, std::vector<Named>& who) {
+        size_t end = k;
+        voice = false;
+        while (end < t.size()) {
+            size_t q = end;
+            if (q > k) {
+                const bool comma = t[q - 1].stop, more = any(q, {"y", "e", "con"});
+                if (!comma && !more) break;
+                q += more;
+            }
+            q = pass(q, {"la", "el", "los", "las", "un", "una", "unos", "unas", "de", "del", "a", "al", "con", "mi"});
+            if (any(q, {"voz", "voces"}) && !is(q + 1, "suaves")) {   // la pone quien canta
+                voice = true, end = q + 1;
+                continue;
+            }
+            const Named x = named(q);
+            if (!x.n || x.name == "música") break;
+            who.push_back(x);
+            end = q + x.n;
+        }
+        return end;
+    };
+    for (size_t i = 0; i < t.size(); ++i) {
+        if (t[i].used) continue;
+        std::vector<Named> who;
+        size_t end = i;
+        const bool nothing = is(i, "nada") && is(i + 1, "mas") && !(i > 0 && is(i - 1, "y"));
+        if (prev && any(i, {"quita", "quitale", "quitame", "elimina", "borra", "calla", "silencia", "fuera"}) && any(i + 1, {"todo", "toda", "todos", "todas"})) {   // «quita todo menos el piano»
+            const size_t k = pass(i + 2, {"lo", "los", "las", "demas", "instrumentos"});
+            if (any(k, {"menos", "excepto", "salvo"})) end = list(k + 1, who);
+        } else if (lone(i) || nothing || any(i, {"puro", "pura", "puros", "puras"})) {
+            if (!stays(i)) continue;
+            if (i > 0 && any(i - 1, {"un", "el", "otro", "gran", "buen", "largo", "mini", "algun", "ese", "este", "no"})) continue;
+            if (i > 0 && is(i + 1, "de") && any(i - 1, {"con", "y", "mete", "metele", "pon", "ponle", "anade", "lleve", "tenga", "haya"})) continue;   // "con solo de guitarra"
+            end = list(pass(i + (nothing ? 2 : 1), {"quiero", "quisiera", "necesito", "que", "suene", "suenen", "lleve", "lleven", "tenga", "tengan", "haya", "toque", "toquen", "se", "oiga", "oigan", "quede", "queden", "sea", "sean", "usa", "usando", "tocada", "tocado", "hecha", "hecho"}), who);
+        } else if (named(i).n && !(i > 0 && t[i - 1].used)) {
+            end = list(i, who);
+            const bool closed = lone(end) && (end + 1 >= t.size() || t[end].stop || !any(end + 1, {"en", "de", "del", "al", "para", "que", "con", "un", "una"}));
+            const size_t more = is(end, "y") ? end + 1 : end;
+            if (closed && stays(end)) ++end;
+            else if (is(more, "nada") && is(more + 1, "mas")) end = more + 2;
+            else if (more > end && is(more, "ya") && (more + 1 >= t.size() || t[more].stop)) end = more + 1;
+            else if (!(voice && i > 0 && is(i - 1, "a"))) continue;   // "a piano y voz"
+        }
+        if (who.empty()) continue;
+        // ¿De toda, o solo de cómo empieza o cómo acaba?
+        size_t a = i;
+        std::vector<Place> where;
+        for (size_t k = i; k > 0 && i - k < 5 && !t[k - 1].stop && !t[k - 1].used && where.empty(); --k) {
+            const bool first = any(k - 1, {"empiece", "empieza", "empezando", "arranque", "arranca", "comience", "comienza"});
+            if (first || any(k - 1, {"acabe", "acaba", "termine", "termina"})) where = {Place{first ? SectionKind::Intro : SectionKind::Outro, 0}}, a = k - 1 - (k > 1 && any(k - 2, {"que", "y"}));
+        }
+        if (const size_t then = is(end, "y") ? end + 1 : end; where.empty() && any(then, {"luego", "despues", "hasta"})) {   // "solo piano y luego entra la batería", "solo piano hasta el estribillo"
+            size_t k = pass(then + 1, {"que", "ya", "entra", "entre", "entran", "entren", "viene", "venga", "vienen", "suena", "suene", "la", "el", "los", "las", "todo", "toda", "lo", "demas", "resto", "con", "llegue", "llega"});
+            where = {Place{SectionKind::Intro, 0}};
+            if (is(then, "hasta") && any(k, {"estribillo", "coro", "hook", "drop"})) where.insert(where.end(), {Place{SectionKind::Verse, 1}, Place{SectionKind::PreChorus, 1}}), ++k;
+            for (Named x = named(k); x.n && !t[k - 1].stop; x = named(k)) k = pass(k + x.n, {"y", "e", "la", "el", "los", "las"});
+            end = k;
+        }
+        if (!where.empty()) {
+            putSpot(BeatSpot::Only, who, where, false);
+            use(a, end - a);
+            return;
+        }
+        size_t from = i;
+        while (prev && from > 0 && !t[from - 1].used && any(from - 1, {"deja", "dejame", "que", "sea", "sean", "suene", "suenen", "quede", "queden", "quiero", "toque", "toquen", "oiga", "oigan", "se", "una", "version"})) --from;
+        bool drums = false, bass = false, music = false, pieces = false;
+        std::string names;
+        const size_t before = out.understood.size();
+        if (prev && std::all_of(who.begin(), who.end(), [](const Named& x) { return x.sounds.empty(); })) {   // «deja solo la melodía»: las mismas notas, y los demás callados
+            for (int k = 0; k < int(SectionKind::Count); ++k) where.push_back({SectionKind(k), 0});
+            for (size_t k = 0; k < who.size(); ++k) names += (k == 0 ? "" : k + 1 == who.size() ? " y " : ", ") + who[k].name;
+            putSpot(BeatSpot::Only, who, where, false);
+            out.understood.resize(before);
+            say("Solo " + names);
+            use(from, end - from);
+            return;
+        }
+        if (prev) r.want.clear(), r.seats.clear();
+        for (size_t k = 0; k < who.size(); ++k) {
+            names += (k == 0 ? "" : k + 1 == who.size() ? " y " : ", ") + who[k].name;
+            for (Part p : who[k].parts) (p == Part::Bass ? bass : p == Part::Kick || p == Part::Snare || p == Part::Hats || p == Part::Perc ? drums : music) = true;
+            if (!who[k].parts.empty()) mark(who[k].at, who[k].n, who[k].parts[0] == Part::Bass ? Facet::Bass : who[k].parts[0] == Part::Kick ? Facet::Drums : who[k].parts[0] == Part::Lead ? Facet::Melody : Facet::Other);
+            for (Sound s : who[k].sounds) {
+                (!soundDef(s).presets[0] ? pieces : soundDef(s).parts[0] == Part::Bass ? bass : music) = true;
+                sound(who[k].at, 1);
+            }
+        }
+        out.understood.resize(before);
+        if (prev) come.clear();
+        if (drums && !bass && !music && !pieces) continue;   // «solo batería»: se entiende más abajo
+        r.only = anyChange = true;
+        r.noDrums = !drums, r.noBass = !bass, r.noMelody = !music;
+        say("Solo " + names);
+        use(from, end - from);
+        return;
+    }
+    // «Una balada acústica», «una versión acústica», «un unplugged». «Guitarra acústica» es un instrumento, y de eso ya se ocupa otro.
+    for (size_t i = 0; i < t.size(); ++i)
+        if (!t[i].used && any(i, {"acustico", "acustica", "acusticos", "acusticas", "unplugged", "desenchufado", "desenchufada"}) && !(i > 0 && named(i - 1).n)) {
+            acoustic = true, use(i, 1);
+            for (size_t k = i; k > 0 && !t[k - 1].used && any(k - 1, {"version", "en", "un", "una", "formato"}); --k) use(k - 1, 1);
+        }
+}
+
 // «Cambia todo menos la batería», «más alegre, menos el bajo»: lo que se pida va para las demás. Con artículo: «menos batería», a secas, es que tenga menos.
 void Parser::exceptAbout() {
     if (!prev || tight) return;
@@ -1705,6 +1827,7 @@ size_t Parser::manner(size_t i) {
 
 void Parser::run() {
     spots();
+    onlyThese();
     onlyAbout();
     exceptAbout();
     int& polarity = sense;
@@ -1999,6 +2122,17 @@ void Parser::takeOver() {
 // El tempo de una petición, también si lo dejó al género.
 double tempoOf(const BeatRequest& r) { return r.bpm > 0 ? r.bpm : compose(r).bpm; }
 
+// Acústica: la guitarra (o el piano, si está), sin batería ni 808. En un género de baile, que sin batería no sería nada, solo entra la guitarra.
+void Parser::unplug(bool bare) {
+    const auto heard = [&](Facet f) { return std::any_of(marks.begin(), marks.end(), [&](const PhrasePart& m) { return m.facet == f && m.on; }); };
+    const auto unplugged = [](Sound s) { return s == Sound::Piano || sameFamily(s, Sound::SteelGuitar) || s == Sound::Strings || s == Sound::Harp || s == Sound::Flute || s == Sound::Accordion; };
+    if (prev) std::erase_if(r.want, [&](Sound s) { return !unplugged(s); });
+    if (std::none_of(r.want.begin(), r.want.end(), [](Sound s) { return s == Sound::Piano || sameFamily(s, Sound::SteelGuitar); })) r.want.push_back(Sound::SteelGuitar);
+    if (bare && !r.only) r.only = true, r.noDrums = !heard(Facet::Drums), r.noBass = !heard(Facet::Bass), r.noMelody = false;
+    if (prev) r.seats.clear();
+    say("Acústica");
+}
+
 void Parser::finish(uint32_t seed) {
     out.tempo = tempoSeen || tempoFactor != 1.0;
     for (const Tok& x : t)
@@ -2030,7 +2164,7 @@ void Parser::finish(uint32_t seed) {
         say("Cambia " + aboutName);
     }
     const bool parts = changeMelody || changeDrums || changeBass || changeChords || changeSound || changeForm || !again.empty() || !touched.empty();
-    const bool useful = genreSeen || another || anyChange || moodSeen || soundSeen || parts;
+    const bool useful = genreSeen || another || anyChange || moodSeen || soundSeen || parts || acoustic;
     if (!useful) {
         out.kind = RequestKind::Nothing;
         return;
@@ -2044,10 +2178,11 @@ void Parser::finish(uint32_t seed) {
 
     if (!prev || (genreSeen && !convert && !another)) {
         out.kind = RequestKind::New;
+        if (acoustic) unplug(!genreSeen || r.genre == Genre::Ballad || r.genre == Genre::Pop || r.genre == Genre::RnB || r.genre == Genre::Corrido);
         if (!genreSeen) {
             // Sin genero: el que mejor lleva ese ambiente, y se dice.
             static const Genre by[] = {Genre::Trap, Genre::Trap, Genre::LoFi, Genre::RnB, Genre::Pop, Genre::Drill, Genre::LoFi, Genre::Pop, Genre::Perreo, Genre::RnB};
-            r.genre = by[size_t(r.mood)];
+            r.genre = r.only && r.noDrums ? Genre::Ballad : by[size_t(r.mood)];
             warn(std::string("No has dicho el género: se ha elegido ") + genreName(r.genre) + ".");
         }
         // El reggaeton de hoy es perreo; el de antes, el clasico.
@@ -2093,6 +2228,7 @@ void Parser::finish(uint32_t seed) {
     } else {
         out.kind = RequestKind::Change;
         out.semitones = shift;
+        if (acoustic) unplug(true);
         const uint32_t s = seed;
         const auto said = [&](Facet f) { return std::any_of(marks.begin(), marks.end(), [&](const PhrasePart& m) { return m.facet == f && m.on; }); };
         if (changeMelody || said(Facet::Melody)) out.named.push_back(Part::Lead);

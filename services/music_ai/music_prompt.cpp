@@ -159,12 +159,22 @@ std::string caption(const BeatPlan& p, Stem s) {
     const beat::BeatRequest& r = p.request;
     const bool drums = hasStem(p, Stem::Drums) && s != Stem::Bass && s != Stem::Music, bass = playing(p, Part::Bass) && s != Stem::Drums && s != Stem::Music,
                music = s != Stem::Drums && s != Stem::Bass;
+    const bool alone = r.only && s == Stem::All && !drums;   // "solo a piano": sin el sonido de estudio del género
     Words w;
     std::string first = moodWord(r.mood);
     if (*moodWord(r.mood2) && r.mood2 != r.mood) first += std::string(first.empty() ? "" : ", ") + moodWord(r.mood2);
     if (s == Stem::Drums) first += std::string(first.empty() ? "" : " ") + "drum track only, isolated drums for a " + style.what;
     else if (s == Stem::Bass) first += std::string(first.empty() ? "" : " ") + "solo bass track, isolated bass for a " + style.what;
     else if (s == Stem::Music) first += std::string(first.empty() ? "" : " ") + "melodic loop without drums for a " + style.what;
+    else if (alone) {
+        std::vector<std::string> who;
+        for (Part x : {Part::Lead, Part::Chords, Part::Arp, Part::Counter, Part::Pad, Part::Bass})
+            if (const PartPlan* const q = playing(p, x))
+                if (const std::string t = timbre(q->preset); !t.empty() && std::find(who.begin(), who.end(), t) == who.end()) who.push_back(t);
+        std::string names;
+        for (size_t k = 0; k < who.size(); ++k) names += (k == 0 ? who.size() == 1 ? "solo " : "" : k + 1 == who.size() ? " and " : ", ") + who[k];
+        first += std::string(first.empty() ? "" : " ") + names + (who.size() > 1 ? " only" : "") + ", stripped-down " + style.what;
+    }
     else first += std::string(first.empty() ? "" : " ") + style.what;
     if (r.year >= 1960) first += ", " + std::to_string(r.year / 10 * 10) + "s style";
     w.add(first);
@@ -191,6 +201,7 @@ std::string caption(const BeatPlan& p, Stem s) {
     for (const Sound x : r.want)
         if (const char* const n = wanted(x); *n && (s == Stem::All || (s == Stem::Drums && x < Sound::AirHorn))) w.add(n);
     if (s == Stem::All && !drums) w.add("no drums");
+    if (alone) w.add(bass ? "only these instruments" : "no bass, no synths, only these instruments");
 
     if (r.energy >= 1) w.add(r.energy > 1 ? "maximum energy" : "high energy");
     if (r.energy <= -1) w.add("calm and restrained");
@@ -198,7 +209,7 @@ std::string caption(const BeatPlan& p, Stem s) {
     if (r.density >= 1) w.add("busy and detailed arrangement");
     if (r.bright >= 1) w.add("bright crisp highs");
     if (r.bright <= -1) w.add("warm dark tone");
-    w.add(style.mix);
+    w.add(alone ? "intimate close-mic recording, natural dynamics, warm room" : style.mix);
     w.add("instrumental, no vocals");
     return w.text();
 }

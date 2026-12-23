@@ -1944,6 +1944,18 @@ void Reader::single(Clause& c) {
     if (c.told || (c.has("acabo de") && next())) return;   // lo que se pide viene en el siguiente
     // "baja los coros porque es que están más duros que la voz": el porqué no se pide
     if (const size_t k = c.find("porque"); k >= 2 && k < c.size() && std::any_of(c.t.begin(), c.t.begin() + long(k), [](const Token& x) { return x.verb != Do::None && (x.order || x.wish || x.infinitive) && !tells(x.verb) && x.verb != Do::Want; })) c.t.resize(k), c.set();
+    // "la voz que he grabado suena apagada", "el coro que grabé ayer": la voz, el coro
+    for (size_t i = 1; i + 1 < c.size() && !c.question; ++i)
+        if (c.t[i].w == "que" && c.t[i - 1].noun()) {
+            size_t k = i + 1;
+            while (k < c.size() && (c.t[k].w == "me" || c.t[k].w == "yo" || c.t[k].w == "he" || c.t[k].w == "hemos" || c.t[k].w == "acabo" || c.t[k].w == "de")) ++k;
+            if (k >= c.size() || c.t[k].verb != Do::Record || c.t[k].wish || c.t[k].order) continue;
+            ++k;
+            while (k < c.size() && (c.t[k].w == "yo" || c.t[k].w == "ayer" || c.t[k].w == "hoy" || c.t[k].w == "antes" || c.t[k].w == "ahora" || c.t[k].w == "anoche")) ++k;
+            if (k >= c.size()) break;   // "sube la voz que he grabado"
+            c.t.erase(c.t.begin() + long(i), c.t.begin() + long(k)), c.set();
+            break;
+        }
     // "más lento, que así no me da tiempo a cantar": tampoco
     for (const char* x : {"que asi no", "que si no no", "que no me da tiempo", "que me ahogo"})
         if (const size_t k = c.find(x); k >= 1 && k < c.size() && !c.question) c.t.resize(k), c.set();
@@ -1951,6 +1963,7 @@ void Reader::single(Clause& c) {
     if (next() && !ownVerb(c) && ownVerb(*next()) && c.size() <= 6 && c.any({"ya tengo", "ya grabe", "ya tenemos", "ya hice", "ya tengo grabada", "ya esta grabada", "tengo grabada"}) && !level(c)) return c.done();   // "ya tengo la voz, ahora hazme el beat"
     if (next() && c.t[0].w == "cuando" && c.size() <= 4 && c.verb({Do::Finish})) return c.done();   // "cuando acabes, expórtala"
     if (i_ > 0 && c.size() > 2 && c.t[0].w == "sin" && (c.t[1].w == "tocar" || c.t[1].w == "mover" || c.t[1].w == "cambiar" || c.t[1].w == "modificar")) return leaveAlone(c);   // "masteriza, pero sin tocar la voz"
+    if (i_ > 0 && !c.question && c.t[0].verb == Do::Leave && (c.any({"como esta", "como estan", "tal cual", "tal como esta", "quieta", "quieto", "en paz", "tranquila"}) || c.t.back().w == "igual") && !hits(c).empty()) return leaveAlone(c);   // "mézclala, pero deja la voz como está"
     c.any({"no se si"});   // "no sé si puedes subir la voz"
     // "quita la melodía", y suenan dos: la de guía y la de la música
     if (const ProducerTrack* const guide = ctx_.guide.empty() ? nullptr : track(ctx_.guide); guide && !guide->mute && !c.question && c.size() <= 8 && c.verb({Do::Remove, Do::Mute, Do::Off, Do::Extra, Do::Annoy, Do::Down, Do::Up, Do::Soften})) {
@@ -2127,6 +2140,13 @@ std::vector<ProducerStep> Reader::afterMix(const std::vector<ProducerStep>& s) c
 
 void Reader::finish() {
     std::vector<ProducerStep>& s = r_.plan.steps;
+    // "sube la voz en el estribillo y ponle reverb": subir, solo ahí; la reverb va en la pista entera, y se dice
+    for (size_t k = 1; k < acts_.size(); ++k) {
+        const Act &a = acts_[k], &was = acts_[k - 1];
+        if (was.kind != Act::Kind::Section || (a.kind != Act::Kind::Fx && a.kind != Act::Kind::Send && a.kind != Act::Kind::Tone && a.kind != Act::Kind::Chain) || a.ids != was.ids) continue;
+        note("Los efectos van en la pista entera: eso suena en toda la canción, no solo en esa parte.");
+        break;
+    }
     for (const std::string& w : strangers_) doubt(w);
     // "produce la canción y masteriza para Apple": un solo máster, con ese destino.
     const auto mix = std::find_if(s.begin(), s.end(), [](const ProducerStep& x) { return x.command == "producer.auto"; });

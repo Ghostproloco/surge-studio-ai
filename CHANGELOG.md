@@ -13,7 +13,24 @@ Tus instrumentales, con sonido de producción.
 - **Se instala aparte de las voces**, solo si lo pides, desde «Ventanas > IA de música»: dice qué tarjeta tienes y si va a ir bien, cuánto se baja y con qué licencia. No sube nada a internet. Con una tarjeta
   NVIDIA de 6 GB o más va suelta; sin ella funciona, pero tarda minutos.
 - El asistente lo entiende: «que suene de verdad», «tócala con la IA, más libre», «vuelve a la de SURGE».
+- **El final se apaga solo**, como el de una canción, y si alguien canta encima la música de la IA también le hace sitio a la voz.
 - Si publicas la canción, hay que decir que lleva IA. La ventana lo recuerda.
+
+### Instrumentales
+- **«Una balada solo a piano» es solo a piano.** También «trap solo con guitarra y 808», «a guitarra y voz», «puras guitarras» o «una balada acústica»: los que pidas y ninguno más, con un solo pianista que
+  lleva los bajos con la izquierda. Antes salía la banda entera.
+- **Y sobre la que ya tienes**: «hazla solo a piano», «versión acústica» o «quita todo menos el piano y el bajo» la dejan así, con la misma melodía y los mismos acordes.
+- «Que empiece solo con piano» y «solo piano y luego entra la batería» lo hacen en la intro.
+
+### El asistente
+- **Contar no es pedir**: «he grabado la voz y suena apagada» ya no empieza a grabar encima.
+- «Quiero repetir del 0:45 al 1:05» pregunta si es para grabarlo otra vez o para oírlo en bucle.
+- «Déjame la mezcla de cero» limpia la mezcla en vez de ofrecer una canción nueva, y «mézclala, pero deja la voz como está» te dice que eso todavía no se puede en lugar de tocarla.
+- «Sube la voz en el estribillo y ponle reverb»: avisa de que la reverb va en toda la canción. «El lado derecho» ya no se confunde con los derechos de autor.
+- «Que suene solo la melodía» y «deja solo la batería y el bajo» son para oírlas así; no escriben otra instrumental.
+
+### Voces
+- **Suelta una voz entrenada (.pth) en cualquier parte de la ventana** y se guarda en «Mis voces» con su índice.
 
 ## 1.13.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0)
 SURGE en el teléfono, con una pantalla hecha para el dedo.

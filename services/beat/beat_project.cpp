@@ -797,7 +797,7 @@ bool ownName(const std::string& name, SectionKind k) {
 bool standing(const Project& p, Stands& out) {
     int64_t from = INT64_MAX, end = 0;
     for (const auto& [part, id] : p.beat.tracks)
-        if (const Track* t = p.findTrack(id))
+        if (const Track* t = isAiPart(part) ? nullptr : p.findTrack(id))   // el audio de la IA lleva su cola: no dice dónde acaba la última parte
             for (const Clip& c : t->clips) from = std::min(from, c.start), end = std::max(end, c.end());
     const double bar = p.samplesPerBar();
     const int64_t slack = p.sampleRate / 50;
@@ -917,7 +917,7 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
     // Lo que hay en las pistas vale para la que viene si sigue puesto como dice la receta. Con partes movidas que ya no se sabe leer, esas notas son de otra forma.
     int64_t last = 0;
     for (const auto& [part, id] : p.beat.tracks)
-        if (const Track* t = p.findTrack(id))
+        if (const Track* t = isAiPart(part) ? nullptr : p.findTrack(id))
             for (const Clip& c : t->clips) last = std::max(last, c.end());
     const double bars = double(last - start) / p.samplesPerBar();
     const bool placed = known && (stands || (bars > before.bars() - 1.1 && bars < before.bars() + 0.1));
@@ -1402,6 +1402,7 @@ std::string requestToText(const BeatRequest& r) {
     j["epoca"] = r.year;
     j["sin"] = {r.noMelody, r.noDrums, r.noBass};
     j["glide"] = r.glide;
+    if (r.only) j["solo"] = true;
     j["con"] = soundsOf(r.want);
     j["quitar"] = soundsOf(r.avoid);
     for (const BeatSeat& x : r.seats) j["sitios"].push_back({partKey(x.part), soundName(x.sound), x.as});
@@ -1455,6 +1456,7 @@ bool requestFromText(const std::string& text, BeatRequest& out) {
         r.noDrums = none.at(1).get<bool>();
         r.noBass = none.at(2).get<bool>();
         r.glide = j.value("glide", false);
+        r.only = j.value("solo", false);
         readSounds(j.value("con", nlohmann::json()), r.want);
         readSounds(j.value("quitar", nlohmann::json()), r.avoid);
         if (j.contains("sitios") && j["sitios"].is_array())

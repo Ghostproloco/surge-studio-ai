@@ -125,6 +125,7 @@ struct BeatRequest {
     int bright = 0;                      // -2 oscuro .. +2 brillante
     int year = 0;                        // decada pedida (1990, 2000...); 0 = actual
     bool noMelody = false, noDrums = false, noBass = false;
+    bool only = false;                   // "solo a piano", "solo guitarra y 808": los de 'want' y ninguno mas
     bool glide = false;                  // pidio expresamente glides en el 808
     std::vector<Sound> want, avoid;
     std::vector<BeatSeat> seats;         // los que han cambiado de instrumento sin cambiar de notas
@@ -354,6 +355,7 @@ struct AiAudio {
     std::string part = "ia";        // "ia" (entera), "ia_bateria", "ia_bajo", "ia_musica"
     int64_t frames = 0;             // lo que dura, a la frecuencia del proyecto
 };
+constexpr double kAiTail = 4;        // segundos que puede sonar despues del ultimo compas
 // Pone esas pistas (quitando las que hubiera) y calla las de SURGE de las mismas partes. false si no hay instrumental o no caben.
 bool putAi(Project& p, const std::vector<AiAudio>& audio, std::string& error);
 bool isAiPart(const std::string& part);

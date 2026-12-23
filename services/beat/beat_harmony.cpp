@@ -289,11 +289,13 @@ void balladPiano(Ctx& c, Player& pl) {
     const SectionPlan& s = pl.s();
     const bool chorus = s.kind == SectionKind::Chorus, calm = s.kind == SectionKind::Intro || s.kind == SectionKind::Outro || (s.kind == SectionKind::Verse && s.nth == 0);
     const int pattern = pl.rng.below(3);
-    for (int bar = 0; bar < s.bars; ++bar) {
+    const int span = c.r.only && c.plan.bpm >= 110 && c.steps == 16 ? 2 : 1;   // a tempo de trap, el mismo dibujo ocupa dos compases
+    const int whole = c.bar * span, step = c.step * span, quarter = kTicksPerBeat * span;
+    for (int bar = 0; bar < s.bars; bar += span) {
         if (!pl.on(bar * c.bar)) continue;
         const int at = bar * c.bar;
         for (int half = 0; half < 2; ++half) {
-            const int t = at + half * c.bar / 2;
+            const int t = at + half * whole / 2;
             const int ci = c.chordIndexAt(t);
             const Chord& ch = c.plan.chords[size_t(ci)];
             int root = 36;
@@ -303,21 +305,22 @@ void balladPiano(Ctx& c, Player& pl) {
             const std::vector<int> iv = compose::chordIntervals(ch.quality);
             const int fifth = root + (iv.size() > 2 ? iv[2] : 7), tenth = root + 12 + (iv.size() > 1 ? iv[1] : 7);
             const std::vector<int>& v = c.voicings[size_t(ci)];
-            if (half == 0 || chorus) addNote(pl.out, t, c.bar / 2, root, pl.vel(half ? 74 : 86));
-            if (chorus && half == 0) addNote(pl.out, t, c.bar / 2, root + 12, pl.vel(76));
+            const bool moves = span > 1 && half == 1 && ci != c.chordIndexAt(at);   // a dos compases por dibujo, el acorde puede cambiar en medio
+            if (half == 0 || chorus || moves) addNote(pl.out, t, whole / 2, root, pl.vel(half ? 74 : 86));
+            if (chorus && half == 0) addNote(pl.out, t, whole / 2, root + 12, pl.vel(76));
             if (!chorus) {  // la izquierda ondula a corcheas
-                addNote(pl.out, t + c.step * 2, c.bar / 2 - c.step * 2, fifth, pl.vel(66));
-                addNote(pl.out, t + c.step * 4, c.bar / 2 - c.step * 4, half == 1 && pattern == 1 ? tenth : root + 12, pl.vel(68));
-                if (pattern != 2) addNote(pl.out, t + c.step * 6, c.step * 2, fifth, pl.vel(60));
+                addNote(pl.out, t + step * 2, whole / 2 - step * 2, fifth, pl.vel(66));
+                addNote(pl.out, t + step * 4, whole / 2 - step * 4, half == 1 && pattern == 1 ? tenth : root + 12, pl.vel(68));
+                if (pattern != 2) addNote(pl.out, t + step * 6, step * 2, fifth, pl.vel(60));
             }
             if (calm) {
-                if (half == 0) pl.strum(v, t, c.bar - c.step, pl.vel(72), 14.0, false);
+                if (half == 0 || moves) pl.strum(v, t, whole / (span > 1 ? 2 : 1) - step, pl.vel(72), 14.0, false);
             } else if (!chorus) {
-                pl.strum(v, t + (half && pattern == 0 ? c.step * 2 : 0), c.bar / 2 - c.step * 2, pl.vel(half ? 70 : 78), 8.0, false);
+                pl.strum(v, t + (half && pattern == 0 ? step * 2 : 0), whole / 2 - step * 2, pl.vel(half ? 70 : 78), 8.0, false);
             } else {
                 for (int q = 0; q < 2; ++q) {
-                    pl.block(v, t + q * kTicksPerBeat, kTicksPerBeat - c.step / 2, pl.vel(q ? 82 : 90));
-                    if (pattern == 0) pl.block({v.back()}, t + q * kTicksPerBeat + c.step * 2, c.step * 2, pl.vel(72));
+                    pl.block(v, t + q * quarter, quarter - step / 2, pl.vel(q ? 82 : 90));
+                    if (pattern == 0) pl.block({v.back()}, t + q * quarter + step * 2, step * 2, pl.vel(72));
                 }
             }
         }

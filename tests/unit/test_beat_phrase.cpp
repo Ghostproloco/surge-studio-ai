@@ -213,3 +213,24 @@ TEST(beat_frase_botones_al_azar) {
     CHECK(wrong == 0);
     std::printf("    400 tandas de 12 botones, la frase mas larga tiene %d letras\n", longest);
 }
+
+TEST(beat_frase_solo_estos) {
+    // El botón escribe «solo» delante de lo que se ha elegido, y al quitarlo la frase queda como estaba.
+    for (const char* text : {"balada con piano", "trap triste con guitarra y piano", "Trap oscuro a 140 con campanas", "una instrumental de pop con piano y cuerdas"}) {
+        const std::string on = withOnly(text, true), off = withOnly(on, false);
+        if (!parseRequest(on).request.only || off != text) std::printf("  %s → %s → %s\n", text, on.c_str(), off.c_str());
+        CHECK(parseRequest(on).request.only && !parseRequest(text).request.only);
+        CHECK(off == text);
+        CHECK(parseRequest(on).request.want == parseRequest(text).request.want);
+    }
+    CHECK(withOnly("trap triste", true) == "trap triste");   // sin nadie elegido no hay de quién decirlo
+    CHECK(!parseRequest(withOnly("una balada solo a piano", false)).request.only);
+    CHECK(!parseRequest(withOnly("piano y nada más", false)).request.only);
+    // Con «solo a piano», «Sin batería» está encendido: al tocarlo vuelve la batería, y al tocarlo otra vez se va.
+    const std::string drums = withoutPart("balada solo a piano", Facet::Drums, false);
+    CHECK(!parseRequest(drums).request.noDrums && parseRequest(drums).request.only && parseRequest(drums).request.noBass);
+    CHECK(parseRequest(withoutPart(drums, Facet::Drums, true)).request.noDrums);
+    // Y elegir otro instrumento lo suma a los que tocan.
+    const auto both = parseRequest(withSound("balada solo a piano", Sound::Strings, true));
+    CHECK(both.request.only && both.request.want.size() == 2 && both.notUnderstood.empty());
+}

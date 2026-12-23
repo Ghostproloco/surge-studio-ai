@@ -38,6 +38,7 @@ struct SoundDef {
     std::array<Part, 3> parts;               // donde encaja, de mas a menos
 };
 const SoundDef& soundDef(Sound s);
+bool somePieces(const BeatRequest& r);       // sin batería, pero con unas palmas o unas congas pedidas ("solo guitarra y palmas")
 // Preajuste de ese instrumento para el ambiente.
 const char* soundPreset(Sound s, const BeatRequest& r);
 // Y al reves: de que instrumento es un preajuste (Sound::Count si no lleva ninguno).

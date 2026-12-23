@@ -1640,6 +1640,56 @@ TEST(beat_las_partes_con_el_nombre_del_menu) {
 }
 
 // «Sin batería en los versos» calla la batería en los versos: ni en toda la canción, ni quita los versos.
+// «Una balada solo a piano»: el piano, con su mano izquierda y su melodía, y nadie más.
+TEST(beat_solo_con_esos_instrumentos) {
+    const auto who = [](const beat::BeatPlan& p) {
+        std::set<std::string> v;
+        for (const beat::PartPlan& x : p.parts)
+            if (x.part <= beat::Part::Perc && x.part != beat::Part::Bass) v.insert("bateria");
+            else if (x.part == beat::Part::Fx || x.part == beat::Part::Ambience) v.insert("efectos");
+            else v.insert(beat::soundName(beat::soundOfPreset(x.preset.c_str())));
+        return v;
+    };
+    const auto ask = [&](const char* text) { return who(beat::compose(beat::parseRequest(text, nullptr, 3).request)); };
+    using Who = std::set<std::string>;
+    for (const char* text : {"una balada solo a piano", "solo piano y voz", "piano solo triste", "una balada a piano y voz", "solo quiero un piano", "nada más que piano", "un trap triste solo con el piano", "piano y nada más", "trap triste, solo el piano y sin bajo",
+                             "un beat solo de piano"}) {
+        if (ask(text) != Who{"Piano"}) std::printf("  %s\n", text);
+        CHECK(ask(text) == Who{"Piano"});
+        CHECK(beat::parseRequest(text, nullptr, 3).notUnderstood.empty());
+    }
+    CHECK(ask("puras guitarras") == Who{"Guitarra"});
+    CHECK(ask("una balada acústica") == Who{"Guitarra acústica"});
+    CHECK(ask("trap solo con guitarra y 808") == (Who{"Guitarra", "808"}));
+    CHECK(ask("pop solo con piano y violines") == (Who{"Piano", "Cuerdas"}));
+    CHECK(ask("solo guitarra y palmas") == (Who{"Guitarra", "bateria"}));
+    // Hablan de otra cosa: un solo, la intro, o un instrumento más.
+    for (const char* text : {"un trap con un solo de guitarra", "trap con solo de guitarra", "un beat de trap con piano y voz", "trap que empiece solo con piano", "solo piano y luego entra la batería, trap", "trap con guitarra acústica", "un reggaeton acústico"}) {
+        const beat::ParsedRequest p = beat::parseRequest(text, nullptr, 3);
+        if (!who(beat::compose(p.request)).count("bateria") || !p.notUnderstood.empty()) std::printf("  %s\n", text);
+        CHECK(who(beat::compose(p.request)).count("bateria") == 1);
+        CHECK(p.notUnderstood.empty());
+    }
+    // «Que empiece solo con piano»: en la intro, y después la banda.
+    const beat::BeatPlan intro = beat::compose(beat::parseRequest("trap que empiece solo con piano", nullptr, 3).request);
+    CHECK(intro.request.genre == beat::Genre::Trap && intro.sections[0].kind == beat::SectionKind::Intro);
+    for (const beat::PartPlan& x : intro.parts)
+        if (x.part != beat::Part::Fx) CHECK(x.notes[0].empty() || beat::soundOfPreset(x.preset.c_str()) == beat::Sound::Piano);
+    // Un solo pianista: el mismo piano arriba y abajo, y con graves.
+    const beat::BeatPlan solo = beat::compose(beat::parseRequest("una balada solo a piano", nullptr, 3).request);
+    CHECK(solo.parts.size() == 2 && solo.parts[0].preset == solo.parts[1].preset);
+    int low = 127;
+    for (const beat::PartPlan& x : solo.parts)
+        for (const auto& v : x.notes)
+            for (const auto& n : v) low = std::min(low, n.pitch);
+    CHECK(low < 48);
+    // Se guarda con la receta, y lo que se pida después se suma.
+    beat::BeatRequest back;
+    CHECK(beat::requestFromText(beat::requestToText(solo.request), back) && back.only && back == solo.request);
+    CHECK(who(beat::compose(beat::parseRequest("ponle batería", &solo.request, 3).request)) == (Who{"Piano", "bateria"}));
+    CHECK(who(beat::compose(beat::parseRequest("ponle violines", &solo.request, 3).request)) == (Who{"Piano", "Cuerdas"}));
+}
+
 TEST(beat_quien_suena_en_cada_parte) {
     using K = SectionKind;
     const std::set<Part> drums = {Part::Kick, Part::Snare, Part::Hats, Part::Perc};
@@ -1920,10 +1970,18 @@ TEST(beat_cambiar_todo_menos_una_parte) {
             if (!moved) std::printf("  %s, «%s»: no cambia nada\n", base, k.text);
             CHECK(moved);
         }
-    // Y quitar todo menos algo no es eso: mejor no hacerlo que hacerlo al revés.
+    // Y quitar todo menos algo es quedarse solo con eso, con las mismas notas donde ya tocaba.
     BeatRequest now;
     CHECK(currentRequest(touched("trap a 140 en re menor", 5), now));
     const ParsedRequest q = parseRequest("quita todo menos la batería", &now, 3);
-    CHECK(!q.notUnderstood.empty() && !q.request.noDrums);
+    CHECK(q.notUnderstood.empty() && !q.request.noDrums);
+    const BeatPlan whole = beat::compose(now), left = beat::compose(q.request);
+    CHECK(left.sections == whole.sections && left.parts.size() >= 3);
+    size_t same = 0;
+    for (const PartPlan& x : left.parts) {
+        CHECK(x.part == Part::Kick || x.part == Part::Snare || x.part == Part::Hats || x.part == Part::Perc);
+        for (size_t i = 0; i < left.sections.size(); ++i) same += whole.find(x.part)->notes[i] == x.notes[i];
+    }
+    CHECK(same * 2 > left.parts.size() * left.sections.size());
     CHECK(parseRequest("menos batería", &now, 3).request.noDrums || parseRequest("menos batería", &now, 3).request.density < 0);
 }

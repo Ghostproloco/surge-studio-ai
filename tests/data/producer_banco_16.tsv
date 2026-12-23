@@ -1,0 +1,22 @@
+# Lo que se corrigió en la 1.14: contar que se ha grabado no es pedir que se grabe, y «solo a piano» es solo a piano.
+Grabado	J	he grabado la voz y suena apagada	^Voz: tone\.shape brillo 2$ && seguro
+Grabado	J	ya he grabado la voz, ahora mézclala	^-: producer\.auto streaming$ && seguro
+Grabado	J	he grabado la voz	? && =Qué hago con lo que has grabado && [Mezclarlo] ^-: producer\.auto streaming$
+Grabado	J	la voz que he grabado suena apagada	^Voz: tone\.shape brillo 2$ && seguro
+Grabado	J	graba la voz	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro
+Grabado	J	quiero repetir del 0:45 al 1:05	? && =grabas otra vez, o lo quieres oír && [Grabarlo] ^Voz: record\.span 45 65$ && [Oírlo en bucle] ^-: time\.loop 45 65$ + ^-: transport\.play
+Grabado	J	quiero repetir la voz del 0:45 al 1:05	^Voz: record\.span 45 65$ && seguro
+Grabado	J	repite del 0:45 al 1:05	^-: time\.loop 45 65$ && ^-: transport\.play\s*$ && seguro
+Mezcla	J	déjame la mezcla de cero	^-: mixer\.reset\s*$ && confirmar
+Mezcla	J	pon la mezcla de cero	^-: mixer\.reset\s*$ && confirmar
+Mezcla	J	mezcla la canción pero deja la voz como está	? && =dejar fuera «Voz» todavía no se puede
+Mezcla	J	mezcla la canción y deja la voz tal cual	? && =dejar fuera «Voz» todavía no se puede
+Lados	J	la voz en el lado derecho	^Voz: track\.set_pan 35$ && seguro
+Lados	J	pasa la voz al lado izquierdo	^Voz: track\.set_pan -35$ && seguro
+Partes	J	sube la voz en el estribillo y ponle reverb	^Voz: section\.gain 2 Estribillo && ^Voz: track\.send_reverb && =toda la canción, no solo en esa parte
+Solo	J	deja solo la batería y el bajo	^Bombo: track\.solo on$ && ^Caja y palmas: track\.solo on$ && ^Charles: track\.solo on$ && ^Bajo · 808 limpio: track\.solo on$ && seguro
+Solo	J	que suene solo la melodía	^Melodía · Campana de cristal: track\.solo on$ && seguro
+Solo	J	hazla solo a piano	^-: beat\.create hazla solo a piano$ && seguro
+Solo	J	quiero que la instrumental sea solo de piano	^-: beat\.create && seguro
+Solo	J	versión acústica	^-: beat\.create versión acústica$ && seguro
+Solo	D	hazme una balada solo a piano	^-: beat\.create hazme una balada solo a piano$

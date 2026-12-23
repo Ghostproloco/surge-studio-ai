@@ -354,13 +354,44 @@ string withoutPart(const string& text, Facet part, bool off) {
                 break;
             }
     }
-    if (!off) return tidy(t);
     const string word = part == Facet::Melody ? "melodía" : part == Facet::Drums ? "batería" : "bajo";
+    if (!off) {   // en «solo a piano» la batería no suena sin que nadie diga «sin batería»: para que vuelva hay que nombrarla
+        const BeatRequest r = parseRequest(t).request;
+        const bool still = part == Facet::Melody ? r.noMelody : part == Facet::Drums ? r.noDrums : r.noBass;
+        return r.only && still ? put(t, t.size(), ", con " + word) : tidy(t);
+    }
     const std::vector<PhrasePart> parts = phraseParts(t);
     const std::vector<List> lists = listsOf(t, parts, false);
     for (auto l = lists.rbegin(); l != lists.rend(); ++l)
         if (!l->on) return rewriteList(t, parts, *l, size_t(-1), word);
     return tidy(t).empty() ? "sin " + word : put(t, t.size(), !lists.empty() || t.find(',') != string::npos ? ", sin " + word : "sin " + word);
+}
+
+string withOnly(const string& text, bool on) {
+    if (parseRequest(text).request.only == on) return tidy(text);
+    if (on) {   // delante del primero que se nombra, con lo que lleve: "balada con piano" pasa a "balada solo con piano"
+        const std::vector<PhrasePart> parts = phraseParts(text);
+        for (const List& l : listsOf(text, parts, false)) {
+            if (!l.on) continue;
+            const string t = put(text, leadStart(text, l.at, false), "solo");
+            return parseRequest(t).request.only ? t : tidy(text);
+        }
+        return tidy(text);
+    }
+    string t = text;
+    for (size_t p = 0; p < t.size();) {
+        const Word w = wordAt(t, p), next = wordAt(t, w.end);
+        const bool more = isOne(t, w, {"nada"}) && isOne(t, next, {"mas"});
+        if (w.at == w.end) {
+            p = w.end + 1;
+        } else if (more || isOne(t, w, {"solo", "sola", "solos", "solas", "solamente", "unicamente", "exclusivamente", "nomas", "puro", "pura", "puros", "puras", "solito", "solita", "acustico", "acustica", "unplugged", "desenchufado", "desenchufada"})) {
+            t = t.substr(0, w.at) + t.substr(more ? next.end : w.end);
+            p = w.at;
+        } else {
+            p = w.end;
+        }
+    }
+    return tidy(t);
 }
 
 string withGlide(const string& text, bool on) {

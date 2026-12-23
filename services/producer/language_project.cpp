@@ -303,7 +303,7 @@ bool Reader::undoAll(Clause& c) {
     const std::vector<Hit> found = hits(c);
     const bool noun = std::any_of(found.begin(), found.end(), [](const Hit& h) { return !h.all; });
     const bool mix = c.any({"la mezcla", "mezcla", "el mix"}), zero = c.any({"de cero", "desde cero", "de 0", "desde 0", "de nuevo", "otra vez"});
-    if (!noun && (c.verb({Do::Reset}) || (mix && zero && c.verb({Do::Begin, Do::Make, Do::Back, Do::Undo})) || (mix && c.verb({Do::Begin}) && c.verb({Do::Back})) || (mix && c.verb({Do::Remove}) && c.any({"toda", "entera", "la mezcla"}) && c.size() <= 4))) {
+    if (!noun && (c.verb({Do::Reset}) || (mix && zero && c.verb({Do::Begin, Do::Make, Do::Back, Do::Undo, Do::Leave, Do::Add, Do::Want})) || (mix && c.verb({Do::Begin}) && c.verb({Do::Back})) || (mix && c.verb({Do::Remove}) && c.any({"toda", "entera", "la mezcla"}) && c.size() <= 4))) {
         if (!needProject()) return true;
         if (tracks_.empty()) return ask("La canción está vacía. ¿Por dónde empezamos?", starts()), true;
         c.done();
@@ -713,7 +713,20 @@ bool Reader::moment(const Clause& c, double& s) const {
     return s = minutes ? n[0] * 60 + (n.size() > 1 && n[1] < 60 ? n[1] : 0) : n[0], true;
 }
 
+bool toldTake(const Clause& c) {
+    static const Set aux = {"he", "has", "ha", "hemos", "han", "habia", "habiamos", "haber"};
+    for (size_t i = 1; i < c.size(); ++i)
+        if (c.t[i].verb == Do::Record && c.t[i].w.find("grabad") != std::string::npos && aux.count(c.t[i - 1].w)) return true;
+    return false;
+}
+
 bool Reader::record(Clause& c) {
+    if (toldTake(c) && !c.question && !c.any({"no he", "no hemos"})) {
+        if (std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb != Do::None && x.verb != Do::Record; }) || c.size() > 7 || c.first(Kind::Tone) || c.first(Kind::Poor)) return false;   // "la voz que he grabado suena apagada"
+        c.done();
+        if (next()) return true;   // "he grabado la voz, ahora mézclala"
+        return ask("¿Qué hago con lo que has grabado?", {{"Escucharlo y decirte qué falla", "escucha la canción"}, {"Mezclarlo", "mezcla la canción"}, {"Grabarlo otra vez", "quiero repetir la voz"}}), true;
+    }
     if (c.any({"deja de grabar", "deja ya de grabar", "dejar de grabar", "para de grabar", "ya no grabes", "no grabes mas"}) && !c.question && c.size() <= 6) {
         if (!needProject()) return true;
         c.done();
@@ -800,7 +813,9 @@ bool Reader::record(Clause& c) {
         step("record.toggle", "", "Grabar otra toma (otra vez, para parar). La de antes se queda debajo");
         return act(Act::Kind::Other, {id.empty() ? "@ultima" : id}), true;
     }
-    if (!c.verb({Do::Record}) || c.question || c.t[0].verb == Do::Stop) return false;
+    // "quiero repetir la voz del 0:45 al 1:05": a cantarlo otra vez
+    const bool redo = !ctx_.song && c.verb({Do::Repeat}) && !loops(c) && c.any({"quiero", "voy a", "tengo que", "hay que", "necesito"}) && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Track && (x.val == "voz" || x.val == "voces"); });
+    if (!(redo || c.verb({Do::Record})) || c.question || c.t[0].verb == Do::Stop) return false;
     if (i_ > 0 && r_.ask && r_.plan.steps.empty() && c.size() <= 4) return c.done(), true;   // "hazme un beat y luego grábame": primero, lo que se ha preguntado
     const bool from = c.first(Kind::Section) && c.any({"desde", "en", "el", "la"}), loop = c.any({"varias tomas", "muchas tomas", "tomas seguidas", "en bucle", "en loop", "una y otra vez", "varias veces"}) || (c.has("tomas") && !c.any({"las tomas"}));
     double at = 0;
@@ -902,7 +917,7 @@ bool Reader::transport(Clause& c) {
         step("clip.import", "", "Traer tu grabación (te pedirá el archivo)");
         return act(Act::Kind::Other), true;
     }
-    if (c.verb({Do::Record}) || (c.verb({Do::Sing}) && c.any({"encima", "por encima", "sobre"}) && c.verb({Do::Want}))) {   // "quiero rapear encima de esto"
+    if ((c.verb({Do::Record}) && !toldTake(c)) || (c.verb({Do::Sing}) && c.any({"encima", "por encima", "sobre"}) && c.verb({Do::Want}))) {   // "quiero rapear encima de esto"
         startProject();
         Strs ids;
         const std::vector<Hit> found = hits(c);
@@ -1192,7 +1207,7 @@ bool Reader::files(Clause& c) {
         if (!c.has("plantilla")) return simple("project.new", "", "Canción nueva");
         return ask("¿Qué plantilla?", {{"Voz sobre un beat", "plantilla de voz"}, {"Beat desde cero", "plantilla de beat desde cero"}, {"Mezclar pistas", "plantilla de stems"}, {"Podcast", "plantilla de podcast"}}), true;
     }
-    if (c.any({"de 0", "desde 0", "otra cancion", "cancion nueva"}) || (c.verb({Do::Remove}) && c.any({"todo", "la cancion", "el proyecto", "el tema", "esta cancion", "este proyecto", "este tema", "esta rola"}) && !c.first(Kind::Fx) && !c.first(Kind::AnyFx) && c.size() <= 4)) {
+    if ((c.any({"de 0", "desde 0", "otra cancion", "cancion nueva"}) && !c.any({"la mezcla", "mezcla", "el mix"})) || (c.verb({Do::Remove}) && c.any({"todo", "la cancion", "el proyecto", "el tema", "esta cancion", "este proyecto", "este tema", "esta rola"}) && !c.first(Kind::Fx) && !c.first(Kind::AnyFx) && c.size() <= 4)) {
         const bool erase = c.verb({Do::Remove});
         c.done();
         std::vector<Option> o = {{"Canción nueva", "proyecto nuevo"}, {"Guardar esta", "guarda la canción"}};

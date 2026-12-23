@@ -203,6 +203,29 @@ Slots fillSlots(const GenreDef& g, const Palette& pal, const BeatRequest& r, std
             }
         if (!done) missing.push_back(w);
     }
+    // «Solo a piano»: los que no se han pedido no tocan, y entre los pedidos se reparten los acordes y la melodía. Con uno basta.
+    std::vector<Sound> alone;
+    for (Sound w : r.want)
+        if (r.only && soundDef(w).presets[0] && soundDef(w).parts[0] != Part::Bass) alone.push_back(w);
+    if (!alone.empty()) {
+        const auto empty = [&](Part p) { return s.preset[size_t(p)].empty(); };
+        for (Part p : {Part::Lead, Part::Counter, Part::Chords, Part::Pad, Part::Arp})
+            if (!s.fixed[size_t(p)]) s.preset[size_t(p)].clear();
+        const auto give = [&](std::initializer_list<Part> places) {
+            for (Part p : places)
+                for (Sound w : alone)
+                    if (const auto& can = soundDef(w).parts; std::find(can.begin(), can.end(), p) != can.end()) {
+                        std::string same;   // el que ya toca otra cosa, con su mismo sonido: es un solo piano
+                        for (const std::string& x : s.preset)
+                            if (soundOfPreset(x.c_str()) == w) same = x;
+                        s.preset[size_t(p)] = same.empty() ? soundPreset(w, r) : same;
+                        s.fixed[size_t(p)] = true;
+                        return;
+                    }
+        };
+        if (empty(Part::Chords) && empty(Part::Pad) && empty(Part::Arp)) give({Part::Chords, Part::Pad, Part::Arp});
+        if (empty(Part::Lead)) give({Part::Lead, Part::Counter});
+    }
     // Lo pedido puede repetir un sonido que ya tenia la paleta en otro papel: ese papel cambia de instrumento, para
     // que cada linea se distinga de las demas.
     const Part order[] = {Part::Counter, Part::Pad, Part::Arp, Part::Lead};
@@ -283,15 +306,16 @@ void addParts(Ctx& c, const Slots& s) {
         q.name = kPartNames[size_t(part)];
         q.inDrumBus = true;
     };
-    if (!r.noDrums && c.g.genre != Genre::Corrido) kit(Part::Kick);
+    const bool drums = !r.noDrums || somePieces(r);
+    if (drums && c.g.genre != Genre::Corrido) kit(Part::Kick);
     if (!r.noBass) melodic(Part::Bass);
-    if (!r.noDrums && c.g.genre != Genre::Corrido) {
+    if (drums && c.g.genre != Genre::Corrido) {
         kit(Part::Snare);
         kit(Part::Hats);
     }
     // El corrido tradicional no lleva percusion: solo si se pide.
     const bool percAsked = std::any_of(r.want.begin(), r.want.end(), [](Sound w) { return w >= Sound::Congas && w <= Sound::OpenHats; });
-    if (!r.noDrums && (c.g.genre != Genre::Corrido || percAsked || r.energy > 1)) kit(Part::Perc);
+    if (drums && (c.g.genre != Genre::Corrido || percAsked || r.energy > 1)) kit(Part::Perc);
     for (Part part : {Part::Chords, Part::Pad, Part::Arp, Part::Lead, Part::Counter}) melodic(part);
 }
 
@@ -337,7 +361,7 @@ void composeTransitions(Ctx& c) {
     std::vector<std::vector<Note>> fx(p.sections.size());
     const bool hard = r.energy > 0 || g == Genre::Dembow || g == Genre::House || moodIs(r, Mood::Epic) || moodIs(r, Mood::Aggressive);
     bool hornDone = false;
-    for (size_t i = 0; i < p.sections.size() && !r.loop; ++i) {  // en un bucle no hay de donde venir: el golpe se repetiria
+    for (size_t i = 0; i < p.sections.size() && !r.loop && !r.only; ++i) {  // en un bucle no hay de donde venir: el golpe se repetiria
         const SectionPlan& s = p.sections[i];
         const int len = s.bars * c.bar;
         if (s.kind == SectionKind::Chorus && !(quiet && !asked(r, Sound::Risers))) {
@@ -363,7 +387,7 @@ void composeTransitions(Ctx& c) {
     // Bocina y sirena: solo si se piden o, la bocina, una vez en un dembow de fiesta.
     for (size_t i = 0; i < p.sections.size(); ++i) {
         const SectionPlan& s = p.sections[i];
-        const bool horn = asked(r, Sound::AirHorn) || (g == Genre::Dembow && !banned(r, Sound::AirHorn) && s.nth == 1 && (r.mood == Mood::Party || r.mood == Mood::None));
+        const bool horn = asked(r, Sound::AirHorn) || (g == Genre::Dembow && !r.only && !banned(r, Sound::AirHorn) && s.nth == 1 && (r.mood == Mood::Party || r.mood == Mood::None));
         if (horn && s.kind == SectionKind::Chorus && (!hornDone || asked(r, Sound::AirHorn))) {
             addNote(fx[i], 0, beat * 2, 52, 78);
             hornDone = true;
@@ -377,7 +401,7 @@ void composeTransitions(Ctx& c) {
         q.name = kPartNames[size_t(Part::Fx)];
         q.notes = fx;
     }
-    const bool vinyl = (asked(r, Sound::Vinyl) || g == Genre::LoFi || (g == Genre::BoomBap && r.year != 2020)) && !banned(r, Sound::Vinyl);
+    const bool vinyl = (asked(r, Sound::Vinyl) || (!r.only && (g == Genre::LoFi || (g == Genre::BoomBap && r.year != 2020)))) && !banned(r, Sound::Vinyl);
     const bool rain = asked(r, Sound::Rain);
     if (vinyl || rain) {
         PartPlan& q = partOf(p, Part::Ambience);
@@ -507,6 +531,7 @@ std::string titleOf(const BeatPlan& p, const Palette& palette) {
     if (all) return palette.name;
     if (heard.empty()) return "Solo batería";
     std::string t = findInstrumentPreset(heard[0]->preset)->name;
+    std::erase_if(heard, [&, first = heard[0]](const PartPlan* q) { return q != first && q->preset == first->preset; });
     if (heard.size() > 1) {
         std::string next = findInstrumentPreset(heard[1]->preset)->name;
         if (next.size() > 1 && (unsigned char)next[0] == 0xC3) next[1] = char((unsigned char)next[1] | 0x20u);  // "Órgano"
@@ -538,6 +563,16 @@ BeatPlan composeWhole(const BeatRequest& request, const BeatPlan* same) {
     pal.bass = preset(Part::Bass);
     if (pal.chords) pal.chordStyle = styleFor(pal.chords, picked.chordStyle, Part::Chords, g);
     if (pal.arp) pal.arpStyle = styleFor(pal.arp, picked.arpStyle, Part::Arp, g);
+    if (request.only && !pal.bass) {   // sin nadie debajo, el piano y la guitarra llevan también el bajo
+        const auto both = [](const char* x, ChordStyle& style) {
+            const Sound s = x ? soundOfPreset(x) : Sound::Count;
+            if (s == Sound::Piano || s == Sound::ElectricPiano) style = ChordStyle::Ballad;
+            else if (s == Sound::ElectricGuitar || (sameFamily(s, Sound::NylonGuitar) && style != ChordStyle::Strum)) style = ChordStyle::Fingerpick;
+            else return false;
+            return true;
+        };
+        if (!both(pal.chords, pal.chordStyle)) both(pal.arp, pal.arpStyle);
+    }
     Ctx c{p, g, pal, request, p.barTicks(), kTicksPerBeat / 4, 16, 0xFFF, {}, 72};
     c.steps = c.bar / c.step;
     if (same) {

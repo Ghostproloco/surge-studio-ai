@@ -893,7 +893,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
 
 // ---- Las dos pestañas ----
 
-const char* const kExamples[] = {"trap a 140 en fa menor", "reggaetón romántico con guitarra", "drill agresivo sin melodía", "bucle de 8 compases de R&B"};
+const char* const kExamples[] = {"trap a 140 en fa menor", "reggaetón romántico con guitarra", "balada solo a piano", "drill agresivo sin melodía", "bucle de 8 compases de R&B"};
 
 void surprise(BeatUi& bt) {
     const auto pick = [&](size_t n) { return size_t(nextSeed(bt) >> 5) % n; };
@@ -1008,6 +1008,11 @@ void creating(App& app, float width) {
         else if (on) bt.text = withGlide(withSound(bt.text, Sound::Bass808, false), true);
         else bt.text = withSound(bt.text, Sound::Bass808, true);
     }
+    const bool some = r.only || std::any_of(r.want.begin(), r.want.end(), [](Sound x) { return x < Sound::Congas; });
+    flow(chipWidth("Solo estos", s), 6 * s);
+    ImGui::BeginDisabled(!some);
+    if (chip("Solo estos", r.only, kYellow, s, "Que no toque nadie más: «solo a piano», «solo guitarra y 808»")) bt.text = withOnly(bt.text, !r.only);
+    ImGui::EndDisabled();
     flow(chipWidth("Sin melodía", s), 6 * s);
     if (chip("Sin melodía", r.noMelody, kYellow, s, "Solo ritmo y bajo")) bt.text = withoutPart(bt.text, Facet::Melody, !r.noMelody);
     flow(chipWidth("Sin batería", s), 6 * s);

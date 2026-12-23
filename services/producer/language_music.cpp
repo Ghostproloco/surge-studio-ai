@@ -665,6 +665,11 @@ bool Reader::changeMusic(const Clause& c, bool strict) {
     if (ctx_.beat.empty() && !ctx_.song) return false;
     if (guided(c)) return false;
     if (c.verb({Do::Master, Do::Mix, Do::Produce, Do::Export, Do::Mute, Do::Save, Do::Play, Do::Stop, Do::Record}) || c.question) return false;
+    // "deja solo la batería", "que suene solo la melodía": es oírlas así, no escribir otra
+    if (c.any({"solo", "sola", "solos", "solas", "solamente"}) && (c.verb({Do::Leave}) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Sound && x.wish; }))) {
+        const std::vector<Hit> found = hits(c);
+        if (!found.empty() && std::all_of(found.begin(), found.end(), [](const Hit& h) { return !h.all && !h.missing(); })) return false;
+    }
     // "quítale ese violín, que parece una película de miedo": el motivo no es parte de lo que se pide
     size_t end = c.size();
     if (c.verb({Do::Remove}))
@@ -1113,6 +1118,11 @@ bool Reader::byTime(Clause& c) {
     const bool listens = (c.verb({Do::Hear, Do::Play}) || (c.verb({Do::Add}) && c.t[0].verb == Do::Add && (c.t[0].clitic == "me" || c.t[0].clitic == "la" || c.t[0].clitic == "lo" || c.t[0].clitic == "mela" || c.t[0].clitic == "melo") && !c.any({"un silencio", "una pausa"}))) && !level(c) && !c.first(Kind::Fx) && !c.first(Kind::Tone) && !c.any({"no", "se oye", "se escucha", "se oiga", "se escuche", "que se"});
     if (const bool round = loops(c); (round || listens || (c.verb({Do::Repeat}) && !c.any({"al final", "veces"}))) && !c.first(Kind::Section) && range(c, from, to, unit) && (round || to > 0 || from < 0) && !(listens && !round && (from <= 0 || to <= 0))) {
         if (!needProject()) return true;
+        if (!round && !listens && !ctx_.song && unit == "s" && to > from && !lead().empty() && hits(c).empty() && c.any({"quiero", "voy a", "tengo que", "hay que", "necesito"})) {   // ¿a cantarlo otra vez, o a oírlo?
+            const std::string span = "del " + clock(from) + " al " + clock(to);
+            c.done();
+            return ask("¿Lo grabas otra vez, o lo quieres oír en bucle?", {{"Grabarlo otra vez", "graba " + span}, {"Oírlo en bucle", "pon en bucle " + span}}), true;
+        }
         for (const Hit& h : hits(c)) {
             if (h.missing()) return missing(c, h.noun);
             for (const std::string& id : h.all ? Strs() : h.ids) select(id), step("track.solo", "on", "Que suene solo " + name(id));
