@@ -85,7 +85,10 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   `tools/build_installer.sh`; `tools/test_installer.sh` lo prueba con Wine si Wine funciona. `surge_bench.exe`
   va en el zip de Medidas, nunca en el instalador.
   Instrumentales a petición: `services/beat/` (`beat.h` es lo único que usa la interfaz). Orden: `beat_parse`
-  (frase → `BeatRequest`; lo que no entiende lo devuelve, nunca lo calla; `isForBeat` dice si una frase del asistente es
+  (frase → `BeatRequest`; `BeatRequest::touches` es el carácter de una sola parte y `spots`, quién suena en cada parte de la canción: `compose()` hace la de siempre y encima escribe solo eso. Un cambio de tono no
+  rehace nada: `rekey()` mueve las notas que hay e `inKey()` la receta. `keepNotes()` conserva lo retocado a mano. `voiceHits()` y `voiceBeat()` dicen dónde se apoya una voz, `formForVoice()` cuánto dura su base y
+  `fitToVoice()` ajusta la que ya hay. `Project::heardKey` y `heardBpm` son lo que puso una importación: mientras `key` y `bpm` sean esos, nadie los ha elegido. `soundsLikeVoice()`, en `services/vocal/`, reconoce
+  una voz sola por cómo suena. Lo que no entiende lo devuelve, nunca lo calla; `isForBeat` dice si una frase del asistente es
   para ella), `beat_form` (partes), `beat_harmony`, `beat_drums`, `beat_bass`, `beat_melody`, `beat_arrange` (qué suena
   en cada parte), `beat_mix` (efectos, envíos y automatización) y `beat_project` (al `Project`, niveles medidos y
   master; sale lo mismo con cualquier número de hilos). Todo lo de un género está en la tabla de
@@ -114,7 +117,7 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
   entrenamiento guiado) y `ui/fx/` (luces y efectos: no dibujar brillos a mano, usar `fx::`). En el trabajador: `natural.py` (voz natural), `resample.py` (mismo conversor en Python), `auto*.py`,
   `clean.py`, `pick.py`, `links*.py`. Normas: una voz sin permiso completo (`VoiceRights::complete`) no se usa; los audios de un enlace llevan su declaración de derechos.
   Ver `docs/EDITING.md`, `docs/LINKS.md` y `docs/VOICE_LAB.md`.
-  1.11: `services/beat/` y `ui/beat/` (instrumentales), `services/song/` y `ui/song/` (canciones desde la letra), `services/voice/voice_sing.*` y, en el trabajador, `guide.py`, `expression.py`,
+  1.11: `services/beat/` y `ui/beat/` (instrumentales), `services/song/` y `ui/song/` (canciones desde la letra; `song_recorded.cpp` lleva la voz de la persona con la canción), `services/voice/voice_sing.*` y, en el trabajador, `guide.py`, `expression.py`,
   `singer.py` y `commands_sing.py` (cantar); `services/projects/{recovery,project_zip,project_shelf}.*` (copia automática y toma a medias, proyecto en un ZIP, lo que ocupa cada uno),
   `services/export/audio_sink.*` y `MixExport` (exportar por pasos), `services/util/failure.*` (un fallo contado en una frase) y la página `web/app.html`. Normas: un trabajo que pueda durar más de un
   segundo en la web va por `ui/heavy.*` (un trabajador aparte; el encargo y su respuesta, en `services/jobs/remote_*`) o a pasos con `JobManager::submitSteps`; lo que tenga que seguir con la ventana minimizada
@@ -131,6 +134,8 @@ Para cualquier persona o agente que continúe el proyecto. Léelo antes de tocar
 
 ## Flujo
 - Compila y ejecuta `surge_tests` antes de cada commit; cero avisos del compilador.
+- Para enseñar una ventana, `App::openWindow` (la pone delante) o `App::toggleWindow`. Las sueltas, con `ui::beginTool`: se cierran con Escape y no dejan pasar las letras a la canción.
+  Un atajo que cambie la canción va detrás de `ui::songGetsKeys`. Si una orden funciona sin valor, lo dice su pista («..., opcional») o su nombre («(por defecto X)»).
 - Para comprobar la interfaz: Xvfb + capturas (ver `tools/ui_smoke.sh`).
 - Cada cambio visible: entrada en `CHANGELOG.md`. Estado y pendientes: `DEVELOPMENT_STATE.md`.
 - Idioma de la interfaz: español por defecto; textos preparados para traducción al inglés.

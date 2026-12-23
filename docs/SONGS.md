@@ -10,7 +10,8 @@ Se abre desde el inicio, el menú (Ventanas), Ctrl+K («crear una instrumental»
 1. Escribe cómo la quieres o pulsa los botones. Debajo sale lo que ha entendido, y lo que no.
 2. «Crear» hace tres ideas. Se oyen sin tocar la canción; «Otra parecida» hace más de esa.
 3. «Usar esta» la pone en la canción: una pista por instrumento, las partes en la regla, los efectos y el master.
-4. En «Cambiar la que hay» se pide un cambio con palabras. Se rehace solo lo que cambia.
+4. En «Cambiar la que hay» se pide un cambio con palabras. Se rehace solo lo que cambia. Se puede pedir para una sola parte («solo la batería, más agresiva») o para un trozo de la canción («sin batería en los
+   versos»). Otro tono mueve las notas que hay. «Pídele un cambio», en una canción desde la letra, entiende lo mismo.
 
 **Géneros**: trap, reggaetón, perreo, dembow, drill, boom bap, R&B, afrobeat, corrido, house, pop, lo-fi y balada. **Ambientes**: oscuro, triste, romántico, alegre, agresivo, tranquilo,
 épico, de fiesta y de ensueño. Si se nombra a un artista se queda con el género y el ambiente, nunca con una canción suya.
@@ -27,7 +28,7 @@ Se abre desde el inicio, el menú o Ctrl+K (`song.open`). Necesita una letra tuy
 
 1. Pega la letra o abre un `.txt` o `.lrc`. Reconoce estrofas, preestribillos, estribillos y puentes, y se pueden marcar a mano.
 2. Di el estilo con la misma clase de frase que en las instrumentales.
-3. Elige quién la canta: una voz entrenada en Voice Lab o «La canto yo», que deja la melodía en una pista para seguirla.
+3. Elige quién la canta: una voz entrenada en Voice Lab o «La canto yo», que deja la melodía en una pista para seguirla. La de los coros va en otra, callada. Con «La canto yo» se elige si la voz es de mujer o de hombre, y dice si se llega.
 4. «Crear la canción» hace la música y la melodía, y la canta.
 
 **Permiso.** Solo canta una voz con su ficha completa: que es tuya, o de alguien con el permiso por escrito guardado junto a ella (`docs/VOICE_LAB.md`).
@@ -44,12 +45,17 @@ herramientas se descargan la primera vez (148 MB) y se comprueban con su huella.
 
 ### Retocar
 - **Un verso**: oírlo, otra toma, otra melodía o cambiar su letra. Los que se repiten se cambian a la vez.
-- **Todo**: «más lenta», «con piano», «sin coros», estrofas rapeadas, más o menos autotune, otra altura. Más lenta, otra voz u otra altura conservan la melodía.
+- **Todo**: «más lenta», «con piano», «sin coros», estrofas rapeadas, más o menos autotune, otra altura. Más lenta, otra voz u otra altura conservan la melodía. Si ya has grabado encima, pedir otro ambiente no mueve el tempo ni los acordes.
 - **Nota a nota**, en el piano roll. Lo cambiado a mano manda.
 - Lo que ya no coincide con la melodía queda marcado como pendiente y se canta solo eso.
 - **Tu propia música**: borra la instrumental e importa la tuya; no vuelve sola. La voz se pone midiendo lo que suena. Si tu base está muy fuerte, SURGE la baja para que la voz quepa por encima, y el
   máster da el volumen final.
-- **Tu propia voz**: lo que grabes en la pista de la voz se respeta al volver a cantar la canción. Suena entre versos; encima de uno, se queda callado en su pista.
+- **Otro tono**: «súbela un tono», «pásala a si mayor» o los botones de altura mueven las notas que hay, con lo que hayas retocado a mano y con las partes donde estén. Tu voz, si quieres, sube o baja con ellas.
+- **Tu propia voz**: lo que grabes en la pista de la voz se respeta al volver a cantar la canción. Suena entre versos; encima de uno, se queda callado en su pista. Si la canción cambia de tempo o de forma, cada frase se
+  estira y se va con su verso; lo que dices en la intro o al final se queda en la intro y en el final. Si cambia un verso grabado, se dice cuál hay que repetir. Con tu voz puesta, la melodía de guía se
+  calla con un botón.
+- **Lo que quitas no se pierde**: al quitar una parte, por la letra, en la regla o con el asistente, tu voz de esa parte (también las tomas calladas) queda en la pista «Versos quitados», callada. Si la parte vuelve con las
+  mismas palabras, vuelve con su melodía y con tu voz. Si al mover una parte el final de una frase se monta con la siguiente, ese final se guarda ahí y vuelve cuando las separas.
 
 ## Límites
 Ver `KNOWN_ISSUES.md`, puntos 155 a 160.
@@ -58,6 +64,11 @@ Ver `KNOWN_ISSUES.md`, puntos 155 a 160.
 - `services/beat/beat.h` y `services/song/song.h` son lo único que usan las ventanas (`ui/beat/`, `ui/song/`) y el asistente. Son funciones puras: ni interfaz ni hilos.
 - `beat::BeatRequest` y `song::Song` guardan todo lo decidido; el proyecto lleva la receta (`Project::beat`, `Project::song`, formato 6) y de ella sale cualquier cambio.
 - `SongInfo::media` apunta qué audios ha cantado el programa. Lo demás que haya en esas pistas es de la persona y no se borra ni se calla sin decirlo (`PlaceResult::tell`).
+- `song::putSong` mete la canción en el proyecto y lleva detrás la voz de la persona (`song_recorded.cpp`). `song::retime` cambia solo el tempo y `song::rekey` solo el tono, sin recomponer: `song::otherKey`
+  dice qué parte de una petición es un cambio de tono, y deja lo demás para hacerlo sobre la canción ya movida (`PutOptions::key`). `song::ownVoice` dice qué versos tiene cantados. `song::cutByParts` y `song::joinByParts` la
+  parten y la juntan al mover partes, y `song::keepCut` guarda la que se va al quitar una (`edit::beforeTimeDelete`). `SongInfo::choirId` y `asideId` son la melodía de los coros y «Versos quitados».
+- `Song::gone`, `kept` y `cuts` van en la receta: la melodía de las estrofas que se quitaron, qué verso es cada trozo guardado (en muestras de su audio original, que no cambian al estirarlo) y lo recortado donde dos
+  frases se montan. Con eso vuelve cada cosa a su sitio. `song::bareParts` (interno) son las partes sin letra: lo que se diga en ellas va con ellas.
 - Las mezclas para medir (`song::musicMix`, `song::songMix`) se montan en el hilo de la interfaz, porque pueden llevar complementos VST3; medirlas va en un hilo de trabajo.
 - `song::landSung` coloca lo cantado aunque la canción haya cambiado mientras cantaba: lo que ya no case se queda pendiente.
 - Herramientas de consola: `surge_beat` y `surge_song letra.txt "estilo" carpeta`.

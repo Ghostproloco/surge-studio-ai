@@ -27,7 +27,7 @@ en la aplicación marcado como **PENDIENTE**; no hay botones de adorno ni result
   de pistas y envíos antes/después del fader; editor con medidor de reducción de ganancia y curva
   del EQ; cadena de voz básica en un clic. Mismo resultado en reproducción y exportación.
 - Deshacer / rehacer (500 pasos), revisiones REVnn, autoguardado de recuperación.
-- Exportación WAV 16/24 bits (dither TPDF) o 32 bits float, o FLAC 16/24 bits sin pérdida, mezcla o pistas por separado,
+- Exportación WAV 16/24 bits (dither TPDF) o 32 bits float, o FLAC 16/24 bits sin pérdida, mezcla o pistas por separado (sin el máster, para mezclarlas fuera),
   con verificación posterior (reabre el archivo y comprueba duración, canales, frecuencia y nivel)
   e informe de pico, True Peak (sobremuestreo 4x), LUFS integrados (BS.1770-4) y RMS.
 - Paleta de comandos internos (Ctrl+K), los mismos que usa SURGE PRODUCER.

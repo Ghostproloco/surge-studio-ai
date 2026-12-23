@@ -20,10 +20,88 @@ SURGE en el teléfono, con una pantalla hecha para el dedo.
 - **Deshacer, en cada herramienta** (piano roll, SURGE TUNE, efectos...). Y tumbado, los botones de oír, grabar y parar están siempre a la vista.
 - «Navegador» enseña todas tus grabaciones y lo que has importado, con la canción de la que es cada uno.
 - En una tableta, el programa de siempre con botones del tamaño de un dedo. En el ordenador no cambia nada.
+- Con un teclado de verdad, Intro envía también lo segundo que le escribes al asistente. En el navegador de un ordenador, el cuadro se queda listo para seguir escribiendo.
+
+### En el ordenador
+- **El buscador (Ctrl+K) no deja escapar ni una letra**: antes, después de un Intro, lo que se escribía podía cortar o silenciar clips. Con Intro y sin valor se usa el de por defecto. También se abre mientras
+  escribes en otro cuadro, y «abrir» o «ver» delante del nombre encuentra cualquier ventana.
+- **Cambiar el tempo ya no descuadra los bucles**: se estiran solos. De los audios que no se sabe, un aviso ofrece «Estirar los audios».
+- **El tempo de un beat importado sale bien también en trap y drill**: con los platos en 3-3-2 leía dos tercios (142 como 94) y a veces lo daba por seguro. Medido con 39 beats hechos con el programa, de 13
+  estilos: antes fallaba en 6 y ahora en ninguno, salvo contarlo a la mitad o al doble. Con una voz sola sigue sin inventárselo: lo pregunta.
+- **Corregir un tempo mal medido no toca el audio**: si el programa oyó 70 y tu beat va a 140, escribe 140 y suena igual que antes. Si lo que querías era otra velocidad, hay un botón.
+- **Escribir, dar a Intro y seguir escribiendo** ya no corta ni silencia pistas, tampoco en el buscador del navegador de archivos.
+- **La letra a medias no se aplica sola**: si la copia automática coincidía con que estabas cambiando la letra entera, o cerrabas el panel, la canción se rehacía con media frase. Ahora solo entra con
+  «Aplicar», y si el programa se cierra, lo que llevabas escrito sigue ahí.
+- **Escribiendo, nada te quita el sitio**: F5, F7 y F9 esperan, y al cerrar el buscador con Escape sigues en el mismo cuadro y en la misma letra.
+- **El buscador entiende el valor escrito detrás**: «tema claro», «añadir efecto delay». Y «guardar como» guarda la canción con otro nombre.
+- **Cambiar la tonalidad ofrece llevar la música**: «Pasar la música a La menor», y también el autotune. Con un audio importado, «Que el audio pase a Si menor».
+- Escape en «Cambios sin guardar» es Cancelar.
+- **Menú «Archivo»** con Nuevo, Abrir, Guardar, Importar y Exportar, y botones para la Playlist (F5), el piano roll (F7) y el mezclador (F9).
+- **Escape cierra las ventanas sueltas**, y ya no borra la letra que estabas escribiendo.
+- **Al acabar la canción, la reproducción para sola** cuando se apaga lo último, menos grabando o en bucle.
+- En el piano roll, arrastrar en el carril de velocidad cambia todas las notas por las que pasas, y los nombres de la batería se leen con cualquier tema.
+- El menú Ventanas trae delante la ventana que estaba tapada, en vez de cerrarla.
+- Al importar, el tipo de pista se saca con palabras enteras: «Mi voz balada» es la voz principal y «Bajo la luna» no es un bajo.
+- Textos y botones enteros en el Inspector y en Mastering, también al 150 %. Si las pestañas no caben, se quedan con su icono y su nombre sale al pasar por encima.
+
+### Instrumentales
+- **Cambia solo lo que pides**: «cámbiame solo la batería, la quiero más agresiva» cambia la batería y nada más. Lo demás sigue nota a nota, también lo que retocaste a mano, y te lo dice.
+- **Otro tono sin volver a hacerla**: «pásala a la menor» mueve las mismas notas. Se quedan tus retoques, tus volúmenes y la automatización. Lo que hayas grabado encima no se toca, y hay un botón para moverlo
+  también.
+- **Quién suena en cada parte**: «sin batería en los versos», «el estribillo sin bajo», «solo piano en la intro». Al crearla, al cambiarla y en las canciones desde la letra.
+- **Una base a la medida de tu voz**: busca en qué golpes se apoya, se llame como se llame el archivo, y dura lo que la voz, con una entrada corta y un final. Si no lo oye claro, lo dice y la mueves con «Una
+  semicorchea antes» y «Una semicorchea después».
+- **«Que dure lo que mi voz»**: acorta la base, o repite lo que falta, hasta donde llega la voz.
+- Las partes que pones con el menú (Pre-estribillo, Drop, Instrumental...) cuentan también para la instrumental y conservan su nombre.
+- Al cambiar un instrumento cambia el nombre de su pista, si se lo había puesto el programa. Después de «cambia la guitarra por un piano», «baja el piano» la encuentra.
+- «Súbela dos semitonos» ya no cambia los efectos de las transiciones ni los golpes de batería.
+- **«Con batería otra vez»** devuelve lo que se había callado en una parte, y nada más. Y «solo la batería, más agresiva» cambia la batería.
+- **«Cambia todo menos la batería»**, «más alegre, menos el bajo»: lo que nombras se queda nota a nota y cambia lo demás. Antes le quitaba la batería.
+- «Otra parecida» no cambia los nombres de tus partes.
+
+### Canciones desde la letra, cantadas por ti
+- **Tu voz va con la canción**: si cambias el tempo, lo que has grabado se estira con ella sin cambiar de tono. Si quitas o añades una estrofa, o vuelves a la forma de la letra, cada frase se va con su verso.
+- **No se borra nada**: si quitas una parte (con el asistente, en la regla o en la letra), lo que cantabas ahí se queda callado en la pista «Versos quitados», con todas sus tomas. Si la vuelves a poner, vuelve
+  con su melodía y con tu voz.
+- **Otro tono sin volver a componerla**: se mueven las mismas notas, también las que pusiste a mano, y tu voz si quieres. Las partes que hayas repetido o movido se quedan donde están.
+- Mover una parte y devolverla a su sitio ya no corta el final de la frase de al lado. Si dos frases se montan, te lo dice.
+- Al volver a la forma de la letra se conserva cada estribillo que cantaste, y no una copia del primero. Lo que dices en la intro o al final se queda ahí.
+- **Te dice qué versos hay que volver a grabar** y los marca en la lista, y la nota más alta que enseña es la que se canta de verdad. Si un cambio saca de tono lo grabado, pregunta antes: «Subir también mi voz», «La grabo otra vez» o «Dejarla como está».
+- «Más triste», «más alegre» y parecidos ya no mueven el tempo ni los acordes de lo que ya has cantado.
+- Al repetir, mover o quitar una parte, tu frase se va entera con ella, aunque empiece un poco antes del compás.
+- **La melodía de guía**: al grabar o traer tu voz, un botón para callarla. Si sigue sonando encima, lo dicen «Escuchar la canción» y Exportar, con su arreglo.
+- **Voz de mujer o de hombre** con un botón, y te dice si llegas a las notas. La más alta y la más grave se pueden oír.
+- **Los coros, para que los cantes tú**: su melodía va en una pista aparte, callada. El autotune se pone en la pista de tu voz.
+- Si has movido muchas líneas de sitio, un aviso y no veinte iguales.
+
+### SURGE PRODUCER
+- Lo que te pregunta sobre la canción se contesta en la conversación, con botones o escribiéndolo, y la tarjeta dice que falta contestar. Si antes de contestar preguntas «¿se va a perder lo que he grabado?»,
+  te responde y la pregunta sigue ahí.
+- **Sigue el hilo**: «pero más alegre», «ahora está muy dura», «y la voz también», «que vuelva a sonar», «no, esa no».
+- **«¿Y si la lío?», «me da miedo que se borre»**: te dice qué pasa y no toca nada. Y «que caiga el beat en el segundo 30», «sube todo un tono, pero la voz no», «que en el estribillo haya más voces».
+- **Lo que es una queja ya no lo hace al revés**: «la voz satura» pregunta si se rompe en la grabación, y la repara o la baja; antes le ponía más saturación. «Que la voz suene lejos» la aleja.
+- «Quédate con la segunda toma», «mueve la voz medio segundo adelante», «que el beat se aparte cuando canto», «quiero sonar como Travis» (el estilo: su voz no se copia).
+- **«Deshaz» dice qué ha deshecho**, y el botón «Deshacer» de la conversación no se lleva lo que hayas hecho tú después.
+- «Escuchar la canción» lleva una sola barra de principio a fin.
+- **Un estilo basta para pedir una instrumental**: «trap oscuro a 140 con campanas», «R&B sensual», «balada con piano a 70», desde la pantalla de inicio o con una canción abierta (entonces pregunta si la
+  cambia o hace otra).
+- **Entiende mucho mejor cómo se habla en la calle**, en España y en América: jerga, faltas, frases a medias y conversaciones. Contesta a «¿qué has cambiado?», «no entiendo» o «¿eso qué es?», y a sus propias
+  preguntas escritas como salga («el segundo», «el que quieras»).
+- **Dobles y coros solo en una parte**: «dóblame la voz en el estribillo». Y recién hechos, «más bajitos».
+- **Graba solo un trozo**: «quiero repetir del 0:45 al 1:05». Empieza un poco antes y para solo.
+- «Deshaz todo lo que has hecho», «déjame la mezcla de cero», «ponla a 98» (que suene de verdad a 98), «abre Verano triste», «¿dónde está la carpeta?».
+- **Si no te entiende, te enseña lo más parecido que sabe hacer**, con botones que dicen qué va a pasar. Con una palabra que no conoce, propone lo que ha entendido y debajo otras cosas que podías querer decir.
+- **«Mézclala, con la voz bien delante»**: primero mezcla, después sube la voz sobre lo que haya quedado y al final masteriza. Antes la subía desde donde estaba, y la mezcla no se notaba.
+- «No, el último estribillo» o «no, en el puente» deshacen lo de antes y lo hacen en la otra parte.
+- «Adelanta la voz una semicorchea», «retrásala 1/8», «medio tiempo antes».
+- «Que no tenga intro», «sin final»: en una canción cantada se puede seguir cambiando después.
+- «Quita la guía» o «el sinte ese que suena a la vez que mi voz» callan la melodía de guía, y no tu voz.
+- «Llámala Vuelve», «¿se ha guardado?», «déjalo, que va muy lento».
 
 ### Exportar
 - **La versión web también saca la canción en MP3**, a 320, a 192 y en V0. Y el asistente, cuando se le pide.
-- En todas partes, la ventana dice antes cuánto va a ocupar y para qué sirve cada formato.
+- **Pistas por separado para mezclarlas fuera**: salen sin el máster, y juntas suenan como tu mezcla. Con una casilla se pasan también por él.
+- En todas partes, la ventana dice antes cuánto va a ocupar y para qué sirve cada formato. Y si cambias la canción después de exportarla, ya no enseña el «Verificado» de antes: te avisa.
 - **El archivo acaba cuando se apaga lo último que suena**: ya no sobran diez segundos de silencio al final.
 - Si al comprimirla en MP3 los picos se pasan del tope, la escribe otra vez un poco más baja, para que no suene rota.
 - Los MP3 que importas entran con toda su calidad: antes se redondeaban a 16 bits y, si iban muy fuertes, se recortaban sus picos.
@@ -31,6 +109,7 @@ SURGE en el teléfono, con una pantalla hecha para el dedo.
 ### Voz
 - El autotune puesto a mano entra en el tono de la canción, y no siempre en La menor. Si no se sabe cuál es, corrige al semitono más cercano.
 - Quitar silencios y respiraciones funciona también en una toma que ya has partido.
+- El tono en el que cantas se reconoce mejor: ya no confunde La mayor con Mi mayor, que solo se distinguen en una nota.
 
 ## 1.12.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0, no publicada)
 El asistente entiende como una persona, escucha la canción y arregla lo que falla con un botón.

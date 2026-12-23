@@ -11,7 +11,8 @@ Suelta en la ventana lo que tengas, o usa Importar (Ctrl+I): audios, una carpeta
 | M4A, AAC, OGG, OPUS, WMA, MP4, MOV, MKV, WEBM | En Windows, con Media Foundation. Si no puede, con las herramientas de "Audio desde enlaces" (se instalan desde el mismo aviso). En la web los abre el navegador |
 
 - **Un solo archivo** entra directo, en la pista y el sitio donde lo sueltas. Después se mide su tempo y su tonalidad. Si es lo primero de la
-  canción, la canción coge su tempo (con un botón para deshacerlo). Si la canción ya va a otro, un aviso ofrece **ajustar el audio** o
+  canción, la canción coge su tempo (con un botón para deshacerlo). Ese tempo y ese tono los pone el programa: si después pides una base para tu voz, manda lo que se oye en
+  ella. Si la canción ya va a otro, un aviso ofrece **ajustar el audio** o
   **poner la canción a su tempo**. Si el ritmo no se oye claro, lo dice y pregunta.
 - **Varios archivos** abren la ventana **Importar**: lista con casilla, escucha, forma de onda, nombre de pista, tempo, tonalidad y tipo de
   pista, y cuatro decisiones: una pista por archivo o uno detrás de otro, desde el principio o desde el cursor, qué tempo manda y si lo
@@ -51,16 +52,19 @@ En los clips MIDI, lo mismo se aplica a sus notas.
 - **Velocidad y tono** (`dsp/stretch`): de 25 % a 400 % y ±24 semitonos, por separado. Tres modos: *Ritmo* (conserva los golpes), *Voz* (conserva
   el timbre al cambiar el tono) y *Cinta* (velocidad y tono van juntos). El audio nuevo se calcula en segundo plano y mientras se sigue oyendo el
   anterior; el original nunca cambia y se puede volver a él. Una canción de 3 minutos en estéreo tarda entre 2 y 4 s (CPU de 4 núcleos).
-- **Ajustar al tempo**: mide el tempo y el primer tiempo fuerte, estira el clip al tempo de la canción (contando el doble y la mitad como el mismo
+- **Ajustar al tempo**: mide el tempo (de las lecturas posibles se queda con las que tienen los golpes en su rejilla de semicorcheas) y el primer tiempo fuerte, estira el clip al tempo de la canción (contando el doble y la mitad como el mismo
   ritmo) y coloca ese primer tiempo en su compás.
 - **Unir** crea un solo audio por pista con huecos, fundidos y ganancias incluidos (`Audio/Unidos`).
 
 ## Tempo de la canción
-Clic derecho en el tempo de la barra superior: qué pasa al cambiarlo (mover los clips con los compases, moverlos **y estirar el audio**, o cambiar solo
-la cuadrícula), marcarlo con golpes y coger el tempo del clip elegido.
+Clic derecho en el tempo de la barra superior: qué pasa al cambiarlo (mover los clips y estirar los audios que ya iban al tempo, que es lo normal; moverlos **y estirar
+todo el audio**; o cambiar solo la cuadrícula), marcarlo con golpes y coger el tempo del clip elegido. De los audios que no se sabe si iban al tempo, un aviso ofrece «Estirar los audios», en el mismo
+paso de deshacer. Si se pasa al doble o a la mitad, o el tempo lo había puesto el programa al oír un solo audio, se entiende que se está corrigiendo la medida: no se estira nada (si es el único audio, su primer golpe vuelve a caer en un compás), y un botón
+lo hace si era lo que se quería (`edit::correctsTempo`).
 
 ## Partes
-Doble clic en la banda "Partes" marca una parte (intro, verso, estribillo...). Se arrastran, se copian con Ctrl y se duplican **con todas sus pistas**;
+Doble clic en la banda "Partes" marca una parte (intro, verso, estribillo...). Se arrastran, se copian con Ctrl y se duplican **con todas sus pistas** (en una canción desde la letra, cada frase cantada o grabada se va entera con su
+parte, aunque empiece antes del compás: `edit::beforeTimeEdit` y `edit::afterTimeEdit`);
 el menú permite insertar compases, borrar y cerrar el hueco, repetir en bucle, seleccionar sus clips y cambiar el nombre.
 
 ## Comandos

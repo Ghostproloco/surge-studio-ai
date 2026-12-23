@@ -118,14 +118,29 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | Mandar la canción o el proyecto con la hoja del sistema, o descargarlo | Probada manualmente | En Chromium, con la hoja simulada |
 | Ponerla en la pantalla de inicio | Implementada sin probar | Se ha visto la explicación, no la instalación |
 | Sonido: recuperarse de una interrupción, micrófono solo al grabar, interruptor de silencio | Implementada sin probar | Lo primero, parando el audio a mano en Chromium; lo del silencio solo existe en Safari |
-| En el ordenador no cambia nada | Probada manualmente | Dieciocho pantallas a 1440x900 comparadas píxel a píxel con las de antes |
+| La pantalla del teléfono no cambia la del ordenador | Probada manualmente | Dieciocho pantallas a 1440x900 comparadas píxel a píxel con las de antes |
 | En un iPhone, un iPad y un Android de verdad | Pendiente | Aquí no hay ninguno, ni Safari |
+
+## 1.13 · Instrumentales, tu voz en las canciones y el ordenador
+
+| Función | Estado | Comprobación real |
+|---|---|---|
+| Cambiar solo lo que se pide de una instrumental, otro tono sin rehacerla y quién suena en cada parte | Probada automáticamente y manualmente | Pruebas `beat_`; y en la app (Linux), por quien no las había hecho, sobre canciones de prueba |
+| Una base a la medida de una voz | Probada automáticamente | Con las 14 voces hechas con el programa: en su tiempo en todas (antes, dos fuera). Sin probar con la voz de una persona |
+| Tu voz grabada sigue a la canción: otro tempo, otro tono, una estrofa que se va y vuelve, partes movidas, vuelta a la forma de la letra | Probada automáticamente y manualmente | Veintitrés pruebas en `test_song_recorded.cpp`, que miran que cada frase caiga en su verso; y en la app, con una voz de prueba en la que cada sílaba lleva su marca: 177 de 177 en su sitio al quitar una estrofa y devolverla, y al mover una parte y devolverla. Sin medir en el WAV exportado ni con la voz de una persona |
+| El tempo de un beat importado | Probada automáticamente | Pruebas `tempo_` y `beat_audio_tempo_tono_y_mezcla`. Con 39 beats de 13 estilos: antes, seis a un tempo que no era; ahora, ninguno (siete, a la mitad o al doble). Sin medir con discos comerciales |
+| Cambiar el tempo con audio dentro: los bucles se estiran, corregir la medida no toca el audio | Probada automáticamente y manualmente | Pruebas `un_bucle_sigue_el_tempo` y `corregir_el_tempo_medido`; y en la app |
+| Buscador, atajos, Escape, menús y final de la canción | Probada automáticamente y manualmente | Pruebas `atajos_`; y en la app, a varios tamaños y en los dos temas |
+| Pistas por separado que suman la mezcla | Probada manualmente | Exportadas en la app y sumadas: a −142 dB de la mezcla sin máster |
+| MP3 en el navegador y en el móvil | Probada manualmente | En Chromium, a 390x844: 55 s a 320 kb/s, −13,6 LUFS y pico −0,8 dBFS |
+| Frases que el asistente no había visto nunca | Probada manualmente | 77 de 120 bien entendidas o preguntadas con sentido, escritas y juzgadas por quien no conoce el código. Las 43 que fallaron se arreglaron después y están en el banco 15, con otras cien escritas al repasarlo. Sin probar con personas de fuera |
+| Escribir una letra a medias sin que se aplique sola, y que siga ahí si el programa se cierra | Probada manualmente | En la app: con la copia automática en marcha, y cerrándola a la fuerza |
 
 ## 1.12 · El asistente que entiende y escucha
 
 | Función | Estado | Cómo se comprobó |
 |---|---|---|
-| Entender lo que se pide, con faltas y dictado, y seguir la conversación | Probada automáticamente | Prueba `producer_frases`: más de 1.400 frases en nueve bancos, ninguna falla. Sin probar con personas que no la conozcan |
+| Entender lo que se pide, con faltas y dictado, y seguir la conversación | Probada automáticamente | Prueba `producer_frases`: más de 4.200 frases en dieciséis bancos, ninguna falla. Sin probar con personas que no la conozcan |
 | Escuchar la canción: qué está bien, qué no y dónde | Probada automáticamente | Pruebas `producer_escucha_`: una canción sana sin ningún aviso y la misma con veinticuatro fallos puestos a propósito, uno cada vez, todos encontrados. Seis canciones cantadas y catorce instrumentales del programa, sanas |
 | Arreglar con un botón o todo de una vez, volver a escuchar y deshacer | Probada manualmente | En la app (Linux), con una canción estropeada a propósito: la voz pasa de 25 a 53 sobre 100, deja de pasarse del tope y queda a −14,1 LUFS; «Deshacer» la deja como estaba |
 | La mezcla automática no empeora lo que ya estaba bien | Probada automáticamente | Pruebas `producer_mezcla_automatica_`; y medido con la escucha del programa: reggaetón y trap cantados, que antes bajaban de 57 a 35 y de 67 a 45 sobre 100, se quedan en 57 y 67. Voz y beat importados: de 34 a 56 |

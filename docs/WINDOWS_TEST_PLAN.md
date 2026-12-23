@@ -10,7 +10,7 @@ pero las pruebas deben hacerse sobre copias.
 ## 0. Informe de diagnóstico (lo primero)
 
 1. Abre `SurgeStudio.exe`.
-2. Menú principal (logo SURGE, arriba a la izquierda) > **Diagnóstico del sistema...** (o Ctrl+K y escribe `diag`).
+2. Menú del engranaje (arriba a la derecha) > **Diagnóstico del sistema...** (o Ctrl+K y escribe `diag`).
 3. Se crea `Documentos\SURGE STUDIO AI\SURGE_WINDOWS_DIAGNOSTICS.txt` y se abre la carpeta.
 4. Comprueba que no aparece tu nombre de usuario ni tu carpeta personal (deben salir `<usuario>` y `%USERPROFILE%`).
 5. Las 6 autopruebas deben salir OK. Si "ruta larga" falla, el informe dice si `LongPathsEnabled` está desactivado.
@@ -22,7 +22,7 @@ pero las pruebas deben hacerse sobre copias.
 |---|---|
 | SmartScreen | Avisa (sin firma): "Más información" > "Ejecutar de todas formas" |
 | Pantalla de inicio | "Tarjetas gráficas" lista tu GPU real con su memoria; "Sistema" dice Windows 10 u 11 con la compilación |
-| Menú principal > Apariencia | Los 6 temas cambian al instante y se mantienen al reiniciar; en Studio Light el reloj y los faders se leen bien |
+| Menú del engranaje > Apariencia y luces... | Los 6 temas cambian al instante y se mantienen al reiniciar; en Studio Light el reloj y los faders se leen bien |
 | Escala 100/125/150 % de Windows | Textos nítidos, nada cortado |
 
 ## 2. Atajos
@@ -30,6 +30,9 @@ pero las pruebas deben hacerse sobre copias.
 1. Importa un audio, súbele el volumen 3 dB.
 2. Abre SURGE PRODUCER y escribe algo en el cuadro.
 3. Ctrl+Z: solo borra lo escrito. Ctrl+Alt+Z: deshace el cambio de volumen. Ctrl+S guarda.
+4. Con un clip elegido, Ctrl+K y escribe `smlf`: la canción no cambia.
+5. F5, F7 y F9 enseñan y esconden la Playlist, el piano roll y el mezclador.
+6. Escape cierra Exportar, Mastering y las demás ventanas sueltas.
 
 ## 3. Audio
 
@@ -130,6 +133,9 @@ pero las pruebas deben hacerse sobre copias.
 5. Mientras canta, cambia un verso y mueve otra cosa de la canción. Al acabar, lo tuyo sigue y ese verso queda pendiente.
 6. **Escúchala**: si se entiende la letra, si suena a esa persona y si hay algo metálico. Prueba «otra toma» en el peor verso.
 7. Pon una base tuya (un MP3), borra la instrumental de SURGE y canta encima: la voz debe quedar a la altura de la música, ni enterrada ni gritando.
+8. Importa una nota de voz y pide una base de reguetón: dura lo que la voz, la voz entra detrás de la entrada y cae con el bombo.
+9. Retoca una nota de la melodía y pide «cámbiame solo la batería, más agresiva»: tu nota sigue. Pide «pásala a la menor» y deshaz: vuelve todo de una vez. Pide «sin batería en los versos»: calla solo ahí.
+10. En una canción desde la letra, elige «La canto yo», graba dos versos y pide «más lenta»: lo grabado va con ella, sin cambiar de tono. Quita una estrofa: cada frase sigue con su verso.
 
 ### El asistente (1.12)
 1. Abre una canción tuya con tu voz y pulsa el botón de la estrella > «Escuchar la canción». Lee lo que dice y **escucha si tiene razón**: apunta lo que se invente y lo que se le escape.

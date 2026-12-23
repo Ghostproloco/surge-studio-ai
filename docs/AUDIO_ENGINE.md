@@ -74,7 +74,9 @@ reordenar pistas.
 - Se escribe en `.part` y se renombra de forma atómica.
 - Verificación: se vuelve a abrir el archivo y se comprueban duración, canales, frecuencia,
   que no esté vacío y que el pico coincida con lo renderizado (teniendo en cuenta el recorte).
-- Pistas por separado: se renderiza cada pista en solo, con el mismo master.
+- Pistas por separado: cada pista sola, con sus efectos, sus envíos y sus buses, sin los efectos ni el volumen del máster (una casilla lo lleva).
+  Sumadas dan la mezcla sin máster: si un bus tiene un efecto que responde a lo que le llega (compresor, puerta, de-esser, saturación, limitador), la pista lleva la
+  ganancia que le toca con la canción entera (`RenderGraph::whole`).
 - **MP3** (v1.0, `services/export/mp3_writer.cpp`): LAME 3.100 cargado en tiempo de ejecución
   (`dlopen`/`LoadLibraryW`, y en la web otro módulo de WebAssembly; sin cabeceras ni enlace). CBR 320/192 o VBR V0 (`vbr_mtrh`), calidad 2, estéreo
   conjunto. Entrada en coma flotante recortada a ±1; trozos de 8192 muestras. Frecuencias de MP3: 32/44,1/48 kHz;

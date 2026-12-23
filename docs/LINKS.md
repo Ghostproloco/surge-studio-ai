@@ -4,7 +4,7 @@ Pegar uno o varios enlaces, bajar su audio en WAV o MP3 y usarlo en la canción 
 para vídeos propios o con permiso de su dueño. Todo ocurre en el equipo: no se sube audio a ningún sitio.
 
 ## Qué hace la persona
-1. **Audio desde enlaces**, en la pantalla de inicio o en el menú principal (o Ctrl+K y «enlaces»). La primera vez se instalan las herramientas: 91 MB de pypi.org, 242 MB en disco.
+1. **Audio desde enlaces**, en la pantalla de inicio o en el menú Archivo (o Ctrl+K y «enlaces»). La primera vez se instalan las herramientas: 91 MB de pypi.org, 242 MB en disco.
 2. Pega los enlaces, juntos o de uno en uno. Una lista de reproducción enseña sus vídeos para marcar los que se quieren.
 3. Dice **de quién es el audio**: suyo, con permiso por escrito o con licencia abierta. Sin eso no se baja nada, ni se visita la web.
 4. Elige WAV o MP3 y, si quiere, la voz sola, la música sola o la voz sin ruido (con el separador del programa, en su ordenador).

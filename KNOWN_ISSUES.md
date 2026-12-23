@@ -44,7 +44,7 @@
 30. Los parámetros de los efectos no se pueden automatizar todavía; no hay sidechain; los buses salen siempre al master (sin bus a bus); no hay preajustes guardados por el usuario.
 31. Las colas de reverb y delay se vacían al empezar a reproducir; si se salta a otra posición con la reproducción en marcha, la cola sigue sonando sobre la nueva posición.
 32. Cambiar la sincronía del delay (o el tempo) cambia el tiempo de golpe: puede oírse un pequeño salto en los ecos.
-33. Exportar pistas por separado: cada archivo lleva su pista con sus efectos y los retornos de los buses a los que envía; los buses no tienen archivo propio.
+33. Exportar pistas por separado: cada archivo lleva su pista con sus efectos y los retornos de los buses a los que envía; los buses no tienen archivo propio. Salen sin el máster, con una casilla para llevarlo. Sumadas dan la mezcla, salvo si un bus lleva un plugin VST3, un autotune o un limitador true peak.
 34. Un proyecto que usa efectos, envíos o buses se guarda en el formato 2: la versión 0.3 no lo abre (avisa de versión no compatible).
 35. Rendimiento medido en el contenedor de desarrollo (Xeon 2,1 GHz, un núcleo): 32 pistas con 5 efectos cada una, 2 buses con reverb y delay y 3 efectos en el master = 17,5 % de un núcleo (5,7 veces tiempo real). En la web (WebAssembly, sin hilos) cuesta más; sin medir en móviles reales.
 
@@ -92,7 +92,7 @@
 67. Los archivos de las pistas separadas de un proyecto sin guardar van a `Proyectos/Pistas separadas`; al guardar el proyecto se copian como el resto del audio importado solo si está activado "Copiar audio importado al proyecto al guardar".
 
 ## Piano roll, MIDI, instrumentos y VST3 (v0.9)
-68. Cambiar el tempo (BPM) no mueve las notas: las posiciones se guardan en muestras, como los clips de audio.
+68. Resuelto en 1.10.0-alpha.1: al cambiar el tempo, las notas y los clips se mueven con los compases (`docs/EDITING.md`).
 69. Las notas tocadas con el teclado del ordenador mientras se graba quedan con un error de unos ±16 ms (un fotograma de la interfaz) más la latencia de salida, que no se compensa. Durante la cuenta previa las notas en vivo no suenan.
 70. Importar `.mid`: los cambios de tempo del archivo se ignoran (se usa el tempo del proyecto); formato 2 no se admite; controladores (pedal, pitch bend, cambios de programa) se descartan.
 71. **Entrada MIDI por hardware PENDIENTE** (teclados USB): solo teclado del ordenador y ratón.
@@ -199,7 +199,7 @@
 150. M4A, OGG, WMA y vídeos se abren con lo que trae Windows; sin probar allí. En Linux hacen falta las herramientas de enlaces.
 151. Al poner el primer efecto en una pista que mezcla clips mono y estéreo, los clips mono suben 3 dB: sin efectos cada clip usa su ley de panorama y con efectos la pista entera usa la de estéreo. Viene de la 1.0
      y no se ha cambiado para no alterar las canciones ya mezcladas.
-152. El tempo de un audio se detecta bien si hay golpes claros. Con voz sola o ambientes puede no salir: entonces lo pregunta.
+152. El tempo de un audio se detecta bien si hay golpes claros. A veces lo cuenta a la mitad o al doble (una balada a 68, a 136): se corrige escribiendo el otro, y el audio no cambia. Con voz sola o ambientes puede no salir: entonces lo pregunta. El golpe en que se apoya una voz se busca aparte: con las 14 voces hechas con el programa acierta; con voces de personas no se ha probado. Con dos de ellas (un corrido) el tempo no sale, y lo pregunta.
 153. Estirar mucho (más del doble o menos de la mitad) se nota. Para ritmos usa «Ritmo»; para voces, «Voz».
 154. Una voz terminada se mejora volviendo a entrenar desde el principio, no desde la anterior. La anterior se guarda, pero no se aprovecha para ir más rápido.
 
@@ -210,15 +210,17 @@
 157. Cantar en la CPU tarda alrededor de 1,1 s por segundo de voz, o más si el ordenador está ocupado. Sin probar en Windows ni con tarjeta gráfica.
 158. La letra la pone la persona: SURGE no escribe letras. Está pensado para español; una letra entera en inglés no se canta bien.
 159. Una canción cantada a la que se le quitan, repiten o mueven partes con las herramientas de tiempo suena bien, pero no se puede cambiar (otro estilo, otra letra, otra voz) sin que vuelva a la forma de su letra: lo pregunta antes. Los versos que siguen en su sitio sí se pueden volver a cantar sueltos. Los puntos de automatización de volumen de las voces no se mueven con ellas.
-160. Cambiar el tempo del proyecto con las voces ya cantadas obliga a cantarlas otra vez. No hay cambios de tempo ni de tono a mitad de canción.
-161. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
-162. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.
-163. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.
-164. Versión web: en un móvil la memoria se acaba antes. Una canción con doce audios de tres minutos ocupa unos 1,4 GB (medido en Chromium emulando un iPhone; en uno de verdad, sin probar) y el teléfono puede cerrar la página. Desde la 1.13.0-alpha.1 avisa al pasar de unos 15 minutos de audio estéreo y guarda una copia a los cuatro segundos de cada cambio, así que al volver a entrar se recupera; que la canción ocupe menos queda para la 1.14.
-165. Versión web: el sonido y el dibujo comparten hilo. En un equipo lento, o sin tarjeta gráfica, puede haber tirones al reproducir (en las pruebas, sin gráfica y con ocho pistas, un 14 % del tiempo). Subir el búfer a 4096 ayuda.
+160. Cambiar el tempo del proyecto estira las voces ya cantadas. Si suena raro, se pueden cantar otra vez a ese tempo. No hay cambios de tempo ni de tono a mitad de canción.
+161. Al rehacer entera la música de una canción («más triste», otro estilo) se pierde el volumen dibujado en sus pistas, por ejemplo la batería callada en los versos. Al cambiar de tono o de tempo, no.
+     Si una estrofa que se quitó vuelve con otros acordes u otros compases, no recupera su melodía; tu voz sigue guardada en «Versos quitados».
+162. Versión web: el tope de memoria del navegador es de 2 GB. Una canción con unas dos horas de audio en total no cabe. En la web no hay plugins ni nada de lo que necesita el motor de voz: enlaces, entrenar, convertir y separar pistas.
+163. Versión web: Safari puede borrar lo guardado si pasan siete días sin entrar, salvo que la app esté en la pantalla de inicio. Conviene descargar los proyectos. Sin probar en Safari, Firefox ni un móvil de verdad.
+164. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.
+165. Versión web: en un móvil la memoria se acaba antes. Una canción con doce audios de tres minutos ocupa unos 1,4 GB (medido en Chromium emulando un iPhone; en uno de verdad, sin probar) y el teléfono puede cerrar la página. Desde la 1.13.0-alpha.1 avisa al pasar de unos 15 minutos de audio estéreo y guarda una copia a los cuatro segundos de cada cambio, así que al volver a entrar se recupera; que la canción ocupe menos queda para la 1.14.
+166. Versión web: el sonido y el dibujo comparten hilo. En un equipo lento, o sin tarjeta gráfica, puede haber tirones al reproducir (en las pruebas, sin gráfica y con ocho pistas, un 14 % del tiempo). Subir el búfer a 4096 ayuda.
 
 ## El asistente que escucha (1.12.0-alpha.1)
-166. Lo que dice al escuchar una canción sale de medidas y reglas, no de un oído. Están probadas con canciones hechas con el programa y con fallos puestos a propósito, no con discos comerciales ni con técnicos: si algo te suena bien, hazte caso a ti.
-167. Escuchar tarda: oye la canción entera, y las tomas de voz aparte. En el equipo de desarrollo (cuatro núcleos compartidos), una canción de 53 segundos con 16 pistas tardó unos 20. En la web, más, pero se puede seguir trabajando.
-168. Si en un móvil se pierde parte de la música, avisa pero no dice qué pista es ni puede arreglarlo: casi siempre es un audio con los dos lados en contra.
-169. Un hueco en silencio de más de dos segundos y medio se señala aunque esté puesto a propósito.
+167. Lo que dice al escuchar una canción sale de medidas y reglas, no de un oído. Están probadas con canciones hechas con el programa y con fallos puestos a propósito, no con discos comerciales ni con técnicos: si algo te suena bien, hazte caso a ti.
+168. Escuchar tarda: oye la canción entera, y las tomas de voz aparte. En el equipo de desarrollo (cuatro núcleos compartidos), una canción de 53 segundos con 16 pistas tardó unos 20. En la web, más, pero se puede seguir trabajando.
+169. Si en un móvil se pierde parte de la música, avisa pero no dice qué pista es ni puede arreglarlo: casi siempre es un audio con los dos lados en contra.
+170. Un hueco en silencio de más de dos segundos y medio se señala aunque esté puesto a propósito.

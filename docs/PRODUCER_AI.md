@@ -13,11 +13,20 @@ Un solo intérprete, de reglas propias, al instante (menos de 1 ms por frase):
 | `language_words.cpp` | De letras a palabras: faltas («boz»), palabras pegadas («alavoz») o partidas («mas teriza»), verbos conjugados, números con letras. |
 | `language_read.cpp` | Parte la petición en trozos de una idea, sabe de qué pistas y de cuánto se habla, sigue la conversación y prueba las reglas en orden. |
 | `language_mix.cpp`, `language_voice.cpp`, `language_music.cpp`, `language_project.cpp` | Las reglas, por temas. |
+| `language_talk.cpp` | El hilo: cuando una frase solo se entiende con lo de antes («pero más alegre», «con batería otra vez», «y la voz también»), una queja o un porqué en vez de una orden. |
+| `similar.cpp` | Cuando no lo entiende, lo más parecido que ya sabe hacer. |
 
 - **Conversación** (`lang::Talk`): «un poco más», «te has pasado», «lo mismo en los coros», «no, tres», «sí, dale». Con una propuesta delante, la cambia; ya hecha, sigue desde ahí.
+- **El porqué no es una orden**: «baja el piano, porque me tapa la voz» baja el piano y nada más.
+- **Lo que se quitó vuelve igual que se fue** (`Reader::comesBack`): si estaba callado en una parte, suena otra vez ahí (`section.restore`); si estaba en silencio o con otra pista en solo, se quita eso.
 - **Lo dudoso se pregunta.** Cada regla marca las palabras que ha tenido en cuenta. Si queda alguna sin explicar, o una se ha corregido por parecido y no porque suene igual,
   la propuesta se confirma siempre, también con «Preguntarme antes de cambiar nada» quitado, y se dice qué palabra ha sido.
 - **Lo que falta se pregunta con botones**, y cada botón es otra petición de verdad.
+- **Lo que no entiende se contesta con lo más parecido que sí sabe hacer** (`similar.*`): «esa guitarra me ta dando dolor de cabeza» ofrece bajarla o quitarle dureza. Compara la petición con unas dos mil
+  frases de los bancos (`known_phrases.inc`, que escribe `tools/producer/make_known.py`): por palabras y por trozos de palabra, sin la pista ni la parte, que se ponen después. En cada botón va lo que haría en
+  esa canción, y solo salen las que ahí se pueden hacer del todo. Si se parece poco, no se ofrece. En una propuesta con una palabra sin explicar, salen debajo: «Si no era eso, ¿era algo de esto?».
+- **Una mezcla y algo más** («mézclala, con la voz bien delante»): primero la mezcla, después lo pedido, sumado a lo que ella deje, y el máster al final, con todo ya en su sitio (`Reader::afterMix`).
+- **La melodía de guía** de una canción desde la letra tiene su propio nombre («la guía», «el sinte ese que suena a la vez que mi voz»): no se confunde con la voz ni con la melodía de la instrumental.
 - Las letras y los enlaces no se parten: una letra abre «Canción desde la letra» con el estilo puesto (decir que es suya y crearla le toca a la persona); un enlace, «Audio desde enlaces».
 - Lo que no se puede hacer se dice, con lo más parecido que sí.
 
@@ -26,8 +35,9 @@ Para que entienda una palabra nueva casi siempre basta con ponerla en su fila de
 ## Lo que hace
 
 Órdenes de la paleta. Las de mezcla y partes están en `ui/producer/producer_commands.cpp` y sus cuentas, en `services/producer/mix_moves.*` (funciones puras sobre `Project`):
-`fx.remove|bypass|nudge|set|copy`, `tone.shape|master`, `track.sidechain|instrument|nudge_volume|fill|select_clips`, `section.go|loop|gain|gain_all|solo|drop|repeat|copy|halve|delete|ramp`,
-`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `producer.level|listen`, `view.theme|accent|size`.
+`fx.remove|bypass|nudge|set|copy`, `tone.shape|master`, `track.sidechain|instrument|nudge_volume|fill|select_clips`, `section.go|loop|gain|gain_all|solo|drop|restore|repeat|copy|halve|delete|ramp`,
+`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `project.rename|open_recent|folder|where`, `mixer.reset`, `producer.undo_all`, `vocal.parts_in|parts_level` (las voces recién creadas, solo en unas partes o a otro volumen), `take.choose|delete` (qué toma suena), `record.span` (grabar
+solo un trozo), `beat.fit_voice` (la base, lo que dura la voz), `voice.nudge` (la voz, una semicorchea antes o después), `producer.level|listen`, `view.theme|accent|size`.
 
 La ventana es `ui/producer/producer_panel.cpp` y sale también en la pantalla de inicio. Lo que solo mira o abre algo se hace al momento; lo demás se enseña antes. Varias cosas van en un
 paso de deshacer. Si se para a medias, lo que se calló para exportar vuelve a sonar.
@@ -48,16 +58,18 @@ oye) y por qué importa, y cada cosa lleva el botón que la arregla. «Arreglar 
 - **Cuál suena más fuerte** (`producer.listen pistas`): mide cada pista sola, con sus efectos y su fader, y las ordena.
 - **`ear_opinion.cpp`, las reglas.** Cada hallazgo es una frase, su porqué, dónde pasa y las órdenes de la paleta que lo arreglan. Lo que no puede arreglar el programa no lleva botón. Se avisa de: solos
   puestos, saturación, voz tapada o demasiado delante, voz sin tratar, golpes, ruido, eses, desafinación, autotune en otro tono, estribillo que no levanta, silencios, huecos, final cortado, graves y agudos,
-  lo que se pierde en mono y el volumen para publicar.
+  lo que se pierde en mono, la melodía de guía encima de la voz y el volumen para publicar.
 - **Los umbrales** se eligieron con catorce instrumentales y seis canciones cantadas hechas con el programa, y con una canción sintética estropeada de veinticuatro maneras (`test_producer_ear.cpp`): encuentra
   cada fallo y en las sanas no avisa de nada. Son reglas, no un oído: no están contrastadas con discos comerciales ni con técnicos.
 - Solo se puede arreglar lo último que ha escuchado, o la lista de antes si se deshace hasta ella. Si un arreglo se deshace, su hallazgo vuelve a salir pendiente.
-- **`replies.*`, las respuestas cortas**: cuáles de la lista («lo primero», «lo del ruido», «todo menos masterizar») y pedir que pare o que se calle mientras trabaja. Van antes que `language.*`.
+- **`replies.*`, las respuestas cortas**: cuáles de la lista («lo primero», «lo del ruido», «todo menos masterizar») pedir que pare o que se calle mientras trabaja, y contestar a una pregunta con botones
+  (`App::producerQuestion`, `replies::choice`): hasta que se contesta, la tarjeta dice que falta. Si en vez de contestar se pregunta si se va a perder lo grabado (`replies::fearsLoss`), se responde y la
+  pregunta sigue en pie; pedir otra cosa la retira. Van antes que `language.*`.
 
 ## Los bancos de frases (`tests/data/producer_*.tsv`)
 
 `surge_tests producer_frases` pasa todos los bancos y dice qué frases fallan, qué se esperaba y qué hace. Para mirar unas frases sin juzgarlas:
-`SURGE_FRASES=mis_frases.tsv surge_tests producer_mirar`. El formato está al principio de `tests/unit/test_producer_language.cpp`. Toda frase que alguien haya dicho y no saliera bien va a un banco.
+`SURGE_FRASES=mis_frases.tsv surge_tests producer_mirar`. El formato está al principio de `tests/unit/test_producer_language.cpp`. Toda frase que alguien haya dicho y no saliera bien va a un banco. Después de tocar un banco se vuelve a escribir la lista de frases conocidas: `python3 tools/producer/make_known.py`.
 
 ## Un modelo de lenguaje en tu ordenador (opcional)
 
