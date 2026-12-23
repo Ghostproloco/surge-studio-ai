@@ -10,6 +10,8 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 - **Escuchar la canción**: la oye entera y te dice qué está bien y qué no, en qué segundo (se pulsa y se oye) y por qué importa. Si la voz se entiende, si se rompe, si el estribillo levanta, si hay ruido,
   si el autotune va en otro tono, si en un móvil se pierde algo o no se oye el 808, si le falta masterizar. También mide cuál es la pista que más suena.
 - **Cada cosa se arregla con su botón, y «Arreglar todo» las arregla de una vez**: después la vuelve a escuchar y cuenta qué ha cambiado («la voz se entiende mejor: de 25 a 53 sobre 100»). Todo se deshace.
+  También hablando: «arréglalo porfa», «arregla lo primero», «todo menos lo de masterizar».
+- Mientras trabaja se para con cualquier manera de decirlo, y lo que toques tú en ese rato tiene su propio paso de deshacer.
 - La ventana es nueva: cada propuesta es una tarjeta con lo que va a hacer, cómo va y su «Deshacer». Se abre también desde el inicio, y en estrecho cabe entera.
 - También cambia el aspecto: «pon el tema oscuro», «las luces al ritmo de la música», «haz la letra más grande».
 - Los acordes se pueden dictar con comas: «haz una progresión de Am, F, C y G».
@@ -36,8 +38,9 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 - Si el disco de la canción no está conectado al recuperarla, lo dice y espera. La toma que quedó a medias en él no se olvida.
 - Al exportar pistas sueltas o un clip, avisa de los audios que faltan en lo que se exporta, y solo de esos.
 - Las notas copiadas a una canción de otra frecuencia (44,1 y 48 kHz) caen en su compás.
-- Con una pregunta delante, las teclas ya no tocan la canción de detrás. La copia interna de recuperación no sale en Recientes.
+- Con una pregunta delante, o escribiéndole al asistente cuando abre otra ventana, las teclas ya no tocan la canción de detrás. La copia interna de recuperación no sale en Recientes.
 - Exportar justo después de cambiar una afinación o una limpieza espera a que esté hecha.
+- **Si lo exportado se pasa del tope, lo dice claro: sonará roto.** Y el asistente ofrece arreglarlo y sacarlo otra vez.
 
 ### También
 - **Las instrumentales con sub limpio (reggaetón romántico, trap melódico, R&B) se oyen también en un móvil**: el bajo lleva armónicos, con los mismos graves y el mismo volumen.
@@ -47,6 +50,7 @@ El asistente entiende como una persona, escucha la canción y arregla lo que fal
 - «Quitar silencios», «Bajar respiraciones» y las demás no dejan un paso de deshacer si no había nada que hacer.
 - Si limpiar, afinar o estirar un audio no se puede calcular, el aviso lleva «Volver a intentarlo».
 - El autotune, sin la tonalidad puesta, corrige al semitono más cercano en vez de llevar la voz a La menor.
+- Un golpe suelto en la voz («p», un clic) ya no impide que la música se aparte mientras se canta.
 - En «Voz inteligente», cambiar dos opciones seguidas propone la cadena de las dos.
 
 ### Versión web

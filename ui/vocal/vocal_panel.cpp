@@ -44,6 +44,29 @@ std::string num(const char* f, double v) {
     return comma(b);
 }
 
+// Lo que hace una cadena, dicho para quien no sabe de efectos.
+std::string plainly(const std::vector<Effect>& chain) {
+    std::vector<std::string> v;
+    bool eq = false;
+    for (const Effect& e : chain) {
+        const char* t = nullptr;
+        switch (e.type) {
+            case FxType::Eq: t = eq ? "le doy claridad" : "le quito los graves que sobran", eq = true; break;
+            case FxType::Compressor: t = "igualo lo fuerte y lo flojo"; break;
+            case FxType::DeEsser: t = "suavizo las eses"; break;
+            case FxType::Gate: t = "callo el ruido entre frases"; break;
+            case FxType::Saturation: t = "le doy calor"; break;
+            case FxType::Tune: t = "la afino"; break;
+            case FxType::Reverb: case FxType::Delay: t = "le pongo espacio"; break;
+            default: break;
+        }
+        if (t && std::find(v.begin(), v.end(), t) == v.end()) v.push_back(t);
+    }
+    std::string s;
+    for (size_t i = 0; i < v.size(); ++i) s += (i == 0 ? "" : i + 1 == v.size() ? " y " : ", ") + v[i];
+    return s.empty() ? "no necesitaba nada" : s;
+}
+
 std::string clock(double s) {
     char b[32];
     const int m = int(s / 60);
@@ -145,7 +168,7 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
             if (fromCmd) producerSay("No pude analizar '" + name + "': " + report->error, kRed), producerMissed();
             return;
         }
-        if (fromCmd) producerSay("Análisis de la voz de '" + name + "':", kGreen, vocal::describe(*report));
+        if (fromCmd && !vocal_.applyWhenReady) producerSay("Así está «" + name + "»:", kGreen, vocal::describe(*report));
         if (std::string e; std::exchange(vocal_.replan, false) && !vocal_.applyWhenReady) vocalReplan(e);   // se han cambiado las opciones mientras tanto
         if (!std::exchange(vocal_.applyWhenReady, false)) return;
         std::string err;
@@ -153,11 +176,8 @@ bool App::vocalStart(const std::string& trackId, bool withPlan, bool apply, std:
             vocal_.error = err;
             if (fromCmd) producerSay("No pude poner la cadena: " + err, kRed), producerMissed();
         } else if (fromCmd && vocal_.plan) {
-            std::vector<std::string> lines = vocal_.plan->notes;
-            if (vocal_.plan->simulated)
-                lines.push_back("Comprobado: " + num("%.1f LUFS", report->lufs) + " -> " + num("%.1f LUFS", vocal_.plan->lufsAfter) + ", dinámica " + num("%.0f dB", report->dynamicsDb) + " -> " +
-                                num("%.0f dB.", vocal_.plan->dynamicsAfter));
-            producerSay("Cadena puesta en '" + name + "':", kGreen, lines);
+            producerSay("A «" + name + "»: " + plainly(vocal_.plan->chain) + ". Todo a su medida.", kGreen);
+            producer_.log.back().options = {{"Ver los detalles", "abre voz inteligente"}};
         }
     }, [this](const std::string& why) { vocal_.running = false, vocal_.error = why, producerMissed(); });
     return true;

@@ -112,6 +112,7 @@ add_library(surge_core STATIC
     services/producer/language_mix.cpp
     services/producer/language_voice.cpp
     services/producer/ear.cpp
+    services/producer/replies.cpp
     services/producer/ear_opinion.cpp
     services/producer/language_music.cpp
     services/producer/language_project.cpp
@@ -413,6 +414,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_producer_language.cpp
         tests/unit/test_producer_moves.cpp
         tests/unit/test_producer_ear.cpp
+        tests/unit/test_producer_replies.cpp
         tests/unit/test_shortcuts.cpp
         tests/unit/test_compute.cpp
         tests/unit/test_theme.cpp

@@ -51,7 +51,8 @@ oye) y por qué importa, y cada cosa lleva el botón que la arregla. «Arreglar 
   lo que se pierde en mono y el volumen para publicar.
 - **Los umbrales** se eligieron con catorce instrumentales y seis canciones cantadas hechas con el programa, y con una canción sintética estropeada de veinticuatro maneras (`test_producer_ear.cpp`): encuentra
   cada fallo y en las sanas no avisa de nada. Son reglas, no un oído: no están contrastadas con discos comerciales ni con técnicos.
-- Solo se puede arreglar lo último que ha escuchado. Si un arreglo se deshace, su hallazgo vuelve a salir pendiente.
+- Solo se puede arreglar lo último que ha escuchado, o la lista de antes si se deshace hasta ella. Si un arreglo se deshace, su hallazgo vuelve a salir pendiente.
+- **`replies.*`, las respuestas cortas**: cuáles de la lista («lo primero», «lo del ruido», «todo menos masterizar») y pedir que pare o que se calle mientras trabaja. Van antes que `language.*`.
 
 ## Los bancos de frases (`tests/data/producer_*.tsv`)
 

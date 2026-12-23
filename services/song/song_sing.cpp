@@ -91,18 +91,22 @@ vocal::Style chainStyle(Genre g) {
 double usualPeak(const AudioBuffer& b) {
     const int64_t block = std::max(1, b.sampleRate / 100);
     std::vector<float> peaks;
-    float top = 0;
     for (int64_t at = 0; at + block <= b.frames; at += block) {
         float v = 0;
         for (const auto& ch : b.channels)
             for (int64_t i = at; i < at + block; ++i) v = std::max(v, std::fabs(ch[size_t(i)]));
-        peaks.push_back(v);
-        top = std::max(top, v);
+        if (v >= 1e-4f) peaks.push_back(v);
     }
-    std::erase_if(peaks, [&](float v) { return v < top * 0.05f; });
-    if (peaks.empty() || top < 1e-4f) return -200;
-    std::nth_element(peaks.begin(), peaks.begin() + long(peaks.size() / 2), peaks.end());
-    return 20.0 * std::log10(double(peaks[peaks.size() / 2]));
+    if (peaks.empty()) return -200;
+    // Lo flojo no cuenta, pero respecto a lo fuerte de siempre y no a un golpe suelto: con el, no quedaria nada mas.
+    const auto at = [&](double q) {
+        const auto i = peaks.begin() + long(double(peaks.size() - 1) * q);
+        std::nth_element(peaks.begin(), i, peaks.end());
+        return *i;
+    };
+    const float loud = at(0.9);
+    std::erase_if(peaks, [&](float v) { return v < loud * 0.05f; });
+    return 20.0 * std::log10(double(at(0.5)));
 }
 // Los dobles y los coros son otras tomas, no copias: entran unas milésimas por detrás de la principal, que es la que marca
 // la palabra. Dos dobles con los mismos tiempos y la misma semilla saldrían idénticos y no abrirían la voz a los lados.

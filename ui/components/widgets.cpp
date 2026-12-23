@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <utility>
 
 #include "imgui_internal.h"
 #include "ui/fx/fx.h"
@@ -639,6 +640,9 @@ static void wrapPhrase(char* s, int n, float width, float height, float bar) {
     }
 }
 
+static bool g_phraseEnd = false;
+void phraseEnd() { g_phraseEnd = true; }
+
 bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint, bool* space, bool bars) {
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImVec2 pad = st.FramePadding, box = ImGui::CalcItemSize(size, ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 3);
@@ -656,6 +660,7 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
             x->text.resize(size_t(e->BufTextLen));
             e->Buf = x->text.data();
         } else {
+            if (std::exchange(g_phraseEnd, false)) e->CursorPos = e->SelectionStart = e->SelectionEnd = e->BufTextLen;
             if (x->space && e->BufTextLen > 0 && e->Buf[0] == ' ') {
                 if (e->BufTextLen == 1) *x->space = true;
                 e->DeleteChars(0, 1);
@@ -997,3 +1002,4 @@ std::string formatDb(float db) {
 }
 
 }  // namespace surge::ui
+#include <utility>

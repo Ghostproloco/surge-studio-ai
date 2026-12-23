@@ -80,6 +80,7 @@ bool inputMultiline(const char* id, std::string* text, ImVec2 size, const char* 
 // se escribe sino que se avisa ahi (es el de reproducir y parar). Con 'bars', un texto pegado de varias lineas conserva las suyas
 // como " / ", y una en blanco como " // ": así cabe una letra.
 bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hint = nullptr, bool* space = nullptr, bool bars = false);
+void phraseEnd();   // la siguiente casilla de esas que se active lleva el cursor al final de lo que ya tiene
 
 // Caja de una linea sobre un std::string.
 bool inputText(const char* id, std::string* text, const char* hint = nullptr);

@@ -242,6 +242,7 @@ public:
     std::vector<std::string> pendingNotices_;
     void republish();                      // reconstruye y publica el grafo
     void beginEdit(const std::string& label);  // guarda estado para deshacer
+    void pushEdit(const Project& before, const std::string& label);
     void endEdit();                        // marca sucio y republica
     void endEdit(const Project& before, const std::string& label);  // lo mismo, si el paso solo se apunta cuando se sabe que algo ha cambiado
     void undo();
@@ -910,7 +911,7 @@ public:
         bool user = false;
         std::string text;
         std::vector<std::string> lines;     // en una tarjeta, un paso cada una
-        unsigned color = 0;
+        int tone = 0;                       // de qué color va lo que dice: 0 normal; los demás, en producerSay
         std::string note;                   // en gris, debajo: "boz → voz"
         std::vector<std::string> warnings;  // lo que no se ha entendido o hay que mirar
         std::vector<lang::Option> options;  // botones: lo que se lee y lo que se pide al pulsarlos
@@ -937,6 +938,9 @@ public:
         std::vector<std::pair<ProducerStep, int>> queue;  // lo que queda por hacer, y su línea en la tarjeta
         bool running = false;               // haciendo lo que se ha pedido
         bool grouped = false;               // en un solo paso de deshacer
+        std::string label;                  // cómo se llama ese paso
+        uint64_t own = 0;                   // y cuál es: si el último es otro, lo ha puesto la persona mientras tanto
+        bool landing = false;               // acaban los trabajos: lo que cambien es de quien los pidió
         bool failed = false;                // se ha parado: lo que quede no se hace
         bool missed = false;                // lo que se estaba esperando no ha salido
         int doing = -1;                     // la línea del paso que se está esperando
@@ -951,6 +955,8 @@ public:
         bool autoRunning = false;           // midiendo pistas
         std::shared_ptr<std::atomic<bool>> cancel;
         bool focusInput = false;
+        bool hands = false;                 // se le está escribiendo: si abre otra ventana, lo que se teclee sigue siendo para él
+        bool asked = false;                 // lo que hacía ha abierto la pregunta de los cambios sin guardar
         int scrollDown = 0;
         // Modelo de lenguaje en este ordenador (opcional)
         bool thinking = false;
@@ -1056,7 +1062,9 @@ public:
     using Measured = std::map<std::string, LevelReport>;
     // Escuchar la canción y decir qué falla: "todo", "voz", "volumen", "recortes" o "movil". Y arreglarlo (ui/producer/producer_listen.cpp).
     bool producerListen(const std::string& topic, std::string& error);
-    void producerFix(int id, int which);
+    void producerFix(int id, int which, const std::vector<size_t>& only = {});
+    void producerHeardNow();                             // al deshacer o rehacer, la lista que vale es la de como está ahora la canción
+    bool producerTyped();                                // lo tecleado en este fotograma era para el asistente
     void producerFixed();
     bool producerDone(const ProducerMsg& m, size_t i) const;
     bool producerFixAsked(const std::string& request);   // «arréglalo», justo después de escucharla

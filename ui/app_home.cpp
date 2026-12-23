@@ -633,7 +633,7 @@ void App::drawNewProjectDialog() {
         bool ok = newProjName_[0] && newProjDir_[0];
         if (!ok) ImGui::BeginDisabled();
         if (primaryButton("Crear proyecto", ImVec2(180 * s, 0)) ||
-            (ok && ImGui::IsKeyPressed(ImGuiKey_Enter) && !ImGui::IsItemActive())) {
+            (ok && ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !ImGui::IsWindowAppearing() && !ImGui::IsItemActive())) {   // y no el Intro con el que se ha pedido
             const auto create = [this, name = std::string(newProjName_), dir = std::string(newProjDir_), rate = newProjRate_ == 0 ? 44100 : 48000, bpm = newProjBpm_, num = newProjTs_[0], den = newProjTs_[1]] {
                 newProject(name, dir, rate, bpm, num, den);
                 settings_.projectsDir = dir;

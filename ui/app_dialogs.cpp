@@ -577,7 +577,7 @@ void App::registerCommands() {
         {"project.close", "Cerrar el proyecto", "", [this, needProject](const std::string&, std::string& r) {
              if (!needProject(r)) return false;
              leaveProject([this] { closeProject(); });
-             r = "Cerrar el proyecto";
+             r = "Cerrar la canción";
              return true;
          }},
         {"project.download", platform::kIsWeb ? "Descargar el proyecto con sus audios (.zip)" : "Guardar una copia del proyecto en ZIP, con sus audios", "",
@@ -1045,8 +1045,8 @@ void App::registerCommands() {
              r = "Pinchazo en " + formatBarsBeats(project_.punchIn) + " - " + formatBarsBeats(project_.punchOut);
              return project_.punchEnabled;
          }},
-        {"record.metronome", "Activar/desactivar metrónomo", "", [this](const std::string&, std::string& r) {
-             settings_.metronome = !settings_.metronome;
+        {"record.metronome", "Activar/desactivar metrónomo", "[on|off]", [this](const std::string& a, std::string& r) {
+             settings_.metronome = a.empty() ? !settings_.metronome : a == "on";
              r = settings_.metronome ? "Metrónomo activado" : "Metrónomo desactivado";
              return true;
          }},
@@ -1746,9 +1746,9 @@ void App::registerCommands() {
              r = "A/B cambiado";
              return true;
          }},
-        {"transport.loop", "Activar/desactivar loop", "", [this, needProject](const std::string&, std::string& r) {
+        {"transport.loop", "Activar/desactivar loop", "[on|off]", [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
-             toggleLoop();
+             if (a.empty() || (a == "on") != project_.loopEnabled) toggleLoop();
              r = project_.loopEnabled ? "Loop activado" : "Loop desactivado";
              return true;
          }},

@@ -379,6 +379,16 @@ TEST(producer_escucha_distingue_el_ruido_de_la_voz) {
     CHECK(!take(0.6, 0.0001));
     CHECK(take(0.15, 0.02));      // apenas calla: se oye en esos huecos
     CHECK(!take(0.15, 0.0001));   // y si ahí no suena nada, está limpia
+    // Un coro de tres notas no da tono, y calla del todo entre frases: tampoco es ruido.
+    AudioBuffer choir;
+    choir.allocate(1, 12 * kRate, kRate);
+    for (int64_t i = 0; i < choir.frames; ++i) {
+        const double t = double(i) / kRate, in = std::fmod(t, 3.0);
+        if (in < 1.5)
+            for (const double hz : {233.1, 293.7, 349.2}) choir.channels[0][size_t(i)] += float(0.12 * std::exp(-in * 0.6) * std::sin(2 * kPi * hz * t));
+    }
+    const vocal::Report r = vocal::analyze(choir);
+    CHECK(std::none_of(r.issues.begin(), r.issues.end(), [](const vocal::Issue& i) { return i.code == "noise"; }));
 }
 
 TEST(producer_escucha_el_bajo_en_un_movil) {

@@ -13,6 +13,7 @@
 #include "services/mastering/mastering.h"
 #include "services/producer/local_llm.h"
 #include "services/producer/mix_moves.h"
+#include "services/producer/replies.h"
 #include "services/producer/tool_api.h"
 #include "imgui_internal.h"
 #include "ui/app.h"
@@ -102,10 +103,15 @@ ProducerContext App::producerContext() const {
 
 // ------------------------------------------------------------------------------------------------------------- La conversación
 
+// El color de un mensaje se guarda por lo que dice, no como número: al cambiar de tema lo ya escrito tiene que seguir leyéndose.
+static unsigned* const kTones[] = {&kText2, &kGreen, &kYellow, &kRed, &kVioletHi};
+
 void App::producerSay(const std::string& text, unsigned color, std::vector<std::string> lines) {
     ProducerMsg m;
     m.id = ++producer_.lastId;
-    m.text = text, m.color = color, m.lines = std::move(lines);
+    m.text = text, m.lines = std::move(lines);
+    for (size_t i = 0; i < std::size(kTones); ++i)
+        if (color == *kTones[i]) m.tone = int(i) + 1;
     producer_.log.push_back(std::move(m));
     if (producer_.log.size() > 200) producer_.log.erase(producer_.log.begin());
     producer_.scrollDown = 2;
@@ -130,8 +136,11 @@ void App::producerAsk(const std::string& asked) {
     producer_.log.push_back(u);
     producer_.scrollDown = 2;
     if (producer_.running || producer_.thinking) {
-        const std::string w = producerNormalize(request);
-        if (w == "para" || w == "cancela" || w == "cancelalo" || w == "stop" || w == "espera" || w == "no") return producerStop();
+        if (replies::stop(request)) return producerStop();
+        if (replies::hush(request)) {
+            if (engine_.playRequested()) pause();
+            return producerSay("Vale.", kText2);
+        }
         producer_.later.push_back(request);
         return producerSay("Me pongo con eso en cuanto acabe lo de antes.", kText2);
     }
@@ -214,7 +223,7 @@ void App::producerDrop() {
 void App::producerExecute() {
     auto& P = producer_;
     if (!P.hasPending || P.running) return;
-    P.hasPending = P.failed = P.missed = false;
+    P.hasPending = P.failed = P.missed = P.asked = false;
     P.doing = -1;
     P.queue.clear();
     int line = 0, edits = 0;
@@ -229,9 +238,11 @@ void App::producerExecute() {
     P.grouped = hasProject_ && edits > 1 && !history;
     P.undoBefore = history_.undoCount();
     if (P.grouped) {
-        beginEdit(shortText("Asistente: " + P.pendingRequest, 70));
+        P.label = shortText("Asistente: " + P.pendingRequest, 70);
+        beginEdit(P.label);
+        P.own = history_.topId();
         ++editGroup_;
-    }
+    } else P.own = 0;
     P.running = true;
     if (ProducerMsg* m = producerCard()) m->card = Card::Running, m->height = 0;
     producerTick();
@@ -311,10 +322,11 @@ void App::producerTick() {
         P.queue.erase(P.queue.begin());
         std::string result;
         P.stepping = true;
-        const bool ok = runCommand(step.arg.empty() ? step.command : step.command + " " + step.arg, result);
+        const bool ok = runCommand(step.arg.empty() ? step.command : step.command + " " + step.arg, result), asks = ok && leaveThen_;
         P.stepping = false;
+        P.asked = P.asked || asks;
         if (!choosing(step)) {
-            mark(line, !ok ? 2 : busy() ? 3 : 1);
+            mark(line, !ok ? 2 : asks ? 0 : busy() ? 3 : 1);
             if (ok && busy()) P.doing = line;
         }
         if (!ok) {
@@ -336,14 +348,15 @@ void App::producerTick() {
         P.grouped = false;
         editGroup_ = std::max(0, editGroup_ - 1);
         if (any) endEdit();
-        else if (history_.undoCount() > P.undoBefore) history_.cancelLast(project_), republish();   // no ha cambiado nada: que no quede el paso
+        else if (history_.topId() == P.own) history_.cancelLast(project_), republish();   // no ha cambiado nada: que no quede el paso
     }
     P.running = false;
     const bool talked = !P.fixing.first && !P.pendingRequest.empty();   // lo que se ha hecho es lo que se venía hablando
     if (talked) any ? P.talk.done() : P.talk.dropped();
     if (m) {
         m->card = P.failed && !any ? Card::Stopped : Card::Done;
-        if (m->text == kProposal) m->text = any ? "Hecho:" : "No ha podido ser:";
+        if (P.asked) m->text = "Antes dime qué hago con los cambios que no has guardado:";
+        else if (m->text == kProposal) m->text = any ? "Hecho:" : "No ha podido ser:";
         m->undoSteps = history_.undoCount() - std::min(history_.undoCount(), P.undoBefore);
         m->undoTop = m->undoSteps ? history_.topId() : 0;
         m->options = P.failed || !talked ? std::vector<lang::Option>() : P.talk.next();
@@ -365,7 +378,7 @@ void App::producerLater() {
 // Deshacer con un plan a medias lo para: lo que viniera detrás se haría ya fuera de su paso de deshacer.
 void App::producerBreak() {
     auto& P = producer_;
-    if (!P.running || !P.grouped) return;
+    if (!P.running || !P.grouped || history_.topId() != P.own) return;   // lo último lo ha hecho la persona: solo se deshace eso
     producerHalt();
     P.later.clear();
     producerCancelJobs();
@@ -373,6 +386,23 @@ void App::producerBreak() {
     editGroup_ = std::max(0, editGroup_ - 1);
     if (ProducerMsg* m = producerCard()) m->ticks.assign(m->ticks.size(), 0), m->text = "Lo has deshecho antes de que acabara.", m->height = 0;
     P.doing = -1;
+}
+
+// Con otra ventana recién abierta por lo que se ha pedido, lo que se sigue tecleando va a la conversación y no a los atajos de la canción.
+bool App::producerTyped() {
+    auto& P = producer_;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Tab, false) || io.WantTextInput) P.hands = false;
+    if (!P.hands || !showProducer_ || io.KeyCtrl || io.KeyAlt || io.KeySuper || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) return false;
+    bool any = false;
+    for (const ImWchar c : io.InputQueueCharacters) {
+        if (c < 32 || (c == ' ' && P.input.empty())) continue;
+        char t[5];
+        P.input += ImTextCharToUtf8(t, c);
+        any = true;
+    }
+    if (any) P.focusInput = true, phraseEnd();
+    return any;
 }
 
 bool App::producerAutoStart(const std::string& preset, std::string& error) {
@@ -648,7 +678,12 @@ void bubble(App& app, App::ProducerMsg& m, bool fresh, float s, std::string& ask
     ImGui::SetCursorScreenPos(ImVec2(x0 + padX, p.y + padY));
     ImGui::BeginGroup();
     const auto say = [&](const std::string& t, unsigned c, float from) { paragraph(t, c, x0 + padX + from, most - from); };
-    if (!m.text.empty()) say(m.text, m.user ? textOnAccent() : gone ? kTextOff : m.color ? m.color : kText, 0);
+    const unsigned tone = m.tone > 0 && m.tone <= int(std::size(kTones)) ? *kTones[m.tone - 1] : 0;
+    if (!m.text.empty()) {
+        std::string t = m.text;   // sin sus botones, «o prueba con esto:» se queda a medias
+        if (const size_t at = t.rfind(", o prueba con esto:"); !buttons && at != std::string::npos) t = t.substr(0, at) + ".";
+        say(t, m.user ? textOnAccent() : gone ? kTextOff : tone ? tone : kText, 0);
+    }
     const float lh = ImGui::GetTextLineHeight();
     for (size_t i = 0; i < m.lines.size(); ++i) {
         const ImVec2 q = ImGui::GetCursorScreenPos();
@@ -697,7 +732,7 @@ void bubble(App& app, App::ProducerMsg& m, bool fresh, float s, std::string& ask
         fx::gradientV(dl, q0, q1, mix(kViolet, 0xFFFFFF, 0.10f), mix(kViolet, 0x000000, 0.12f), 12 * s);
     } else {
         orb(dl, ImVec2(p.x + 13 * s, p.y + 16 * s), 11 * s, m.card == Card::Running && P.running && P.card == m.id);
-        const unsigned edge = m.card == Card::Waiting ? kViolet : m.card == Card::Done ? kGreen : m.color;
+        const unsigned edge = m.card == Card::Waiting ? kViolet : m.card == Card::Done ? kGreen : tone;
         dl->AddRectFilled(q0, q1, col(kPanelHi, gone ? 0.5f : 1.0f), 12 * s);
         dl->AddRect(q0, q1, col(edge && !gone ? mix(kBorder, edge, 0.45f) : kBorder), 12 * s);
     }
@@ -782,7 +817,9 @@ void drawProducer(App& app) {
     const float s = app.uiScale();
     if (!beginTool("SURGE PRODUCER###producer", &app.showProducer_, ImVec2(620 * s, 660 * s), Icon::Spark)) return ImGui::End();
     if (P.inSong != app.hasProject_) P.inSong = app.hasProject_, P.front = 3;
-    if (P.front > 0) --P.front, ImGui::SetWindowFocus(), P.focusInput = true;
+    // Con una pregunta o un menú delante no le quita el sitio: se cerraría.
+    const bool asking = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+    if (P.front > 0 && !asking) --P.front, ImGui::SetWindowFocus(), P.focusInput = true;
     const float width = ImGui::GetContentRegionAvail().x;
     bool listen = false;
     {   // cabecera
@@ -849,13 +886,14 @@ void drawProducer(App& app) {
     }
 
     // Entrada
-    if (P.focusInput && !platform::kIsWeb) ImGui::SetKeyboardFocusHere();   // en un móvil saldría el teclado sin pedirlo
-    P.focusInput = false;
+    if (P.focusInput && !asking && !platform::kIsWeb) ImGui::SetKeyboardFocusHere();   // en un móvil saldría el teclado sin pedirlo
+    P.focusInput = P.focusInput && asking && !platform::kIsWeb;
     bool space = false;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * s);
     const bool enter = inputPhrase("##peticion", &P.input, ImVec2(inputW, inputH), P.hasPending ? "Enter para hacerlo, o dime qué cambio" : width < 420 * s ? "Sube la voz, ponle eco..." : "Sube la voz, hazme un trap triste, ponle eco...", &space, true);
     ImGui::PopStyleVar(2);
+    if (ImGui::IsItemActive()) P.hands = true;
     if (space) app.togglePlay();
     ImGui::SameLine(0, 8 * s);
     ImGui::BeginDisabled(P.input.empty() && !P.hasPending);

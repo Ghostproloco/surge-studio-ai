@@ -377,9 +377,22 @@ void App::republish() {
     if (!rec_.active) engine_.setLoop(project_.loopEnabled, project_.loopStart, project_.loopEnd);
 }
 
-void App::beginEdit(const std::string& label) {
-    if (editGroup_ > 0) return;  // dentro de un plan de SURGE PRODUCER: un solo paso de deshacer
-    history_.push(project_, label);
+void App::beginEdit(const std::string& label) { pushEdit(project_, label); }
+
+// Un plan de SURGE PRODUCER es un solo paso de deshacer. Lo que haga la persona mientras tanto lleva el suyo, y lo que siga del plan, otro.
+void App::pushEdit(const Project& before, const std::string& label) {
+    auto& P = producer_;
+    if (editGroup_ == 1 && P.grouped) {
+        if (!P.stepping && !P.landing) {
+            history_.push(before, label);
+            P.undoBefore = history_.undoCount();
+        } else if (history_.topId() != P.own) {
+            history_.push(before, P.label);
+            P.own = history_.topId();
+        }
+        return;
+    }
+    if (editGroup_ == 0) history_.push(before, label);
 }
 
 void App::endEdit() {
@@ -389,7 +402,7 @@ void App::endEdit() {
 }
 
 void App::endEdit(const Project& before, const std::string& label) {
-    if (editGroup_ == 0) history_.push(before, label);
+    pushEdit(before, label);
     endEdit();
 }
 
@@ -407,6 +420,7 @@ void App::undo() {
     if (history_.undo(project_, &label)) {
         validateSelection(*this);
         endEdit();
+        producerHeardNow();
         toast("Deshecho: " + label, kText2, 2);
     }
 }
@@ -416,6 +430,7 @@ void App::redo() {
     if (history_.redo(project_, &label)) {
         validateSelection(*this);
         endEdit();
+        producerHeardNow();
         toast("Rehecho: " + label, kText2, 2);
     }
 }
@@ -1603,8 +1618,24 @@ void App::startExport() {
         const bool fine = !w->results.empty() && std::all_of(w->results.begin(), w->results.end(), [](const ExportResult& r) { return r.ok && r.verify.allOk(); });
         if (fine && !export_.lacks.empty())
             toast("Exportada, pero sin «" + export_.lacks[0] + "»" + (export_.lacks.size() > 1 ? " y " + std::to_string(export_.lacks.size() - 1) + " más" : "") + ": su audio no se encuentra y va en silencio.", kYellow, 15);
-        else if (fine)
-            toast("Exportación terminada y verificada", kGreen, 5);
+        else if (double over = 0; fine) {
+            // Lo que se pasa del tope queda recortado: el archivo está bien escrito, pero suena roto.
+            for (const ExportResult& r : w->results)
+                if (export_.format != 2 && r.levels.samplePeakDb > 0.05) over = std::max(over, r.levels.samplePeakDb);
+            if (over <= 0) toast("Exportación terminada y verificada", kGreen, 5);
+            else {
+                char db[32], down[32];
+                std::snprintf(db, sizeof db, "%.1f", over), std::snprintf(down, sizeof down, "%.1f", std::ceil(over * 2) / 2 + 0.5);
+                for (char* t : {db, down}) std::replace(t, t + std::strlen(t), '.', ',');
+                const std::string text = "Exportada, pero se pasa " + std::string(db) + " dB del tope: sonará rota.";
+                toast(text + " Baja el volumen general o masterízala, y vuelve a exportarla.", kYellow, 14);
+                if (producer_.running && !export_.stems) {
+                    const std::string as = export_.format >= 5 ? "mp3" : export_.format >= 3 ? "flac" : "wav";
+                    producerSay(text, kYellow);
+                    producer_.log.back().options = {{"Masterizarla y exportarla otra vez", "masteriza la cancion y exportala en " + as}, {"Solo bajarla y exportarla", "baja el volumen general " + std::string(down) + " dB y exportala en " + as}};
+                }
+            }
+        }
         else
             toast("La exportación no ha salido bien. En la ventana «Exportar» pone por qué", kRed, 8), producerMissed();
     }, [this](const std::string&) { export_.running = false, producerMissed(); });
@@ -1711,7 +1742,7 @@ void App::handleShortcuts() {
         }
         if (ui::saveShortcut(ctrl, shift, io.KeyAlt, pressed(ImGuiKey_S))) saveProject();
     }
-    if (io.WantTextInput) return;
+    if (io.WantTextInput || producerTyped()) return;
     if (!asked) {
         if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
         if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
@@ -1857,6 +1888,7 @@ void App::backstage() {
     recordTick();  // lo primero: la cola de lo que entra por el microfono no puede llenarse
     if (platform::kIsWeb && jobSlice_ < 0.1) sizeJobs();  // escondida lleva casi todo el tiempo (surge_web_tick)
     retry_ = nullptr;
+    producer_.landing = true;
     jobs_.poll(jobSlice_);
     engine_.collectGarbage();
     importui::tick(*this);
@@ -1865,6 +1897,7 @@ void App::backstage() {
     // Lo que se pidio detras de otra cosa: sigue aunque la ventana este minimizada.
     beatui::tick(*this);
     songui::tick(*this);
+    producer_.landing = false;
     producerTick();
     // En este orden: lo estirado parte de lo restaurado y lo afinado, de lo estirado.
     restoreEnsureRendered();

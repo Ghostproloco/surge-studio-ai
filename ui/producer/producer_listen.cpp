@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "services/producer/replies.h"
 #include "ui/app.h"
 #include "ui/heavy.h"
 #include "ui/timeline/sections_band.h"
@@ -109,7 +110,7 @@ bool App::producerListen(const std::string& topic, std::string& error) {
 bool App::producerDone(const ProducerMsg& m, size_t i) const { return m.fixed[i] != 0 && history_.has(m.fixed[i]); }
 
 // El botón de un hallazgo, o el de arreglarlo todo ('which' < 0). Se hace al momento: se deshace igual que lo demás.
-void App::producerFix(int id, int which) {
+void App::producerFix(int id, int which, const std::vector<size_t>& only) {
     auto& P = producer_;
     const auto m = std::find_if(P.log.begin(), P.log.end(), [&](const ProducerMsg& x) { return x.id == id; });
     if (m == P.log.end() || P.running || P.thinking || !hasProject_ || m->project != project_.id || which >= int(m->opinion.findings.size())) return;
@@ -125,8 +126,12 @@ void App::producerFix(int id, int which) {
         plan.steps = m->opinion.findings[size_t(which)].steps;
     } else {
         ear::Opinion left = m->opinion;
-        size_t i = 0;
-        std::erase_if(left.findings, [&](const ear::Finding&) { return producerDone(*m, i++); });
+        left.findings.clear();
+        for (size_t i = 0; i < m->opinion.findings.size(); ++i) {
+            if (producerDone(*m, i) || (!only.empty() && std::find(only.begin(), only.end(), i) == only.end())) continue;
+            left.findings.push_back(m->opinion.findings[i]);
+            if (!only.empty()) left.findings.back().taste = false;   // lo ha pedido por su nombre
+        }
         plan.steps = ear::everything(project_, left);
     }
     if (plan.steps.empty()) return;
@@ -134,21 +139,39 @@ void App::producerFix(int id, int which) {
     producerPropose(plan, which < 0 ? "arreglar la canción" : m->opinion.findings[size_t(which)].fix, "", {}, false, true);
 }
 
+void App::producerHeardNow() {
+    auto& P = producer_;
+    if (!P.heard || !hasProject_) return;
+    const uint64_t top = history_.topId();
+    for (auto it = P.log.rbegin(); it != P.log.rend(); ++it) {
+        if (it->project != project_.id || !(it->heardTop == top || (top && std::find(it->fixed.begin(), it->fixed.end(), top) != it->fixed.end()))) continue;
+        if (P.heard != it->id)
+            for (ProducerMsg& m : P.log)
+                if (m.id == P.heard || m.id == it->id) m.height = 0;
+        P.heard = it->id;
+        return;
+    }
+}
+
 bool App::producerFixAsked(const std::string& request) {
     auto& P = producer_;
-    static const std::set<std::string> fix = {"arreglalo", "arreglala", "arreglalo todo", "arreglala toda", "arreglala entera", "arregla todo", "arregla eso", "arregla la cancion", "arreglamelo", "arreglamela", "arreglalos", "arregla los fallos",
-                                              "corrigelo", "corrigela", "corrigelo todo", "corrige todo", "si arreglalo", "si arreglala", "si arreglalo todo", "si arregla todo", "vale arreglalo", "venga arreglalo"},
-                                yes = {"si", "si por favor", "si porfa", "dale", "hazlo", "hazlo todo", "venga", "vale", "ok", "adelante", "claro"};
-    std::string w = producerNormalize(request);
-    std::erase_if(w, [](char c) { return c == ',' || c == '.'; });
-    const bool just = P.log.size() > 1 && P.log[P.log.size() - 2].id == P.heard;   // es la respuesta a lo que acaba de decir
-    if (!P.heard || P.hasPending || !(fix.count(w) || (just && yes.count(w)))) return false;
+    if (!P.heard || P.hasPending || !hasProject_) return false;
     const auto m = std::find_if(P.log.begin(), P.log.end(), [&](const ProducerMsg& x) { return x.id == P.heard; });
-    if (m == P.log.end() || !hasProject_ || m->project != project_.id) return false;
-    bool left = false;
-    for (size_t i = 0; i < m->fixed.size(); ++i) left = left || (!m->opinion.findings[i].steps.empty() && !producerDone(*m, i));
-    if (!left) return false;
-    producerFix(P.heard, -1);
+    if (m == P.log.end() || m->project != project_.id) return false;
+    const bool just = P.log.size() > 1 && P.log[P.log.size() - 2].id == P.heard;   // es la respuesta a lo que acaba de decir
+    const std::vector<size_t> which = replies::pick(request, m->opinion.findings, just);
+    if (which.empty()) return false;
+    std::vector<size_t> left;
+    std::string cannot;
+    for (const size_t i : which) {
+        if (producerDone(*m, i)) continue;
+        const ear::Finding& f = m->opinion.findings[i];
+        if (f.steps.empty()) cannot = f.title + ". " + f.why;
+        else left.push_back(i);
+    }
+    if (left.empty()) return producerSay(cannot.empty() ? "Eso ya está arreglado." : "Eso no lo puedo arreglar yo. " + cannot, 0), true;
+    if (left.size() == 1) producerFix(P.heard, int(left[0]));
+    else producerFix(P.heard, -1, which.size() == m->opinion.findings.size() ? std::vector<size_t>() : left);
     return true;
 }
 
@@ -168,7 +191,7 @@ void App::producerFixed() {
         if (line < card->ticks.size() && card->ticks[line] == 1) made.push_back(&s);
         ++line;
     }
-    const uint64_t top = history_.topId();
+    const uint64_t top = P.own ? P.own : history_.topId();
     const bool mastered = std::any_of(made.begin(), made.end(), [](const ProducerStep* s) { return s->command == "master.auto"; });
     size_t done = 0;
     for (size_t i = 0; i < m->fixed.size(); ++i) {

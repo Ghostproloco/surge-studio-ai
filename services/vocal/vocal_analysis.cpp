@@ -246,12 +246,16 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
     // El ruido se oye cuando la voz calla: ratos seguidos, flojos y sin tono. Quien casi no calla los tiene mas bajos que ese
     // percentil, que ahi ya es su propia voz. Si no hay ninguno, no se sabe.
     std::vector<double> hush;
-    for (size_t k = 0, from = 0; k <= nb; ++k) {
+    size_t mute = 0;
+    for (size_t k = 0, from = 0, dead = 0; k <= nb; ++k) {
+        if (k < nb && dbTot[k] <= kSilentDb) ++dead;
+        else mute += dead >= 5 ? dead : 0, dead = 0;
         if (k < nb && !voiced[k] && dbTot[k] > kSilentDb && dbTot[k] < r.floorDb + 4.0) continue;
         if (k - from >= 5) hush.insert(hush.end(), dbTot.begin() + ptrdiff_t(from), dbTot.begin() + ptrdiff_t(k));
         from = k + 1;
     }
-    const bool noiseSeen = double(hush.size()) * double(block) / sr >= 0.25;
+    // Y si los huecos estan mudos del todo, lo que suena flojo es ella (un coro de varias voces tampoco da tono).
+    const bool noiseSeen = hush.size() > mute && double(hush.size()) * double(block) / sr >= 0.25;
     if (!hush.empty()) r.floorDb = std::min(r.floorDb, percentile(hush, 0.50));
     r.snrDb = r.activeDb - r.floorDb;
     const double voiceGate = std::max(r.floorDb + 10.0, r.activeDb - 40.0);
