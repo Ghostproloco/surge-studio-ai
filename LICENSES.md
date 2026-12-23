@@ -8,7 +8,7 @@ Los textos completos están en `licenses/` y se copian junto al ejecutable.
 |---|---|---|---|---|
 | Dear ImGui (rama docking) | 1.91.9 | Interfaz | MIT | Conservar aviso de copyright. Parche propio al abrir y cerrar ventanas (ver abajo) |
 | SDL2 | 2.30.11 | Ventana, entrada, OpenGL | zlib | Ninguna obligatoria (se agradece mención) |
-| miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Parches propios en Web Audio y en la captura de PulseAudio (ver abajo) |
+| miniaudio | 0.11.26 | E/S de audio, decodificación WAV/FLAC/MP3 | Dominio público o MIT-0 (a elegir) | Parches propios en Web Audio y en la captura de PulseAudio, y MP3 leídos en coma flotante (ver abajo) |
 | nlohmann/json | 3.11.3 | Proyecto y ajustes JSON | MIT | Conservar aviso |
 | Inter | 4.1 | Tipografía de la interfaz | SIL OFL 1.1 | No vender la fuente por separado; conservar licencia |
 | JetBrains Mono | 2.304 | Tipografía numérica | SIL OFL 1.1 | Igual que Inter |
@@ -159,9 +159,16 @@ si se abre la entrada con tantos canales como tiene la fuente, se usa el mapa de
 fuente. Antes se pedía el mapa AIFF y PulseAudio remezclaba por posiciones (con 4 entradas, la 2 traía
 parte de la 1 y la 3 y la 4 se mezclaban): ahora cada entrada de la interfaz llega tal cual.
 
+Desde la 1.13.0-alpha.1 se compila con `MA_DR_MP3_FLOAT_OUTPUT` (`engine/audio/miniaudio_impl.c`), una opción del propio
+decodificador: los MP3 se leen en coma flotante en vez de redondeados a 16 bits, y lo que pasa del tope no se recorta. El
+archivo de miniaudio no cambia por esto.
+
 ### Parche local de Dear ImGui (ventanas)
 
 `third_party/imgui/imgui.cpp` lleva tres llamadas marcadas con `SURGE STUDIO PATCH` en `Begin` y `End`: avisan de cada
 ventana que se abre y se cierra. Con ellas, en el teléfono los menús salen desde abajo, los globos no se salen de la
-pantalla y las preguntas caben (`ui/mobile/phone.cpp`). En el ordenador no hacen nada. La licencia MIT permite modificarlo
-conservando el aviso.
+pantalla y las preguntas caben (`ui/mobile/phone.cpp`). En el ordenador no hacen nada.
+
+Desde la 1.13.0-alpha.1 hay un cuarto cambio con la misma marca, en `Begin`: una zona con un campo en el que se está
+escribiendo no se salta aunque haya quedado fuera de la vista. En un teléfono, al salir el teclado la ventana se encoge, y
+sin esto el campo se perdía y el teclado se cerraba solo. La licencia MIT permite modificarlo conservando el aviso.

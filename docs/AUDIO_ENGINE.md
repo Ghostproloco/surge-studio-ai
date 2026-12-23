@@ -82,7 +82,10 @@ reordenar pistas.
   comentario) y **trama Xing/LAME** reescrita al final en su sitio (tras el ID3v2): guarda el retardo y el relleno
   del codificador, así el decodificador devuelve exactamente las muestras del proyecto (prueba: 144 000 de
   144 000, desfase 0, SNR 73 dB a 320 kb/s). Verificación con tolerancia: duración ±1 trama, canales,
-  frecuencia y pico ±1,5 dB.
+  frecuencia y nivel medio (el pico se mueve al comprimir sin que se oiga: no sirve para saber si el archivo está bien).
+  Si al releerlo el pico pasa de 0 dBFS y el de la mezcla no, se escribe otra vez más bajo (1.13).
+- **Final de la canción** (1.13): se exporta hasta donde acaba el último clip y la cola de los efectos, pero lo que quede por
+  debajo de −90 dBFS después del último clip se quita (`ExportRequest::music`). Con un rango o un clip elegidos a mano no se toca.
 - **Cebado** (v1.0): si el master o un bus tienen latencia (limitador true peak), la exportación renderiza antes
   `RenderGraph::prerollFrames` (latencia del master + la mayor de los buses) y lo descarta, para que esas
   cadenas empiecen llenas: la primera muestra exportada es igual que en la simulación del mastering.
