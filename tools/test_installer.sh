@@ -14,9 +14,12 @@ VERSION="$NUMVERSION${LABEL:+-$LABEL}"
 NEW="${2:-$ROOT/dist/SurgeStudioAI-${VERSION}-Setup-x64.exe}"
 WINE="$(command -v wine64 || echo /usr/lib/wine/wine64)"
 [ -x "$WINE" ] || { echo "Falta wine64"; exit 2; }
+SERVER="$(command -v wineserver || echo "$(dirname "$WINE")/wineserver")"  # para esperar a que acabe cada paso
 [ -f "$OLD" ] && [ -f "$NEW" ] || { echo "Faltan instaladores: $OLD / $NEW"; exit 2; }
 
-export WINEPREFIX="$(mktemp -d)/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
+WINEPREFIX="$(mktemp -d)/prefix"
+unset TMPDIR  # con otra carpeta temporal, el Wine de Ubuntu 24.04 se cierra al empezar
+export WINEPREFIX WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
 "$WINE" wineboot -i >/dev/null 2>&1
 U="$WINEPREFIX/drive_c/users/$(whoami)"
 APP="$U/AppData/Local/Programs/SURGE STUDIO AI"
@@ -27,7 +30,7 @@ check() { if eval "$2"; then ok "$1"; else ko "$1"; fi; }
 reg() { "$WINE" reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SurgeStudioAI' /v "$1" 2>/dev/null | tr -d '\r' | awk -v k="$1" '$1==k{print $3}'; }
 
 echo "1) Instalar $(basename "$OLD")"
-"$WINE" "$OLD" /S >/dev/null 2>&1; "$WINE" wineserver -w 2>/dev/null
+"$WINE" "$OLD" /S >/dev/null 2>&1; "$SERVER" -w 2>/dev/null
 check "programa instalado" '[ -f "$APP/SurgeStudio.exe" ]'
 OLDV="$(reg DisplayVersion)"; echo "       version registrada: $OLDV"
 
@@ -47,7 +50,7 @@ datos() {
 }
 
 echo "3) Actualizar con $(basename "$NEW")"
-"$WINE" "$NEW" /S >/dev/null 2>&1; "$WINE" wineserver -w 2>/dev/null
+"$WINE" "$NEW" /S >/dev/null 2>&1; "$SERVER" -w 2>/dev/null
 check "programa actualizado" '[ -f "$APP/SurgeStudio.exe" ] && [ -f "$APP/SDL2.dll" ] && [ -f "$APP/Desinstalar.exe" ]'
 check "version registrada $VERSION" '[ "$(reg DisplayVersion)" = "$VERSION" ]'
 check "sin archivos del programa anterior" '[ ! -e "$APP/assets/obsoleto" ]'
@@ -58,7 +61,7 @@ check "sin herramienta de medidas en el instalador" '[ ! -e "$APP/surge_bench.ex
 
 echo "4) Desinstalar"
 "$WINE" "$APP/Desinstalar.exe" /S _?="$(echo "C:\\users\\$(whoami)\\AppData\\Local\\Programs\\SURGE STUDIO AI")" >/dev/null 2>&1
-"$WINE" wineserver -w 2>/dev/null
+"$SERVER" -w 2>/dev/null
 rm -f "$APP/Desinstalar.exe"  # con _? el desinstalador no se borra a si mismo
 check "programa quitado" '[ ! -e "$APP/SurgeStudio.exe" ] && [ ! -e "$APP/assets" ] && [ ! -e "$APP/ai_worker" ]'
 check "entrada de Aplicaciones quitada" '[ -z "$(reg DisplayVersion)" ]'

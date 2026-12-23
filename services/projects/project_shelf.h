@@ -24,7 +24,8 @@ public:
 
     // 'common': carpetas con audios que no son de ningun proyecto en particular. Solo mira nombres y fechas; lo demas, con
     // measureNext().
-    void read(const fs::path& projects, const std::vector<fs::path>& common);
+    // 'everywhere': si se dice, busca proyectos tambien en cualquier carpeta de ahi dentro, menos en las ocultas y en las copias.
+    void read(const fs::path& projects, const std::vector<fs::path>& common, const fs::path& everywhere = {});
     bool measureNext();  // mide un proyecto; falso cuando ya estan todos
     bool ready() const { return next_ >= items_.size(); }
     const std::vector<Item>& items() const { return items_; }
@@ -39,10 +40,11 @@ public:
 
 private:
     fs::path dirOf(size_t i) const { return pathFromUtf8(items_[i].file).parent_path(); }
-    bool shares(size_t i) const;  // hay otro proyecto en su misma carpeta
+    bool shares(size_t i) const;  // su carpeta no es solo suya: hay otro proyecto en ella o mas adentro, o es una de las comunes
     std::set<std::string> wanted(int without, const std::set<std::string>& keep) const;  // lo que usan los demas
 
     std::vector<Item> items_;
+    std::vector<fs::path> roots_;  // las carpetas que no son de ninguna cancion: nunca se borran enteras
     size_t next_ = 0;
     std::map<std::string, uint64_t> audios_;  // todos los que hay, en las carpetas comunes y en las de los proyectos
 };

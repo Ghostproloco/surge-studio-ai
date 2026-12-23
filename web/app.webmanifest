@@ -4,7 +4,7 @@
   "description": "Tu estudio de música: crea, graba, edita y mezcla. Todo se queda en tu aparato.",
   "lang": "es",
   "start_url": "./",
-  "scope": "./",
+  "scope": "../",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0b0d12",

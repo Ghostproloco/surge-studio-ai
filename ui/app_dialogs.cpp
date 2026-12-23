@@ -76,7 +76,9 @@ void App::drawDialogs() {
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        if (primaryButton("Recuperarla", ImVec2(180 * s, 0))) {
+        // Con la interfaz grande en un teléfono no caben los dos en fila.
+        const bool stack = ImGui::GetContentRegionAvail().x < 350 * s;
+        if (primaryButton("Recuperarla", ImVec2(stack ? -1 : 180 * s, 0))) {
             const recovery::Copy copy = std::exchange(recovery_, {});
             const recovery::Take take = std::exchange(lostTake_, {});
             bool open = false;
@@ -105,8 +107,8 @@ void App::drawDialogs() {
             }
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (sideButton("No la quiero", 140 * s)) {
+        if (!stack) ImGui::SameLine();
+        if (sideButton("No la quiero", stack ? -1.0f : 140 * s)) {
             recovery::discard(desk_.pending());
             platform::persistStorage();
             recovery_ = {};
@@ -114,8 +116,8 @@ void App::drawDialogs() {
             ImGui::CloseCurrentPopup();
         }
         if (away) {  // no se toca nada: la proxima vez se vuelve a ofrecer
-            ImGui::SameLine();
-            if (sideButton("Luego", 100 * s)) {
+            if (!stack) ImGui::SameLine();
+            if (sideButton("Luego", stack ? -1.0f : 100 * s)) {
                 recovery_ = {};
                 lostTake_ = {};
                 ImGui::CloseCurrentPopup();
@@ -2324,15 +2326,17 @@ void App::drawAbout() {
         ImGui::PushFont(fonts().title);
         ImGui::TextUnformatted("SURGE STUDIO AI");
         ImGui::PopFont();
-        ImGui::Text("Versión %s  -  SURGERAPS", SURGE_VERSION_STRING);
+        ImGui::Text("Versión %s  -  RICJURAM STUDIOS", SURGE_VERSION_STRING);
         ImGui::Separator();
-        ImGui::TextUnformatted("Componentes de terceros (ver carpeta licenses/):");
+        ImGui::TextUnformatted(platform::kIsWeb ? "Componentes de terceros:" : "Componentes de terceros (ver carpeta licenses/):");
         ImGui::BulletText("Dear ImGui - MIT");
         ImGui::BulletText("SDL2 - zlib");
         ImGui::BulletText("miniaudio - dominio público / MIT-0");
         ImGui::BulletText("nlohmann/json - MIT");
         ImGui::BulletText("LAME, para los MP3 - LGPL 2, biblioteca aparte (lame.sourceforge.io)");
         ImGui::BulletText("Inter y JetBrains Mono - SIL Open Font License 1.1");
+        if (platform::kIsWeb && ImGui::Button("Ver las licencias")) platform::openUrl("licencias.html");
+        if (platform::kIsWeb) ImGui::SameLine();
         if (ImGui::Button("Cerrar") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -2477,7 +2481,9 @@ void App::drawProjectList() {
     static bool loose = false;    // borrar los audios sueltos
     const auto read = [this] {
         const fs::path docs = defaultDocumentsDirectory(), dir = pathFromUtf8(settings_.projectsDir);
-        shelf.read(dir, platform::kIsWeb ? std::vector<fs::path>{docs / "Importados", dir / "Grabaciones"} : std::vector<fs::path>{});
+        // En el navegador, las canciones de cualquier carpeta: con la 1.0 se podia elegir otra, y sus audios parecerian de nadie.
+        if (platform::kIsWeb) shelf.read(dir, {docs / "Importados", dir / "Grabaciones"}, pathFromUtf8(platform::kWebHome));
+        else shelf.read(dir, {});
         asking = -1;
         loose = false;
     };
@@ -2564,6 +2570,8 @@ void App::drawProjectList() {
             const float room = w - (platform::kIsWeb ? small + 26 * s : 20 * s);
             std::string under = here ? "Es la que tienes abierta" : "Guardado " + recovery::when(it.saved);
             if (it.measured) under += "  ·  " + formatBytes(it.bytes);
+            const fs::path shelfDir = pathFromUtf8(it.file).parent_path().parent_path();  // en otra carpeta: puede haber dos que se llamen igual
+            if (platform::kIsWeb && shelfDir != pathFromUtf8(settings_.projectsDir) && shelfDir.has_filename()) under += "  ·  en «" + pathToUtf8(shelfDir.filename()) + "»";
             dl->AddText(fonts().semibold, ImGui::GetFontSize(), ImVec2(p.x + 10 * s, p.y + 5 * s), col(kText), fitText(it.name.c_str(), room).c_str());
             dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.9f, ImVec2(p.x + 10 * s, p.y + 7 * s + lh), col(kText2), fitText(under.c_str(), room).c_str());
             if (platform::kIsWeb) {

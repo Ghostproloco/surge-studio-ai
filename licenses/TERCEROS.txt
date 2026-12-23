@@ -1,7 +1,10 @@
 SURGE STUDIO AI - RICJURAM STUDIOS
 
-Programa gratuito para uso personal. No envia datos a internet: solo descarga
-algo si instalas el motor de voz desde Voice Lab (antes te dice que y de donde).
+Tu audio no sale de tu equipo. El programa solo descarga de internet lo que tu le
+pides, y antes te dice que es y de donde: el motor de voz, la voz guia de las
+canciones cantadas, los modelos para entrenar y para separar pistas, y las
+herramientas de "Audio desde enlaces" con el audio de esos enlaces.
+El aviso de versiones nuevas esta apagado; si lo activas, consulta legendcourt.com.
 
 COMPONENTES DE TERCEROS INCLUIDOS (textos completos en la carpeta "licenses"):
 
@@ -17,5 +20,8 @@ COMPONENTES DE TERCEROS INCLUIDOS (textos completos en la carpeta "licenses"):
   licenses/lame-3.100.tar.gz (ver licenses/LAME-LEEME.md).
 - Codigo del motor de voz (ai_worker): implementacion propia; codigo de Demucs (MIT).
   No incluye pesos de modelos.
+
+Lo que se descarga si lo pides (PyTorch, yt-dlp, PyAV con FFmpeg dentro, LiteRT, la
+voz guia...) tiene cada cosa su licencia: estan todas en licenses/INVENTARIO.md.
 
 Al continuar aceptas usar estos componentes segun sus licencias.

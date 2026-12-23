@@ -32,23 +32,47 @@ static bool audiosOf(const fs::path& file, const fs::path& dir, std::set<std::st
 
 static bool inside(const std::string& path, const fs::path& dir) { return path.rfind(norm(dir) + "/", 0) == 0 || path.rfind(norm(dir) + "\\", 0) == 0; }
 
-void ProjectShelf::read(const fs::path& projects, const std::vector<fs::path>& common) {
+void ProjectShelf::read(const fs::path& projects, const std::vector<fs::path>& common, const fs::path& everywhere) {
     items_.clear();
     audios_.clear();
     next_ = 0;
     std::error_code ec, e2;
     std::vector<fs::path> look = common;
-    for (const auto& d : fs::directory_iterator(projects, ec)) {
-        if (!d.is_directory(e2)) continue;
-        for (const auto& f : fs::directory_iterator(d.path(), e2)) {
-            if (f.path().extension() != ".surge") continue;
+    roots_ = common;
+    roots_.push_back(projects);
+    if (!everywhere.empty()) roots_.push_back(everywhere);
+    std::set<std::string> seen, homes;  // las canciones ya apuntadas, y las carpetas que tienen alguna
+    const auto songs = [&](const fs::path& dir) {
+        std::error_code e;
+        size_t n = 0;
+        for (const auto& f : fs::directory_iterator(dir, e)) {
+            if (f.path().extension() != ".surge" || !f.is_regular_file(e2)) continue;
+            homes.insert(norm(dir));
+            if (!seen.insert(norm(f.path())).second) continue;
             Item it;
             it.name = pathToUtf8(f.path().stem());
             it.file = pathToUtf8(f.path());
             it.saved = recovery::dateOf(f.path());
             items_.push_back(std::move(it));
+            ++n;
         }
+        return n;
+    };
+    for (const auto& d : fs::directory_iterator(projects, ec)) {
+        if (!d.is_directory(e2)) continue;
+        songs(d.path());
         if (!common.empty()) look.push_back(d.path());  // tambien las que se han quedado sin cancion
+    }
+    if (!everywhere.empty()) {
+        songs(everywhere);
+        ec.clear();
+        for (auto it = fs::recursive_directory_iterator(everywhere, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_directory(e2)) continue;
+            const std::string name = pathToUtf8(it->path().filename());
+            const bool copies = (name == "Backups" || name == "Revisions") && homes.count(norm(it->path().parent_path()));  // las de una cancion, no una carpeta que se llame asi
+            if (name[0] == '.' || copies) it.disable_recursion_pending();
+            else if (songs(it->path())) look.push_back(it->path());
+        }
     }
     std::sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.saved != b.saved ? a.saved > b.saved : a.name < b.name; });
     for (const fs::path& c : look) {
@@ -82,8 +106,8 @@ bool ProjectShelf::measureNext() {
 
 bool ProjectShelf::shares(size_t i) const {
     for (size_t j = 0; j < items_.size(); ++j)
-        if (j != i && dirOf(j) == dirOf(i)) return true;
-    return false;
+        if (j != i && (dirOf(j) == dirOf(i) || inside(items_[j].file, dirOf(i)))) return true;
+    return std::any_of(roots_.begin(), roots_.end(), [&](const fs::path& r) { return norm(r) == norm(dirOf(i)) || inside(norm(r), dirOf(i)); });
 }
 
 std::set<std::string> ProjectShelf::wanted(int without, const std::set<std::string>& keep) const {

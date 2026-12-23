@@ -11,7 +11,7 @@
 <link rel="manifest" href="app.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="icono-180.png">
 <title>SURGE STUDIO AI · Estudio en el navegador</title>
-<meta name="description" content="SURGE STUDIO AI en el navegador: importa audio, edita en la playlist, mezcla y exporta WAV. Todo se queda en tu dispositivo.">
+<meta name="description" content="SURGE STUDIO AI en el navegador: crea una instrumental con una frase, graba, edita, mezcla y saca la canción en WAV, FLAC o MP3. Todo se queda en tu dispositivo.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1 31 16 16 31 1 16Z' fill='%238965ff'/%3E%3Cpath d='M8 17l5-6 4 10 4-7 3 3' stroke='%23fff' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
 <style>
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0b0d12; color: #e8ebf2;
@@ -106,7 +106,7 @@
   window.surgeNo = true;
   var err = document.getElementById('err');
   err.style.display = 'block';
-  err.textContent = 'Este navegador no tiene lo que necesita el estudio (WebAssembly y WebGL 2). Actualízalo, o usa Chrome, Edge, Firefox o Safari de iOS 15.2 en adelante.';
+  err.textContent = 'Este navegador no tiene lo que necesita el estudio (WebAssembly y WebGL 2). Actualízalo, o usa Chrome, Edge, Firefox o Safari de iOS 15.2 en adelante. Si ya tienes canciones hechas aquí, siguen guardadas: no borres los datos del sitio.';
   document.getElementById('status').textContent = 'No se puede abrir aquí.';
 })();
 </script>
@@ -1141,8 +1141,8 @@
       return true;
     } catch (e) { return false; }
   }
-  async function pide(cual, tipo) {
-    const r = await fetch('surge.' + cual + '?v=' + V);
+  async function pide(cual, tipo, otra) {
+    const r = await fetch('surge.' + cual + '?v=' + V, otra ? { cache: 'reload' } : {});
     sigue();
     // Se ha cerrado la sesion: el servidor contesta con la pagina de entrada. Al recargar se llega a ella.
     if (r.redirected || /text\/html/.test(r.headers.get('content-type') || '')) {
@@ -1150,6 +1150,10 @@
       throw new Error('el servidor contesta otra cosa');
     }
     if (!r.ok) throw new Error('el servidor contesta ' + r.status);
+    // Quien entra justo mientras se cambian los archivos se queda guardado el programa de antes con la direccion del nuevo, y ahi recargar no
+    // lo arregla. Si no pesa lo que tiene que pesar, se pide otra vez sin mirar lo guardado.
+    const largo = +r.headers.get('content-length');
+    if (!otra && largo && PESO[cual] && largo !== PESO[cual] && !r.headers.get('content-encoding')) return pide(cual, tipo, true);
     const total = PESO[cual] || 1;
     if (!r.body || !window.ReadableStream) { llega[cual] = total; return r; }
     const lee = r.body.getReader();

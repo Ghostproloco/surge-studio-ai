@@ -75,6 +75,8 @@ void webPickProject();
 void webDownloadFile(const std::string& path, const std::string& name);
 // Aqui deja la pagina lo que se importa. Es una carpeta de paso: no se guarda en el navegador.
 constexpr const char* kArrivals = "/home/web_user/.llegada/";
+// Todo lo de la persona, en el navegador. Con la 1.0 se podia guardar una cancion en cualquier carpeta de aqui.
+constexpr const char* kWebHome = "/home/web_user";
 // Guarda en IndexedDB los cambios del sistema de archivos virtual. No espera: devuelve el numero de este guardado, y storage()
 // dice cuando esta hecho. 'again': intentar otra vez tambien lo que no cupo.
 int persistStorage(bool again = false);

@@ -345,3 +345,49 @@ TEST(proyecto_en_un_zip_ya_hecho_con_nombres_que_chocan) {
     }
     CHECK(names.size() == 2);
 }
+
+// En el navegador se listan las canciones de cualquier carpeta: con la 1.0 se podía elegir otra, y las de siempre dejaban de verse (y sus audios
+// parecían de nadie).
+TEST(proyectos_de_cualquier_carpeta) {
+    const fs::path home = fs::temp_directory_path() / "surge_estante_web", docs = home / "SURGE STUDIO AI", all = docs / "Proyectos", now = all / "Trap", common = docs / "Importados";
+    fs::remove_all(home);
+    const auto put = [](const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    };
+    const auto song = [&](const fs::path& file, const std::vector<fs::path>& audio) {
+        nlohmann::json j;
+        j["media"] = nlohmann::json::array();
+        for (const fs::path& a : audio) j["media"].push_back({{"path", relativeGeneric(a, file.parent_path())}, {"absolutePath", pathToUtf8(a)}});
+        put(file, j.dump());
+    };
+    for (const char* n : {"uno", "dos", "tres", "suelta", "nadie"}) put(common / (std::string(n) + ".wav"), std::string(1000, 'x'));
+    song(all / "Uno" / "Uno.surge", {common / "uno.wav"});
+    song(all / "Uno" / "Backups" / "Uno_1.surge", {});
+    song(now / "Dos" / "Dos.surge", {common / "dos.wav"});
+    song(home / "Audio" / "Backups" / "Tres" / "Tres.surge", {common / "tres.wav"});  // se llama como una carpeta de copias, y no lo es
+    song(all / "Suelta.surge", {common / "suelta.wav"});
+    song(home / ".config" / "surge-studio-ai" / "Recovery" / "autosave.surge", {});
+    ProjectShelf shelf;
+    const auto open = [&] { shelf.read(now, {common, now / "Grabaciones"}, home); while (shelf.measureNext()) {} };
+    open();
+    std::set<std::string> names;
+    for (const auto& i : shelf.items()) names.insert(i.name);
+    CHECK((names == std::set<std::string>{"Uno", "Dos", "Tres", "Suelta"}) && shelf.items().size() == 4);
+    size_t count = 0;
+    CHECK(shelf.looseBytes({}, &count) == 1000 && count == 1);   // solo «nadie»
+    // Una canción suelta en la carpeta de todas: al borrarla se va ella, y no la carpeta.
+    const auto at = [&](const char* name) { size_t i = 0; while (i < shelf.items().size() && shelf.items()[i].name != name) ++i; return i; };
+    std::string err;
+    CHECK(shelf.remove(at("Suelta"), {}, err));
+    CHECK(!fs::exists(all / "Suelta.surge") && fs::exists(all / "Uno" / "Uno.surge") && fs::exists(now / "Dos" / "Dos.surge") && fs::exists(common / "uno.wav"));
+    // Aunque sea la única que queda.
+    fs::remove_all(home);
+    put(common / "toma.wav", std::string(1000, 'x'));
+    song(home / "Sola.surge", {});
+    put(home / ".config" / "ajustes.json", "{}");
+    open();
+    CHECK(shelf.items().size() == 1 && shelf.remove(0, {}, err));
+    CHECK(!fs::exists(home / "Sola.surge") && fs::exists(common / "toma.wav") && fs::exists(home / ".config" / "ajustes.json"));
+    fs::remove_all(home);
+}

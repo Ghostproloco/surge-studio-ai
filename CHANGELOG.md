@@ -1,7 +1,13 @@
 # Cambios
 
-## 1.13.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0, no publicada)
+## 1.13.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0)
 SURGE en el teléfono, con una pantalla hecha para el dedo.
+
+### Al venir de la versión 1.0
+- **Todas las canciones siguen ahí**, también las que se guardaron en otra carpeta desde «Nuevo proyecto»: «Mis proyectos» enseña las de cualquier carpeta del navegador y dice en cuál está cada una, y sus
+  audios no se ofrecen para borrar.
+- **Una pestaña que se quedó abierta con la versión anterior se recarga sola** al volver a ella. Y quien entra justo mientras se cambian los archivos no se queda con el programa viejo.
+- «Acerca de» tiene un botón con las licencias, y el programa de Windows lleva bien puesta su versión.
 
 ### En el teléfono y en la tableta (versión web)
 - **Una pantalla hecha para el dedo**: una cosa a la vez, con una barra abajo (Pistas, Mezcla, Asistente, Crear y Más), botones grandes para oír y grabar, y cada herramienta a pantalla completa con

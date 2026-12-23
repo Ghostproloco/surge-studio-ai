@@ -14,6 +14,14 @@ El mismo programa compilado con Emscripten (`tools/build_web.sh` → `dist/web/a
 - Un archivo ilegible se aparta y el resto se abre.
 - Solo se abre en una pestaña a la vez, para que dos no se pisen.
 
+## Cambiar de versión
+- Lo guardado es de la dirección en la que está el editor: si cambia, las canciones no se ven. No se manda `Clear-Site-Data` ni se le dice a nadie que borre los datos del sitio.
+- Todo se pide con la versión y la fecha de la compilación detrás (`?v=`). `tools/build_web.sh` pone las mismas al principio de `surge.js`: si la página que lo pide es de otra (una pestaña que el navegador
+  saca de su memoria), se recarga una vez.
+- Si un archivo no pesa lo que tiene que pesar, porque se estaban cambiando en ese momento, se pide otra vez sin mirar lo guardado.
+- Con la 1.0 se podía guardar una canción en cualquier carpeta de la persona. `ProjectShelf::read` las busca en todas, y al abrir un `.surge` solo se quita si acaba de llegar de fuera (`platform::kArrivals`).
+- Las licencias de lo que se reparte van en `licencias/`, y las enseña `licencias.html`.
+
 ## Recuperar
 - `recovery::Desk` da a cada ventana su carpeta (`Recovery`, `Recovery-2`…), con un candado del sistema. Lo que quedó de un cierre malo se aparta al arrancar en `pendiente/` y de ahí no se mueve hasta que la persona
   conteste y lo recuperado tenga otra copia.

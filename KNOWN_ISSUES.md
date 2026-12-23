@@ -218,6 +218,7 @@
 164. Versión web: un M4A dentro de un ZIP no se puede abrir; suelto, sí. Los audios que no son WAV, AIFF, FLAC o MP3 se guardan convertidos a WAV de 24 bits.
 165. Versión web: en un móvil la memoria se acaba antes. Una canción con doce audios de tres minutos ocupa unos 1,4 GB (medido en Chromium emulando un iPhone; en uno de verdad, sin probar) y el teléfono puede cerrar la página. Desde la 1.13.0-alpha.1 avisa al pasar de unos 15 minutos de audio estéreo y guarda una copia a los cuatro segundos de cada cambio, así que al volver a entrar se recupera; que la canción ocupe menos queda para la 1.14.
 166. Versión web: el sonido y el dibujo comparten hilo. En un equipo lento, o sin tarjeta gráfica, puede haber tirones al reproducir (en las pruebas, sin gráfica y con ocho pistas, un 14 % del tiempo). Subir el búfer a 4096 ayuda.
+     Una canción de la 1.0 que mezcla frecuencias (un audio de 48 kHz en un proyecto de 44,1) suena algo más brillante desde la 1.13: el conversor de ahora no se come los agudos (+1,4 dB entre 8 y 16 kHz, medido).
 
 ## El asistente que escucha (1.12.0-alpha.1)
 167. Lo que dice al escuchar una canción sale de medidas y reglas, no de un oído. Están probadas con canciones hechas con el programa y con fallos puestos a propósito, no con discos comerciales ni con técnicos: si algo te suena bien, hazte caso a ti.

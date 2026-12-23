@@ -1128,8 +1128,9 @@ bool App::openProject(std::string file) {
     projectFile_ = file;
     hasProject_ = true;
     playlistFirst_ = 6;
-    // En el navegador, un .surge que no esta en su carpeta es una copia de paso: se guarda como un proyecto nuevo.
-    const bool loose = platform::kIsWeb && file.rfind(settings_.projectsDir, 0) != 0 && file.rfind(pathToUtf8(configDirectory()), 0) != 0;
+    // En el navegador, un .surge que acaba de llegar de fuera es una copia de paso: se guarda como un proyecto nuevo, y ella se quita. Solo lo que hay en la
+    // carpeta de llegada: con la 1.0 se podian guardar canciones en otra carpeta, y borrar esas seria perderlas.
+    const bool loose = platform::kIsWeb && file.rfind(platform::kArrivals, 0) == 0;
     if (loose) {
         projectFile_.clear();
         dirty_ = true;
