@@ -228,7 +228,7 @@ Reglas propias sobre medidas reales (DSP), no un modelo entrenado. Probado con t
 | 1.10 Voces naturales, entrenar con un botón, enlaces, importar, editar y diseño | En desarrollo (1.10.0-alpha.1: ver 1.10) |
 | 1.11 Instrumentales a petición, canciones cantadas desde la letra y versión web que no pierde trabajo | En desarrollo (1.11.0-alpha.1: ver 1.11) |
 | 1.12 El asistente entiende como una persona, escucha la canción y arregla con un botón | En desarrollo (1.12.0-alpha.1: ver 1.12) |
-| 1.13 Versión web y móvil | En desarrollo (ver 1.13) |
+| 1.13 Versión web y móvil | En desarrollo (1.13.0-alpha.1: ver 1.13) |
 | 2.0 Beta / RC / Estable | Pendiente |
 
 ## Pruebas al día

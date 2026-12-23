@@ -135,6 +135,9 @@ pero las pruebas deben hacerse sobre copias.
 1. Abre una canción tuya con tu voz y pulsa el botón de la estrella > «Escuchar la canción». Lee lo que dice y **escucha si tiene razón**: apunta lo que se invente y lo que se le escape.
 2. Pulsa los segundos de un hallazgo: tiene que oírse ahí. Arregla uno con su botón, y después «Arreglar todo». Compara con «Deshacer» y «Rehacer» si ha mejorado.
 3. Pídele diez cosas como te salgan, dictando (Win+H) y con faltas. Apunta las que no entienda, tal como las dijiste: van al banco de frases.
+4. Con una voz tuya grabada sin nada debajo, pídele «hazme una base de reguetón». Tiene que hacerla a tu tempo y en tu tono, o preguntarte los BPM. Escucha si casan.
+5. A una instrumental, quítale el segundo verso y después di «cambia solo la batería». Todo tiene que seguir cuadrado, y tus volúmenes, donde los tenías.
+6. En una canción tuya que ya te guste, pulsa «Producir automáticamente». Compara con «Deshacer»: no puede quedar peor que antes.
 
 ### Grabar y guardar (1.11)
 1. Desenchufa el micrófono o cierra el programa desde el Administrador de tareas mientras grabas. Al abrirlo debe ofrecer la toma y ponerla en su sitio. Ciérralo sin contestar y ábrelo: tiene que volver a ofrecerla.

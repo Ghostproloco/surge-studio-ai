@@ -1537,7 +1537,8 @@ std::vector<std::string> examples(const ProducerContext& c) {
     const bool full = std::any_of(c.tracks.begin(), c.tracks.end(), [](const ProducerTrack& t) { return t.hasClips; });
     const bool voice = std::any_of(c.tracks.begin(), c.tracks.end(), [](const ProducerTrack& t) { return t.hasClips && !t.instrument && isVocalRole(t.role); });
     std::vector<std::string> v;
-    if (c.song) v = {"Cántala", "Otra toma del estribillo", "Más lenta y con piano", "Otra melodía para el estribillo", "La música más bajita"};
+    if (c.song && c.web) v = {"Más lenta y con piano", "Otra melodía para el estribillo", "Crea una pista para grabar mi voz", "Cambia la letra", "¿Qué tal suena?"};   // ahí no canta
+    else if (c.song) v = {"Cántala", "Otra toma del estribillo", "Más lenta y con piano", "Otra melodía para el estribillo", "La música más bajita"};
     else if (!c.beat.empty()) v = {"Más triste y sin piano", "Cambia solo la melodía", "Hazla más larga", "Crea una pista para grabar mi voz", "Déjala lista para Spotify"};
     else if (voice) v = {"Mezcla la canción", "Sube un poco la voz", "El beat tapa la voz", "Ponle eco a la voz", "Quita las respiraciones", "¿Qué tal suena?"};
     else if (full) v = {"¿En qué tono está?", "Crea una pista para grabar mi voz", "Más graves", "Déjala lista para Spotify"};
