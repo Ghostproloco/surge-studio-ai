@@ -1,4 +1,16 @@
-# Problemas conocidos (v1.0)
+# Problemas conocidos
+
+## IA de música (1.14, en desarrollo)
+- **Sin probar con tarjeta NVIDIA ni en un Windows de verdad.** Todo lo medido es en Linux y con el procesador.
+- Nadie ha comparado a ciegas su sonido con el de SURGE solo ni con el de otros programas. La puntuación que se enseña es cuánto sigue a la base, no
+  si suena bonita.
+- Sin tarjeta tarda minutos: unos 3 por cada medio minuto de música y versión.
+- Con «Libre» a veces se calla unos segundos o cambia un acorde: por eso se piden varias versiones y esas salen las últimas.
+- Al cambiar el tono de la instrumental, el audio de la IA no cambia: vuelven a sonar las pistas de SURGE y hay que pedírsela otra vez.
+- «Cada familia en su pista» se ha probado poco; tocándolo todo junto suena más a grupo.
+- Crear desde cero, sin base de SURGE, está en el motor pero no en la ventana: la red no respeta bien el tempo que se le pide.
+
+## Desde la 1.0
 
 1. **Sin probar en Windows real ni con tarjeta de sonido real.** Es la primera prueba que hay que hacer.
 2. El ejecutable y el instalador no están firmados: Windows SmartScreen avisará la primera vez.

@@ -39,7 +39,9 @@ en el motor de voz.
    de SURGE se callan. «SURGE | IA» cambia cuál suena, con deshacer.
 
 Si después se cambia la instrumental («más triste», otro tono), suenan las notas nuevas y se avisa de que la versión de la IA es de la de antes.
-También puede tocar **cada familia en su pista** (batería, bajo y música) y **rehacer solo una parte** dejando las demás intactas, muestra a muestra.
+También puede tocar **cada familia en su pista** (batería, bajo y música) y **rehacer solo una parte**: sigue los acordes de SURGE, oye lo de
+alrededor para enlazar y deja lo demás intacto, muestra a muestra. Los **bucles** se le dan dos veces seguidas, y de las dos vueltas sale una que no
+salta al repetirse.
 
 ## Medidas (sin tarjeta gráfica)
 
@@ -56,7 +58,8 @@ En 4 núcleos, sin GPU, con 34 segundos de trap a 140 BPM. «Acordes» y «golpe
 Desde texto y sin base, la red se va del tempo pedido (pidiendo 92 BPM salió a 90,7 y a 94,5): por eso SURGE siempre le da una base.
 
 Tiempo por versión de 34 s: unos 3 minutos con la red normal y 5 con la grande. Con una tarjeta tiene que ser cuestión de segundos, pero **no se
-ha probado**.
+ha probado**. Memoria, sin tarjeta: hasta 9,6 GB al tocar con la red normal (3 son del archivo, que el sistema recupera si hacen falta); entre red y
+red se devuelve toda. En ordenadores con menos de 12 GB se usa una precisión que ocupa la mitad y va más lenta.
 
 ## Sin probar
 

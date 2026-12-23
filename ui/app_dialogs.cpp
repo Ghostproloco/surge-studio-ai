@@ -217,7 +217,7 @@ void App::drawAudioSettings() {
             std::snprintf(b, sizeof b, "%.2f ms (calculada por el búfer, no medida)", st.reportedOutputLatencyMs);
             row("Latencia de salida", st.running ? b : "-");
             row("Entrada", st.inputRunning ? deviceLabel(st.inputDeviceName) : (settings_.inputEnabled ? "no disponible" : "desactivada"));
-            row("Latencia de efectos", "0 muestras: los efectos SURGE no añaden retardo");
+            row("Latencia de efectos", "compensada: los que tardan se adelantan para salir a la vez");
             std::snprintf(b, sizeof b, "%.1f %% (pico %.1f %%)", st.cpuLoad * 100, st.cpuLoadPeak * 100);
             row("Carga del callback", b);
             row("Sobrecargas (>90 %)", std::to_string(st.overloads));

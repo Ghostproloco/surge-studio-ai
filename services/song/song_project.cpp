@@ -778,13 +778,18 @@ void duckMusic(Project& p, const std::string& voiceTrack, double peakDb) {
     Effect e = effect(FxType::Compressor, {{CompThr, float(peakDb) - 6.0f}, {CompRatio, 1.5f}, {CompAtk, 12.0f}, {CompRel, 180.0f}, {CompKnee, 6.0f}});
     e.sidechain = voiceTrack;
     // Si ya estaba (canta otra voz), o si la persona borró la pista de voz y se quedó sin nadie a quien escuchar, es el mismo.
-    for (Effect& old : b->inserts)
-        if (old.type == e.type && (old.sidechain.empty() || old.sidechain == voiceTrack) && old.params[CompRatio] == e.params[CompRatio] && old.params[CompRel] == e.params[CompRel]) {
-            old.params = e.params;
-            old.sidechain = voiceTrack;
-            return;
-        }
-    if (int(b->inserts.size()) < kMaxInserts) b->inserts.push_back(std::move(e));
+    const auto put = [&](std::vector<Effect>& chain) {
+        for (Effect& old : chain)
+            if (old.type == e.type && (old.sidechain.empty() || old.sidechain == voiceTrack) && old.params[CompRatio] == e.params[CompRatio] && old.params[CompRel] == e.params[CompRel]) {
+                old.params = e.params;
+                old.sidechain = voiceTrack;
+                return;
+            }
+        if (int(chain.size()) < kMaxInserts) chain.push_back(e), chain.back().id = newId();
+    };
+    put(b->inserts);
+    for (const auto& [part, track] : p.beat.tracks)   // y la que ha tocado la IA, que no pasa por ese bus
+        if (Track* const t = part == "ia" || part == "ia_musica" ? p.findTrack(track) : nullptr) put(t->inserts);
 }
 
 // Huella de cómo está mezclada una pista. Si no ha cambiado desde que la puso el programa, la puede volver a ajustar; si la

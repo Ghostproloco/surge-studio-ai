@@ -93,7 +93,8 @@ bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error) 
     for (size_t k = 0; k < p.tracks.size() && where == p.tracks.size(); ++k)
         if (std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == p.tracks[k].id; })) where = k;
     BeatRequest r;
-    const int64_t whole = requestFromText(p.beat.recipe, r) ? int64_t(double(compose(r).bars()) * p.samplesPerBar() + 0.5) : INT64_MAX;
+    // Un bucle dura sus compases justos; una canción, además, lo que tarda en apagarse.
+    const int64_t whole = requestFromText(p.beat.recipe, r) ? int64_t(double(compose(r).bars()) * p.samplesPerBar() + 0.5) + (r.loop ? 0 : int64_t(kAiTail * p.sampleRate)) : INT64_MAX;
     std::vector<std::pair<std::string, std::string>> mine;
     for (const AiAudio& a : audio) {
         const auto was = std::find_if(old.begin(), old.end(), [&](const auto& x) { return x.first == a.part; });
@@ -103,6 +104,12 @@ bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error) 
             t.name = a.name;
             t.role = a.part == "ia_bateria" ? TrackRole::Drums : a.part == "ia_bajo" ? TrackRole::Bass : TrackRole::Instrumental;
             t.color = 0x8A6BFF;
+            // Si la musica de SURGE baja mientras alguien canta, esta tambien.
+            const auto ours = [&](const std::string& id) { return std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == id; }); };
+            for (const Bus& b : p.buses)
+                if ((a.part == "ia" || a.part == "ia_musica") && std::find(p.beat.busIds.begin(), p.beat.busIds.end(), b.id) != p.beat.busIds.end())
+                    for (const Effect& e : b.inserts)
+                        if (!e.sidechain.empty() && !ours(e.sidechain) && p.findTrack(e.sidechain)) t.inserts.push_back(e), t.inserts.back().id = newId();
         }
         t.mute = false;
         t.solo = false;

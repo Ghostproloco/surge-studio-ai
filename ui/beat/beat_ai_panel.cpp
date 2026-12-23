@@ -58,7 +58,7 @@ struct Turn {
     std::string projectId, recipe, title, model, device;
     BeatPlan plan;
     int rate = 48000;
-    int64_t from = 0, frames = 0;
+    int64_t from = 0, frames = 0, bars = 0;                                // desde dónde, cuánto se toca y cuánto son sus compases (lo demás es la cola)
     std::shared_ptr<RenderGraph> mix;                                      // la de SURGE, sin máster
     std::vector<std::pair<Stem, std::shared_ptr<RenderGraph>>> stems;      // cada familia sola
     std::shared_ptr<RenderGraph> rest;                                     // lo que no se vuelve a tocar (efectos y ambiente)
@@ -90,6 +90,24 @@ void toStereo(AudioBuffer& b, int64_t frames) {
     b.frames = frames;
 }
 
+// Después del último compás suena solo mientras se apaga. Si la canción acaba en seco y la red también, le da por meter una subida en el último medio segundo:
+// por eso se le piden unos segundos más y se cortan aquí.
+void quietEnd(AudioBuffer& b, int64_t bars) {
+    int64_t last = std::min(bars, b.frames);
+    for (const auto& ch : b.channels)
+        for (int64_t i = b.frames - 1; i > last; --i)
+            if (std::fabs(ch[size_t(i)]) > 1e-3f) last = i;
+    const int64_t end = std::min(b.frames, last + b.sampleRate / 20), fade = std::min<int64_t>(std::max<int64_t>(1, end - bars), b.sampleRate * 3 / 2);
+    for (auto& ch : b.channels) {
+        ch.resize(size_t(end));
+        for (int64_t i = std::max<int64_t>(0, end - fade); i < end; ++i) {
+            const float k = float(end - i) / float(fade);
+            ch[size_t(i)] *= k * k;
+        }
+    }
+    b.frames = end;
+}
+
 // Lo que tarda: la base, la red y volver a dejarla al nivel de la canción.
 void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std::string&, double)>& told) {
     const auto fail = [&](const std::string& why) { t.error = cancel.load() ? "Cancelado" : why; };
@@ -112,7 +130,7 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
     if (!base || cancel.load()) return fail("No se ha podido preparar la base.");
 
     std::vector<std::pair<Stem, std::shared_ptr<AudioBuffer>>> parts;   // lo que se le da a la red y contra lo que se mide
-    if (t.stems.empty()) parts.emplace_back(Stem::All, base);
+    if (t.stems.empty()) parts.emplace_back(Stem::All, std::make_shared<AudioBuffer>(*base));
     for (const auto& [stem, graph] : t.stems) {
         const auto one = render(*graph, t.from, t.frames, cancel, [&](double v) { told("Preparando la base", 0.06 + 0.02 * v); });
         if (!one) return fail("No hay memoria para mezclar la base.");
@@ -129,6 +147,7 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
     double took = 0;
     for (size_t k = 0; k < parts.size(); ++k) {
         const auto& [stem, sound] = parts[k];
+        if (part) musicai::matchLevel(*sound, *t.old, 0.0);   // lo nuevo sale al nivel de la base que se le da: que sea el de lo que hay alrededor
         const AudioBufferPtr net = atRate(loop ? AudioBufferPtr(musicai::loopTwice(*sound)) : AudioBufferPtr(sound), kNetRate);
         const fs::path file = in / (std::string(musicai::stemKey(stem)) + ".wav");
         std::string why;
@@ -178,8 +197,9 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
             toStereo(*raw, loop ? t.frames * 2 : t.frames);
             if (loop) musicai::loopOnce(*raw, t.frames);
             if (!part) musicai::matchLevel(*raw, parts[k].first == Stem::All ? *mix : *parts[k].second, 0.0);   // un trozo ya viene al nivel de lo demás
+            if (!part && !loop) quietEnd(*raw, t.bars);
             for (size_t c = 0; c < 2; ++c)
-                for (int64_t i = 0; i < t.frames; ++i) sum.channels[c][size_t(i)] += raw->channels[c][size_t(i)];
+                for (int64_t i = 0; i < std::min(t.frames, raw->frames); ++i) sum.channels[c][size_t(i)] += raw->channels[c][size_t(i)];
             const fs::path file = out / (t.title + " " + std::to_string(take.seed) + " " + partOf(parts[k].first) + ".wav");
             WavWriteOptions keep;
             keep.format = WavFormat::Float32;
@@ -297,7 +317,8 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
     t->rate = source.sampleRate;
     t->master = source.masterInserts;
     t->from = source.beat.start;
-    t->frames = int64_t(double(t->plan.bars()) * t->plan.barTicks() / beat::kTicksPerBeat * 60.0 / t->plan.bpm * t->rate + 0.5);
+    t->bars = int64_t(double(t->plan.bars()) * t->plan.barTicks() / beat::kTicksPerBeat * 60.0 / t->plan.bpm * t->rate + 0.5);
+    t->frames = t->old ? atRate(t->old, t->rate)->frames : t->bars + (t->plan.request.loop ? 0 : int64_t((beat::kAiTail - 0.5) * t->rate));
     const Project mine = onlyBeat(source);
     t->mix = graphOf(mine, app.pool_);
     if (ask.stems && ask.from < 0) {
@@ -508,6 +529,11 @@ void play(App& app, int id, int freedom, int count, bool tell) {
     }
     AiState* const s = id ? (bt.find(id) ? &bt.find(id)->ai : nullptr) : &bt.ai.song;
     if (!s || s->making || s->asked) return;
+    if (app.voiceTrainingNow()) {   // las dos cosas a la vez no caben en la tarjeta
+        const char* const why = "Se está entrenando una voz y usa toda la tarjeta. Pausa el entrenamiento, o pídesela cuando acabe.";
+        if (tell) app.producerSay(why, kYellow), app.producerMissed();
+        return app.toast(why, kYellow, 9);
+    }
     if (!ready(app)) {
         bt.ai.waiting = {a};
         if (tell) app.producerSay("Para eso falta instalar la IA de música. En su ventana dice qué se baja y si tu equipo va a ir bien; al terminar, la toca sola.", kYellow);

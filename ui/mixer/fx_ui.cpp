@@ -768,7 +768,7 @@ void drawFxEditor(App& app) {
     if (e->type == FxType::Limiter)
         dimText("Techo de pico de muestra; no es una medida de true peak.");
     if (e->type == FxType::Saturation)
-        dimText("Sin sobremuestreo: con mucha saturación puede haber aliasing.");
+        dimText("Con el sobremuestreo quitado y mucha saturación pueden salir tonos falsos.");
     if (e->type == FxType::Tune) {
         ImGui::Separator();
         float det = 0.0f, tgt = 0.0f;

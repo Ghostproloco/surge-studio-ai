@@ -1526,6 +1526,25 @@ void App::onDropFiles(const std::vector<std::string>& utf8Paths, int drop) {
         aim = std::move(*it);
         aims_.erase(it);
     }
+    // Una voz entrenada va a «Mis voces», se suelte donde se suelte. Su índice la acompaña solo.
+    const auto endsIn = [](const std::string& path, std::initializer_list<const char*> kinds) {
+        std::string e = pathToUtf8(pathFromUtf8(path).extension());
+        for (char& ch : e) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        return std::any_of(kinds.begin(), kinds.end(), [&](const char* k) { return e == k; });
+    };
+    if (std::any_of(utf8Paths.begin(), utf8Paths.end(), [&](const std::string& p) { return endsIn(p, {".pth", ".surgevoice"}); })) {
+        std::vector<std::string> rest;
+        if (platform::kIsWeb) toast("Las voces entrenadas se usan en la app de PC, no en el navegador.", kYellow, 7);
+        else openVoiceLab("voces");
+        for (const std::string& p : utf8Paths) {
+            if (endsIn(p, {".pth", ".surgevoice"})) {
+                if (!platform::kIsWeb) voiceAddFile(p);
+            } else if (!endsIn(p, {".index"})) {
+                rest.push_back(p);
+            }
+        }
+        return rest.empty() ? void() : onDropFiles(rest, 0);
+    }
     if (aim.voice && showVoiceLab_ && va_.run == VoiceAuto::Run::None) return voiceAutoDrop(utf8Paths);
     // Sobre la Playlist, a esa pista y en ese punto.
     const bool there = aim.known && hasProject_ && aim.at >= 0;
