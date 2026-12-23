@@ -900,16 +900,16 @@ void drawPianoRoll(App& app) {
         const float y = yOf(p);
         const bool down = U.held.count(p) || U.mouseNote == p;
         const unsigned kc = down ? kViolet : (isBlack(p) ? 0x2B303B : 0xD8DCE6);
-        const float right = isBlack(p) ? gx0 - kw * 0.35f : gx0;
+        const float right = isBlack(p) && !drumKit ? gx0 - kw * 0.35f : gx0;   // en una batería lleva el nombre: entera, que quepa
         dl->AddRectFilled(ImVec2(origin0.x, y), ImVec2(right, y + keyH), col(kc));
         dl->AddLine(ImVec2(origin0.x, y + keyH), ImVec2(gx0, y + keyH), col(kBorder));
         if (drumKit && *instrumentNoteName(kind, p) && keyH >= 11 * s) {
             dl->PushClipRect(ImVec2(origin0.x, y), ImVec2(gx0, y + keyH), true);
             dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f),
-                        col(isBlack(p) ? kText : kBg), instrumentNoteName(kind, p));
+                        col(isBlack(p) || down ? 0xF3F6FC : 0x14171F), instrumentNoteName(kind, p));   // las teclas son iguales en todos los temas
             dl->PopClipRect();
         } else if (p % 12 == 0 && keyH >= 9 * s && !drumKit) {
-            dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(kBg),
+            dl->AddText(ImVec2(origin0.x + 3 * s, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f), col(down ? 0xF3F6FC : 0x14171F),
                         midiNoteName(p).c_str());
         }
     }
