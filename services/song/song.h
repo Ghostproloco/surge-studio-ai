@@ -32,6 +32,7 @@
 
 namespace surge {
 struct RenderGraph;
+class MediaPool;
 }
 
 namespace surge::song {
@@ -240,6 +241,34 @@ struct SingStyle {
     bool operator==(const SingStyle&) const = default;
 };
 
+// Una estrofa que se quitó de la letra: si vuelve con las mismas palabras, vuelve con su melodía.
+struct GoneVerse {
+    beat::SectionKind kind = beat::SectionKind::Verse;
+    int bars = 8;
+    int key = 0;
+    pitch::Scale scale = pitch::Scale::Minor;
+    std::vector<compose::Chord> chords;        // los acordes sobre los que se cantaba
+    std::vector<int> chordTicks;
+    std::vector<SungLine> lines;               // sus pulsos, contados desde el principio de la estrofa
+    bool operator==(const GoneVerse&) const = default;
+};
+// Un verso que cantó la persona y está guardado en «Versos quitados»: en qué trozo de su audio, para devolverlo a su sitio si el verso vuelve.
+struct KeptVoice {
+    std::string words;                         // lo que dice, sin tildes ni signos. Vacío: lo que decía en una parte sin letra
+    std::string part;                          // "Verso 1", "Intro"
+    std::string track, media;                  // de qué pista salió, y su audio
+    int64_t from = 0, to = 0;                  // entre qué dos muestras de ese audio
+    int at = 0;                                // sin letra: a cuántos pulsos del principio de su parte
+    std::vector<int> tune;                     // con qué melodía: dónde empieza cada sílaba, y su nota sin contar lo que suba el clip
+    bool operator==(const KeptVoice&) const = default;
+};
+// Lo que se recortó de una grabación porque se montaba con la frase de al lado: del punto 'at' de su audio al 'to'. Vuelve en cuanto cabe.
+struct VoiceCut {
+    std::string media;
+    int64_t at = 0, to = 0;
+    bool operator==(const VoiceCut&) const = default;
+};
+
 struct Song {
     bool ok = false;
     std::string error;                         // en español, para enseñarlo tal cual
@@ -258,6 +287,9 @@ struct Song {
     SingStyle style;
     std::string sungBy;                        // archivo de la voz que la cantó la última vez ("": nadie)
     std::vector<Notice> notices;               // los de la letra y los de la canción
+    std::vector<GoneVerse> gone;               // lo que se ha quitado, por si vuelve: la melodía de sus versos...
+    std::vector<KeptVoice> kept;               // ...y dónde está la voz de la persona
+    std::vector<VoiceCut> cuts;                // y lo que se le ha recortado
     int barTicks() const { return beat::kTicksPerBeat * 4 * num / den; }
     int bars() const { return sections.empty() ? 0 : sections.back().firstBar + sections.back().bars; }
     int ticks() const { return bars() * barTicks(); }
@@ -343,6 +375,7 @@ Clash countClashes(const Song& s, const beat::BeatPlan& plan);
 struct ApplyOptions {
     int64_t at = -1;            // donde empieza (muestras); -1: donde está la instrumental del proyecto, o el principio
     bool setLyrics = true;      // pone la letra con sus tiempos en el apuntador
+    bool choirs = false;        // la canta la persona: los coros van en otra pista, callada, para oírlos y grabarlos encima. Si ya está, se pone al día
 };
 struct ApplyResult {
     std::string trackId;        // pista MIDI de la melodía
@@ -356,21 +389,120 @@ bool currentSong(const Project& p, Song& out, std::vector<std::string>* warnings
 // Compara la pista de la melodía con la canción: mete en 's' las notas cambiadas, marca esas líneas como tocadas y
 // devuelve sus identificadores. 'warnings' avisa de lo que no se puede cantar tal cual: sílabas sin nota, dos notas a la vez.
 std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::string>* warnings = nullptr);
+// Lo que hay que contar de eso. 'self': la canta la persona, y lo que solo le importa a una voz entrenada no se dice.
+std::vector<std::string> handNotes(const Project& p, bool self);
 // Guarda en el proyecto el estado de la canción (tras cantar o cambiar una línea).
 void store(Project& p, const Song& s);
 // Versos que ya no están donde dice la canción, porque se han quitado, repetido o movido partes en la línea de tiempo: sueltos no se pueden volver a
 // cantar, que caerían encima de otros.
 std::set<std::string> astray(const Project& p);
-// La voz cantada es un clip que ocupa la canción: aquí se parte entre frase y frase, por donde empieza cada parte. Suena igual. Es para antes de mover partes.
-void cutByParts(Project& p);
-// Quita de las pistas lo que ha cantado el programa. Lo que haya grabado ahí la persona se queda.
-void clearSung(Project& p);
+// Para antes de cortar la canción en 'at' (quitar, repetir o mover partes). La voz es un clip que la ocupa entera: aquí se parte ahí cerca, entre frase y
+// frase, y así cada una se va con su parte aunque empiece antes de su compás. Suena igual. La que canta el programa se parte donde empieza cada parte. Con
+// 'pool' se oye la de la persona, para cortarla donde de verdad calla.
+void cutByParts(Project& p, const std::vector<int64_t>& at = {}, const MediaPool* pool = nullptr);
+// Y después, en las uniones que hayan quedado: si se montan el aire de una frase y el de la siguiente, cada una llega hasta el hueco que hay entre las dos. Si
+// se cruzaran de punta a punta, se apagaría la primera sílaba.
+// Lo que se recorta queda apuntado (Song::cuts) y guardado en «Versos quitados», y vuelve cuando las frases dejan de montarse. Devuelve lo que hay que contar.
+std::string joinByParts(Project& p, const std::vector<int64_t>& at, const MediaPool* pool = nullptr);
+// Antes de quitar un trozo de la canción en la línea de tiempo: la voz de la persona que se va con él ('gone': de qué pista y qué clips) pasa a «Versos
+// quitados», callada, y se apunta de qué verso es cada trozo. Devuelve lo que hay que contar; vacío si nada.
+std::string keepCut(Project& p, const std::vector<std::pair<std::string, Clip>>& gone, const MediaPool* pool = nullptr);
+// Quita de las pistas lo que ha cantado el programa y dice cuántos clips eran. Lo que haya grabado ahí la persona se queda.
+size_t clearSung(Project& p);
 // La canción ha cambiado de forma (una parte con más compases, un verso nuevo): lo ya cantado se va con su verso y sigue
 // valiendo. El audio de las líneas que han cambiado o ya no están se quita de la pista. Antes de apply(), con la canción que
-// hay en el proyecto y la nueva. Devuelve cuántas líneas cantadas se conservan (0: no había nada que mover).
+// hay en el proyecto y la nueva. Devuelve cuántas líneas cantadas se conservan (0: no había nada que mover). Es solo lo que ha
+// cantado el programa: la voz de la persona la mueve putSong().
 int moveSung(Project& p, const Song& was, Song& now);
 // Muestra del proyecto en la que empieza la canción: la persona puede haber movido su melodía.
 int64_t songStart(const Project& p, const Song& s);
+
+// ---- La voz de la persona, encima de la canción (song_recorded.cpp) ----
+// Lo que ha grabado o traído, que no es lo que canta el programa. La melodía de guía dice dónde empieza y acaba cada verso: así se sabe qué tiene cantado y,
+// si la canción cambia, cada frase se va con el suyo.
+struct OwnVoice {
+    std::vector<std::string> tracks;           // en qué pistas, la que más versos tiene primero
+    std::set<std::string> lines;               // los versos que tiene cantados
+    std::set<std::string> heard;               // y de esos, los que suenan (los demás están en una pista callada)
+};
+// Con 'pool' se oye: un audio largo puede tener callados la mitad de los versos.
+OwnVoice ownVoice(const Project& p, const Song& s, const MediaPool* pool = nullptr);
+
+// Dónde suena la melodía de guía a la vez que esa voz, en segundos: es un sinte que toca las mismas notas, y con la voz puesta sobra.
+std::vector<std::pair<double, double>> guideOver(const Project& p, const MediaPool* pool = nullptr);
+
+// Lo que un cambio le haría a lo que ya tiene cantado.
+struct Against {
+    int recorded = 0;                          // versos cantados
+    int lost = 0;                              // de esos, los que ya no están
+    int words = 0;                             // los que dicen otra cosa
+    int tune = 0;                              // los que dicen lo mismo con otra melodía
+    int semitones = 0;                         // y si no, lo que sube o baja la canción entera (-6..+5)
+};
+Against against(const Song& before, const Song& after, const std::set<std::string>& recorded);
+// Lo que se le pide a la música, sin mover lo que esa voz necesita si nadie lo ha nombrado: el tempo, el modo y los acordes. Devuelve si ha sujetado algo.
+bool holdMusic(const Song& s, const beat::ParsedRequest& asked, beat::BeatRequest& music);
+// Si con esa petición solo cambia el tempo, y a cuál.
+bool onlyTempo(const Song& s, const SongRequest& r, double& bpm);
+// Otro tono, y nada más: cuánto se mueve todo.
+struct KeyMove {
+    int by = 0;                                // semitonos
+    int key = 0;                               // y a qué tono va
+    bool major = false, turn = false;          // 'turn': además pasa de menor a mayor, o al revés
+    bool named = false;                        // se ha pedido por su nombre
+    bool any() const { return by != 0 || turn; }
+};
+// Lo que cambia de tono la canción con esa petición, si es la misma. 'r' se queda con lo demás que se pida, como si ya estuviera en él. 'by': cuánto y hacia
+// dónde, si se ha dicho (ParsedRequest::semitones).
+KeyMove otherKey(const Song& s, SongRequest& r, int by = 0);
+bool sameRequest(const Song& s, const SongRequest& r);   // con esa petición no cambia nada
+Song inKey(const Song& s, const KeyMove& k);             // las mismas notas, movidas. Función pura
+struct KeyOptions {
+    int voice = 0;                             // semitonos que se mueve la voz grabada (0: se queda en su tono)
+    bool silence = false;                      // y si no va con la canción, que calle: se va a grabar otra vez
+};
+// La canción entera a otro tono sin volver a componerla: la música (beat::rekey), la melodía, los coros y la voz grabada, donde estén y con lo retocado a
+// mano. false si no hay canción o no cambia nada.
+// 'redo': los versos grabados que ya no valen, porque su melodía ha cambiado (de menor a mayor) o porque se van a grabar otra vez.
+bool rekey(Project& p, const MediaPool& pool, const KeyMove& k, const KeyOptions& o = {}, std::vector<std::string>* redo = nullptr);
+// La canción entera a otro tempo sin volver a componerla: ni una nota se mueve de su compás, y el audio que haya se estira. 'stuck': clips que no dan más de
+// sí. Con las partes como estén, también si se han movido a mano.
+bool retime(Project& p, const MediaPool& pool, double bpm, int* stuck = nullptr);
+// Si las partes ya no son las de la letra, porque se han quitado, repetido o movido en la línea de tiempo.
+bool reshaped(const Project& p);
+
+// Poner la canción (nueva, o la que hay con cambios) en el proyecto, con su música si viene, y llevar con ella lo que ya estaba grabado.
+struct PutOptions {
+    std::vector<beat::Part> only;              // de la música, solo eso
+    bool fresh = false;                        // es otra canción, y no la que había con cambios
+    bool follow = true;                        // el proyecto toma su tempo y su tono
+    bool back = false;                         // vuelve a la forma de la letra
+    int semitones = 0;                         // lo que sube o baja también lo grabado
+    KeyMove key;                               // lo que ha cambiado de tono: la canción de ahora ya viene en él, y la del proyecto se mueve primero (rekey)
+    bool silence = false;                      // lo grabado que ya no vale (otra melodía, otras palabras) se calla
+    bool choirs = false;                       // la canta la persona: que tenga la melodía de los coros (ApplyOptions)
+};
+struct OwnChange {
+    bool moved = false;                        // cada frase se ha ido con su verso
+    bool stretched = false;                    // y con el tempo
+    bool silenced = false;
+    std::vector<std::string> aside;            // los versos que ya no están: su voz queda aparte, callada
+    std::vector<std::string> back;             // las partes que vuelven con su voz
+    std::vector<std::string> bare;             // y las que vuelven sin ella
+    std::vector<std::string> trimmed;          // los finales que se montan con lo de al lado
+    std::vector<std::string> redo;             // los que hay que volver a grabar (sus líneas de ahora)
+    std::vector<std::string> words, tune;      // y su texto: porque dicen otra cosa, o porque van con otra melodía
+    int stuck = 0;                             // clips que no se han podido estirar tanto
+    std::string text() const;                  // lo que hay que contarle a la persona; vacío si nada
+};
+struct PutResult {
+    bool had = false;                          // había una canción y es la misma con cambios...
+    Song was;                                  // ...que era esta
+    std::vector<std::string> notes;
+    OwnChange own;
+};
+// Llamarla dentro de un paso de deshacer. Si devuelve false no ha cambiado nada.
+bool putSong(Project& p, Song& s, const beat::BeatBuild* music, const MediaPool& pool, const PutOptions& o, PutResult& out, std::string& error);
 
 // ---- Cantar ----
 struct SingOptions {
@@ -396,6 +528,17 @@ struct SingJob {
     double origin = 0;                         // segundo de la canción en el que empieza el WAV (0 si es entera)
     double seconds = 0;
 };
+// Las voces entre las que elegir cuando canta la persona. Es lo mismo que decir «para voz de mujer» en el estilo.
+struct Singer {
+    const char *name, *who;                    // "De mujer", "una mujer"
+    voice::VoiceRange range;
+};
+const std::vector<Singer>& singers();
+int singerOf(const voice::VoiceRange& v);      // su sitio en la lista, o -1
+// Si llega, con palabras: "Una mujer la canta cómoda. La nota más alta es un Sol4, en «Vuelve, que sin ti»."
+std::string reach(const Song& s);
+std::string noteName(int midi);                // "Do#3"
+std::pair<int, int> sungRange(const Song& s);  // la nota más grave y la más aguda que se cantan de verdad (127 y 0 si va rapeada)
 // ¿Le queda bien a esa voz? Las mismas cuentas que hace quien canta (singer.py), para decirlo antes de empezar.
 voice::SungRange fitTo(const Song& s, const voice::VoiceRange& v);
 // Prepara la petición. false si la voz no tiene el permiso en regla o no hay nada que cantar (el motivo, en 'error').

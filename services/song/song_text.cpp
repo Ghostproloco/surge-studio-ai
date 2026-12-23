@@ -96,32 +96,110 @@ bool requestIn(const json& j, SongRequest& r) {
     return true;
 }
 
+// Una línea cantada, sin su letra.
+json sungOut(const SungLine& l) {
+    json notes = json::array();
+    for (const auto& syl : l.notes) {
+        json v = json::array();
+        for (const SungNote& n : syl)
+            for (int x : {n.start, n.length, n.pitch, n.velocity}) v.push_back(x);
+        notes.push_back(std::move(v));
+    }
+    json x = {{"id", l.id}, {"in", l.section}, {"at", json::array({l.from, l.to})}, {"notes", std::move(notes)}, {"how", deliveryKey(l.delivery)}, {"tune", l.tune}};
+    if (l.seed) x["seed"] = l.seed;
+    if (l.take) x["take"] = l.take;
+    if (l.triplet) x["triplet"] = true;
+    if (l.edited) x["edited"] = true;
+    if (!l.sung.empty()) x["sung"] = l.sung;
+    return x;
+}
+// 'least': desde qué pulso. En una estrofa suelta, la primera sílaba puede ir por delante de su principio.
+void notesIn(const json& y, SungLine& l, int least = 0) {
+    for (const json& v : y.at("notes")) {
+        std::vector<SungNote>& syl = l.notes.emplace_back();
+        for (size_t i = 0; i + 3 < v.size(); i += 4)
+            syl.push_back({std::max(least, v[i].get<int>()), std::max(1, v[i + 1].get<int>()), std::clamp(v[i + 2].get<int>(), 0, 127), std::clamp(v[i + 3].get<int>(), 1, 127)});
+    }
+}
+SungLine sungIn(const json& y) {
+    SungLine l;
+    l.id = y.at("id").get<std::string>();
+    l.section = y.at("in").get<int>();
+    l.from = y.at("at").at(0).get<int>();
+    l.to = y.at("at").at(1).get<int>();
+    deliveryFromKey(y.value("how", ""), l.delivery);
+    l.tune = y.value("tune", -1);
+    l.seed = y.value("seed", 0u);
+    l.take = std::max(0, y.value("take", 0));
+    l.triplet = y.value("triplet", false);
+    l.edited = y.value("edited", false);
+    l.sung = y.value("sung", "");
+    return l;
+}
+json chordsOut(const std::vector<Chord>& v, const std::vector<int>& ticks) {
+    json out = json::array();
+    for (size_t i = 0; i < v.size(); ++i) out.push_back(json::array({v[i].root, int(v[i].quality), v[i].bass, ticks[i]}));
+    return out;
+}
+void chordsIn(const json& j, std::vector<Chord>& v, std::vector<int>& ticks) {
+    for (const json& c : j) {
+        v.push_back({((c.at(0).get<int>() % 12) + 12) % 12, compose::Quality(std::clamp(c.at(1).get<int>(), 0, int(compose::Quality::Count) - 1)), std::clamp(c.at(2).get<int>(), -1, 11)});
+        ticks.push_back(std::max(1, c.at(3).get<int>()));
+    }
+}
+pitch::Scale scaleIn(const json& j) { return pitch::Scale(std::clamp(j.value("scale", 0), 0, int(pitch::Scale::Count) - 1)); }
+
+// Lo que se ha quitado de la canción y dónde está guardado.
+json goneOut(const std::vector<GoneVerse>& v) {
+    json out = json::array();
+    for (const GoneVerse& g : v) {
+        json lines = json::array();
+        for (const SungLine& l : g.lines) lines.push_back(sungOut(l)), lines.back()["line"] = lineOut(l.line);
+        out.push_back({{"kind", int(g.kind)}, {"bars", g.bars}, {"key", g.key}, {"scale", int(g.scale)}, {"chords", chordsOut(g.chords, g.chordTicks)}, {"lines", std::move(lines)}});
+    }
+    return out;
+}
+void goneIn(const json& j, std::vector<GoneVerse>& v) {
+    for (const json& x : j) {
+        GoneVerse g;
+        g.kind = SectionKind(std::clamp(x.value("kind", 0), 0, int(SectionKind::Count) - 1));
+        g.bars = std::clamp(x.value("bars", 8), 1, 256);
+        g.key = ((x.value("key", 0) % 12) + 12) % 12;
+        g.scale = scaleIn(x);
+        chordsIn(x.at("chords"), g.chords, g.chordTicks);
+        for (const json& y : x.at("lines")) {
+            SungLine l = sungIn(y);
+            l.line = lineIn(y.at("line"));
+            notesIn(y, l, INT32_MIN);
+            if (!l.notes.empty() && l.notes.size() == l.line.syllables.size()) g.lines.push_back(std::move(l));
+        }
+        if (!g.lines.empty() && !g.chords.empty()) v.push_back(std::move(g));
+    }
+}
+json keptOut(const std::vector<KeptVoice>& v) {
+    json out = json::array();
+    for (const KeptVoice& k : v) {
+        json x = {{"part", k.part}, {"track", k.track}, {"media", k.media}, {"of", json::array({k.from, k.to})}};
+        if (k.words.empty()) x["at"] = k.at;
+        else x["words"] = k.words, x["tune"] = k.tune;
+        out.push_back(std::move(x));
+    }
+    return out;
+}
+
 }  // namespace
 
 std::string songToText(const Song& s) {
     json j = {{"v", kVersion}, {"request", requestOut(s.request)}, {"beat", beat::requestToText(s.beat)}, {"title", s.title}, {"bpm", s.bpm}, {"meter", json::array({s.num, s.den})},
               {"key", s.key}, {"scale", int(s.scale)}, {"range", json::array({s.low, s.high})}, {"sungBy", s.sungBy},
               {"style", json::array({s.style.glide, s.style.vibrato, s.style.tune, s.style.energy, s.style.breath, s.style.loose})}};
-    json chords = json::array(), sections = json::array(), parts = json::array(), notices = json::array();
-    for (size_t i = 0; i < s.chords.size(); ++i) chords.push_back(json::array({s.chords[i].root, int(s.chords[i].quality), s.chords[i].bass, s.chordTicks[i]}));
+    json sections = json::array(), parts = json::array(), notices = json::array();
     for (const SongSection& x : s.sections) sections.push_back(json::array({int(x.kind), x.name, x.firstBar, x.bars, x.lyric}));
     std::map<std::string, const SungLine*> lead;   // los coros dicen lo mismo: no se repite su texto
     for (const VoicePart& p : s.parts) {
         json lines = json::array();
         for (const SungLine& l : p.lines) {
-            json notes = json::array();
-            for (const auto& syl : l.notes) {
-                json v = json::array();
-                for (const SungNote& n : syl)
-                    for (int x : {n.start, n.length, n.pitch, n.velocity}) v.push_back(x);
-                notes.push_back(std::move(v));
-            }
-            json x = {{"id", l.id}, {"in", l.section}, {"at", json::array({l.from, l.to})}, {"notes", std::move(notes)}, {"how", deliveryKey(l.delivery)}, {"tune", l.tune}};
-            if (l.seed) x["seed"] = l.seed;
-            if (l.take) x["take"] = l.take;
-            if (l.triplet) x["triplet"] = true;
-            if (l.edited) x["edited"] = true;
-            if (!l.sung.empty()) x["sung"] = l.sung;
+            json x = sungOut(l);
             const auto it = lead.find(l.id);
             Line bare = it != lead.end() ? it->second->line : Line{};
             bare.asides.clear();
@@ -133,7 +211,10 @@ std::string songToText(const Song& s) {
         if (!p.mix.empty()) parts.back()["placed"] = p.mix;
     }
     for (const Notice& n : s.notices) notices.push_back(json::array({int(n.kind), n.source, n.text, n.word, n.fix}));
-    j["chords"] = std::move(chords), j["sections"] = std::move(sections), j["parts"] = std::move(parts), j["notices"] = std::move(notices);
+    j["chords"] = chordsOut(s.chords, s.chordTicks), j["sections"] = std::move(sections), j["parts"] = std::move(parts), j["notices"] = std::move(notices);
+    if (!s.gone.empty()) j["gone"] = goneOut(s.gone);
+    if (!s.kept.empty()) j["kept"] = keptOut(s.kept);
+    for (const VoiceCut& c : s.cuts) j["cuts"].push_back(json::array({c.media, c.at, c.to}));
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
@@ -149,17 +230,14 @@ bool songFromText(const std::string& text, Song& out) {
         s.den = j.at("meter").at(1).get<int>();
         if (!(s.bpm >= 20 && s.bpm <= 999) || s.num < 1 || s.num > 16 || (s.den != 2 && s.den != 4 && s.den != 8)) return false;
         s.key = ((j.value("key", 0) % 12) + 12) % 12;
-        s.scale = pitch::Scale(std::clamp(j.value("scale", 0), 0, int(pitch::Scale::Count) - 1));
+        s.scale = scaleIn(j);
         s.low = std::clamp(j.at("range").at(0).get<int>(), 0, 127);
         s.high = std::clamp(j.at("range").at(1).get<int>(), 0, 127);
         s.sungBy = j.value("sungBy", "");
         const json& st = j.at("style");
         float* to[] = {&s.style.glide, &s.style.vibrato, &s.style.tune, &s.style.energy, &s.style.breath, &s.style.loose};
         for (size_t i = 0; i < 6; ++i) *to[i] = std::clamp(st.at(i).get<float>(), 0.0f, 1.0f);
-        for (const json& c : j.at("chords")) {
-            s.chords.push_back({((c.at(0).get<int>() % 12) + 12) % 12, compose::Quality(std::clamp(c.at(1).get<int>(), 0, int(compose::Quality::Count) - 1)), std::clamp(c.at(2).get<int>(), -1, 11)});
-            s.chordTicks.push_back(std::max(1, c.at(3).get<int>()));
-        }
+        chordsIn(j.at("chords"), s.chords, s.chordTicks);
         if (s.chords.empty()) return false;
         for (const json& x : j.at("sections"))
             s.sections.push_back({SectionKind(std::clamp(x.at(0).get<int>(), 0, int(SectionKind::Count) - 1)), x.at(1).get<std::string>(), std::max(0, x.at(2).get<int>()), std::clamp(x.at(3).get<int>(), 1, 256), x.at(4).get<int>()});
@@ -173,27 +251,12 @@ bool songFromText(const std::string& text, Song& out) {
             p.pan = std::clamp(x.at("mix").at(1).get<float>(), -1.0f, 1.0f);
             p.mix = x.value("placed", "");
             for (const json& y : x.at("lines")) {
-                SungLine l;
-                l.id = y.at("id").get<std::string>();
-                l.section = y.at("in").get<int>();
+                SungLine l = sungIn(y);
                 if (l.section < 0 || size_t(l.section) >= s.sections.size()) return false;
-                l.from = y.at("at").at(0).get<int>();
-                l.to = y.at("at").at(1).get<int>();
-                deliveryFromKey(y.value("how", ""), l.delivery);
-                l.tune = y.value("tune", -1);
-                l.seed = y.value("seed", 0u);
-                l.take = std::max(0, y.value("take", 0));
-                l.triplet = y.value("triplet", false);
-                l.edited = y.value("edited", false);
-                l.sung = y.value("sung", "");
                 if (y.contains("line")) l.line = lineIn(y.at("line"));
                 else if (const auto it = lead.find(l.id); it != lead.end()) l.line = it->second;
                 else return false;
-                for (const json& v : y.at("notes")) {
-                    std::vector<SungNote>& syl = l.notes.emplace_back();
-                    for (size_t i = 0; i + 3 < v.size(); i += 4)
-                        syl.push_back({std::max(0, v[i].get<int>()), std::max(1, v[i + 1].get<int>()), std::clamp(v[i + 2].get<int>(), 0, 127), std::clamp(v[i + 3].get<int>(), 1, 127)});
-                }
+                notesIn(y, l);
                 if (!l.notes.empty() && l.notes.size() != l.line.syllables.size()) return false;
                 if (p.role == VoiceRole::Lead) {
                     Line bare = l.line;
@@ -207,6 +270,10 @@ bool songFromText(const std::string& text, Song& out) {
         if (s.parts.empty() || s.sections.empty()) return false;
         for (const json& n : j.value("notices", json::array()))
             s.notices.push_back({NoticeKind(std::clamp(n.at(0).get<int>(), 0, int(NoticeKind::Accents))), n.at(1).get<int>(), n.at(2).get<std::string>(), n.at(3).get<std::string>(), n.at(4).get<std::string>()});
+        goneIn(j.value("gone", json::array()), s.gone);
+        for (const json& x : j.value("kept", json::array()))
+            s.kept.push_back({x.value("words", ""), x.value("part", ""), x.value("track", ""), x.value("media", ""), x.at("of").at(0).get<int64_t>(), x.at("of").at(1).get<int64_t>(), x.value("at", 0), x.value("tune", std::vector<int>())});
+        for (const json& x : j.value("cuts", json::array())) s.cuts.push_back({x.at(0).get<std::string>(), x.at(1).get<int64_t>(), x.at(2).get<int64_t>()});
         s.ok = true;
         out = std::move(s);
         return true;

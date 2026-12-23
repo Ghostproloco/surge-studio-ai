@@ -92,6 +92,10 @@ struct Report {
 Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel = nullptr,
                std::atomic<double>* progress = nullptr);
 
+// Es alguien cantando o hablando, solo: casi todo lo que suena tiene tono y esta donde esta la voz. Una bateria no lo tiene, un bajo va por debajo y una
+// mezcla tiene de todo. Un instrumento que lleva una melodia el solo puede pasar por voz.
+bool soundsLikeVoice(const Report& r);
+
 // Resumen en lineas de texto para la interfaz y SURGE PRODUCER.
 std::vector<std::string> describe(const Report& r);
 

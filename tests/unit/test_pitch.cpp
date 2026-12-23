@@ -211,6 +211,24 @@ TEST(tono_detecta_tonalidad) {
     CHECK(!detectKey(t, {}).ok);
 }
 
+// La mayor y Mi mayor solo se distinguen en una nota: el Re natural dice cuál es, aunque lo que más se cante sea el Mi.
+TEST(tono_no_confunde_dos_tonalidades_vecinas) {
+    const auto guess = [](std::initializer_list<std::pair<int, int>> sung) {
+        std::vector<Note> notes;
+        int at = 0;
+        for (const auto& [midi, frames] : sung) {
+            Note n;
+            n.first = at, n.last = at + frames - 1, n.center = n.target = float(midi);
+            notes.push_back(n), at += frames;
+        }
+        return detectKey(Track{}, notes);
+    };
+    const KeyGuess la = guess({{64, 300}, {59, 150}, {56, 130}, {57, 170}, {61, 130}, {66, 60}, {62, 115}});
+    CHECK(la.ok && la.key == 9 && la.scale == Scale::Major);
+    const KeyGuess mi = guess({{64, 300}, {59, 150}, {56, 130}, {57, 100}, {61, 100}, {66, 90}, {63, 115}});
+    CHECK(mi.ok && mi.key == 4 && mi.scale == Scale::Major);
+}
+
 TEST(tono_curva_de_correccion) {
     Track t;
     t.hop = 240;

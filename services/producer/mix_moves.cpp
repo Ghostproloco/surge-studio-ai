@@ -8,6 +8,7 @@
 #include "dsp/pitch/pitch.h"
 #include "engine/timeline/clip_grid.h"
 #include "engine/timeline/edit_time.h"
+#include "services/compose/compose.h"
 #include "services/producer/language_internal.h"
 #include "services/smartedit/smart_edit.h"
 
@@ -228,6 +229,47 @@ Result copyFx(Project& p, const std::string& fromId, const std::string& toId) {
     return {true, inQuotes(to->name) + " lleva ahora los mismos efectos que " + inQuotes(from->name) + "."};
 }
 
+// ------------------------------------------------------------------------------------------------------------ Instrumentos
+
+std::string nameWithSound(const std::string& name, const std::string& sound) {
+    const auto known = [](const std::string& x) {   // un sonido de los del programa, o "SURGE Synth 3"
+        for (int k = 0; k < int(InstrumentType::Count); ++k) {
+            const InstrumentInfo& in = instrumentInfo(InstrumentType(k));
+            const std::string bare = in.name;
+            if (x.rfind(bare, 0) == 0 && x.find_first_not_of(" 0123456789", bare.size()) == std::string::npos) return true;
+            for (const InstrumentPreset& q : instrumentPresets(in.type))
+                if (x == q.name) return true;
+        }
+        return false;
+    };
+    static const std::string dot = " · ";
+    if (known(name)) return sound;
+    for (const char* piece : {"Bombo", "Caja y palmas", "Charles", "Percusión", "Transiciones", "Ambiente"})   // con un kit no lo dicen: ya se sabe qué son
+        if (name == piece) {
+            for (InstrumentType kit : {InstrumentType::Kit, InstrumentType::Drums, InstrumentType::Fx})
+                if (sound == instrumentInfo(kit).name || std::any_of(instrumentPresets(kit).begin(), instrumentPresets(kit).end(), [&](const InstrumentPreset& q) { return sound == q.name; })) return name;
+            return name + dot + sound;
+        }
+    if (const size_t at = name.rfind(dot); at != std::string::npos) return known(name.substr(at + dot.size())) ? name.substr(0, at + dot.size()) + sound : name;
+    for (int k = 0; k < int(compose::PartKind::Count); ++k)
+        if (name == compose::partKindName(compose::PartKind(k))) return name + dot + sound;
+    return name;
+}
+
+Result setInstrument(Project& p, const std::string& trackId, const std::string& words) {
+    Track* t = p.findTrack(trackId);
+    if (!t) return kNoTrack;
+    if (!t->isInstrument()) return {false, inQuotes(t->name) + " es audio grabado: no se le puede cambiar el instrumento."};
+    InstrumentType type = InstrumentType::Synth;
+    const InstrumentPreset* sound = nullptr;
+    if (!findInstrument(words, type, sound)) return {false, "No hay un instrumento que se llame " + inQuotes(words) + "."};
+    const std::string now = sound ? sound->name : instrumentInfo(type).name, was = t->name;
+    t->instrument.type = type;
+    t->instrument.params = sound ? sound->params : instrumentDefaults(type);
+    t->name = nameWithSound(was, now);
+    return {true, inQuotes(was) + " suena ahora con " + now + (t->name == was ? "." : ", y se llama " + inQuotes(t->name) + ".")};
+}
+
 // ------------------------------------------------------------------------------------------------------------------- Color
 
 Result shape(Project& p, const std::string& trackId, const std::string& quality, double db) {
@@ -331,6 +373,25 @@ Result gain(Project& p, const std::string& trackId, const std::vector<Span>& whe
     return {false, trackId.empty() ? "Ahí no suena nada." : "Esa pista no suena en esa parte."};
 }
 
+Result restore(Project& p, const std::string& trackId, const std::vector<Span>& where) {
+    int back = 0, tracks = 0;
+    for (Track& t : p.tracks) {
+        if (!trackId.empty() && t.id != trackId) continue;
+        ++tracks;
+        for (const Span& s : where) {
+            if (s.to <= s.from || t.volumeAuto.empty()) continue;
+            // Callado es callado de punta a punta: un fundido o un corte de un compás no se tocan.
+            float most = kAutoMinDb;
+            for (int k = 0; k <= 16; ++k) most = std::max(most, automationDbAt(t.volumeAuto, s.from + int64_t(double(s.to - s.from - 1) * (0.02 + 0.96 * k / 16))));
+            if (most > -40) continue;
+            const float was = s.from > 0 ? automationDbAt(t.volumeAuto, std::max<int64_t>(0, s.from - int64_t(edit::kAutoStepSec * p.sampleRate))) : 0.0f;
+            offset(t, p.sampleRate, s, {{0, (was > -40 ? was : 0.0f) - most}, {1, (was > -40 ? was : 0.0f) - most}});
+            ++back;
+        }
+    }
+    return back ? Result{true, "Vuelve a sonar."} : Result{false, tracks ? "Ahí no estaba en silencio." : "No encuentro esa pista."};
+}
+
 Result ramp(Project& p, const std::string& trackId, const Span& s, double fromDb, double toDb) {
     int tracks = 0;
     for (Track& t : p.tracks)
@@ -425,6 +486,28 @@ Result trimEnd(Project& p, const MediaPool& pool) {
         return {false, "La canción ya acaba sin silencio."};
     }
     return {true, "Quitados " + spoken(less) + " segundos de silencio del final: acaba en " + clock(double(p.contentEnd()) / p.sampleRate) + "."};
+}
+
+Result endWith(Project& p, const std::vector<std::string>& voices, int64_t to) {
+    const double bar = p.samplesPerBar();
+    const int64_t end = int64_t(std::llround(std::ceil(double(to) / bar - 0.05) * bar)), soft = std::min<int64_t>(int64_t(bar), 2 * p.sampleRate);
+    Strs cut, gone;
+    int64_t last = 0;
+    for (const Track& t : p.tracks) {
+        if (std::find(voices.begin(), voices.end(), t.id) != voices.end()) continue;
+        for (const Clip& c : t.clips) {
+            last = std::max(last, c.end());
+            if (c.end() > end + soft) (c.start >= end ? gone : cut).push_back(c.id);
+        }
+    }
+    if (last == 0) return {false, "No hay ninguna base debajo de la voz."};
+    if (cut.empty() && gone.empty()) return {false, last < to - int64_t(bar) ? "La base acaba antes que la voz. Si es un bucle, elige su pista y pídeme que la repita hasta el final." : "La base ya dura lo que la voz."};
+    for (const std::string& id : cut) {   // se apaga en el compás de después
+        edit::trimClipEnd(p, id, end + soft, INT64_MAX / 4);
+        if (Clip* c = p.findClip(id); c && !c->midi) c->fadeOut = std::min(soft, c->length);
+    }
+    for (const std::string& id : gone) edit::removeClip(p, id);
+    return {true, "La base acaba ahora con la voz, en " + clock(double(p.contentEnd()) / p.sampleRate) + "."};
 }
 
 Result fill(Project& p, const std::string& trackId) {

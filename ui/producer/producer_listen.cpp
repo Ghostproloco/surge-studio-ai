@@ -17,6 +17,7 @@ struct Hearing {
     ear::Song song;
     std::map<std::string, vocal::Report> takes;
     std::vector<std::string> left;   // las tomas que faltan por mirar, la última primero
+    std::map<std::string, double> share;   // qué parte del trabajo es cada una
     std::shared_ptr<std::atomic<bool>> cancel;
     std::shared_ptr<ear::Opinion> before;
 };
@@ -29,6 +30,9 @@ void conclude(App& app, const Hearing& h) {
     const std::string news = h.before ? ear::change(*h.before, o) + " " : "";
     o = ear::about(std::move(o), h.topic);
     app.producerSay(news + o.verdict, 0);
+    std::string all = o.verdict;
+    for (const ear::Finding& f : o.findings) all += "\n" + f.title + ". " + f.fix;
+    app.producer_.talk.told(all);
     App::ProducerMsg& m = app.producer_.log.back();
     app.producer_.heard = m.id;
     m.project = h.projectId;
@@ -38,19 +42,22 @@ void conclude(App& app, const Hearing& h) {
     m.opinion = std::move(o);
 }
 
+void over(App& app) { app.producer_.autoRunning = false, app.producer_.whole.clear(); }
+
 // Las grabaciones de voz, una detrás de otra: ruido, golpes, eses y tono se miran en la toma, sin sus efectos.
 void hearTakes(App& app, const std::shared_ptr<Hearing>& h) {
     auto& P = app.producer_;
     if (h->cancel->load() || !app.hasProject_ || app.project_.id != h->projectId) {
-        P.autoRunning = false;
+        over(app);
         return app.producerHalt();   // ya se ha dicho al pararlo
     }
     if (h->left.empty()) {
-        P.autoRunning = false;
+        over(app);
         return conclude(app, *h);
     }
     const std::string id = h->left.back();
     h->left.pop_back();
+    P.from += P.part, P.part = h->share[id];
     const Track* const t = app.project_.findTrack(id);
     int64_t from = INT64_MAX, to = 0;
     if (t)
@@ -67,7 +74,7 @@ void hearTakes(App& app, const std::shared_ptr<Hearing>& h) {
                 for (vocal::TimeRange& w : i.where) w.start += offset, w.end += offset;
         }
         hearTakes(app, h);
-    }, [&app](const std::string&) { app.producer_.autoRunning = false; });
+    }, [&app](const std::string&) { over(app); });
 }
 
 }  // namespace
@@ -93,6 +100,15 @@ bool App::producerListen(const std::string& topic, std::string& error) {
         std::reverse(h->left.begin(), h->left.end());
     }
     P.autoRunning = true;
+    // Una sola barra: la canción entera y, detrás, cada toma. Mirar un segundo de voz cuesta como la mitad de oír uno de la mezcla.
+    double all = double(project_.contentEnd());
+    for (const std::string& id : h->left) {
+        int64_t n = 0;
+        for (const Clip& c : project_.findTrack(id)->clips) n += c.muted ? 0 : c.length;
+        all += h->share[id] = 0.5 * double(n);
+    }
+    for (auto& [id, n] : h->share) n /= all;
+    P.whole = "Escuchando la canción", P.from = 0, P.part = double(project_.contentEnd()) / all;
     const auto listener = std::make_shared<ear::Listener>(project_, pool_);
     jobs_.submitSteps("Escuchando la canción", [listener, h](Job& job) {
         if (job.cancel.load()) h->cancel->store(true);
@@ -102,7 +118,7 @@ bool App::producerListen(const std::string& topic, std::string& error) {
     }, [this, listener, h] {
         if (!h->cancel->load()) h->song = listener->finish();
         hearTakes(*this, h);
-    }, [this](const std::string&) { producer_.autoRunning = false; });
+    }, [this](const std::string&) { over(*this); });
     return true;
 }
 
@@ -186,12 +202,14 @@ void App::producerFixed() {
     // Los pasos de la tarjeta que han salido bien, en su orden.
     std::vector<const ProducerStep*> made;
     size_t line = 0;
+    std::string track;
+    const uint64_t top = P.own ? P.own : history_.topId();
     for (const ProducerStep& s : P.pending.steps) {
+        if (s.command == "track.select") track = s.arg;
         if (s.command == "track.select" || s.command == "track.select_clips") continue;
-        if (line < card->ticks.size() && card->ticks[line] == 1) made.push_back(&s);
+        if (line < card->ticks.size() && card->ticks[line] == 1) made.push_back(&s), P.talk.also(track, s.text, top);   // cuenta para «¿qué has cambiado?»
         ++line;
     }
-    const uint64_t top = P.own ? P.own : history_.topId();
     const bool mastered = std::any_of(made.begin(), made.end(), [](const ProducerStep* s) { return s->command == "master.auto"; });
     size_t done = 0;
     for (size_t i = 0; i < m->fixed.size(); ++i) {

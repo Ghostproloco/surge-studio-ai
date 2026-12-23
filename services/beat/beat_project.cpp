@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <thread>
 #include <tuple>
 
@@ -634,6 +635,17 @@ void keepEffects(const std::vector<Effect>& was, const std::vector<Effect>& mine
     next = std::move(out);
 }
 
+// El nombre acaba en el de un instrumento: lo puso el programa.
+bool namesSound(const std::string& name) {
+    static const std::string dot = " · ";
+    const size_t at = name.rfind(dot);
+    if (at == std::string::npos) return false;
+    for (int k = 0; k < int(InstrumentType::Count); ++k)
+        for (const InstrumentPreset& q : instrumentPresets(InstrumentType(k)))
+            if (name.compare(at + dot.size(), std::string::npos, q.name) == 0) return true;
+    return false;
+}
+
 // 'bus': de un bus de 'was' al que es en el proyecto.
 void keepTouches(const Track& was, const Track& mine, Track& next, const std::map<std::string, std::string>& bus, bool faders, bool threshold, bool sameInstrument) {
     const auto here = [&](const std::string& id) {
@@ -642,12 +654,13 @@ void keepTouches(const Track& was, const Track& mine, Track& next, const std::ma
     };
     if (faders) next.volumeDb = std::clamp(next.volumeDb + mine.volumeDb - was.volumeDb, -60.0f, kFaderMax);
     if (!alike(mine.pan, was.pan)) next.pan = std::clamp(next.pan + mine.pan - was.pan, -1.0f, 1.0f);
-    if (mine.name != was.name) next.name = mine.name;
+    const bool own = !(mine.instrument.type == was.instrument.type && std::equal(mine.instrument.params.begin(), mine.instrument.params.end(), was.instrument.params.begin(), alike));   // le ha puesto otro
+    if (mine.name != was.name && ((own && sameInstrument) || !namesSound(mine.name))) next.name = mine.name;   // «Arpegio · Piano» no vale si vuelve a ser una guitarra
     if (mine.color != was.color) next.color = mine.color;
     if (mine.role != was.role) next.role = mine.role;
     if (mine.outputBus != here(was.outputBus)) next.outputBus = mine.outputBus;
     next.polarityInvert = mine.polarityInvert;
-    if (sameInstrument && !(mine.instrument.type == was.instrument.type && std::equal(mine.instrument.params.begin(), mine.instrument.params.end(), was.instrument.params.begin(), alike))) next.instrument = mine.instrument;
+    if (sameInstrument && own) next.instrument = mine.instrument;
     keepEffects(was.inserts, mine.inserts, next.inserts, threshold);
     std::erase_if(next.paramAuto, [&](const ParamLane& l) {   // la automatización de un efecto que ya no está
         return l.target.rfind("fx/", 0) == 0 && std::none_of(next.inserts.begin(), next.inserts.end(), [&](const Effect& e) { return l.target.rfind("fx/" + e.id + "/", 0) == 0; });
@@ -668,22 +681,117 @@ void keepTouches(const Track& was, const Track& mine, Track& next, const std::ma
     next.sends = std::move(sends);
 }
 
+// Las notas van por partes de la canción: donde el programa escribiría lo mismo que antes, se queda lo que haya, con lo retocado a mano. 'fresh' son las de ahora.
+// Las dos empiezan en 'start' y van al mismo tempo.
+std::vector<Clip> keepNotes(const Project& p, const std::vector<Clip>& mine, std::vector<Clip> fresh, const PartPlan& was, const BeatPlan& before, const PartPlan& now, const BeatPlan& after, int64_t start) {
+    const double tick = p.samplesPerBeat() / kTicksPerBeat;
+    const auto edge = [&](const BeatPlan& x, size_t i) { return start + atSample(tick * kTicksPerBeat, (i < x.sections.size() ? x.sections[i].firstBar : x.bars()) * x.barTicks()); };
+    // De qué parte de antes sale cada una. Si se ha quitado o metido alguna, las demás siguen en su orden.
+    const bool same = before.sections.size() == after.sections.size() && std::equal(before.sections.begin(), before.sections.end(), after.sections.begin(), [](const SectionPlan& a, const SectionPlan& b) { return a.kind == b.kind && a.bars == b.bars; });
+    std::vector<int> from(after.sections.size(), -1);
+    size_t next = 0;
+    bool any = false, all = same;
+    for (size_t i = 0; i < from.size(); ++i) {
+        for (size_t j = same ? i : next; j < (same ? i + 1 : before.sections.size()); ++j)
+            if (before.sections[j].kind == after.sections[i].kind && before.sections[j].bars == after.sections[i].bars && was.notes[j] == now.notes[i]) {
+                from[i] = int(j), next = j + 1, any = true;
+                break;
+            }
+        all = all && from[i] >= 0;
+    }
+    if (all) return mine;
+    if (!any) return fresh;
+    std::vector<Clip> out;
+    const int64_t slack = p.sampleRate / 100, soft = p.sampleRate / 200;   // un clip que cruza se corta un pelo antes: una nota adelantada va con lo que viene
+    const auto take = [&](const std::vector<Clip>& list, int64_t a, int64_t b, int64_t by) {
+        for (const Clip& c : list) {
+            const int64_t x = c.start >= a - slack ? c.start : a - soft, y = c.end() <= b + slack ? c.end() : b - soft;
+            if (y - x < std::min(slack, c.length) || c.start > b - slack || c.end() < a + slack) continue;
+            Clip k = c;
+            if (std::any_of(out.begin(), out.end(), [&](const Clip& o) { return o.id == c.id; })) k.id = newId();
+            k.offset += x - c.start, k.start = x + by, k.length = y - x;
+            out.push_back(std::move(k));
+        }
+    };
+    for (size_t i = 0; i < from.size();) {
+        if (from[i] < 0) {
+            take(fresh, edge(after, i), edge(after, i + 1), 0);
+            ++i;
+            continue;
+        }
+        size_t z = i + 1;   // las que van seguidas, de una vez: así no se corta lo que las une
+        while (z < from.size() && from[z] == from[z - 1] + 1) ++z;
+        const size_t a = size_t(from[i]), b = size_t(from[z - 1]) + 1;
+        take(mine, a == 0 && i == 0 ? INT64_MIN / 4 : edge(before, a), b == before.sections.size() && z == from.size() ? INT64_MAX / 4 : edge(before, b), edge(after, i) - edge(before, a));
+        i = z;
+    }
+    return out;
+}
+// La automatización que ha tocado la persona se queda, si las partes no han cambiado de sitio. 'start': donde empieza la instrumental.
+void keepLanes(const Track& was, const Track& mine, Track& next, int sampleRate, int64_t start) {
+    const auto same = [&](const std::vector<AutoPoint>& a, const std::vector<AutoPoint>& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const AutoPoint& x, const AutoPoint& y) { return std::llabs(x.pos + start - y.pos) < sampleRate / 50 && std::fabs(x.db - y.db) <= 0.02f + 0.001f * std::fabs(x.db); });
+    };
+    if (!same(was.volumeAuto, mine.volumeAuto)) next.volumeAuto = mine.volumeAuto;
+    // La de un efecto se reconoce por su clase y su ajuste: el efecto en sí puede ser otro.
+    const auto keyOf = [](const Track& t, const std::string& target) {
+        if (target.rfind("fx/", 0) != 0) return target;
+        const size_t s = target.find('/', 3);
+        for (const Effect& e : t.inserts)
+            if (target.compare(3, s - 3, e.id) == 0) return std::string(fxInfo(e.type).key) + target.substr(s);
+        return std::string();
+    };
+    const auto find = [&](Track& t, const std::string& key) { return std::find_if(t.paramAuto.begin(), t.paramAuto.end(), [&](const ParamLane& l) { return keyOf(t, l.target) == key; }); };
+    Track old = was;
+    for (const ParamLane& l : mine.paramAuto) {
+        const std::string key = keyOf(mine, l.target);
+        const auto put = find(old, key);
+        if (key.empty() || (put != old.paramAuto.end() && same(put->points, l.points))) continue;
+        if (const auto to = find(next, key); to != next.paramAuto.end()) {
+            to->points = l.points;
+        } else {
+            ParamLane x = l;
+            if (key != l.target)
+                for (const Effect& e : next.inserts)
+                    if (std::string(fxInfo(e.type).key) + l.target.substr(l.target.find('/', 3)) == key) x.target = "fx/" + e.id + l.target.substr(l.target.find('/', 3));
+            if (key == l.target || std::any_of(next.inserts.begin(), next.inserts.end(), [&](const Effect& e) { return x.target.rfind("fx/" + e.id + "/", 0) == 0; })) next.paramAuto.push_back(std::move(x));
+        }
+    }
+}
+
 // ---- Las partes que hay de verdad ----
 // En la canción se puede haber quitado, repetido o movido una parte con sus herramientas, que no saben de instrumentales. Mandan las marcas.
 struct Stands {
     int64_t start = 0;
     std::vector<SectionKind> kinds;
     std::vector<int> bars;
-    std::vector<std::string> markers;
+    std::vector<std::string> markers, names;   // en orden, como las partes
 };
+// Como se llame: los nombres que pone el programa, los que ofrece el menú de la banda («Pre-estribillo», «Drop», «Instrumental») y los que escribe la gente
+// («ESTRIBILLO final», «2ª estrofa»). Sin mirar tildes, mayúsculas ni guiones. Un nombre largo no es el de una parte: es una nota puesta ahí.
 bool kindOf(const std::string& name, SectionKind& out) {
-    static const std::pair<const char*, SectionKind> also[] = {{"Coro", SectionKind::Chorus}, {"Hook", SectionKind::Chorus}, {"Estrofa", SectionKind::Verse}, {"Precoro", SectionKind::PreChorus}, {"Outro", SectionKind::Outro}};
-    const auto is = [&](const std::string& word) { return name.rfind(word, 0) == 0 && name.find_first_not_of(" 0123456789", word.size()) == std::string::npos; };
-    for (int k = 0; k < int(SectionKind::Count); ++k)
-        if (is(sectionName(SectionKind(k)))) return out = SectionKind(k), true;
-    for (const auto& [word, k] : also)
-        if (is(word)) return out = k, true;
+    using enum SectionKind;
+    static const std::pair<const char*, SectionKind> words[] = {{"preestribillo", PreChorus}, {"precoro", PreChorus}, {"prehook", PreChorus}, {"pre", PreChorus}, {"intro", Intro}, {"introduccion", Intro}, {"entrada", Intro}, {"verso", Verse}, {"versos", Verse}, {"estrofa", Verse},
+                                                               {"estribillo", Chorus}, {"coro", Chorus}, {"hook", Chorus}, {"drop", Chorus}, {"instrumental", Chorus}, {"puente", Bridge}, {"bridge", Bridge}, {"solo", Bridge}, {"interludio", Bridge}, {"break", Bridge},
+                                                               {"final", Outro}, {"outro", Outro}, {"cierre", Outro}};
+    std::vector<std::string> said;
+    std::string word;
+    for (const char c : plainWords(name) + " ") {
+        if (c >= 'a' && c <= 'z') word += c;
+        else if (!word.empty()) said.push_back(std::exchange(word, {}));
+    }
+    if (said.size() > 4) return false;
+    for (size_t i = 0; i < said.size(); ++i)   // «Pre estribillo» es una sola
+        if (said[i] == "pre" && i + 1 < said.size() && (said[i + 1] == "estribillo" || said[i + 1] == "coro" || said[i + 1] == "hook")) return out = PreChorus, true;
+    for (const std::string& x : said)
+        for (const auto& [key, k] : words)
+            if (x == key) return out = k, true;
     return false;
+}
+// El nombre es de la persona si no es el que le pondría el programa.
+bool ownName(const std::string& name, SectionKind k) {
+    const std::string word = sectionName(k);
+    return name.rfind(word, 0) != 0 || name.find_first_not_of(" 0123456789", word.size()) != std::string::npos;
 }
 // false si no se leen como compases enteros de partes conocidas, desde la primera hasta donde acaba la instrumental.
 bool standing(const Project& p, Stands& out) {
@@ -693,10 +801,11 @@ bool standing(const Project& p, Stands& out) {
             for (const Clip& c : t->clips) from = std::min(from, c.start), end = std::max(end, c.end());
     const double bar = p.samplesPerBar();
     const int64_t slack = p.sampleRate / 50;
+    std::vector<Marker> marks = p.markers;
+    std::stable_sort(marks.begin(), marks.end(), [](const Marker& a, const Marker& b) { return a.position < b.position; });
     std::vector<std::pair<int64_t, SectionKind>> at;
-    for (const Marker& m : p.markers)
-        if (SectionKind k; m.position > from - int64_t(bar * 64) && m.position < end - slack && kindOf(m.name, k)) at.push_back({m.position, k}), out.markers.push_back(m.id);
-    std::stable_sort(at.begin(), at.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const Marker& m : marks)
+        if (SectionKind k; m.position > from - int64_t(bar * 64) && m.position < end - slack && kindOf(m.name, k)) at.push_back({m.position, k}), out.markers.push_back(m.id), out.names.push_back(m.name);
     if (at.empty() || at[0].first > from + slack) return false;
     out.start = at[0].first;
     for (size_t i = 0; i < at.size(); ++i) {
@@ -804,6 +913,13 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
         for (Track& t : put.tracks) heard(t.inserts);
         for (Bus& x : put.buses) heard(x.inserts);
     }
+    // Lo que hay en las pistas vale para la que viene si sigue puesto como dice la receta. Con partes movidas que ya no se sabe leer, esas notas son de otra forma.
+    int64_t last = 0;
+    for (const auto& [part, id] : p.beat.tracks)
+        if (const Track* t = p.findTrack(id))
+            for (const Clip& c : t->clips) last = std::max(last, c.end());
+    const double bars = double(last - start) / p.samplesPerBar();
+    const bool placed = known && (stands || (bars > before.bars() - 1.1 && bars < before.bars() + 0.1));
     std::map<std::string, float> faders(recipe.faders.db.begin(), recipe.faders.db.end());
     auto wanted = [&](const std::string& key) { return !partial || std::any_of(o.only.begin(), o.only.end(), [&](Part x) { return key == partKey(x); }); };
 
@@ -876,7 +992,7 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
         if (was && partial && same) {
             // Mismo sonido: solo cambian las notas. El fader, los efectos y lo que haya retocado la persona se quedan;
             // si se pide mas o menos nivel, el fader se mueve desde donde este.
-            if (x->notes != y->notes) was->clips = pl.clips(src);
+            if (x->notes != y->notes) was->clips = placed ? keepNotes(p, was->clips, pl.clips(src), *x, before, *y, b.plan, start) : pl.clips(src);
             was->volumeDb = std::clamp(was->volumeDb + y->targetLufs - x->targetLufs, kFaderMin, kFaderMax);
             if (faders.count(key)) faders[key] += y->targetLufs - x->targetLufs;
             ++out.replaced;
@@ -887,13 +1003,15 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
         const bool erased = known && !was && std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& q) { return q.first == key; });
         if (erased && std::none_of(o.back.begin(), o.back.end(), [&](Part q) { return key == partKey(q); })) continue;
         Track t = pl.track(src);
-        if (was && partial && x && x->notes == y->notes) t.clips = was->clips;   // con otro sonido o con más cuerpo, las notas son las que tenga
+        const bool still = placed && was && x && before.bpm == b.plan.bpm && before.barTicks() == b.plan.barTicks() && std::fabs(p.bpm - b.plan.bpm) < 0.01;
+        if (still) t.clips = keepNotes(p, was->clips, std::move(t.clips), *x, before, *y, b.plan, start);   // con otro sonido o con más cuerpo, las notas son las que tenga
         if (was && x) {
             const bool fader = faders.count(key) > 0;
             Track& first = put.tracks[size_t(x - before.parts.data())];
             if (fader) first.volumeDb = faders[key];
             const bool sound = x->preset == y->preset && x->params == y->params;
             keepTouches(first, *was, t, busNow, fader, recipe.faders.threshold < 0, sound);
+            if (still && before.sections == b.plan.sections) keepLanes(first, *was, t, p.sampleRate, start);
             if (!fader && sound) t.volumeDb = std::clamp(was->volumeDb + y->targetLufs - x->targetLufs, kFaderMin, kFaderMax);   // de antes de apuntarlos: con el mismo sonido, el suyo vale
         }
         faders[key] = src.volumeDb;
@@ -949,8 +1067,13 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
     if (!partial) {
         const auto in = [](const std::vector<std::string>& v, const std::string& id) { return std::find(v.begin(), v.end(), id) != v.end(); };
         if (again) std::erase_if(p.markers, [&](const Marker& m) { return in(p.beat.markerIds, m.id) || in(parts.markers, m.id); });   // también las de las partes repetidas
-        for (const Marker& m : b.project.markers) {
-            const Marker n{newId(), m.name, pl.at(m.position)};
+        // Mientras las partes sean las mismas, cada una se sigue llamando como se llama. Si dos se llaman igual (repetidas), se numeran otra vez, menos las que la persona haya
+        // llamado de otra manera («Drop»).
+        const bool apart = std::set<std::string>(parts.names.begin(), parts.names.end()).size() == parts.names.size();
+        const bool named = stands && parts.kinds.size() == b.plan.sections.size() && std::equal(parts.kinds.begin(), parts.kinds.end(), b.plan.sections.begin(), [](SectionKind k, const SectionPlan& s) { return k == s.kind; });
+        for (size_t i = 0; i < b.project.markers.size(); ++i) {
+            const Marker& m = b.project.markers[i];
+            const Marker n{newId(), named && (apart || ownName(parts.names[i], parts.kinds[i])) ? parts.names[i] : m.name, pl.at(m.position)};
             info.markerIds.push_back(n.id);
             p.markers.push_back(n);
         }
@@ -998,6 +1121,180 @@ bool retime(Project& p, double bpm) {
     BeatRequest r;
     if (!currentRequest(p, r) || !edit::scaleTempo(p, bpm)) return false;
     p.beat.recipe = requestToText(atTempo(r, bpm));
+    return true;
+}
+
+bool rekey(Project& p, int key, int mode, int by) {
+    BeatRequest r;
+    if (!currentRequest(p, r)) return false;
+    const BeatPlan was = compose(r);
+    const BeatRequest to = inKey(r, key, mode);
+    const bool major = to.mode == 1, turn = major != (was.scale == pitch::Scale::Major);
+    const int way = by ? by : semitonesTo(was.key, to.key);
+    if (way == 0 && !turn) return false;
+    const double tick = p.samplesPerBeat() / kTicksPerBeat;
+    // El grado del acorde que suena ahí.
+    const auto chordAbove = [&](int64_t at) {
+        const double t = double(at - p.beat.start) / tick + 20;   // una nota adelantada va con el acorde que viene
+        const SectionPlan* s = &was.sections.front();
+        for (const SectionPlan& x : was.sections)
+            if (double(x.firstBar) * was.barTicks() <= t) s = &x;
+        int loop = 0;
+        for (int n : was.chordTicks) loop += n;
+        double left = std::fmod(std::max(0.0, t - double(s->firstBar) * was.barTicks()), double(std::max(1, loop)));
+        size_t k = 0;
+        while (k + 1 < was.chords.size() && left >= was.chordTicks[k]) left -= was.chordTicks[k++];
+        return was.chords[k].root - was.key;
+    };
+    for (Track& t : p.tracks) {
+        const InstrumentType type = t.instrument.type;
+        if (!t.isInstrument() || isDrumMap(type) || type == InstrumentType::Fx || t.role == TrackRole::Drums || t.id == p.song.melodyId) continue;
+        // Un bajo que se queda por debajo de lo que da su instrumento deja de oírse: entonces va entero una octava más arriba.
+        int octave = 0;
+        if (std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == t.id && x.first == partKey(Part::Bass); })) {
+            int low = 127;
+            for (const Clip& c : t.clips)
+                for (const MidiNote& n : c.notes) low = std::min(low, n.pitch);
+            if (const PartPlan* const x = was.find(Part::Bass); x && low + way < rangeOf(x->preset).lo) octave = 12;
+        }
+        for (Clip& c : t.clips)
+            for (MidiNote& n : c.notes) n.pitch = std::clamp(n.pitch + way + octave + (turn ? turnStep(n.pitch - was.key, chordAbove(c.start - c.offset + n.start), major) : 0), 0, 127);
+    }
+    p.beat.recipe = requestToText(to);
+    p.key = projectKey(to.key, major ? pitch::Scale::Major : pitch::Scale::Minor);
+    return true;
+}
+
+namespace {
+
+// Las partes repetidas siguen la cuenta: «Verso 2», «Estribillo 3», «Verso 3», «Estribillo 4». 'mine': las que ya estaban.
+void numberCopies(Project& q, const std::vector<std::string>& mine) {
+    std::stable_sort(q.markers.begin(), q.markers.end(), [](const Marker& a, const Marker& b) { return a.position < b.position; });
+    const auto split = [](const std::string& s) {
+        const size_t n = s.find_last_not_of("0123456789");
+        return n == std::string::npos || n + 1 >= s.size() || s.size() - n > 4 || s[n] != ' ' ? std::pair<std::string, int>(s, 0) : std::pair<std::string, int>(s.substr(0, n), std::stoi(s.substr(n + 1)));
+    };
+    const auto old = [&](const Marker& m) { return std::find(mine.begin(), mine.end(), m.id) != mine.end(); };
+    std::map<std::string, int> last;
+    for (const Marker& m : q.markers)
+        if (const auto [name, n] = split(m.name); old(m)) last[name] = std::max(last[name], n);
+    for (size_t i = 0; i < q.markers.size(); ++i) {
+        Marker& m = q.markers[i];
+        const auto [name, n] = split(m.name);
+        if (old(m) || n == 0) continue;
+        const std::string was = std::exchange(m.name, name + " " + std::to_string(++last[name]));
+        const int64_t end = i + 1 < q.markers.size() ? q.markers[i + 1].position : INT64_MAX;
+        for (Track& t : q.tracks)
+            for (Clip& c : t.clips)
+                if (c.name == was && c.start >= m.position && c.start < end) c.name = m.name;
+    }
+}
+
+}  // namespace
+
+bool fitToVoice(Project& p, int64_t to, std::string& text) {
+    BeatRequest r;
+    if (!requestFromText(p.beat.recipe, r) || std::none_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return p.findTrack(x.second); })) return text = "No hay ninguna instrumental hecha aquí.", false;
+    const double bar = p.samplesPerBar();
+    // Se trabaja sin lo demás de la canción: solo cambia la instrumental.
+    const auto ours = [&](const Track& t) { return std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == t.id; }); };
+    Project q = p;
+    q.song = {};
+    q.lyrics.clear();
+    for (Track& t : q.tracks)
+        if (!ours(t)) t.clips.clear(), t.volumeAuto.clear(), t.paramAuto.clear();
+    Stands now;
+    if (!standing(q, now)) {   // un bucle, o partes que no se leen: se toma entera como una sola
+        now = {};
+        now.start = p.beat.start;
+        now.kinds = {SectionKind::Chorus};
+        now.bars = {std::max(1, int(std::lround(double(q.contentEnd() - p.beat.start) / bar)))};
+    }
+    std::erase_if(q.markers, [&](const Marker& m) { return std::find(now.markers.begin(), now.markers.end(), m.id) == now.markers.end(); });
+    if (to <= now.start) return text = "La voz acaba antes de que empiece la instrumental.", false;
+    const bool ending = now.kinds.size() > 1 && now.kinds.back() == SectionKind::Outro;
+    const int need = std::max(1, int(std::ceil(double(to - now.start) / bar - 0.3)));   // la última sílaba puede apagarse ya en el final
+    const auto body = [&] {
+        int n = 0;
+        for (size_t i = 0; i + (ending ? 1 : 0) < now.bars.size(); ++i) n += now.bars[i];
+        return n;
+    };
+    const int first = body();
+    // Dónde empieza cada parte y dónde acaba la última. En muestras y no en compases: al repetir, un redondeo dejaría un marcador en el trozo de al lado.
+    std::vector<int64_t> edge{now.start};
+    for (int n = 0; edge.size() <= now.bars.size();) {
+        n += now.bars[edge.size() - 1];
+        edge.push_back(now.start + int64_t(std::llround(double(n) * bar)));
+    }
+    for (int64_t& x : edge)
+        for (const Marker& m : q.markers)
+            if (std::llabs(m.position - x) < int64_t(bar / 8)) x = m.position;
+    // Falta música: se repite desde el último verso, o la última parte, las veces que haga falta.
+    while (body() < need) {
+        const size_t last = now.bars.size() - (ending ? 1 : 0);
+        size_t k = last - 1;
+        for (size_t i = last; i-- > 0 && last - i <= 3;)
+            if (now.kinds[i] == SectionKind::Verse) {
+                k = i;
+                break;
+            }
+        const int64_t longer = edge[last] - edge[k];
+        if (edit::duplicateTime(q, edge[k], edge[last], edge[last]).empty()) return text = "No he podido alargarla.", false;
+        const std::vector<SectionKind> kinds(now.kinds.begin() + long(k), now.kinds.begin() + long(last));
+        const std::vector<int> bars(now.bars.begin() + long(k), now.bars.begin() + long(last));
+        std::vector<int64_t> starts(edge.begin() + long(k), edge.begin() + long(last));
+        for (int64_t& x : starts) x += longer;
+        for (size_t i = last; i < edge.size(); ++i) edge[i] += longer;
+        now.kinds.insert(now.kinds.begin() + long(last), kinds.begin(), kinds.end());
+        now.bars.insert(now.bars.begin() + long(last), bars.begin(), bars.end());
+        edge.insert(edge.begin() + long(last), starts.begin(), starts.end());
+        if (now.bars.size() > 60) return text = "La voz es demasiado larga para repetir tanto la instrumental.", false;
+    }
+    // Y lo que sobra se quita. Las frases van de cuatro en cuatro compases.
+    const size_t close = now.bars.size() - (ending ? 1 : 0);
+    int cut = 0;
+    int64_t to2 = edge[close];
+    for (size_t i = 0; i < close; ++i) {
+        if (cut + now.bars[i] < need) {
+            cut += now.bars[i];
+            continue;
+        }
+        const int phrase = now.bars[i] % 4 == 0 ? 4 : now.bars[i] % 2 == 0 ? 2 : 1, keep = std::min(now.bars[i], (need - cut + phrase - 1) / phrase * phrase);
+        to2 = keep == now.bars[i] ? edge[i + 1] : edge[i] + int64_t(std::llround(double(keep) * bar));
+        cut += keep;
+        break;
+    }
+    // El final se queda con sus últimos cuatro compases: con más, seguiría sonando un buen rato sin voz.
+    const int64_t from2 = edge[close] + (ending && now.bars.back() > 4 ? int64_t(std::llround(double(now.bars.back() - 4) * bar)) : 0);
+    if (cut == first && from2 == edge[close]) return text = "La instrumental ya dura lo que la voz.", false;
+    for (Marker& m : q.markers)
+        if (ending && m.position == edge[close]) m.position = from2;
+    if (to2 < from2 && !edit::deleteTime(q, to2, from2)) return text = "No he podido acortarla.", false;
+    if (r.loop) {   // deja de ser un bucle: ahora es una canción de tantas partes
+        r.loop = false, r.bars = 0, r.seconds = 0, r.heldForm = true;
+        r.sections.clear(), r.sectionBars.clear(), q.markers.clear();
+        for (int n = 0; r.sections.size() < now.bars.size() && n < cut;) {
+            const size_t i = r.sections.size();
+            r.sections.push_back(now.kinds[i]), r.sectionBars.push_back(std::min(now.bars[i], cut - n));
+            q.markers.push_back({newId(), std::string(sectionName(now.kinds[i])) + " " + std::to_string(i + 1), edge[i]});
+            n += now.bars[i];
+        }
+        now.markers = p.beat.markerIds;   // la de «Bucle» se va
+        p.beat.recipe = requestToText(r);
+        p.loopEnabled = false;
+    }
+    numberCopies(q, now.markers);
+    for (Track& t : p.tracks)
+        if (ours(t)) t = *q.findTrack(t.id);
+    std::erase_if(p.markers, [&](const Marker& m) { return std::find(now.markers.begin(), now.markers.end(), m.id) != now.markers.end(); });
+    p.markers.insert(p.markers.end(), q.markers.begin(), q.markers.end());
+    std::stable_sort(p.markers.begin(), p.markers.end(), [](const Marker& a, const Marker& b) { return a.position < b.position; });
+    p.beat.markerIds.clear();
+    for (const Marker& m : q.markers) p.beat.markerIds.push_back(m.id);
+    const int seconds = int(std::lround(double(q.contentEnd() - now.start) / p.sampleRate));
+    char length[16];
+    std::snprintf(length, sizeof length, "%d:%02d", seconds / 60, seconds % 60);
+    text = std::string(cut <= first ? "Acortada" : "Alargada") + ": la instrumental dura ahora " + length + ", lo que la voz" + (ending ? " y su final." : ".");
     return true;
 }
 
@@ -1062,10 +1359,10 @@ nlohmann::json soundsOf(const std::vector<Sound>& v) {
     for (Sound s : v) j.push_back(soundName(s));
     return j;
 }
-void readSounds(const nlohmann::json& j, const char* key, std::vector<Sound>& v) {
+void readSounds(const nlohmann::json& list, std::vector<Sound>& v) {
     v.clear();
-    if (!j.contains(key) || !j[key].is_array()) return;
-    for (const auto& x : j[key])
+    if (!list.is_array()) return;
+    for (const auto& x : list)
         for (int s = 0; x.is_string() && s < int(Sound::Count); ++s)
             if (x.get<std::string>() == soundName(Sound(s))) v.push_back(Sound(s));
 }
@@ -1100,6 +1397,12 @@ std::string requestToText(const BeatRequest& r) {
     j["con"] = soundsOf(r.want);
     j["quitar"] = soundsOf(r.avoid);
     for (const BeatSeat& x : r.seats) j["sitios"].push_back({partKey(x.part), soundName(x.sound), x.as});
+    for (const BeatTouch& x : r.touches) j["retoques"].push_back({partKey(x.part), moodKey(x.mood), x.energy, x.density, x.bass, x.bright, x.seed});
+    for (const BeatSpot& x : r.spots) {
+        nlohmann::json who = nlohmann::json::array();
+        for (Part k : x.parts) who.push_back(partKey(k));
+        j["quienSuena"].push_back({int(x.where), x.nth, int(x.who), who, soundsOf(x.sounds)});
+    }
     j["partes"] = listOf(r.sections);
     if (!r.sectionBars.empty()) j["compasesPartes"] = r.sectionBars;
     if (r.heldForm) j["partesFijas"] = true;
@@ -1144,8 +1447,8 @@ bool requestFromText(const std::string& text, BeatRequest& out) {
         r.noDrums = none.at(1).get<bool>();
         r.noBass = none.at(2).get<bool>();
         r.glide = j.value("glide", false);
-        readSounds(j, "con", r.want);
-        readSounds(j, "quitar", r.avoid);
+        readSounds(j.value("con", nlohmann::json()), r.want);
+        readSounds(j.value("quitar", nlohmann::json()), r.avoid);
         if (j.contains("sitios") && j["sitios"].is_array())
             for (const auto& x : j["sitios"]) {
                 BeatSeat seat{Part::Count, Sound::Count, x.at(2).get<std::string>()};
@@ -1154,6 +1457,28 @@ bool requestFromText(const std::string& text, BeatRequest& out) {
                 for (int k = 0; k < int(Sound::Count); ++k)
                     if (x.at(1).get<std::string>() == soundName(Sound(k))) seat.sound = Sound(k);
                 if (seat.part != Part::Count && seat.sound != Sound::Count && r.seats.size() < 12) r.seats.push_back(seat);
+            }
+        const auto partFrom = [](const nlohmann::json& name) {
+            for (int k = 0; k < int(Part::Count); ++k)
+                if (name.is_string() && name.get<std::string>() == partKey(Part(k))) return Part(k);
+            return Part::Count;
+        };
+        if (j.contains("retoques") && j["retoques"].is_array())
+            for (const auto& x : j["retoques"]) {
+                const auto at = [&](size_t k) { return std::clamp(x.at(k).get<int>(), -2, 2); };
+                const BeatTouch t{partFrom(x.at(0)), moodFrom(x.at(1).get<std::string>()), at(2), at(3), at(4), at(5), x.at(6).get<uint32_t>()};
+                if (t.part != Part::Count && r.touches.size() < size_t(Part::Count)) r.touches.push_back(t);
+            }
+        if (j.contains("quienSuena") && j["quienSuena"].is_array())
+            for (const auto& x : j["quienSuena"]) {
+                BeatSpot s;
+                s.where = SectionKind(std::clamp(x.at(0).get<int>(), 0, int(SectionKind::Count) - 1));
+                s.nth = std::clamp(x.at(1).get<int>(), -1, 64);
+                s.who = BeatSpot::Who(std::clamp(x.at(2).get<int>(), 0, 2));
+                for (const auto& k : x.at(3))
+                    if (const Part part = partFrom(k); part != Part::Count) s.parts.push_back(part);
+                readSounds(x.at(4), s.sounds);
+                if ((!s.parts.empty() || !s.sounds.empty()) && r.spots.size() < 64) r.spots.push_back(std::move(s));
             }
         readList(j, "partes", r.sections);
         r.heldForm = j.value("partesFijas", false);

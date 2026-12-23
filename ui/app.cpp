@@ -58,10 +58,21 @@ const char* snapModeName(SnapMode m) {
 App::App(SDL_Window* window, std::string assetsDir, std::string baseDir)
     : window_(window), assetsDir_(std::move(assetsDir)), baseDir_(std::move(baseDir)), bt_(std::make_shared<BeatUi>()), sg_(std::make_shared<SongUi>()) {
     mp3SetSearchDir(baseDir_);  // libmp3lame-0.dll va junto al ejecutable
-    edit::beforeTimeEdit = song::cutByParts;
+    // Al quitar, repetir o mover partes: la voz de la persona se parte entre frases, y lo que se quede sin sitio se guarda y se dice.
+    const auto tell = [this](const std::string& text) {
+        if (text.empty()) return;
+        toast(text, kYellow, 14);
+        if (producer_.stepping) producerSay(text, kYellow);
+    };
+    edit::beforeTimeEdit = [this](Project& p, const std::vector<int64_t>& at) { song::cutByParts(p, at, &pool_); };
+    edit::afterTimeEdit = [this, tell](Project& p, const std::vector<int64_t>& at) { tell(song::joinByParts(p, at, &pool_)); };
+    edit::beforeTimeDelete = [this, tell](Project& p, const std::vector<std::pair<std::string, Clip>>& gone) { tell(song::keepCut(p, gone, &pool_)); };
 }
 
-App::~App() = default;
+App::~App() {
+    edit::beforeTimeEdit = edit::afterTimeEdit = nullptr;
+    edit::beforeTimeDelete = nullptr;
+}
 
 // ---------------------------------------------------------------------------
 // Ciclo de vida
@@ -253,6 +264,58 @@ void App::closeWindows() {
     if (!ImGui::GetCurrentContext()->OpenPopupStack.empty()) ImGui::ClosePopupToLevel(0, false);
 }
 
+// El nombre con el que ImGui conoce cada una (lo que va detrás de ###).
+static ImGuiID windowId(const App& a, const bool* open) {
+    const std::pair<const bool*, const char*> all[] = {
+        {&a.showPlaylist_, "###playlist"},    {&a.showBrowser_, "###browser"},   {&a.showInspector_, "###inspector"}, {&a.showMixer_, "###mixer"},         {&a.showVoiceLab_, "###voicelab"},
+        {&a.showHistory_, "###history"},      {&a.showMonitor_, "###monitor"},   {&a.showTune_, "###tune"},           {&a.showPianoRoll_, "###pianoroll"}, {&a.showRestore_, "###restore"},
+        {&a.showLyrics_, "###lyrics"},        {&a.showStems_, "###stems"},       {&a.showFxEditor_, "###fxeditor"},   {&a.showLinks_, "###enlaces"},       {&a.showMaster_, "###mastering"},
+        {&a.showVocal_, "###vocal"},          {&a.showProducer_, "###producer"}, {&a.showCompose_, "###compose"},     {&a.showSmartEdit_, "###smartedit"}, {&a.showPrompter_, "###prompter"},
+        {&a.showSong_, "Canción desde la letra"}, {&a.showBeat_, "Crear una instrumental"}, {&a.showAppearance_, "###appearance"}};
+    for (const auto& [flag, name] : all)
+        if (flag == open) return ImHashStr(name);
+    return 0;
+}
+
+// Una acoplada se ve si su pestaña es la que está delante; una suelta, si no hay otra que la tape casi entera.
+static bool inSight(ImGuiID id) {
+    const ImGuiWindow* const w = ImGui::FindWindowByID(id);
+    if (!w || !w->WasActive) return false;
+    if (w->DockIsActive) return w->DockTabIsVisible;
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    for (int i = g.Windows.Size - 1; i >= 0 && g.Windows[i] != w; --i) {
+        const ImGuiWindow* const o = g.Windows[i];
+        if (!o->WasActive || o->Hidden || o->RootWindow != o || (o->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoInputs))) continue;
+        ImRect over = o->Rect();
+        over.ClipWithFull(w->Rect());
+        if (over.GetArea() > 0.8f * w->Rect().GetArea()) return false;
+    }
+    return true;
+}
+
+void App::openWindow(bool* open) {
+    *open = true;
+    if (phone::on()) return phoneShow(open);
+    front_ = open;
+    frontFor_ = 2;  // recién abierta, hasta el fotograma siguiente no tiene su pestaña
+}
+
+void App::toggleWindow(bool* open) {
+    if (*open && inSight(windowId(*this, open))) *open = false;
+    else openWindow(open);
+}
+
+void App::showFront() {
+    if (!front_ || --frontFor_ < 0 || !*front_) return void(front_ = nullptr);
+    animating_ = true;
+    ImGuiWindow* const w = ImGui::FindWindowByID(windowId(*this, front_));
+    const ImGuiWindow* const now = ImGui::GetCurrentContext()->NavWindow;
+    if (!w || !w->Active || (now && now->RootWindow == w->RootWindow && (!w->DockIsActive || w->DockTabIsVisible))) return;   // ya lo tiene: pedirlo otra vez se lo quita al cuadro que acaba de coger el teclado
+    // Con una ventana suelta delante, la acoplada enseña su pestaña detrás, pero quien escribe sigue en la suelta.
+    if (ui::toolHasKeys() && w->DockIsActive && w->DockNode && w->DockNode->TabBar) return void(w->DockNode->TabBar->NextSelectedTabId = w->TabId);
+    ImGui::FocusWindow(w);
+}
+
 bool App::frameFailed(const std::string& why) {
     keepSpareMemory();
     // Lo que se quedo a medias: el paso de deshacer abierto y el sonido, que sigue con lo que hay en la cancion.
@@ -422,7 +485,9 @@ void App::pushEdit(const Project& before, const std::string& label) {
         }
         return;
     }
-    if (editGroup_ == 0) history_.push(before, label);
+    if (editGroup_ != 0) return;
+    history_.push(before, label);
+    if (P.running && !P.grouped && !P.stepping && !P.landing) P.undoBefore = history_.undoCount();   // esto lo ha hecho la persona: el «Deshacer» del asistente no se lo lleva
 }
 
 void App::endEdit() {
@@ -445,15 +510,15 @@ static void validateSelection(App& a) {
     if (!a.selectedTrack_.empty() && !a.project_.findTrack(a.selectedTrack_)) a.selectedTrack_.clear();
 }
 
-void App::undo() {
+std::string App::undo() {
     producerBreak();
     std::string label;
-    if (history_.undo(project_, &label)) {
-        validateSelection(*this);
-        endEdit();
-        producerHeardNow();
-        toast("Deshecho: " + label, kText2, 2);
-    }
+    if (!history_.undo(project_, &label)) return {};
+    validateSelection(*this);
+    endEdit();
+    producerHeardNow();
+    toast("Deshecho: " + label, kText2, 2);
+    return label;
 }
 
 void App::redo() {
@@ -715,15 +780,60 @@ void App::setTempo(double bpm, int mode) {
         toast("Para la grabación antes de cambiar el tempo", kYellow, 4);
         return;
     }
+    const auto last = owedStretch_.find(history_.topId());
+    const double owed = k * (last == owedStretch_.end() ? 1 : last->second);
+    const edit::Paces pace = mode == 1 ? clips::paces(*this) : edit::Paces{};  // con el tempo de antes, que es con el que iban
+    if (mode == 1 && clips::correctsTempo(*this, bpm, pace)) {
+        // «Iba a 70» y es 140: lo que estaba mal era la cuadrícula. Nada se mueve ni se estira, salvo que se pida.
+        const double was = project_.bpm;
+        std::vector<int64_t> starts;   // donde empezaba cada clip, por si lo que se queria era otra velocidad
+        for (const Track& t : project_.tracks)
+            for (const Clip& c : t.clips) starts.push_back(c.start);
+        beginEdit("Tempo");
+        project_.bpm = bpm;
+        clips::alignAlone(*this);
+        endEdit();
+        char to[32];
+        std::snprintf(to, sizeof to, "%.10g", std::round(bpm * 100) / 100);
+        std::replace(to, to + std::strlen(to), '.', ',');
+        offer("La canción va ahora a " + std::string(to) + " BPM. El audio suena igual que antes: solo he corregido la cuadrícula.", {{"Que el audio vaya a " + std::string(to), [this, was, bpm, k, starts, step = history_.topId()] {
+            if (history_.topId() != step || std::fabs(project_.bpm - bpm) > 1e-9) return;   // en el mismo paso: deshacer lo devuelve todo
+            project_.bpm = was;
+            size_t i = 0;
+            for (Track& t : project_.tracks)
+                for (Clip& c : t.clips)
+                    if (i < starts.size()) c.start = starts[i++];
+            edit::scaleTempo(project_, bpm);
+            clips::scaleAudio(*this, k);
+            endEdit();
+            seek(std::llround(double(engine_.position()) * k));
+        }}}, kYellow, 25);
+        toasts_.back().tag = "deshacer";
+        return;
+    }
     beginEdit("Tempo");
     if (mode == 0) {
         project_.bpm = bpm;
     } else {
         edit::scaleTempo(project_, bpm);
         if (mode == 2) clips::scaleAudio(*this, k);
+        else clips::scaleAudio(*this, k, pace.follow);
     }
     endEdit();
     if (mode != 0) seek(std::llround(double(engine_.position()) * k));  // el cursor sigue en su compas
+    if (pace.unknown.empty()) return;
+    const uint64_t step = history_.topId();
+    owedStretch_[step] = owed;
+    const Clip* const c = project_.findClip(pace.unknown[0]);
+    offer(pace.unknown.size() == 1 ? "«" + c->name + "» dura lo mismo que antes: no sé si iba al tempo de la canción."
+                                   : std::to_string(pace.unknown.size()) + " audios duran lo mismo que antes: no sé si iban al tempo de la canción.",
+          {{pace.unknown.size() == 1 ? "Estirar el audio" : "Estirar los audios", [this, step, owed, ids = pace.unknown] {
+              if (!owedStretch_.erase(step)) return;
+              if (history_.topId() != step) beginEdit("Estirar los audios");  // si no, en el mismo paso que el tempo: deshacer lo devuelve todo
+              clips::scaleAudio(*this, owed, ids);
+              endEdit();
+          }}}, kYellow, 25);
+    toasts_.back().tag = "deshacer";  // se quita solo en cuanto se haga otra cosa
 }
 
 std::string App::formatBarsBeats(int64_t pos) const {
@@ -844,6 +954,8 @@ static void resetSession(App& a) {
     a.spp_ = 400;
     a.scrollY_ = 0;
     a.playStartPos_ = 0;
+    a.owedStretch_.clear();
+    a.musicKey_.clear();
     a.trackMeters_.clear();
     a.shortMedia_.clear();
     a.dirty_ = false;
@@ -866,6 +978,7 @@ static void resetSession(App& a) {
     a.loud_ = App::LiveLoud();
     a.resetLoudness();
     a.micWait_ = 0;
+    a.punchBack_.reset();
 }
 
 // Parado, el motor no vuelve a medir: lo de antes se borra aqui y, si suena, el lo hace tambien.
@@ -1225,7 +1338,7 @@ bool App::autosaveTick(bool force) {
     using std::chrono::seconds;
     const bool soon = platform::kIsWeb && phone::touch() && lastEdit_ > lastAutosave_ && now - lastEdit_ > seconds(engine_.isPlaying() ? 20 : 4) && now - lastAutosave_ > seconds(12) && !ImGui::GetIO().WantTextInput;
     if (!force && (settings_.autosaveMinutes <= 0 || (!soon && now - lastAutosave_ < std::chrono::minutes(settings_.autosaveMinutes)))) return true;
-    takeTyped();
+    if (!typingDraft_) takeTyped();   // «Cambiar la letra entera» se cerraba sola a medio escribir, y rehacía la canción con lo que hubiera
     lastAutosave_ = now;
     const fs::path& dir = desk_.dir();
     std::string err;
@@ -1515,18 +1628,9 @@ void App::startExport() {
         toast("No hay nada que exportar en el rango elegido", kYellow, 6);
         return;
     }
-    // Una pista sola, o uno solo de sus clips, con los efectos de la pista y los del master.
-    const auto alone = [&](const std::string& trackId, const Clip* only) {
-        Project solo = project_;
-        for (auto& o : solo.tracks) {
-            o.solo = false;
-            o.mute = o.id != trackId;
-            if (!only || o.mute) continue;
-            std::erase_if(o.clips, [&](const Clip& c) { return c.id != only->id; });
-            for (Clip& c : o.clips) c.muted = false;
-        }
-        return solo;
-    };
+    const bool dry = stems && !export_.stemsMaster;  // las pistas, sin pasar por el master
+    const Project mix = dry ? withoutMaster(project_) : project_;
+    const auto alone = [&](const std::string& trackId, const Clip* only) { return onlyTrack(mix, trackId, only ? only->id : std::string()); };
     const auto holds = [&](const Track& t) { return clip ? std::any_of(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return c.id == clip->id; }) : !t.clips.empty(); };
     // Un clip sin su audio sonaria en silencio, y la comprobacion lo daria por bueno. Se mira lo que se va a exportar: una pista en silencio tambien sale suelta.
     Unready lack;
@@ -1584,12 +1688,16 @@ void App::startExport() {
         }
     };
     if (!clip && !stems) items->push_back({buildRenderGraph(project_, pool_, slots_), fileFor(base)});
-    else
+    else {
+        TrackSlots all;
+        const std::shared_ptr<const RenderGraph> whole = dry && busesReact(mix) ? buildRenderGraph(mix, pool_, all) : nullptr;
         for (const Track& t : project_.tracks) {
             if (!holds(t)) continue;
             TrackSlots tmp;
             items->push_back({buildRenderGraph(alone(t.id, clip), pool_, tmp), fileFor(clip ? base : base + " - " + sanitizeFileName(t.name))});
+            items->back().graph->whole = whole;
         }
+    }
     if (items->empty()) {
         toast("Ninguna pista tiene nada que exportar", kYellow, 6);
         return;
@@ -1618,6 +1726,7 @@ void App::startExport() {
     req.normalizeTargetDb = export_.normalizeDb;
     export_.running = true;
     export_.results.clear();
+    export_.of = history_.topId();
     export_.progress = std::make_shared<ExportProgress>();
 
     struct Work {
@@ -1695,7 +1804,17 @@ void App::startExport() {
             const MasteringInfo& m = project_.mastering;
             const double lufs = w->results[0].levels.integratedLufs, wanted = m.targetLufs;
             const bool old = m.active && !masteringBypassed() && !export_.normalize && !export_.stems && export_.range == 0 && lufs > -70 && std::fabs(lufs - wanted) > 1.5;
-            if (over <= 0 && old) {
+            if (over <= 0 && export_.range == 0 && !export_.stems && songui::guideOver(*this)) {   // la melodía de guía de una canción desde la letra
+                const std::string text = "Exportada, pero con la melodía de guía sonando encima de tu voz.";
+                if (producer_.running) {
+                    producerQuestion(text, {{"Callarla y exportarla otra vez", [this] {
+                        songui::muteGuide(*this, true);
+                        if (std::string why; !runCommand("render.run", why)) producerSay(why, kYellow);
+                    }}, {"Dejarla como está", [] {}}});
+                    producer_.waits = false;   // lo que se ha pedido, que era exportarla, ya está
+                }
+                offer(text + " Si no la querías, cállala y sácala otra vez.", {{"Callar la melodía", [this] { songui::muteGuide(*this, true); }}}, kYellow, 20);
+            } else if (over <= 0 && old) {
                 std::snprintf(db, sizeof db, "%.1f", lufs), std::snprintf(down, sizeof down, "%.0f", wanted);
                 std::replace(db, db + std::strlen(db), '.', ',');
                 const std::string text = "Exportada, pero a " + std::string(db) + " LUFS y el máster era para " + down + ": has cambiado la mezcla después.";
@@ -1708,8 +1827,9 @@ void App::startExport() {
             else {
                 std::snprintf(db, sizeof db, "%.1f", over), std::snprintf(down, sizeof down, "%.1f", std::ceil(over * 2) / 2 + 0.5);
                 for (char* t : {db, down}) std::replace(t, t + std::strlen(t), '.', ',');
-                const std::string text = "Exportada, pero se pasa " + std::string(db) + " dB del tope: sonará rota.";
-                toast(text + " Baja el volumen general o masterízala, y vuelve a exportarla.", kYellow, 14);
+                const bool dry = export_.stems && export_.range != 2 && !export_.stemsMaster;  // el volumen general no les afecta
+                const std::string text = dry ? "Exportadas, pero alguna pista se pasa " + std::string(db) + " dB del tope y sonará rota." : "Exportada, pero se pasa " + std::string(db) + " dB del tope: sonará rota.";
+                toast(text + (dry ? " Baja su volumen, o sácalas en WAV de 32 bits, que no recorta." : " Baja el volumen general o masterízala, y vuelve a exportarla."), kYellow, 14);
                 if (producer_.running && !export_.stems) {
                     producerSay(text, kYellow);
                     producer_.log.back().options = {{"Masterizarla y exportarla otra vez", "masteriza la cancion y exportala en " + as}, {"Solo bajarla y exportarla", "baja el volumen general " + std::string(down) + " dB y exportala en " + as}};
@@ -1803,6 +1923,8 @@ void App::claimKeys() {
     for (ImGuiKey k : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_Home, ImGuiKey_End}) ImGui::SetKeyOwner(k, me);
 }
 
+static ui::AfterEnter g_afterEnter;
+
 void App::handleShortcuts() {
     ImGuiIO& io = ImGui::GetIO();
     // Con teclas enviadas de golpe (macros, mandos) o a pocos fotogramas, Ctrl puede soltarse en el mismo fotograma
@@ -1814,7 +1936,7 @@ void App::handleShortcuts() {
     // Deshacer/rehacer y guardar: reglas comunes (ui/shortcut_policy.h). Con un campo de texto activo,
     // Ctrl+Z es del texto; Ctrl+Alt+Z deshace siempre el proyecto.
     if (hasProject_ && !asked) {
-        ui::KeyState ks{io.WantTextInput, ctrl, shift, io.KeyAlt, pressed(ImGuiKey_Z), pressed(ImGuiKey_Y)};
+        ui::KeyState ks{io.WantTextInput || paletteOpen_, ctrl, shift, io.KeyAlt, pressed(ImGuiKey_Z), pressed(ImGuiKey_Y)};
         switch (ui::historyShortcut(ks)) {
             case ui::HistoryAction::Undo: undo(); break;
             case ui::HistoryAction::Redo: redo(); break;
@@ -1822,9 +1944,27 @@ void App::handleShortcuts() {
         }
         if (ui::saveShortcut(ctrl, shift, io.KeyAlt, pressed(ImGuiKey_S))) saveProject();
     }
-    if (io.WantTextInput || producerTyped()) return;
+    // Las de FL Studio. F5 en el navegador recarga la pagina: ahi no se toca.
+    if (hasProject_ && !asked && !paletteOpen_ && !phone::on() && !io.WantTextInput) {
+        if (!platform::kIsWeb && pressed(ImGuiKey_F5)) toggleWindow(&showPlaylist_);
+        if (pressed(ImGuiKey_F7)) togglePianoRoll();
+        if (pressed(ImGuiKey_F9)) toggleWindow(&showMixer_);
+    }
+    const bool menu = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+    const bool letters = !ctrl && !io.KeyAlt && (pressed(ImGuiKey_Backspace) || pressed(ImGuiKey_Delete) || std::any_of(io.InputQueueCharacters.begin(), io.InputQueueCharacters.end(), [](ImWchar c) { return c > 32; }));
+    if (textUntil_ > 0) g_afterEnter.until = std::max(g_afterEnter.until, std::exchange(textUntil_, 0.0));
+    const bool after = g_afterEnter.step(ImGui::GetTime(), io.WantTextInput, pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter), letters,
+                                        ImGui::IsMouseClicked(ImGuiMouseButton_Left) || pressed(ImGuiKey_Escape) || pressed(ImGuiKey_Tab));
+    const ui::KeyFocus who{io.WantTextInput || producerTyped(), asked, paletteOpen_, menu, ui::toolHasKeys(), after};
+    if (!asked && ctrl && pressed(ImGuiKey_K)) {   // también mientras se escribe en un campo: con Ctrl no es texto
+        showCommandPalette_ = true;
+        if (!paletteOpen_) {
+            paletteFrom_ = io.WantTextInput ? ImGui::GetActiveID() : 0;
+            if (const ImGuiInputTextState* const st = paletteFrom_ ? ImGui::GetInputTextState(paletteFrom_) : nullptr) textBack_.cursor = st->GetCursorPos();
+        }
+    }
+    if (who.typing) return;
     if (!asked) {
-        if (ctrl && pressed(ImGuiKey_K)) showCommandPalette_ = true;
         if (ctrl && pressed(ImGuiKey_O)) requestOpenProject();
         if (ctrl && pressed(ImGuiKey_N)) showNewProject_ = true;
         if (ctrl && pressed(ImGuiKey_I)) requestImportDialog();
@@ -1833,16 +1973,13 @@ void App::handleShortcuts() {
     const bool idea = previewPath_.rfind("idea:", 0) == 0 && engine_.previewActive();
     if (idea && pressed(ImGuiKey_Space)) return stopPreview();
     if (!hasProject_) return;
-    if (pressed(ImGuiKey_Space) && !(io.NavVisible && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) togglePlay();
+    if (pressed(ImGuiKey_Space) && ui::songGetsSpace(who) && !(io.NavVisible && menu)) togglePlay();
     if (asked) return;
-    // Con el piano roll activo, las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado).
-    if (pianoFocused_) {
-        if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
-        return;
-    }
-    if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
     if (ctrl && pressed(ImGuiKey_E)) showExport_ = true;
-    if (ctrl && pressed(ImGuiKey_R) && hasProject_) toggleRecord();
+    if (pianoFocused_) return;  // las letras, Supr, flechas y Ctrl+A/C/X/V/D son suyos (notas y teclado)
+    if (ctrl && pressed(ImGuiKey_R)) toggleRecord();
+    if (!ui::songGetsKeys(who)) return;
+    if (ctrl && pressed(ImGuiKey_D)) duplicateSelection();
     // Con SURGE TUNE activo, Supr y las flechas son del editor (no borran ni mueven clips).
     if (!ctrl && !tuneFocused_ && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) deleteSelection();
     if (ctrl && pressed(ImGuiKey_A)) selectAllClips();
@@ -1850,8 +1987,7 @@ void App::handleShortcuts() {
     if (ctrl && pressed(ImGuiKey_X)) copySelection(true);
     if (ctrl && pressed(ImGuiKey_V)) pasteClipboard();
     // Con el boton del raton pulsado, Esc cancela lo que se esta arrastrando.
-    if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
-        clearClipSelection();
+    if (!ctrl && pressed(ImGuiKey_Escape) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ui::keysBusy()) clearClipSelection();
     if (!ctrl && !tuneFocused_ && !io.NavVisible && !selectedClipIds().empty()) {
         // Flechas: empujar la seleccion un paso de la cuadricula (Mayus: un compas). Con el recuadro del teclado a la vista son de los botones.
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) nudgeSelection(-1, shift);
@@ -1936,8 +2072,13 @@ void App::drawUpdateMenu() {
 void App::frame() {
     animating_ = toastsDrawn_ = false;
     drawFrame();
+    ui::keysTick();
+    if (textBack_.frames > 0) {   // al volver a un cuadro de texto, el cursor donde estaba
+        --textBack_.frames, animating_ = true;
+        if (ImGuiInputTextState* const st = ImGui::GetActiveID() == textBack_.id ? ImGui::GetInputTextState(textBack_.id) : nullptr) st->WantReloadUserBuf = true, st->ReloadSelectionStart = st->ReloadSelectionEnd = std::min(textBack_.cursor, st->TextLen), textBack_.frames = 0;
+    }
     ++goodFrames_;
-    if (typing_ && typingFrame_ != ImGui::GetFrameCount()) takeTyped();  // se ha cerrado el panel con el texto a medias
+    if (typing_ && typingFrame_ != ImGui::GetFrameCount()) typingDraft_ ? void(typing_ = {}) : takeTyped();  // se ha cerrado el panel con el texto a medias
     // Lo que se ha soltado ya tiene debajo lo que toca: la Playlist y el Voice Lab acaban de decir si estaban ahi.
     for (size_t i = 0; i < aims_.size(); ++i) {
         DropAim& a = aims_[i];
@@ -1964,8 +2105,25 @@ void App::sizeJobs() {
     if (every < 0.5) jobSlice_ = std::clamp(jobSlice_ + (every > 0.11 ? -0.01 : 0.5 * idle), sound ? 0.012 : 0.03, sound ? 0.02 : 0.08);
 }
 
+void App::songEndTick() {
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = std::min(0.5, std::chrono::duration<double>(now - std::exchange(songEndAt_, now)).count());
+    const Meters& m = engine_.meters();
+    const float peak = std::max(m.masterPeak[0].load(std::memory_order_relaxed), m.masterPeak[1].load(std::memory_order_relaxed));
+    ui::SongEnd::Now n;
+    n.at = engine_.position();
+    n.end = hasProject_ ? project_.contentEnd() : 0;
+    n.playing = engine_.isPlaying() && engine_.playRequested();
+    n.looping = project_.loopEnabled && n.at < project_.loopEnd;
+    n.recording = rec_.active || engine_.inCountIn() || (showPianoRoll_ && (piano_.recordNotes || !piano_.held.empty()));
+    n.peakDb = peak > 1e-6f ? 20 * std::log10(peak) : -120;
+    n.dt = dt;
+    if (songEnd_.step(n)) stopTransport();
+}
+
 void App::backstage() {
     recordTick();  // lo primero: la cola de lo que entra por el microfono no puede llenarse
+    songEndTick();
     if (platform::kIsWeb && jobSlice_ < 0.1) sizeJobs();  // escondida lleva casi todo el tiempo (surge_web_tick)
     retry_ = nullptr;
     producer_.landing = true;
@@ -2073,6 +2231,7 @@ void App::drawFrame() {
         if (showAppearance_) drawAppearance();
     }
     drawDialogs();
+    showFront();
     drawToasts();
     fx::endFrame();  // lo ultimo: responde a los controles dibujados en este fotograma
 }

@@ -16,12 +16,20 @@ using namespace surge::theme;
 using namespace surge::ui;
 
 namespace {
+// Donde empiezan los valores. En un panel estrecho, o con las letras grandes, se recorta antes el nombre que el valor.
+float column(const App& app) { return std::min(130 * app.uiScale(), ImGui::GetWindowWidth() * 0.44f); }
+void field(const App& app, const char* name) {
+    const std::string shown = fitText(name, column(app) - ImGui::GetStyle().WindowPadding.x - 4 * app.uiScale());
+    ImGui::TextDisabled("%s", shown.c_str());
+    if (shown != name) ImGui::SetItemTooltip("%s", name);
+    ImGui::SameLine(column(app));
+}
+
 // Un campo numerico que registra deshacer al empezar a editar.
 bool editFloat(App& app, const char* label, float* v, float speed, float mn, float mx, const char* fmt,
                const char* undoLabel) {
     alignLabel();
-    ImGui::TextDisabled("%s", label);
-    ImGui::SameLine(130 * app.uiScale());
+    field(app, label);
     ImGui::SetNextItemWidth(-1);
     float tmp = *v;
     bool changed = ImGui::DragFloat((std::string("##") + label).c_str(), &tmp, speed, mn, mx, fmt,
@@ -36,14 +44,21 @@ bool editFloat(App& app, const char* label, float* v, float speed, float mn, flo
 
 // 'more' = detalle que sale al pasar el raton; si el valor no cabe, tambien sale entero ahi.
 void infoRow(App& app, const char* k, const std::string& v, const std::string& more = "") {
-    ImGui::TextDisabled("%s", k);
-    ImGui::SameLine(130 * app.uiScale());
+    field(app, k);
     const std::string shown = fitText(v.c_str(), ImGui::GetContentRegionAvail().x);
     ImGui::TextUnformatted(shown.c_str());
     if (!more.empty())
         ImGui::SetItemTooltip("%s", more.c_str());
     else if (shown != v)
         ImGui::SetItemTooltip("%s", v.c_str());
+}
+
+// Si no cabe entero, su texto acaba en puntos y sale al pasar por encima.
+bool fitButton(const char* label) {
+    const std::string shown = fitText(label, ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().FramePadding.x);
+    const bool hit = ImGui::Button((shown + "###" + label).c_str());
+    if (shown != label) ImGui::SetItemTooltip("%s", label);
+    return hit;
 }
 }  // namespace
 
@@ -53,7 +68,7 @@ static void midiClipInspector(App& app, Clip& c) {
     ImGui::TextUnformatted("Clip MIDI");
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", c.name.c_str());
+    ImGui::TextDisabled("%s", fitText(c.name.c_str(), ImGui::GetContentRegionAvail().x).c_str());
     ImGui::Separator();
     float startSec = float(double(c.start) / sr);
     if (editFloat(app, "Posición (s)", &startSec, 0.001f, 0.0f, 36000.0f, "%.3f", "Mover clip"))
@@ -67,7 +82,7 @@ static void midiClipInspector(App& app, Clip& c) {
     ImGui::Spacing();
     const std::string id = c.id;
     if (ImGui::Button("Abrir piano roll")) app.pianoOpen(id);
-    ImGui::SameLine();
+    sameLineIfFits(buttonWidth("Exportar .mid"));
     if (ImGui::Button("Exportar .mid")) app.exportMidi(id);
 }
 
@@ -82,7 +97,7 @@ static void clipInspector(App& app, Clip& c) {
     ImGui::TextUnformatted("Clip");
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", c.name.c_str());
+    ImGui::TextDisabled("%s", fitText(c.name.c_str(), ImGui::GetContentRegionAvail().x).c_str());
     ImGui::Separator();
 
     float startSec = float(double(c.start) / sr);
@@ -100,8 +115,7 @@ static void clipInspector(App& app, Clip& c) {
         c.fadeOut = std::clamp<int64_t>(int64_t(fo / 1000.0 * sr), 0, c.length - c.fadeIn);
     bool muted = c.muted;
     alignLabel();
-    ImGui::TextDisabled("Silenciado");
-    ImGui::SameLine(130 * app.uiScale());
+    field(app, "Silenciado");
     if (ui::checkbox("##cm", &muted)) {
         app.beginEdit("Silenciar clip");
         c.muted = muted;
@@ -128,7 +142,7 @@ static void clipInspector(App& app, Clip& c) {
         app.project_.findClip(c.id, &ow);
         if (ow) {
             const bool on = app.takeLanes_.count(ow->id) > 0;
-            if (ImGui::Button(on ? "Ocultar carriles de tomas" : "Carriles de tomas (comping)")) {
+            if (fitButton(on ? "Ocultar carriles de tomas" : "Carriles de tomas (comping)")) {
                 if (on)
                     app.takeLanes_.erase(ow->id);
                 else
@@ -150,7 +164,7 @@ static void clipInspector(App& app, Clip& c) {
     ImGui::Separator();
     // El archivo que se muestra es el original, no una version calculada (restaurada, estirada o afinada).
     media = app.pool_.get(c.restore.empty() ? edit::stretchSource(c) : c.restore.sourceMediaId);
-    ImGui::TextDisabled("Archivo original (nunca se modifica)");
+    dimText("Archivo original (nunca se modifica)");
     if (media) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(fitPath(media->path, 1e6f).c_str());
@@ -161,7 +175,7 @@ static void clipInspector(App& app, Clip& c) {
             char khz[24];
             std::snprintf(khz, sizeof khz, media->info.sampleRate % 1000 ? "%.1f kHz" : "%.0f kHz", media->info.sampleRate / 1000.0);
             const int ch = media->info.channels;
-            const std::string how = std::string(khz) + ", " + (ch == 1 ? "mono" : ch == 2 ? "estereo" : std::to_string(ch) + " canales");
+            const std::string how = std::string(khz) + ", " + (ch == 1 ? "mono" : ch == 2 ? "estéreo" : std::to_string(ch) + " canales");
             infoRow(app, "Formato", how, fmt + ", " + how);
             ImGui::PushTextWrapPos(0);
             if (media->info.sampleRate != int(sr)) dimText("Pasado a %.10g kHz al importar; el archivo no se toca.", sr / 1000.0);
@@ -172,13 +186,15 @@ static void clipInspector(App& app, Clip& c) {
         ImGui::PopTextWrapPos();
     }
     ImGui::Separator();
+    ImGui::PushTextWrapPos(0);
     if (!c.tune.empty())
         ImGui::TextColored(vec(kVioletHi), "Afinado con SURGE TUNE (%zu notas, suena %s)", c.tune.notes.size(),
                            c.tune.active ? "afinado" : "el original");
-    if (ImGui::Button(c.tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinación")) app.tuneOpen(c.id);
+    if (fitButton(c.tune.empty() ? "Afinar con SURGE TUNE" : "Editar afinación")) app.tuneOpen(c.id);
     if (!c.restore.empty())
         ImGui::TextColored(vec(kCyan), "Restaurado (suena %s)", c.restore.active ? "lo restaurado" : "el original");
-    if (ImGui::Button(c.restore.empty() ? "Restaurar audio" : "Editar restauración")) app.restoreOpen(c.id);
+    ImGui::PopTextWrapPos();
+    if (fitButton(c.restore.empty() ? "Restaurar audio" : "Editar restauración")) app.restoreOpen(c.id);
 }
 
 static void trackInspector(App& app, Track& t) {
@@ -194,8 +210,7 @@ static void trackInspector(App& app, Track& t) {
         lastId = t.id;
     }
     alignLabel();
-    ImGui::TextDisabled("Nombre");
-    ImGui::SameLine(130 * s);
+    field(app, "Nombre");
     ImGui::SetNextItemWidth(-1);
     ImGui::PushID(t.id.c_str());
     const bool enter = ImGui::InputText("##tn", nameBuf, sizeof nameBuf, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -211,8 +226,7 @@ static void trackInspector(App& app, Track& t) {
     if (enter || ImGui::IsItemDeactivatedAfterEdit()) rename();
     else if (ImGui::IsItemActive() && t.name != nameBuf) app.typing(rename);
     alignLabel();
-    ImGui::TextDisabled("Tipo");
-    ImGui::SameLine(130 * s);
+    field(app, "Tipo");
     ImGui::SetNextItemWidth(-1);
     if (ui::beginCombo("##role", trackRoleName(t.role))) {
         for (int r = 0; r < int(TrackRole::Count); ++r)
@@ -225,8 +239,7 @@ static void trackInspector(App& app, Track& t) {
         ImGui::EndCombo();
     }
     alignLabel();
-    ImGui::TextDisabled("Color");
-    ImGui::SameLine(130 * s);
+    field(app, "Color");
     unsigned color = t.color;
     const bool colChanged = colorSquare("##col", &color);
     if (ImGui::IsItemActivated() || (colChanged && phone::touch())) app.beginEdit("Color de pista");
@@ -240,8 +253,7 @@ static void trackInspector(App& app, Track& t) {
     float hgt = t.height;
     if (editFloat(app, "Altura", &hgt, 0.5f, 40.0f, 400.0f, "%.0f px", "Altura de pista")) t.height = hgt;
     alignLabel();
-    ImGui::TextDisabled("Estado");
-    ImGui::SameLine(130 * s);
+    field(app, "Estado");
     const ImVec2 bs(std::min(tap(34 * s), std::floor((ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3)), tap(20 * s));
     if (chipButton("M", t.mute, kYellow, bs, "Silenciar")) {
         app.beginEdit("Mute");
@@ -263,15 +275,19 @@ static void trackInspector(App& app, Track& t) {
     infoRow(app, "Clips", std::to_string(t.clips.size()));
     {
         alignLabel();
-        ImGui::TextDisabled("Automatización");
-        ImGui::SameLine(130 * s);
+        field(app, "Automatización");
         const bool shown = app.autoLanes_.count(t.id) > 0;
         AutoTargetInfo cur;
         if (!automationTargetInfo(t, app.autoTargetOf(t.id), cur)) automationTargetInfo(t, "", cur);
         const auto* cp = automationPoints(t, cur.target);
         alignLabel();
         ImGui::Text("%zu puntos", cp ? cp->size() : size_t(0));
-        ImGui::SameLine();
+        // En un panel estrecho, el botón que no quepa entero baja, debajo de su columna.
+        const auto next = [&](const char* label) {
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < buttonWidth(label)) ImGui::NewLine(), ImGui::SetCursorPosX(column(app));
+        };
+        next(shown ? "Ocultar" : "Editar");
         if (ui::smallButton(shown ? "Ocultar##auto" : "Editar##auto")) {
             if (shown)
                 app.autoLanes_.erase(t.id);
@@ -279,7 +295,7 @@ static void trackInspector(App& app, Track& t) {
                 app.autoLanes_.insert(t.id);
         }
         if (cp && !cp->empty()) {
-            ImGui::SameLine();
+            next("Borrar");
             if (ui::smallButton("Borrar##auto")) {
                 app.beginEdit("Borrar automatización");
                 edit::clearLane(t, cur.target);
@@ -314,15 +330,13 @@ static void trackInspector(App& app, Track& t) {
         if (!app.project_.findTrack(t.id)) return;
     } else {
         alignLabel();
-        ImGui::TextDisabled("Grabación");
-        ImGui::SameLine(130 * app.uiScale());
+        field(app, "Grabación");
         bool armed = t.armed;
         if (ui::checkbox("Armada##arm", &armed)) app.armTrack(t.id, armed);
         ImGui::SetItemTooltip("Ctrl+R empieza a grabar en las pistas armadas");
         // Entrada de la pista (1.3): con varias pistas armadas cada una graba la suya.
         alignLabel();
-        ImGui::TextDisabled("Entrada");
-        ImGui::SameLine(130 * app.uiScale());
+        field(app, "Entrada");
         const int avail = std::max(1, app.engine_.inputChannels());
         int f0 = 0, n0 = 1;
         trackInputRoute(t, app.settings_.inputMode, avail, f0, n0);
@@ -347,7 +361,7 @@ static void trackInspector(App& app, Track& t) {
         }
         ImGui::EndDisabled();
         if (app.engine_.inputActive()) {
-            ImGui::SameLine();
+            sameLineIfFits(ImGui::CalcTextSize("16 canales").x);
             ImGui::TextDisabled("%d canales", avail);
         }
     }
@@ -364,7 +378,7 @@ static void trackInspector(App& app, Track& t) {
 }
 
 void drawInspector(App& app) {
-    if (!beginPanel(phone::on() ? "Ajustes###inspector" : "Inspector###inspector", &app.showInspector_, Icon::Mixer)) {
+    if (!beginPanel(phone::on() ? "Ajustes###inspector" : "Inspector###inspector", &app.showInspector_, phone::on() ? Icon::Mixer : Icon::Search)) {
         ImGui::End();
         return;
     }

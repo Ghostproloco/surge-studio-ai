@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "dsp/analysis/tempo_key.h"
 #include "dsp/restore/restore.h"
 #include "engine/rendering/render_graph.h"
 #include "engine/rendering/renderer.h"
@@ -181,6 +182,12 @@ TEST(beat_audio_tempo_tono_y_mezcla) {
         if (!h.mix) continue;
         CHECK(!h.mix->hasNonFinite());
         const double bpm = tempoOf(*h.mix);
+        // Y lo que oiría el programa al importarlo: a la mitad o al doble puede ser, a otro tempo no.
+        std::vector<float> mono(size_t(h.mix->frames));
+        for (size_t i = 0; i < mono.size(); ++i) mono[i] = 0.5f * (h.mix->channels[0][i] + h.mix->channels[1][i]);
+        const analysis::TempoResult heard = analysis::detectTempo(mono.data(), int64_t(mono.size()), h.mix->sampleRate);
+        const double times = heard.bpm / c.bpm;
+        CHECK(heard.ok && (std::fabs(times - 1) < 0.01 || std::fabs(times - 0.5) < 0.005 || std::fabs(times - 2) < 0.02 || heard.confidence < 0.35f));
         const auto scales = scalesOf(*h.mix);
         const int want = c.key < 12 ? c.key : (c.key - 12 + 3) % 12;
         double mine = 0;

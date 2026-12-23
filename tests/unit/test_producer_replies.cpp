@@ -62,3 +62,13 @@ TEST(respuestas_parar_y_callar) {
     for (const char* t : {"callate", "cállate ya", "para la musica", "pausa", "silencio", "para la cancion", "quita la musica"}) CHECK(replies::hush(t));
     for (const char* t : {"para", "baja la musica", "pon la musica", "silencia la voz", "quita la voz", ""}) CHECK(!replies::hush(t));
 }
+
+TEST(producer_la_duda_de_perder_lo_grabado) {
+    for (const char* x : {"¿se va a perder lo que he grabado?", "se pierde mi voz?", "pero se borra lo que grabé", "voy a perder las tomas?", "¿pierdo algo?", "y se borra lo grabado?"}) CHECK(replies::fearsLoss(x));
+    for (const char* x : {"sí, cámbiala", "borra la voz", "vale", "no", "borra la última toma", "quiero otra toma"}) CHECK(!replies::fearsLoss(x));
+}
+
+TEST(producer_deja_la_voz_como_esta) {
+    for (const char* x : {"sube todo un tono pero la voz no", "sube la base un tono y la voz la dejas igual", "todo un semitono más abajo menos mi voz", "baja la música, no me toques la voz"}) CHECK(replies::leavesVoice(x));
+    for (const char* x : {"sube la base un tono", "sube un tono la voz", "baja la voz, no se oye el beat", "la voz un tono más abajo"}) CHECK(!replies::leavesVoice(x));
+}

@@ -460,6 +460,10 @@ Report analyze(const AudioBuffer& buf, const std::atomic<bool>* cancel, std::ato
     return r;
 }
 
+bool soundsLikeVoice(const Report& r) {
+    return r.ok && r.pitchOk && r.voiceRatio > 0.25 && r.voicedRatio > 0.55 * r.voiceRatio && r.bandDb[BandMid] > -14 && r.bandDb[BandLow] < r.bandDb[BandMud] + 3;
+}
+
 std::vector<std::string> describe(const Report& r) {
     std::vector<std::string> out;
     if (!r.ok) {

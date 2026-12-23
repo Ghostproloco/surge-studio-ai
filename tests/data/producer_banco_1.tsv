@@ -103,7 +103,7 @@ Componer	Ab	metele una bateria de dembow	^-: compose\.drums reggaeton
 Componer	Ab	hazme unos acordes tristes	^-: compose\.chords \S+
 Componer	Ab	mete un bajo que siga los acordes	^-: compose\.bass\s*$
 Componer	Ab	hazme una melodia con muchas notas	^-: compose\.melody muchas
-Componer	Ab	cambiame la melodia	^-: compose\.melody otra
+Componer	Ab	cambiame la melodia	? && =La melodía va dentro de && [Hacer una melodía nueva encima] ^-: compose\.melody
 Componer	Ab	no me gusta la bateria, hazme otra	^-: compose\.drums( otra)?
 Componer	Ab	ponla en sol menor	?
 Componer	Ab	subela medio tono	transpose|pitch
@@ -150,8 +150,7 @@ Seguir	Ab	hazme unos acordes tristes >> otros	^-: compose\.chords
 Varias	Ab	sube la voz 2 dB, baja el beat 1 y ponle reverb a los coros	^Voz principal: track\.set_volume 2$ && ^Beat: track\.set_volume -4$ && ^Coros: track\.send_reverb
 Varias	Ab	pon autotune y reverb a la voz y baja un poco el beat	^Voz principal: fx\.add tune && ^Voz principal: track\.send_reverb && ^Beat: track\.set_volume -(3\.5|4|4\.5)$
 Varias	Ab	oye mira la voz se oye poco subela y al coro le metes un poco de eco y luego masteriza	^Voz principal: track\.set_volume [1-4] && ^Coros: fx\.add delay && ^-: master\.auto
-Varias	Ab	quiero la voz mas alta el beat mas bajo y que todo suene mas fuerte	^Voz principal: track\.set_volume [1-3] && ^Beat: track\.set_volume -[4-6] && ^-: (master\.auto|producer\.auto|mixer\.master)
-Varias	Ab	pon el tempo a 95, la tonalidad en la menor y hazme una bateria de reggaeton	(set_tempo|speed) 95 && set_key Am && compose\.drums reggaeton
+Varias	Ab	quiero la voz mas alta el beat mas bajo y que todo suene mas fuerte	^-: producer\.auto none$ && ^-: track\.nudge_volume [1-3] a1$ && ^-: track\.nudge_volume -[1-3] a2$ && ^-: master\.auto (streaming|loud)$	Ab	pon el tempo a 95, la tonalidad en la menor y hazme una bateria de reggaeton	(set_tempo|speed) 95 && set_key Am && compose\.drums reggaeton
 Varias	Ab	quitale las respiraciones y los silencios a la voz y ponle la cadena de rap	^Voz principal: edit\.breaths quitar && ^Voz principal: edit\.strip_silence && ^Voz principal: vocal\.chain rap
 Varias	Ab	a la voz ponle compresor y autotune y a los coros reverb y ecos	^Voz principal: fx\.add compressor && ^Voz principal: fx\.add tune && ^Coros: track\.send_reverb && ^Coros: fx\.add delay
 Varias	Ab	sube la voz pero baja los coros	^Voz principal: track\.set_volume [1-3] && ^Coros: track\.set_volume -[5-7]

@@ -52,6 +52,7 @@ void Renderer::reset() {
     static std::atomic<uint32_t> last{0};
     do epoch_ = last.fetch_add(1, std::memory_order_relaxed) + 1;
     while (epoch_ == 0);
+    if (whole_) whole_->reset();
 }
 
 void Renderer::setSampleRate(int sr) {
@@ -124,7 +125,7 @@ void Renderer::processFx(const GFx& f, float* L, float* R, int n, const FxContex
     }
 }
 
-void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos) {
+void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos, int bus) {
     if (fx.empty()) return;
     // Activar o puentear un efecto funde en 10 ms (sin clics).
     const float step = 1.0f / (0.010f * float(sampleRate_));
@@ -132,9 +133,17 @@ void Renderer::runChain(const std::vector<GFx>& fx, float* L, float* R, int n, c
         FxProcessor& p = *f.proc;
         const float target = f.enabled ? 1.0f : 0.0f;
         FxContext fctx = ctx;
+        const size_t at = size_t(&f - fx.data());
+        if (bus >= 0 && at < size_t(kMaxInserts) && !taps_.empty()) {
+            std::memcpy(tap(bus, at, 0), L, sizeof(float) * size_t(n));
+            std::memcpy(tap(bus, at, 1), R, sizeof(float) * size_t(n));
+        }
         if (f.sidechain >= 0 && f.sidechain < kMaxSidechains) {
             fctx.scL = scL(f.sidechain);
             fctx.scR = scR(f.sidechain);
+        } else if (bus >= 0 && at < size_t(kMaxInserts) && whole_) {
+            fctx.scL = whole_->tap(bus, at, 0);
+            fctx.scR = whole_->tap(bus, at, 1);
         }
         if (p.epoch != epoch_) {
             p.reset();
@@ -335,6 +344,16 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
                            bool timeline) {
     std::fill(outL, outL + n, 0.0f);
     std::fill(outR, outR + n, 0.0f);
+    if (!g.whole) {
+        whole_.reset();
+    } else {
+        if (!whole_) {
+            whole_ = std::make_unique<Renderer>();
+            whole_->setSampleRate(sampleRate_);
+            whole_->taps_.assign(size_t(kMaxBuses) * kMaxInserts * 2 * kMaxBlock, 0.0f);
+        }
+        whole_->renderChunk(*g.whole, pos, n, whole_->skipL_, whole_->skipR_, nullptr, timeline);
+    }
     const float k = smoothK_;
     const int numBuses = std::min<int>(int(g.buses.size()), kMaxBuses);
     for (int b = 0; b < numBuses; ++b) {
@@ -466,7 +485,7 @@ void Renderer::renderChunk(const RenderGraph& g, int64_t pos, int n, float* outL
         if (gb.slot < 0 || gb.slot >= kMaxTracks) continue;
         float* bl = busL(b);
         float* br = busR(b);
-        runChain(gb.fx, bl, br, n, ctx);
+        runChain(gb.fx, bl, br, n, ctx, -1, b);
         SlotState& st = slots_[gb.slot];
         float sl, sr;
         panGainsStereo(gb.pan, sl, sr);

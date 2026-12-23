@@ -67,7 +67,7 @@ General	D	ve al minuto dos y medio	^-: transport\.seek 150\s*$
 General	D	reproduce desde el minuto 1:30	^-: transport\.seek 90\s*$ && ^-: transport\.play\s*$
 General	D	repite el beat 3 veces	^Beat: clip\.repeat 3\s*$
 General	D	alarga el beat	^Beat: track\.fill\s*$
-General	D	sube el coro	^Coros: track\.set_volume -4\s*$
+General	D	sube el coro	? && =El estribillo, o la pista «Coros» && [La pista «Coros»] ^Coros: track\.set_volume -4$ && [El estribillo entero] ^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$
 General	D	en el coro sube la voz	^Voz: section\.gain 2 Estribillo\|Estribillo 2\s*$
 General	D	sube la voz en el coro	^Voz: section\.gain 2 Estribillo\|Estribillo 2\s*$
 General	D	vete al coro	^-: section\.go Estribillo\s*$
@@ -195,7 +195,7 @@ Música	D	saca los acordes del beat	?
 Música	J	ponle eco a la melodia	^Melodía · Campana de cristal: fx\.add delay\s*$
 Música	J	ponle reverb a los acordes	^Acordes · Guitarra de nailon: track\.send_reverb -14\s*$
 Música	J	otra melodia	^-: beat\.create otra melodia\s*$
-Música	J	cambiame la melodia que esta muy fea	^-: beat\.create cambiame la melodia que esta muy fea\s*$
+Música	J	cambiame la melodia que esta muy fea	^-: beat\.create cambiame la melodia$ && seguro
 Música	J	exporta solo la instrumental	^Voz: track\.mute on\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$ && ^Voz: track\.mute off\s*$
 Música	S	hazla en reggaeton	^-: song\.change hazla en reggaeton\s*$
 Música	V	hazme una cancion de reggaeton	^-: beat\.create hazme una cancion de reggaeton\s*$
@@ -205,7 +205,7 @@ Canción	J	que en el verso 2 suene solo el bajo y la voz	^-: section\.solo j2\|j
 Canción	S	que la cante mi voz	^-: song\.sing\s*$
 Canción	S	cantala otra vez	^-: song\.again Toda\s*$
 Canción	S	otra melodia para el puente	^-: song\.melody Puente\s*$
-Canción	S	que se entienda mejor la letra	^Voz principal: track\.set_volume 2\s*$
+Canción	S	que se entienda mejor la letra	^Voz principal: tone\.shape presencia 2$ && ^Voz principal: track\.set_volume 1$
 Canción	S	quiero que el verso 1 sea rapeado	^-: song\.change quiero que el verso 1 sea rapeado\s*$
 Canción	S	cambia la letra del verso 2	?
 Canción	S	repite el verso 1	?
@@ -252,7 +252,7 @@ Proyecto	S	sube el tono	?
 Proyecto	S	exportala	^-: render\.export wav\s*$ && ^-: render\.run\s*$
 Proyecto	V	importa mi beat	^-: clip\.import\s*$
 Proyecto	N	abre un proyecto	^-: project\.open\s*$
-Preguntas	D	que se escuche mas el coro	^Coros: track\.set_volume -4\s*$
+Preguntas	D	que se escuche mas el coro	? && =El estribillo, o la pista «Coros» && [La pista «Coros»] ^Coros: track\.set_volume -4$ && [El estribillo entero] ^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$
 Preguntas	D	que el beat se corte justo antes de que entre la voz	?
 Preguntas	D	esta listo para subir?	^-: producer\.listen todo\s*$
 Preguntas	D	que le falta a mi cancion para sonar profesional	^-: producer\.listen todo\s*$
@@ -261,7 +261,7 @@ Preguntas	D	por que satura	^-: producer\.listen recortes\s*$
 Preguntas	D	como le hago para que suene mas fuerte	^-: producer\.auto streaming\s*$
 Preguntas	D	cuanto cuesta esto	=De eso no sé: lo mío es tu c
 Preguntas	D	que retumbe	^-: producer\.auto loud\s*$
-Preguntas	D	que suene mas analogico	^Voz: tone\.shape cuerpo 2\s*$
+Preguntas	D	que suene mas analogico	^-: tone\.master cuerpo 2$ || ^Voz: tone\.shape cuerpo 2$
 Preguntas	D	que suene a vinilo	?
 Preguntas	D	que el beat baje cuando entra la voz	^Beat: track\.sidechain d1\s*$
 Preguntas	D	que la cancion dure dos minutos y medio	^-: song\.cut 150 fin\s*$

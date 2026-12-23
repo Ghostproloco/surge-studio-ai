@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@
 #include "services/voice/voice_training.h"
 #include "ui/media/derived_audio.h"
 #include "ui/mobile/phone_layout.h"
+#include "ui/song_end.h"
 #include "imgui.h"
 
 struct SDL_Window;
@@ -117,9 +119,11 @@ public:
     bool isDirty() const { return hasProject_ && (dirty_ || typing()); }
     // Lo que se escribe en un cuadro que solo pasa a la cancion al salir de el. El panel lo dice en cada fotograma mientras haya
     // algo a medias, y guardar, copiar o dejar la cancion lo meten antes: si no, "Guardado" seria mentira.
-    void typing(std::function<void()> put) {
+    // 'draft': meterlo rehace la cancion. Al guardar o al salir, si; la copia automatica y cerrar el panel lo dejan como esta, a medio escribir.
+    void typing(std::function<void()> put, bool draft = false) {
         typing_ = std::move(put);
         typingFrame_ = ImGui::GetFrameCount();
+        typingDraft_ = draft;
     }
     bool typing() const { return typing_ && ImGui::GetFrameCount() - typingFrame_ <= 1; }
     void takeTyped();
@@ -131,6 +135,17 @@ public:
     std::chrono::steady_clock::time_point settingsAt_{};
     std::string settingsSaved_, windowsWere_;
     void windowsNeedSong();
+    void openWindow(bool* open);    // la abre y la pone delante, también si estaba detrás de otra pestaña
+    void toggleWindow(bool* open);  // si ya se ve, la cierra; si no, como la de arriba
+    bool* front_ = nullptr;         // la que se acaba de pedir: se le da el teclado al acabar el fotograma
+    int frontFor_ = 0;
+    unsigned paletteFrom_ = 0;      // el cuadro de texto en el que se estaba al abrir el buscador: al cerrarlo se vuelve a el
+    struct TextBack {               // y a la misma letra
+        unsigned id = 0;
+        int cursor = 0, frames = 0;
+    } textBack_;
+    bool paletteRan_ = false;       // se ha hecho algo: lo que se escriba despues va adonde eso diga
+    double textUntil_ = 0;          // hasta cuando lo que se teclea aun puede ser texto (ui::AfterEnter)
     std::vector<bool*> wanted_;  // ventanas pedidas desde el inicio: la distribucion del proyecto nuevo no las esconde
     // Pantallas estrechas (movil): los dialogos ocupan el ancho y las etiquetas van encima del campo.
     bool narrowScreen() const { return ImGui::GetMainViewport()->WorkSize.x < 600 * uiScale(); }
@@ -169,6 +184,7 @@ public:
     bool dirty_ = false;
     std::function<void()> typing_;
     int typingFrame_ = -10;
+    bool typingDraft_ = false;
     std::string selectedTrack_, selectedClip_;
     std::string revealTrack_;   // la que tiene que quedar a la vista
     bool memoryTold_ = false;   // en el telefono: ya se ha dicho que la cancion pesa mucho
@@ -248,7 +264,7 @@ public:
     void pushEdit(const Project& before, const std::string& label);
     void endEdit();                        // marca sucio y republica
     void endEdit(const Project& before, const std::string& label);  // lo mismo, si el paso solo se apunta cuando se sabe que algo ha cambiado
-    void undo();
+    std::string undo();   // lo que se ha deshecho
     void redo();
 
     void newProject(const std::string& name, const std::string& parentDir, int sampleRate, double bpm,
@@ -319,7 +335,13 @@ public:
     int64_t snapPosition(int64_t pos, bool altOff = true) const;  // altOff: con Alt pulsado no hay iman
     int64_t snapStep() const;
     double snapGrid() const;  // el paso exacto del iman, en muestras; 0 = sin iman
-    void setTempo(double bpm, int mode = -1);  // 0 solo la cuadricula, 1 mueve los clips, 2 ademas estira el audio; -1: lo que diga settings_.tempoMode
+    // 0 solo la cuadricula; 1 mueve los clips y estira los audios que iban a tempo; 2 los estira todos; -1: lo que diga settings_.tempoMode
+    void setTempo(double bpm, int mode = -1);
+    void setKey(const std::string& key);  // solo la etiqueta: despues ofrece llevar la musica
+    // Lo que cada cambio de tempo o de tonalidad dejo como estaba, por su paso de deshacer: cuanto les tocaria estirarse a los audios, y en que tono
+    // sigue la musica. Si se cambia otra vez sin haber hecho nada en medio, se cuenta desde ahi.
+    std::map<uint64_t, double> owedStretch_;
+    std::map<uint64_t, std::string> musicKey_;
     bool stretchEdges_ = false;  // tirar de un borde de clip estira en vez de recortar (igual que con Alt)
     double sampleRate() const { return project_.sampleRate; }
     std::string formatBarsBeats(int64_t pos) const;
@@ -389,6 +411,11 @@ public:
     void rescueTake(recovery::Take t);  // una que se quedo a medias al cerrarse el programa
     bool latencyTold_ = false;       // lo de medir la latencia se dice una vez, no en cada toma
     double micWait_ = 0;             // web: hasta cuando se espera el permiso del microfono para empezar a grabar
+    struct Punch {
+        int64_t in = 0, out = 0;
+        bool on = false;
+    };
+    std::optional<Punch> punchBack_;  // «graba solo del 45 al 1:05»: la region que habia, para devolverla en cuanto empiece esa toma
     double micDrop_ = 0;             // en el telefono: cuando se suelta el microfono, un rato despues de grabar
     bool micDropped_ = false;        // y ya se ha soltado: al reproducir, el sonido se abre otra vez sin el
     void micLost();                  // web: se ha cortado (los auriculares, una llamada). Si se grababa, se cierra la toma y se dice
@@ -413,6 +440,9 @@ public:
     // fotograma, sin que la pantalla baje de unos diez por segundo.
     double jobSlice_ = 0.03, frameAt_ = 0, frameWork_ = 0;
     void sizeJobs();
+    void songEndTick();              // al acabar la cancion, para
+    ui::SongEnd songEnd_;
+    std::chrono::steady_clock::time_point songEndAt_{};
 
     // Comandos internos (paleta Ctrl+K y futura API del asistente).
     std::vector<Command> commands_;
@@ -429,12 +459,14 @@ public:
         bool normalize = false;
         float normalizeDb = -1.0f;
         bool stems = false;
+        bool stemsMaster = false; // las pistas por separado, pasadas por el máster
         char fileName[256] = "";
         bool running = false;
         bool waiting = false;            // falta audio por cargar o calcular: empieza sola en cuanto este
         std::vector<std::string> lacks;  // lo que no se encuentra y va en silencio
         std::shared_ptr<ExportProgress> progress;
         std::vector<ExportResult> results;
+        uint64_t of = 0;                 // y el paso en el que estaba la canción: si ha cambiado, lo comprobado ya no es lo que hay
     } export_;
     bool askExportQuit_ = false, exportQuit_ = false;  // cerrar con una exportacion en marcha: preguntar; y ya ha dicho que si
     void startExport();
@@ -485,6 +517,7 @@ public:
     // Buscador de ordenes: fila elegida, orden que espera un valor (-1 = ninguna) y las ultimas usadas.
     int paletteSel_ = 0, paletteAsk_ = -1;
     bool paletteFailed_ = false, paletteFocus_ = false;
+    bool paletteOpen_ = false, paletteEnd_ = false;  // a la vista; y se ha escrito antes de que el cuadro tuviera el teclado
     std::vector<std::string> paletteRecent_;
 
     // Entrada de ruta manual (cuando no hay dialogo nativo).
@@ -842,6 +875,7 @@ public:
     bool showPianoRoll_ = false, pianoFocused_ = false;
     std::string pendingSampleTrack_;  // web: el proximo archivo elegido va a esta pista (o a este Sampler)
     void pianoOpen(const std::string& clipId);
+    void togglePianoRoll();  // con las notas de la pista elegida, si no hay ninguna abierta
     // Toca o suelta una nota en vivo en el instrumento de la pista.
     void liveNote(const std::string& trackId, bool on, int pitch, float velocity);
     std::string addInstrumentTrack(InstrumentType type, const InstrumentPreset* sound = nullptr);
@@ -930,6 +964,7 @@ public:
         std::string note;                   // en gris, debajo: "boz → voz"
         std::vector<std::string> warnings;  // lo que no se ha entendido o hay que mirar
         std::vector<lang::Option> options;  // botones: lo que se lee y lo que se pide al pulsarlos
+        std::vector<std::function<void()>> acts;  // en una pregunta (producerQuestion), lo que hace cada uno
         Card card = Card::None;
         std::vector<char> ticks;            // cada paso: 0 por hacer, 1 hecho, 2 no se ha podido, 3 haciéndose
         uint64_t undoTop = 0;               // el último paso de deshacer que dejó; 0: nada que deshacer
@@ -958,6 +993,11 @@ public:
         bool landing = false;               // acaban los trabajos: lo que cambien es de quien los pidió
         bool failed = false;                // se ha parado: lo que quede no se hace
         bool missed = false;                // lo que se estaba esperando no ha salido
+        int question = 0;                   // el mensaje que espera respuesta (producerQuestion); 0: ninguno
+        bool waits = false;                 // el paso que se está haciendo ha preguntado algo: hasta que se conteste no hay nada hecho
+        std::function<void()> choice;       // lo que ha contestado
+        std::string whole;                  // un trabajo que va por tramos: su nombre...
+        double from = 0, part = 1;          // ...y qué trozo de la barra es el de ahora
         int doing = -1;                     // la línea del paso que se está esperando
         bool inSong = false;                // si ya había una canción abierta: al abrirse una, sus ventanas se pondrían delante
         int front = 0;                      // fotogramas que le quedan para ponerse delante
@@ -970,6 +1010,7 @@ public:
         bool autoRunning = false;           // midiendo pistas
         std::shared_ptr<std::atomic<bool>> cancel;
         bool focusInput = false;
+        bool sendInput = false;             // Intro, sin estar dentro del cuadro
         bool hands = false;                 // se le está escribiendo: si abre otra ventana, lo que se teclee sigue siendo para él
         bool asked = false;                 // lo que hacía ha abierto la pregunta de los cambios sin guardar
         int scrollDown = 0;
@@ -1071,6 +1112,11 @@ public:
     void producerTick();   // cada fotograma: sigue con lo que queda
     ProducerMsg* producerCard();
     void producerSay(const std::string& text, unsigned color, std::vector<std::string> lines = {});
+    // Una pregunta con sus botones, en la conversación. Se contesta pulsando o escribiéndolo; el último botón es el de no hacer nada. Lo que
+    // se estuviera haciendo se queda esperando.
+    void producerQuestion(const std::string& text, std::vector<std::pair<std::string, std::function<void()>>> choices);
+    bool producerAnswered(const std::string& said);   // si con eso contesta a la que hay
+    void producerChoose(int id, int which);
     bool producerAutoStart(const std::string& preset, std::string& error);
     // Mide en segundo plano cada pista de 'planned' (sola, con sus efectos y el fader a 0 dB); un id vacío es la mezcla entera. 'done' recibe lo medido
     // en el hilo de la interfaz; si se cancela o se cambia de proyecto, no se le llama. false si no hay nada que medir.
@@ -1093,10 +1139,13 @@ public:
 private:
     void drawDockspace();
     void drawTopBar();
+    void fileMenu();
+    void windowsMenu();
     void drawTempoControls(bool vertical);
     void tempoMenu();
     void signatureCombo();
     void keyCombo();
+    void offerKey(const std::string& was);  // la tonalidad ha dejado de ser esa: ofrece llevar la musica a la nueva
     void snapCombo();
     void askSaveAs();
     int lastNarrow_ = -1;  // web: -1 sin decidir, 0 ancho, 1 estrecho
@@ -1146,6 +1195,7 @@ private:
     std::function<void()> leaveCancelled_;
     void drawFrame();
     void closeWindows();
+    void showFront();
     bool toastsDrawn_ = false;
     double toastsSeen_ = 0;  // cuando se vieron por ultima vez
     int failures_ = 0, failLevel_ = 0, goodFrames_ = 0;  // fallos seguidos y lo que se ha hecho ya por ellos

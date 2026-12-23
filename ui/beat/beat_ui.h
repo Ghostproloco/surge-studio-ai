@@ -52,6 +52,8 @@ struct BeatUi {
         std::string of;                  // qué voz y dónde: si cambia, se vuelve a oír
         bool listening = false, known = false;
         beat::VoicePace pace;
+        std::vector<beat::VoiceHit> hits;   // sus sílabas, para saber dónde se apoya
+        bool voice = true;               // false: no suena a nadie cantando
         double from = 0;                 // segundo de la canción desde el que se ha oído
         int key = -1, mode = 0;          // -1: no está claro
         std::vector<std::function<void()>> then;   // lo que espera a saberlo
@@ -95,6 +97,10 @@ void saveDraft(App& app);
 void loadDraft(App& app);         // y ofrece volver a las ideas que se quedaron sin usar
 // Cada fotograma, esté o no la ventana: en cuanto termina un cambio, hace el que se quedó esperando.
 void tick(App& app);
+// Mueve la voz una semicorchea antes (-1) o después (1), o las que se pidan, y ofrece seguir. 'said': qué ha pasado.
+bool nudgeVoice(App& app, int steps, std::string& said);
+// La base que hay dura lo que la voz.
+bool lastAsVoice(App& app, std::string& said);
 // «Al terminar: más lenta», con su botón de quitar. true si se ha pulsado.
 bool waiting(const std::string& what, float s);
 // Lo que se está oyendo: "idea:<n>".

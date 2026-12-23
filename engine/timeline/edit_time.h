@@ -7,6 +7,7 @@
 // panorama y efectos, marcadores, letra, region de loop y de pinchazo. Son funciones puras sobre Project, sin audio ni
 // hilos; el paso de deshacer lo pone quien llama (App::beginEdit / endEdit).
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -23,9 +24,18 @@ constexpr double kSpillBeats = 2.0;      // una frase que se sale menos que esto
 // cuantos divide.
 int splitAllAt(Project& p, int64_t at);
 
-// Se llama antes de insertar, quitar, copiar o mover tiempo. Lo pone el programa al abrirse: la voz que canta es un solo clip, y aqui se parte entre frase
-// y frase (song::cutByParts) para que cada una se vaya entera con su parte, tambien si entra antes de su compas.
-extern void (*beforeTimeEdit)(Project&);
+// Se llama antes de insertar, quitar, copiar o mover tiempo, con los sitios por donde se va a cortar. Lo pone el programa al abrirse: una voz es un solo clip
+// que ocupa la cancion, y aqui se parte entre frase y frase (song::cutByParts) para que cada una se vaya entera con su parte, tambien si entra antes de su
+// compas.
+extern std::function<void(Project&, const std::vector<int64_t>& at)> beforeTimeEdit;
+// Y despues, con las uniones que han quedado: ahi se pueden montar el final de una frase y el principio de otra (song::joinByParts).
+extern std::function<void(Project&, const std::vector<int64_t>& at)> afterTimeEdit;
+// Y antes de quitar un trozo (al mover no, que solo cambia de sitio): los clips que se van con el, y de que pista son. Ahi se guarda lo que haya grabado la
+// persona (song::keepCut).
+extern std::function<void(Project&, const std::vector<std::pair<std::string, Clip>>& gone)> beforeTimeDelete;
+// La pista donde queda, callada, la voz de los versos que ya no estan. Si no cabe todo en una, otra: «Versos quitados 2». No es de ninguna parte.
+constexpr const char* kAsideTrack = "Versos quitados";
+bool setAside(const Project& p, const Track& t);
 // Lo que se adelanta a 'at' lo que ya es de despues: una voz que coge carrerilla. 0 si nada.
 int64_t leadIn(const Project& p, int64_t at);
 

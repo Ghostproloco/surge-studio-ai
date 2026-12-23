@@ -286,3 +286,89 @@ TEST(exportar_sabe_que_audio_falta) {
     c.stretch.sourceMediaId = "perdida";
     CHECK(unready(p, pool, 0, 40000).gone == std::vector<std::string>{"base"});
 }
+
+namespace {
+// Batería por un bus que comprime y satura, música por otro, envío a una reverb y un bajo que se aparta del bombo: como las que hace el programa.
+struct Band {
+    Project p;
+    MediaPool pool;
+    std::vector<std::string> ids;
+    Band() {
+        p.sampleRate = 48000;
+        const std::string drums = edit::addBus(p, "Batería"), music = edit::addBus(p, "Música"), hall = edit::addBus(p, "Reverb");
+        const auto bus = [&](const std::string& id) -> std::vector<Effect>& { return p.findBus(id)->inserts; };
+        edit::addEffect(bus(drums), FxType::Compressor), edit::addEffect(bus(drums), FxType::Saturation);
+        bus(drums)[0].params[size_t(fxp::CompThr)] = -30, bus(drums)[1].params[size_t(fxp::SatDrive)] = 12;
+        edit::addEffect(bus(music), FxType::Eq), edit::addEffect(bus(music), FxType::Compressor);
+        bus(music)[1].params[size_t(fxp::CompThr)] = -28;
+        edit::addEffect(bus(hall), FxType::Reverb);
+        uint32_t seed = 3;
+        for (const char* name : {"Bombo", "Caja", "Bajo", "Piano"}) {
+            const auto m = mediaFrom(noise(2, 48000 + 9000 * seed, 48000, seed, 0.5f), name);
+            pool.add(m);
+            ++seed;
+            const std::string id = edit::addTrack(p, name, TrackRole::Other).id;
+            ids.push_back(id);
+            edit::addClip(p, id, *m, 7000 * int64_t(seed));
+            edit::setTrackOutput(p, id, ids.size() < 3 ? drums : music);
+        }
+        p.findTrack(ids[1])->volumeDb = -6, p.findTrack(ids[3])->pan = 0.4f;
+        edit::setSend(p, ids[1], hall, -8, false);
+        edit::setSidechain(p, edit::addEffect(p.findTrack(ids[2])->inserts, FxType::Compressor), ids[0]);
+        edit::addEffect(p.masterInserts, FxType::Limiter);
+        p.masterInserts[0].params[size_t(fxp::LimGain)] = 9;
+        p.masterVolumeDb = -3;
+    }
+    // Lo que queda al restarle a la mezcla sin máster la suma de las pistas, en dB por debajo de ella.
+    double left(bool whole, bool master) const {
+        const Project mix = withoutMaster(p), from = master ? p : mix;
+        TrackSlots all;
+        const std::shared_ptr<const RenderGraph> g = buildRenderGraph(mix, pool, all);
+        const auto want = renderOffline(*g, 0, 100000);
+        std::vector<double> sum(200000);
+        for (const std::string& id : ids) {
+            TrackSlots own;
+            const auto one = buildRenderGraph(onlyTrack(from, id), pool, own);
+            if (whole) one->whole = g;
+            const auto b = renderOffline(*one, 0, 100000);
+            for (size_t i = 0; i < 100000; ++i) sum[i] += b->channels[0][i], sum[100000 + i] += b->channels[1][i];
+        }
+        double rest = 0, power = 0;
+        for (size_t i = 0; i < 100000; ++i)
+            for (size_t c = 0; c < 2; ++c) {
+                const double w = want->channels[c][i], d = sum[c * 100000 + i] - w;
+                rest += d * d, power += w * w;
+            }
+        return 10 * std::log10(rest / power + 1e-30);
+    }
+};
+}  // namespace
+
+TEST(exportar_las_pistas_sumadas_dan_la_mezcla_sin_master) {
+    const Band b;
+    CHECK(busesReact(b.p));
+    CHECK(b.left(true, false) < -90);
+    // Con el máster, o sin la mezcla al lado, no la dan: cada una pasa sola por lo que comprime.
+    CHECK(b.left(false, false) > -40);
+    CHECK(b.left(false, true) > -20);
+    // La pista sola lleva consigo la que la mueve, callada, y nada más.
+    const Project bass = onlyTrack(b.p, b.ids[2]);
+    CHECK(bass.tracks.size() == 2 && bass.findTrack(b.ids[0])->mute && !bass.findTrack(b.ids[2])->mute);
+    CHECK(onlyTrack(b.p, b.ids[3]).tracks.size() == 1);
+    Project muted = b.p;  // y suena igual que con las demás calladas
+    for (Track& t : muted.tracks) t.mute = t.id != b.ids[2];
+    TrackSlots one, all;
+    CHECK(renderOffline(*buildRenderGraph(bass, b.pool, one), 0, 60000)->channels == renderOffline(*buildRenderGraph(muted, b.pool, all), 0, 60000)->channels);
+    Project plain = b.p;
+    for (Bus& x : plain.buses) std::erase_if(x.inserts, [](const Effect& e) { return e.type != FxType::Eq && e.type != FxType::Reverb; });
+    CHECK(!busesReact(plain));
+}
+
+TEST(exportar_un_clip_solo_de_su_pista) {
+    Band b;
+    Track& t = b.p.tracks[3];
+    t.clips.push_back(t.clips[0]);
+    t.clips[1].id = "otro", t.clips[1].muted = true;
+    const Project one = onlyTrack(b.p, b.ids[3], "otro");
+    CHECK(one.tracks.size() == 1 && one.tracks[0].clips.size() == 1 && one.tracks[0].clips[0].id == "otro" && !one.tracks[0].clips[0].muted);
+}

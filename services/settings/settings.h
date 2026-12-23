@@ -45,7 +45,7 @@ struct Settings {
     float rgbIntensity = 0.65f;  // 0..1
     unsigned rgbColor = 0;       // 0xRRGGBB de "un color"; 0 = el acento
     int clickFx = 2;             // 0 nada, 1 discreto, 2 completo
-    int tempoMode = 1;           // al cambiar el tempo: 0 solo la cuadricula, 1 los clips se mueven con ella, 2 y el audio se estira
+    int tempoMode = 1;           // al cambiar el tempo: 0 solo la cuadricula, 1 los clips se mueven con ella y se estiran los audios que iban a tempo, 2 se estiran todos
     int reduceMotion = -1;       // menos movimiento y destellos: -1 lo que diga el sistema, 0 no, 1 si
     std::vector<std::string> recentProjects;
     std::string lastBrowseDir;

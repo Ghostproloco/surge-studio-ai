@@ -2,7 +2,9 @@
 
 #include <algorithm>
 
+#include "dsp/pitch/pitch.h"
 #include "dsp/stretch/stretch.h"
+#include "engine/timeline/clip_stretch.h"
 #include "services/smartedit/smart_edit.h"
 
 namespace surge::stretch {
@@ -45,6 +47,21 @@ int modeForRole(TrackRole role) {
         case TrackRole::Adlibs: return 1;
         default: return 0;
     }
+}
+
+int scaleAudio(Project& p, const MediaPool& pool, double factor) {
+    int stuck = 0;
+    for (Track& t : p.tracks)
+        for (Clip& c : t.clips) {
+            if (c.midi) continue;  // sus notas ya se han movido con el tempo
+            edit::StretchSettings s = edit::stretchSettings(c);
+            if (c.stretch.empty()) s.mode = modeForRole(t.role);
+            const auto m = c.stretch.empty() ? pool.get(edit::stretchSource(c)) : nullptr;
+            const int64_t frames = !c.stretch.empty() ? c.stretch.sourceFrames : m && m->buffer ? m->buffer->frames : 0;
+            s.ratio *= factor;
+            if (s.ratio < edit::kStretchMin || s.ratio > edit::kStretchMax || !edit::stretchClip(c, s, frames, pitch::hopFor(p.sampleRate))) ++stuck;
+        }
+    return stuck;
 }
 
 }  // namespace surge::stretch

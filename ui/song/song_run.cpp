@@ -8,6 +8,8 @@
 #include <random>
 
 #include "engine/audio/media_decoder.h"
+#include "engine/timeline/clip_stretch.h"
+#include "engine/timeline/edit_time.h"
 #include "services/lyrics/lyrics.h"
 #include "services/projects/project_io.h"
 #include "services/util/paths.h"
@@ -141,78 +143,72 @@ std::set<std::string> movedLines(const Song& before, const Song& after) {
     return out;
 }
 
-// Las mismas palabras con las mismas notas en el mismo sitio: solo cambia la manera de cantarla.
-bool sameTune(const Song& a, const Song& b) {
-    const auto x = songui::verses(a), y = songui::verses(b);
-    return a.bpm == b.bpm && std::equal(x.begin(), x.end(), y.begin(), y.end(), [](const song::SungLine* p, const song::SungLine* q) { return p->line.text == q->line.text && p->notes == q->notes; });
+// Los audios que hay debajo de un verso: si cambian, se ha vuelto a grabar.
+std::string takesOn(const App& app, const std::string& line) {
+    const auto& n = app.sg_->now;
+    std::string out;
+    for (const song::SungLine* l : songui::verses(n.song)) {
+        if (l->id != line) continue;
+        const auto at = [&](int tick) { return n.start + int64_t(n.song.secondsOf(tick) * app.project_.sampleRate); };
+        for (const Track& t : app.project_.tracks)
+            if (!t.isInstrument() && !edit::setAside(app.project_, t))
+                for (const Clip& c : t.clips)
+                    if (!c.muted && c.start < at(l->end()) && c.end() > at(l->start())) out += edit::stretchSource(c) + "|";
+    }
+    return out;
 }
 
 // Mete en el proyecto la canción (con su instrumental, si viene), en un solo paso de deshacer. 'follow': el proyecto toma el
 // tempo y el tono de la canción; se decide al pedirla, no con lo que haya cuando está hecha.
-// 'back': la canción vuelve a la forma de su letra, después de haberle quitado o movido partes a mano.
-bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Part>& only, const std::string& label, bool fresh, bool follow, bool back = false) {
+bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Part>& only, const std::string& label, bool fresh, bool follow, const SongUi::Said& said = {}) {
+    auto& sg = *app.sg_;
     Project copy = app.project_;   // se prueba en una copia: si no se puede, no ha cambiado nada
     std::string error;
-    std::vector<std::string> notes;
     const bool own = beatui::hasOwnMaterial(app.project_);
-    Song was;
-    const bool had = !fresh && song::currentSong(copy, was);
-    if (fresh) {   // la voz de la canción anterior no pinta nada en esta
-        for (const auto& [part, id] : copy.song.tracks) edit::removeTrack(copy, id);
-        copy.song.tracks.clear();
-    } else if (had && !back) {
-        song::moveSung(copy, was, s);   // si ahora hay más o menos compases, lo cantado se va con su verso
-    }
-    if (b) {
-        beat::ApplyOptions o;
-        // Si el tempo del proyecto ya no es el de la canción (se ha cambiado mientras tanto), su melodía va a cambiarlo: la música, también.
-        o.setTempoAndKey = follow || std::fabs(copy.bpm - s.bpm) > 0.01;
-        o.only = only;
-        beat::ApplyResult r;
-        if (!beat::apply(copy, *b, o, r, error)) {
-            fail(app, error);
-            return false;
-        }
-        notes = b->notes;
-        notes.insert(notes.end(), r.notes.begin(), r.notes.end());
-    }
-    song::ApplyResult r;
-    song::ApplyOptions where;
-    if (back) where.at = copy.beat.empty() ? copy.song.start : copy.beat.start;
-    if (!song::apply(copy, s, where, r, error)) {
+    song::PutOptions o;
+    o.only = only;
+    o.fresh = fresh, o.follow = follow, o.back = said.reform;
+    // Sin voz entrenada que los cante, los coros son para que los grabe la persona: con ellos, o al pedir más.
+    const SongRequest &q = s.request, &had = sg.now.song.request;
+    o.choirs = said.choirs || (fresh ? !sg.withVoice : app.project_.song.tracks.empty() && (q.harmonies != had.harmonies || q.doubles != had.doubles || q.adlibs != had.adlibs));
+    o.semitones = said.semitones, o.silence = said.silence, o.key = said.key;
+    song::PutResult r;
+    if (!song::putSong(copy, s, b, app.pool_, o, r, error)) {
         fail(app, error);
         return false;
-    }
-    notes.insert(notes.end(), r.notes.begin(), r.notes.end());
-    // Si no queda ninguna línea que case con lo que ya estaba cantado, esa voz va por otro lado: se quita de las pistas (con
-    // Ctrl+Z vuelve) y suena otra vez la melodía de guía hasta que se cante. Si las notas son las mismas (más autotune, otro
-    // acento), la que hay sigue valiendo mientras tanto; y si se vuelve atrás, no hay que cantarla otra vez.
-    if (back || (song::pendingLines(s).size() >= songui::verses(s).size() && !(had && sameTune(was, s)))) {
-        song::clearSung(copy);
-        if (Track* t = copy.findTrack(copy.song.melodyId)) t->mute = false;
     }
     app.beginEdit(label);
     // Un proyecto recién abierto y sin nombre toma el de la canción: es el que se propone al guardar.
     if (app.projectFile_.empty() && copy.name == Project().name && !own && !s.title.empty()) copy.name = s.title;
     app.project_ = std::move(copy);
     app.endEdit();
-    for (const std::string& n : notes) app.toast(n, kText2, 8);
+    if (r.had && r.was.bpm != s.bpm) app.seek(std::llround(double(app.engine_.position()) * r.was.bpm / s.bpm));   // el cursor sigue en su compás
+    for (const std::string& n : r.notes) app.toast(n, kText2, 8);
     songui::look(app, true);
-    if (fresh) app.sg_->whole = false, app.sg_->wholeText.clear(), app.sg_->editingId.clear();   // la caja abierta era la letra de la anterior
-    app.sg_->changed = had ? movedLines(was, s) : std::set<std::string>();
-    app.sg_->changedAt = ImGui::GetTime();
+    if (fresh) sg.whole = false, sg.wholeText.clear(), sg.editingId.clear(), sg.own.redo.clear();   // la caja abierta era la letra de la anterior
+    sg.changed = r.had ? movedLines(r.was, s) : std::set<std::string>();
+    sg.changedAt = ImGui::GetTime();
+    // Lo que le ha pasado a la voz de la persona se dice siempre: es lo que no se puede volver a hacer con un botón.
+    for (const std::string& id : r.own.redo) sg.own.redo[id] = takesOn(app, id);
+    if (const std::string text = r.own.text(); !text.empty()) {
+        const bool work = !r.own.redo.empty() || !r.own.aside.empty() || r.own.stuck > 0;
+        app.toast(text, work ? kYellow : kGreen, work ? 16 : 9);
+        if (sg.tell) app.producerSay(text, work ? kYellow : 0);
+    }
     return true;
 }
 
+beat::BeatRequest inTone(const beat::BeatRequest& r, const song::KeyMove& k) { return k.any() ? beat::inKey(r, k.key, k.major ? 1 : 2) : r; }
+
 // Hace la instrumental que pide la canción y lo mete todo. Sin 'music', la música se queda como está y es al momento.
-void build(App& app, const Song& s, const std::string& label, bool music, bool fresh, bool thenSing, bool back = false) {
+void build(App& app, const Song& s, const std::string& label, bool music, bool fresh, bool thenSing, const SongUi::Said& said = {}) {
     auto& sg = *app.sg_;
     sg.warnings.clear();
     sg.range = {};
     const std::string done = label == "Cambiar la letra" ? "La letra nueva ya está en la canción." : "La canción ya está cambiada.";
     const bool follow = !fresh || !sg.toSong || !beatui::hasOwnMaterial(app.project_);
     if (!music) {
-        if (!put(app, s, nullptr, {}, label, fresh, follow, back)) return;
+        if (!put(app, s, nullptr, {}, label, fresh, follow, said)) return;
         if (thenSing) songui::sing(app);
         else tellBack(app, done);
         return;
@@ -224,7 +220,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
     // Un cambio pequeño (la melodía de la música calla donde ahora se canta) no rehace los demás instrumentos.
     beat::BeatRequest music0;
     Song base;
-    if (!fresh && beat::currentRequest(app.project_, music0)) o.only = beat::changedParts(music0, s.beat);
+    if (!fresh && beat::currentRequest(app.project_, music0)) o.only = beat::changedParts(inTone(music0, said.key), s.beat);
     if (!fresh) song::currentSong(app.project_, base);
     const auto cancel = sg.cancel;
     const auto progress = sg.progress;
@@ -244,15 +240,16 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
             Song now;
             beat::BeatRequest music1;
             if (!song::currentSong(app.project_, now) || !beat::currentRequest(app.project_, music1)) return app.toast("La canción ya no está en el proyecto: no he cambiado nada.", kYellow, 7);
-            if (!(music1 == music0)) return songui::change(app, s.request, label, thenSing);
+            if (!(music1 == music0)) return sg.answered = said, songui::change(app, s.request, label, thenSing);
             if (!(now == base)) {
+                now = song::inKey(now, said.key);
                 next = song::recompose(s.request, now);
                 if (!next.ok) return fail(app, next.error);
-                if (!(next.beat == s.beat) && !song::keepMusic(next, now, s.beat)) return songui::change(app, s.request, label, thenSing);
+                if (!(next.beat == s.beat) && !song::keepMusic(next, now, s.beat)) return sg.answered = said, songui::change(app, s.request, label, thenSing);
             }
         }
         const bool playing = app.engine_.isPlaying();
-        if (!put(app, next, b, o.only, label, fresh, follow, back)) return;
+        if (!put(app, next, b, o.only, label, fresh, follow, said)) return;
         app.backupSoon();
         sg.tab = 0;
         if (fresh) {
@@ -271,23 +268,59 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
 
 void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan);
 
-// La voz va sobre la forma de la letra. Si se le han quitado o movido partes a la canción con sus herramientas, lo que se cante caería en otro sitio:
-// antes se pregunta. 'then' lo hace con la canción ya de vuelta en su forma.
+int g_questions = 0;   // cuántas van: así se sabe si un cambio se ha hecho o se ha quedado en pregunta
+
+// Antes de tocar nada. El último botón es siempre el de dejarla como está. Si lo ha pedido el asistente se contesta en la conversación, y allí se cuenta cómo acaba.
+void question(App& app, const std::string& text, std::vector<std::pair<std::string, std::function<void()>>> choices) {
+    ++g_questions;
+    const bool talk = std::exchange(app.sg_->tell, false);
+    if (talk)
+        for (auto& [name, act] : choices) act = [&app, act = std::move(act)] { app.sg_->tell = true, act(); };
+    choices.push_back({"Dejarla como está", [] {}});
+    app.dropToasts("pregunta de la canción");
+    if (talk) return app.producerQuestion(text, std::move(choices));
+    app.offer(text, std::move(choices), kYellow, 40);
+    app.toasts_.back().tag = "pregunta de la canción";
+}
+
+// La voz va sobre la forma de la letra. Si se le han quitado, repetido o movido partes a la canción, lo que se cante caería en otro sitio: antes se pregunta.
+// 'then' lo hace con la canción ya de vuelta en su forma.
 void askShape(App& app, const std::string& yes, std::function<void()> then) {
-    const std::string text = "Has quitado o movido partes de la canción a mano, y la voz va sobre la forma de la letra. Para esto la canción vuelve a esa forma, y hay que cantarla otra vez.";
-    app.dropToasts("forma de la letra");
-    app.offer(text, {{yes, std::move(then)}, {"Dejarla como está", [] {}}}, kYellow, 40);
-    app.toasts_.back().tag = "forma de la letra";
-    if (app.sg_->tell) app.producerMissed();
-    tellBack(app, text + " Si quieres, dilo en el aviso de abajo.", kYellow);
+    const bool mine = song::ownVoice(app.project_, app.sg_->now.song, &app.pool_).lines.size() > 0;
+    question(app, "La canción tiene partes quitadas, repetidas o cambiadas de sitio, y para esto tiene que volver a la forma de la letra. " +
+                      std::string(mine ? "Lo que has grabado se va con sus versos; lo que ya no tenga sitio se queda aparte, sin borrarse." : app.sg_->now.song.sungBy.empty() ? "" : "La voz hay que cantarla otra vez."),
+             {{yes, std::move(then)}});
 }
 void askShape(App& app, bool thenSing) {
     askShape(app, thenSing ? "Volver a su forma y cantarla" : "Volver a su forma", [&app, thenSing] {
         songui::look(app, true);
         if (!app.sg_->now.has || songui::busy(*app.sg_)) return;
-        app.sg_->reform = true;
+        app.sg_->answered.reform = true;
         songui::change(app, app.sg_->now.song.request, "Volver a la forma de la letra", thenSing);
     });
+}
+
+// Un cambio que deja sin valor lo que la persona ya ha grabado, o que lo saca de tono, se pregunta. false: se puede hacer tal cual.
+bool askVoice(App& app, const Song& before, const Song& next, const std::set<std::string>& recorded, const SongUi::Said& said, const std::function<void(const SongUi::Said&)>& then) {
+    const song::Against x = song::against(before, next, recorded);
+    const std::string versos = x.recorded == 1 ? "el verso que has grabado" : "los " + std::to_string(x.recorded) + " versos que has grabado";
+    const auto with = [&](int semitones, bool silence) {
+        SongUi::Said s = said;
+        s.voice = true, s.semitones = semitones, s.silence = silence;
+        return [then, s] { then(s); };
+    };
+    if (2 * x.tune > x.recorded || (x.tune > 3 && x.words == 0 && x.lost == 0))
+        return question(app, "Con eso cambia la melodía de " + (x.tune == x.recorded ? versos : std::to_string(x.tune) + " de " + versos) + ", y habría que grabar" + (x.tune == 1 ? "lo" : "los") + " otra vez. Lo de ahora se quedaría callado en su pista, sin borrarse.",
+                        {{x.tune == 1 ? "Cambiarla y grabarlo otra vez" : "Cambiarla y grabarlos otra vez", with(0, true)}}), true;
+    if (x.semitones != 0) {
+        const int n = std::abs(x.semitones);
+        const std::string verb = x.semitones > 0 ? "sube " : "baja ";
+        return question(app, "La canción " + verb + std::to_string(n) + (n == 1 ? " semitono" : " semitonos") + ", y tu voz está grabada en el tono de ahora: si no va con ella, desafina." + (n > 3 ? " Movida tanto, puede sonar rara." : ""),
+                        {{x.semitones > 0 ? "Subir también mi voz" : "Bajar también mi voz", with(x.semitones, false)}, {"La grabo otra vez", with(0, true)}}), true;
+    }
+    if (2 * (x.lost + x.words) > x.recorded && x.lost + x.words > 2)
+        return question(app, "De " + versos + ", " + std::to_string(x.lost + x.words) + " no están en esta letra. Lo grabado de esos se queda aparte o hay que cantarlo otra vez; no se borra nada.", {{"Cambiar la letra", with(0, false)}}), true;
+    return false;
 }
 
 // Un trozo de asentar la voz, en su hilo: 'work' cuenta lo que lleva, de 'from' a 'to' del total. Si falla o se cancela, lo cantado no se
@@ -382,8 +415,8 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
     // Mientras cantaba se puede haber quitado o movido una parte: lo de esos versos no tiene dónde ir.
     if (const std::set<std::string> gone = song::astray(app.project_); std::erase_if(t->job.lines, [&](const std::string& id) { return gone.count(id) != 0; }) > 0) {
         t->whole = false;
-        if (t->job.lines.empty()) return lost("Has quitado o movido esa parte mientras cantaba, y lo cantado ya no tiene su sitio. No se ha tocado nada.");
-        app.toast("Has quitado o movido partes mientras cantaba: lo de esos versos no lo he puesto.", kYellow, 9);
+        if (t->job.lines.empty()) return lost("Esa parte se ha quitado o movido mientras cantaba, y lo cantado ya no tiene su sitio. No se ha tocado nada.");
+        app.toast("Mientras cantaba se han quitado o movido partes: lo de esos versos no lo he puesto.", kYellow, 9);
     }
     song::PlaceResult r;
     std::string error;
@@ -608,6 +641,7 @@ SongRequest requestOf(App& app) {
     if (r.doubles != was.doubles || r.harmonies != was.harmonies || r.adlibs != was.adlibs) k.backing = -1;
     if (r.tune != was.tune) k.tune = -1;
     if (r.pace != was.pace) k.pace = -2;
+    if (r.voice.mid != was.voice.mid) k.who = -1;
     sg.said = r;
     sg.said.lyrics.clear();
     if (k.accent >= 0) r.accent = song::Accent(k.accent);
@@ -618,6 +652,7 @@ SongRequest requestOf(App& app) {
     if (k.tune >= 0) r.tune = tunes[k.tune];
     if (k.pace >= -1) r.pace = k.pace;
     r.transpose = std::clamp(r.transpose + k.transpose, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
+    if (k.who >= 0 && size_t(k.who) < song::singers().size()) r.voice = song::singers()[size_t(k.who)].range;
     // La voz entrenada trae su propio registro: manda sobre lo que diga la frase.
     if (const voice::VoiceCard* c = sg.sing ? songui::singer(app) : nullptr)
         if (const voice::VoiceRange range = c->range(); range.known()) r.voice = range;
@@ -715,7 +750,7 @@ void read(App& app, bool now) {
     const voice::VoiceRange range = c ? c->range() : voice::VoiceRange{};
     const bool own = sg.toSong && app.hasProject_ && beatui::hasOwnMaterial(app.project_);
     char tail[220];
-    std::snprintf(tail, sizeof tail, "\x1f%d %d %d %d %d %d %d\x1f%.1f %.1f %.1f\x1f%.3f %s\x1f%u", sg.pick.accent, sg.pick.verse, sg.pick.chorus, sg.pick.backing, sg.pick.tune, sg.pick.pace, sg.pick.transpose,
+    std::snprintf(tail, sizeof tail, "\x1f%d %d %d %d %d %d %d %d\x1f%.1f %.1f %.1f\x1f%.3f %s\x1f%u", sg.pick.accent, sg.pick.verse, sg.pick.chorus, sg.pick.backing, sg.pick.tune, sg.pick.pace, sg.pick.transpose, sg.pick.who,
                   range.low, range.mid, range.high, own ? app.project_.bpm : 0.0, own ? app.project_.key.substr(0, 40).c_str() : "", sg.seed);
     const std::string key = sg.lyrics + "\x1f" + sg.style + tail;
     const double t = ImGui::GetTime();
@@ -751,8 +786,9 @@ void look(App& app, bool now) {
         sg.whole = false;
     }
     n.pending.clear();
-    n.edits.clear();
+    n.edits.clear(), n.selfEdits.clear();
     n.has = stamp != 0 && song::currentSong(app.project_, n.song, &n.edits);
+    if (n.has && !n.edits.empty()) n.selfEdits = song::handNotes(app.project_, true);
     if (!n.has) {
         n.song = Song();
         return;
@@ -774,23 +810,79 @@ void create(App& app) {
     build(app, s, "Crear canción", true, true, voice);
 }
 
-void change(App& app, const SongRequest& r, const std::string& label, bool thenSing) {
+// Cambia de tono o de tempo lo que hay, sin volver a componer nada: se mueven las notas, con lo retocado a mano y las partes donde estén, y la voz con ellas.
+static void shift(App& app, const Song& was, const song::KeyMove& key, double bpm, const std::string& label, bool recorded, bool thenSing, const SongUi::Said& said) {
+    auto& sg = *app.sg_;
+    int stuck = 0;
+    std::vector<std::string> redo;
+    Project copy = app.project_;
+    if (key.any() && !song::rekey(copy, app.pool_, key, {said.semitones, said.silence}, &redo)) return fail(app, "No he podido cambiar el tono: la canción ya no está en el proyecto.");
+    if (bpm > 0 && !song::retime(copy, app.pool_, bpm, &stuck)) return fail(app, "A " + beatui::bpmText(bpm) + " BPM no puede ir: pídela entre 40 y 300.");
+    app.beginEdit(label);
+    app.project_ = std::move(copy);
+    app.endEdit();
+    if (bpm > 0) app.seek(std::llround(double(app.engine_.position()) * was.bpm / bpm));
+    app.backupSoon();
+    look(app, true);
+    for (const std::string& id : redo) sg.own.redo[id] = takesOn(app, id);
+    std::string text;
+    if (key.any()) {
+        text = "De " + beat::compose(was.beat).keyText() + " a " + beat::compose(sg.now.song.beat).keyText() + ": las mismas notas, " + (key.turn ? "cambiando las que hacen falta, y también las que pusiste a mano." : "también las que pusiste a mano.");
+        if (said.semitones != 0) text += said.semitones > 0 ? " Tu voz sube con ella." : " Tu voz baja con ella.";
+        if (said.silence) text += " Lo que habías grabado se queda callado en su pista, sin borrarse.";
+        else if (!redo.empty()) text += redo.size() == 1 ? " Hay un verso que tienes que volver a grabar: está marcado en la lista." : " Hay " + std::to_string(redo.size()) + " versos que tienes que volver a grabar: están marcados en la lista.";
+    }
+    if (bpm > 0) {
+        song::OwnChange own;
+        own.stretched = recorded, own.stuck = stuck;
+        text += (text.empty() ? "" : " ") + std::string("De ") + beatui::bpmText(was.bpm) + " a " + beatui::bpmText(bpm) + " BPM. " + own.text();
+    }
+    app.toast(text, stuck || !redo.empty() ? kYellow : kGreen, 9);
+    if (thenSing) return songui::sing(app);
+    tellBack(app, text);
+}
+
+void change(App& app, const SongRequest& asked, const std::string& label, bool thenSing) {
     auto& sg = *app.sg_;
     if (busy(sg)) return;
-    const bool back = std::exchange(sg.reform, false);
+    SongUi::Said said = std::exchange(sg.answered, {});
+    const bool back = said.reform;
     look(app, true);
     if (!sg.now.has) return;
-    if (!back && beat::formChanged(app.project_))
-        return askShape(app, "Cambiarla así", [&app, r, label, thenSing] { app.sg_->reform = true, change(app, r, label, thenSing); });
-    const Song before = sg.now.song;
+    const Song was = sg.now.song;
+    const bool moved = song::reshaped(app.project_);
+    const std::set<std::string> recorded = song::ownVoice(app.project_, was, &app.pool_).lines;
+    const auto again = [&app, asked, label, thenSing](const SongUi::Said& s) { app.sg_->answered = s, change(app, asked, label, thenSing); };
+    const bool sings = thenSing && blocked(app).empty() && singer(app);
+    // Otro tono: primero se mueve lo que hay, y lo que se pida además se hace sobre eso.
+    SongRequest r = asked;
+    const song::KeyMove key = song::otherKey(was, r, said.by);
+    const Song before = song::inKey(was, key);
+    // Solo otro tono. O solo otro tempo, con algo que no se puede volver a hacer: una voz grabada o las partes cambiadas de sitio. Va todo con él, y ni una
+    // nota se mueve de su compás.
+    double bpm = 0;
+    const bool tempo = (moved || !recorded.empty()) && song::onlyTempo(before, r, bpm);
+    if (!back && (tempo || (key.any() && song::sameRequest(before, r)))) {
+        if (key.any() && !said.voice && !recorded.empty() && askVoice(app, was, before, recorded, said, again)) return;
+        return shift(app, was, key, tempo ? bpm : 0, label, !recorded.empty(), sings, said);
+    }
+    if (!back && moved) return askShape(app, "Cambiarla así", [again, said] {
+        SongUi::Said s = said;
+        s.reform = true;
+        again(s);
+    });
     Song next = song::recompose(r, before);
     if (!next.ok) return app.toast(next.error, kYellow, 8), tellBack(app, next.error, kYellow);
-    if (next == before && !back) return app.toast("La canción ya estaba así.", kText2, 4), tellBack(app, "La canción ya estaba así.", kText2);
+    if (next == before && !key.any() && !back) return app.toast("La canción ya estaba así.", kText2, 4), tellBack(app, "La canción ya estaba así.", kText2);
+    if (!said.voice && !recorded.empty() && askVoice(app, was, next, recorded, said, again)) return;
+    said.key = key;
     // Si se ha borrado la instrumental (para cantar sobre otra música), no se vuelve a hacer sola.
     beat::BeatRequest music;
-    bool rebuild = beat::currentRequest(app.project_, music) && !(next.beat == music);
+    bool rebuild = beat::currentRequest(app.project_, music);
+    music = rebuild ? inTone(music, key) : music;
+    rebuild = rebuild && !(next.beat == music);
     if (rebuild) rebuild = !song::keepMusic(next, before, music);
-    build(app, next, label, rebuild, false, thenSing && blocked(app).empty() && singer(app), back);
+    build(app, next, label, rebuild, false, sings, said);
 }
 
 // Otra letra, lo que pide una frase, o las dos cosas a la vez (así la música se hace una sola vez).
@@ -801,24 +893,33 @@ static void ask(App& app, const std::string* lyrics, const std::string& phrase) 
     if (!sg.now.has) return;
     SongRequest r = sg.now.song.request;
     const bool words = lyrics && *lyrics != r.lyrics;
-    bool other = false;
+    bool other = false, held = false;
+    int by = 0;
+    std::string said;
     if (words) r.lyrics = *lyrics;
     if (!blank(phrase)) {
         std::vector<std::string> voice;
         const std::string rest = song::readVoiceWords(phrase, r, voice);
         const beat::BeatRequest music = song::musicOf(sg.now.song);
-        const beat::ParsedRequest q = beat::parseRequest(rest, &music, nextSeed(sg));
+        beat::ParsedRequest q = beat::parseRequest(rest, &music, nextSeed(sg));
         const bool nothing = q.kind == beat::RequestKind::Nothing;
         other = !nothing || !voice.empty();
-        if (!nothing) r.beat = song::withMusic(sg.now.song, q.request).beat;
-        std::string said = nothing && other ? std::string() : q.summary();
+        // Con algo ya cantado encima, un ambiente no mueve los acordes ni el tempo sin que se pidan.
+        held = !nothing && !song::ownVoice(app.project_, sg.now.song, &app.pool_).lines.empty() && song::holdMusic(sg.now.song, q, q.request);
+        if (!nothing) r.beat = song::withMusic(sg.now.song, q.request).beat, by = q.semitones;
+        said = nothing && other ? std::string() : q.summary();
         for (const std::string& w : voice) said += (said.empty() ? "" : " ") + w + ".";
-        app.toast(said, other ? kGreen : kYellow, other ? 8.0 : 9.0);
+        if (!other) app.toast(said, kYellow, 9);
         if (!other && !words && !lyrics) return tellBack(app, said, kYellow);
     }
     if (!words && !other && !lyrics) return;
     // Si ya estaba cantada, las líneas nuevas se cantan solas. Un cambio de la canción entera espera a que la persona lo pida.
+    const int asked = g_questions;
+    sg.answered.by = by;
     change(app, r, other ? "Cambiar la canción" : "Cambiar la letra", words && !other && !sg.now.song.sungBy.empty());
+    if (!other || g_questions != asked) return;   // si se ha quedado en pregunta, no hay nada hecho que contar
+    if (held) said += " El tempo y los acordes se quedan como estaban, que ya has cantado encima.";
+    app.toast(said, kGreen, 8);
 }
 
 void changeLyrics(App& app, const std::string& lyrics) { ask(app, &lyrics, {}); }
@@ -867,8 +968,17 @@ void changeMusic(App& app, const beat::BeatRequest& music) {
     }
     look(app, true);
     if (!sg.now.has) return;
-    app.toast("Hago esta música con la forma de tu canción.", kGreen, 7);
-    change(app, song::withMusic(sg.now.song, music), "Cambiar la música de la canción", false);
+    const Song& s = sg.now.song;
+    beat::BeatRequest m = music;
+    const bool mine = !song::ownVoice(app.project_, s, &app.pool_).lines.empty();
+    if (mine) {   // la voz que ya está grabada manda: la música nueva va a su tempo, en su tono y con sus acordes
+        m.bpm = s.bpm, m.key = s.key, m.mode = s.scale == pitch::Scale::Major ? 1 : 2;
+        m.progression.clear();
+        for (const compose::Chord& c : s.chords) m.progression += (m.progression.empty() ? "" : " ") + compose::chordName(c);
+    }
+    const int asked = g_questions;
+    change(app, song::withMusic(s, m), "Cambiar la música de la canción", false);
+    if (g_questions == asked) app.toast(mine ? "Hago esta música con la forma de tu canción, y a tu tempo y en tu tono, que ya has cantado encima." : "Hago esta música con la forma de tu canción.", kGreen, 7);
 }
 
 void sing(App& app, std::vector<std::string> lines) {
@@ -900,7 +1010,7 @@ void again(App& app, const std::string& line, bool melody) {
     if (busy(sg)) return;
     look(app, true);
     if (!sg.now.has) return;
-    if (melody ? beat::formChanged(app.project_) : song::astray(app.project_).count(line) != 0) return askShape(app, false);
+    if (melody ? song::reshaped(app.project_) : song::astray(app.project_).count(line) != 0) return askShape(app, false);
     const Song before = sg.now.song;
     Song s = before;
     // En un estribillo la melodía cambia en todas sus vueltas: si no, dejaría de ser el estribillo.
@@ -911,7 +1021,12 @@ void again(App& app, const std::string& line, bool melody) {
         if (!melody) return app.toast(blocked(app), kYellow, 6);
         // Se oye enseguida: así se van probando melodías hasta dar con la buena. Si ya estaba sonando, no se corta.
         if (!put(app, s, nullptr, {}, label, false, true)) return;
-        if (!app.engine_.isPlaying()) hear(app, line);
+        if (const Track* const t = app.project_.findTrack(app.project_.song.melodyId); t && t->mute) {   // callada porque ya cantas tú: la nueva no se oiría
+            app.offer("La melodía de guía está callada: no vas a oír la nueva.", {{"Volver a oírla", [&app, line] { muteGuide(app, false), hear(app, line); }}}, kYellow, 12);
+            app.toasts_.back().tag = "guía";
+        } else if (!app.engine_.isPlaying()) {
+            hear(app, line);
+        }
         return tellBack(app, "Otra melodía puesta. Si no te gusta, pídeme otra.");
     }
     std::vector<std::string> lines = changedLines(before, s);
@@ -929,6 +1044,146 @@ void hear(App& app, const std::string& line) {
             app.seek(n.start + int64_t(std::max(0.0, n.song.secondsOf(l->start()) - 0.6) * app.project_.sampleRate));
             return app.play();
         }
+}
+
+void addChoirs(App& app) {
+    look(app, true);
+    if (!app.sg_->now.has || busy(*app.sg_)) return;
+    if (song::reshaped(app.project_)) return askShape(app, false);
+    SongUi::Said said;
+    said.choirs = true;
+    const Song s = app.sg_->now.song;
+    if (put(app, s, nullptr, {}, "Melodía de los coros", false, true, said)) app.toast("La melodía de los coros ya está en su pista, callada. Enciéndela para aprendértelos.", kGreen, 7);
+}
+
+void muteGuide(App& app, bool mute) {
+    Track* const t = app.project_.findTrack(app.project_.song.melodyId);
+    if (!t || t->mute == mute) return;
+    app.dropToasts("guía");
+    app.beginEdit(mute ? "Callar la melodía de guía" : "Oír la melodía de guía");
+    t->mute = mute;
+    app.endEdit();
+    if (!mute) return;
+    app.offer("La melodía de guía está callada. Sigue en su pista, para cuando la necesites.", {{"Volver a oírla", [&app] { muteGuide(app, false); }}}, kGreen, 8);
+    app.toasts_.back().tag = "guía";
+}
+
+int tuneVoice(App& app, int step) {
+    std::vector<std::string> ids = app.sg_->own.voice.tracks;
+    std::erase_if(ids, [&](const std::string& id) { return !app.project_.findTrack(id); });
+    if (ids.empty()) return -1;
+    const auto effect = [&](const std::string& id) -> Effect* {
+        for (Effect& e : app.project_.findTrack(id)->inserts)
+            if (e.type == FxType::Tune && e.enabled) return &e;
+        return nullptr;
+    };
+    if (step >= 0) {
+        int key = 0;
+        pitch::Scale scale = pitch::Scale::Minor;
+        const bool known = pitch::parseKey(app.project_.key, key, scale);
+        app.beginEdit("Autotune de tu voz");
+        for (const std::string& id : ids) {
+            std::vector<Effect>& chain = app.project_.findTrack(id)->inserts;
+            Effect* e = effect(id);
+            if (step == 0) {
+                std::erase_if(chain, [](const Effect& x) { return x.type == FxType::Tune; });
+                continue;
+            }
+            if (!e) {
+                const std::string added = edit::addEffect(chain, FxType::Tune);
+                if (added.empty()) continue;
+                std::rotate(chain.begin(), chain.end() - 1, chain.end());   // el primero: afina mejor la voz sin tratar
+                e = &chain.front();
+                e->params[fxp::TuneKey] = float(key), e->params[fxp::TuneScale] = float(int(known ? scale : pitch::Scale::Chromatic));
+            }
+            e->params[fxp::TuneSpeed] = step == 1 ? 60.0f : 4.0f, e->params[fxp::TuneAmount] = step == 1 ? 70.0f : 100.0f;
+        }
+        app.endEdit();
+    }
+    const Effect* const e = effect(ids[0]);
+    return !e ? 0 : e->params[fxp::TuneSpeed] > 25 || e->params[fxp::TuneAmount] < 85 ? 1 : 2;
+}
+
+void playNote(App& app, int midi) {
+    const auto b = std::make_shared<AudioBuffer>();
+    const int rate = std::max(8000, app.project_.sampleRate);
+    b->allocate(1, int64_t(1.6 * rate), rate);
+    const double hz = 440 * std::pow(2.0, (midi - 69) / 12.0);
+    for (int64_t i = 0; i < b->frames; ++i) {
+        const double t = double(i) / rate, shape = std::min(1.0, t / 0.04) * std::min(1.0, (1.6 - t) / 0.35);
+        double x = 0;
+        for (int h = 1; h <= 5; ++h) x += std::sin(2 * 3.14159265358979 * hz * h * t) / (h * h);
+        b->channels[0][size_t(i)] = float(0.22 * shape * x);
+    }
+    app.previewBuffer(b, "nota:" + std::to_string(midi), false);
+}
+
+bool guideOver(const App& app) {
+    static struct {   // se pregunta en cada fotograma, y oír la voz cuesta
+        std::string project;
+        uint64_t top = 0;
+        double at = -10;
+        bool over = false;
+    } last;
+    if (!app.hasProject_ || app.project_.song.empty()) return false;
+    const uint64_t top = app.history_.topId();
+    if (const double t = ImGui::GetTime(); last.project != app.project_.id || last.top != top || t - last.at > 3)
+        last = {app.project_.id, top, t, !song::guideOver(app.project_, &app.pool_).empty()};
+    return last.over;
+}
+
+// La guía es un sinte que toca lo mismo que se canta: con una voz de verdad encima, sobra. Al grabarla o traerla se ofrece callarla. Sola no se calla: puede
+// que falten versos por grabar, y entonces hace falta.
+static void watchVoice(App& app) {
+    auto& m = app.sg_->own;
+    const Project& p = app.project_;
+    if (!app.hasProject_ || p.song.empty()) return void(m = {});
+    const double t = ImGui::GetTime();
+    if (t < m.lookAt || app.rec_.active) return;
+    m.lookAt = t + 0.6;
+    uint64_t h = hashOf(hashOf(1469598103934665603ull, p.song.recipe.data(), p.song.recipe.size()), p.bpm);
+    for (const Track& x : p.tracks) {
+        if (x.id == p.song.melodyId) h = hashOf(h, x.mute);
+        if (x.isInstrument()) continue;
+        h = hashOf(hashOf(h, x.mute), int(x.role));
+        for (const Clip& c : x.clips) {
+            const auto a = app.pool_.get(edit::stretchSource(c));
+            h = hashOf(hashOf(hashOf(hashOf(hashOf(h, c.start), c.length), c.offset), c.muted), a && a->buffer);
+        }
+    }
+    if (h == m.stamp && m.project == p.id) return;
+    const bool opened = m.project != p.id;
+    if (opened) m = {};
+    m.project = p.id, m.stamp = h, m.lookAt = t + 0.6;
+    look(app, true);
+    if (!app.sg_->now.has) return;
+    const std::set<std::string> before = m.voice.heard;
+    m.voice = song::ownVoice(p, app.sg_->now.song, &app.pool_);
+    std::erase_if(m.redo, [&](const auto& x) { return takesOn(app, x.first) != x.second; });   // ya está grabado otra vez
+    const std::set<std::string>& now = m.voice.heard;
+    if (opened) return void(m.known = now);
+    if (now.size() < m.known.size()) m.known = now;   // se ha quitado, o se ha deshecho
+    const Track* const guide = p.findTrack(p.song.melodyId);
+    if (now.size() <= m.known.size() || !guide || guide->mute) return;
+    const size_t all = verses(app.sg_->now.song).size(), most = all * 4 / 5;
+    if (m.known.empty() || (m.known.size() < most && now.size() >= most)) {   // al empezar, y otra vez cuando ya está casi entera
+        app.dropToasts("guía");
+        std::vector<std::pair<std::string, std::function<void()>>> what = {{"Callar la melodía", [&app] { muteGuide(app, true); }}};
+        // Si pidió autotune al crearla, ya hay voz a la que ponérselo.
+        if (const float tune = app.sg_->now.song.request.tune; tune >= 0.22f && tuneVoice(app) == 0)
+            what.push_back({"Callarla y ponerme autotune", [&app, step = tune < 0.65f ? 1 : 2] {
+                app.beginEdit("Tu voz, con autotune y sin la guía");
+                ++app.editGroup_;
+                muteGuide(app, true);
+                tuneVoice(app, step);
+                --app.editGroup_;
+                app.endEdit();
+            }});
+        what.push_back({now.size() < most ? "Dejarla, me faltan versos" : "Dejarla", [] {}});
+        app.offer("Ya se oye tu voz en la canción. La melodía de guía suena a la vez, con tus mismas notas.", std::move(what), kVioletHi, 40);
+        app.toasts_.back().tag = "guía";
+    }
+    m.known = now;
 }
 
 bool takeLyricsFile(App& app, const std::string& path) {
@@ -956,6 +1211,7 @@ bool takeLyricsFile(App& app, const std::string& path) {
 void tick(App& app) {
     auto& sg = *app.sg_;
     if (std::exchange(sg.shown, app.showSong_) && !app.showSong_) saveDraft(app);
+    watchVoice(app);
     if (busy(sg)) return;
     if (const auto music = std::exchange(sg.waitingMusic, nullptr); music && app.hasProject_ && app.project_.id == sg.waitingFor) {
         changeMusic(app, *music);
@@ -998,7 +1254,8 @@ void cancel(App& app) {
 void saveDraft(App& app) {
     auto& sg = *app.sg_;
     if (!sg.loaded) return;
-    const std::string text = json{{"lyrics", sg.lyrics}, {"style", sg.style}, {"sing", sg.sing}, {"accent", sg.pick.accent}}.dump(-1, ' ', false, json::error_handler_t::replace);
+    const std::string text = json{{"lyrics", sg.lyrics}, {"style", sg.style}, {"sing", sg.sing}, {"accent", sg.pick.accent}, {"who", sg.pick.who}, {"whole", sg.whole && sg.wholeText != sg.now.song.request.lyrics ? sg.wholeText : sg.wholeLeft},
+                                  {"of", sg.whole ? sg.now.song.request.lyrics : sg.wholeOf}}.dump(-1, ' ', false, json::error_handler_t::replace);
     if (text == sg.saved) return;
     std::string error;
     if (!writeFileAtomic(configDirectory() / "cancion.json", text, error)) return;
@@ -1019,6 +1276,8 @@ void loadDraft(App& app) {
     if (sg.style.empty() && j.contains("style") && j["style"].is_string()) sg.style = j["style"].get<std::string>();
     if (j.contains("sing") && j["sing"].is_boolean()) sg.sing = j["sing"].get<bool>();   // quién canta y con qué acento se eligen una vez
     if (j.contains("accent") && j["accent"].is_number_integer()) sg.pick.accent = std::clamp(j["accent"].get<int>(), -1, 1);
+    if (j.contains("whole") && j["whole"].is_string() && j.contains("of") && j["of"].is_string()) sg.wholeLeft = j["whole"].get<std::string>(), sg.wholeOf = j["of"].get<std::string>();
+    if (j.contains("who") && j["who"].is_number_integer()) sg.pick.who = std::clamp(j["who"].get<int>(), -1, int(song::singers().size()) - 1);
     sg.saved = text;
 }
 

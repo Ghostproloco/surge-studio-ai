@@ -112,7 +112,7 @@ void drawLoudness(App& app) {
 void drawMixer(App& app) {
     const float s = app.uiScale();
     if (phone::on()) return drawPhoneMixer(app);
-    if (!ImGui::Begin("Mezclador###mixer", &app.showMixer_, ImGuiWindowFlags_NoNavInputs | (ImGui::GetMainViewport()->WorkSize.x < 900 * s ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))) {
+    if (!beginPanel("Mezclador###mixer", &app.showMixer_, Icon::Mixer, ImGuiWindowFlags_NoNavInputs | (ImGui::GetMainViewport()->WorkSize.x < 900 * s ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))) {
         ImGui::End();
         return;
     }

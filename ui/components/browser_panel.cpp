@@ -6,6 +6,7 @@
 
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
+#include "ui/components/search_box.h"
 #include "ui/components/widgets.h"
 #include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
@@ -29,7 +30,7 @@ static void filesTab(App& app) {
     if (platform::kIsWeb) {
         if (ImGui::IsWindowAppearing()) app.browseTo({});
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", "Buscar entre tus audios...", app.browseFilter_, sizeof app.browseFilter_);
+        searchBox("##filter", "Buscar entre tus audios...", app.browseFilter_, sizeof app.browseFilter_);
         filesList(app);
         return;
     }
@@ -61,7 +62,7 @@ static void filesTab(App& app) {
             v.push_back(app.browseDir_);
     }
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##filter", "Buscar en esta carpeta...", app.browseFilter_, sizeof app.browseFilter_);
+    searchBox("##filter", "Buscar en esta carpeta...", app.browseFilter_, sizeof app.browseFilter_);
     ImGui::TextDisabled("%s", fitPath(app.browseDir_, ImGui::GetContentRegionAvail().x).c_str());
     ImGui::SetItemTooltip("%s", app.browseDir_.c_str());
     if (!app.browseError_.empty()) ImGui::TextColored(vec(kRed), "%s", app.browseError_.c_str());

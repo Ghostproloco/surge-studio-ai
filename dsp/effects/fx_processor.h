@@ -21,6 +21,8 @@ namespace surge {
 struct FxContext {
     double bpm = 120.0;
     // Sidechain (1.5): senal que controla el detector del compresor o la puerta (nullptr = la propia).
+    // Al sacar una pista suelta es la del bus entero, y vale para todo lo que no es lineal: la pista lleva la ganancia que le toca al bus, y asi
+    // las pistas sumadas dan lo mismo que el bus.
     const float* scL = nullptr;
     const float* scR = nullptr;
 };

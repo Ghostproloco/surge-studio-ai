@@ -41,4 +41,39 @@ Unready unready(const Project& p, const MediaPool& pool, int64_t start, int64_t 
     return r;
 }
 
+Project withoutMaster(Project p) {
+    p.masterInserts.clear();
+    p.masterVolumeDb = 0;
+    p.mastering = {};
+    return p;
+}
+
+Project onlyTrack(Project p, const std::string& trackId, const std::string& clipId) {
+    std::vector<std::string> keep{trackId};
+    const auto need = [&](const std::vector<Effect>& fx) {
+        for (const Effect& e : fx)
+            if (!e.sidechain.empty() && std::find(keep.begin(), keep.end(), e.sidechain) == keep.end()) keep.push_back(e.sidechain);
+    };
+    need(p.masterInserts);
+    for (const Bus& b : p.buses) need(b.inserts);
+    for (size_t i = 0; i < keep.size(); ++i)
+        if (const Track* const t = p.findTrack(keep[i])) need(std::vector<Effect>(t->inserts));
+    std::erase_if(p.tracks, [&](const Track& t) { return std::find(keep.begin(), keep.end(), t.id) == keep.end(); });
+    for (Track& t : p.tracks) {
+        t.solo = false;
+        t.mute = t.id != trackId;
+        if (clipId.empty() || t.mute) continue;
+        std::erase_if(t.clips, [&](const Clip& c) { return c.id != clipId; });
+        for (Clip& c : t.clips) c.muted = false;
+    }
+    return p;
+}
+
+bool busesReact(const Project& p) {
+    const auto reacts = [](const Effect& e) {
+        return e.enabled && (e.type == FxType::Compressor || e.type == FxType::Gate || e.type == FxType::DeEsser || e.type == FxType::Saturation || e.type == FxType::Limiter);
+    };
+    return std::any_of(p.buses.begin(), p.buses.end(), [&](const Bus& b) { return std::any_of(b.inserts.begin(), b.inserts.end(), reacts); });
+}
+
 }  // namespace surge

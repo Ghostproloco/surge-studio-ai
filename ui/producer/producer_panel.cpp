@@ -35,6 +35,8 @@ using Card = App::ProducerMsg::Card;
 namespace {
 
 const char* const kProposal = "Voy a hacer esto:";
+const char* const kChoice = "producer.choice";   // lo que hace el botón de una pregunta: no es una orden de la paleta
+const char* const kWaiting = "Falta que me contestes, aquí debajo:";
 
 bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 bool oneOf(const ProducerStep& s, std::initializer_list<const char*> prefixes) {
@@ -45,12 +47,12 @@ bool beatWindow(const ProducerStep& s) { return s.command == "beat.create" && s.
 
 // Lo que solo mira, abre o se pide tal cual ("dale al play", "deshaz") no se pregunta.
 bool harmless(const ProducerStep& s) {
-    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "producer.loudest", "project.where", "vocal.analyze", "voice.library", "voice.train", "media.links", "audio.", "section.go", "song.open", "project.save", "project.untitled", "clip.import", "midi.import"});
+    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "producer.loudest", "project.where", "vocal.analyze", "voice.library", "voice.train", "media.links", "audio.", "section.go", "song.open", "project.save", "project.open", "project.folder", "project.untitled", "clip.import", "midi.import"});
 }
 // Lo que abre una ventana: se queda delante de la conversación.
 bool opens(const ProducerStep& s) { return beatWindow(s) || oneOf(s, {"view.", "voice.library", "voice.train", "media.links", "audio.devices", "song.open", "render.", "clip.import", "midi.import", "project.open"}); }
 // Lo que cambia la canción y se puede deshacer.
-bool changes(const ProducerStep& s) { return !harmless(s) && !oneOf(s, {"render.", "midi.export", "record.", "project.new", "project.open", "project.close", "project.create_snapshot", "project.download"}); }
+bool changes(const ProducerStep& s) { return !harmless(s) && !oneOf(s, {"render.", "midi.export", "record.", "project.new", "project.open", "project.close", "project.create_snapshot", "project.download", "producer.undo_all", "app.quit"}); }
 
 std::string shortText(std::string s, size_t n) {
     if (s.size() <= n) return s;
@@ -69,6 +71,9 @@ ProducerContext App::producerContext() const {
     ProducerContext c;
     c.hasProject = hasProject_;
     c.web = platform::kIsWeb;
+    for (const std::string& file : settings_.recentProjects)
+        if (!hasProject_ || file != projectFile_) c.recent.push_back(pathToUtf8(pathFromUtf8(file).stem()));
+    c.metronome = settings_.metronome;
     if (!hasProject_) return c;
     const Project& P = project_;
     c.selectedTrack = selectedTrack_;
@@ -80,16 +85,22 @@ ProducerContext App::producerContext() const {
     c.song = !P.song.empty();
     if (c.song) c.noVoice = songui::blocked(const_cast<App&>(*this));
     c.seconds = double(P.contentEnd()) / P.sampleRate;
+    c.name = P.name;
+    c.playing = engine_.playRequested();
+    c.loop = P.loopEnabled;
+    c.made = [this](uint64_t step) { return history_.has(step); };
+    for (const uint64_t step : producer_.talk.steps()) c.mine += history_.has(step);
     if (const Clip* k = P.findClip(selectedClip_)) c.clip = k->name;
     for (const Bus& b : P.buses) c.buses.push_back(b.name);
     for (const sections::Block& b : sections::list(P)) c.sections.push_back({b.name, double(b.from) / P.sampleRate, double(b.to) / P.sampleRate});
     if (c.song)
         for (const song::SongSection& s : sg_->now.song.sections)
             if (s.lyric >= 0 && std::find(c.songParts.begin(), c.songParts.end(), s.name) == c.songParts.end()) c.songParts.push_back(s.name);
+    if (c.song && P.findTrack(P.song.melodyId)) c.guide = P.song.melodyId;
     for (const Track& t : P.tracks) {
         ProducerTrack x;
         x.id = t.id, x.name = t.name;
-        x.role = t.role == TrackRole::Other ? guessRoleFromName(t.name) : t.role;
+        x.role = t.id == c.guide ? TrackRole::Other : t.role == TrackRole::Other ? guessRoleFromName(t.name) : t.role;   // «Melodía de la voz» es un sinte
         x.instrument = t.isInstrument();
         x.hasClips = !t.clips.empty();
         x.mute = t.mute, x.solo = t.solo;
@@ -117,6 +128,50 @@ void App::producerSay(const std::string& text, unsigned color, std::vector<std::
     if (producer_.log.size() > 200) producer_.log.erase(producer_.log.begin());
     producer_.scrollDown = 2;
 }
+
+void App::producerQuestion(const std::string& text, std::vector<std::pair<std::string, std::function<void()>>> choices) {
+    auto& P = producer_;
+    P.waits = P.running;
+    producerSay(text, kYellow);
+    ProducerMsg& m = P.log.back();
+    P.question = m.id;
+    for (auto& [label, act] : choices) {
+        m.options.push_back({label, "\x05" + std::to_string(m.id) + " " + std::to_string(m.acts.size())});
+        m.acts.push_back(std::move(act));
+    }
+    showProducer_ = true;
+}
+
+bool App::producerAnswered(const std::string& said) {
+    const auto m = std::find_if(producer_.log.begin(), producer_.log.end(), [&](const ProducerMsg& x) { return x.id == producer_.question; });
+    if (!producer_.question || m == producer_.log.end()) return false;
+    std::vector<std::string> labels;
+    for (const lang::Option& o : m->options) labels.push_back(o.label);
+    const int which = replies::choice(said, labels);
+    if (which >= 0) producerChoose(m->id, which);
+    return which >= 0;
+}
+
+// Lo contestado se hace como cualquier otra cosa que se le pide: con su tarjeta, su barra y su botón de deshacer.
+void App::producerChoose(int id, int which) {
+    auto& P = producer_;
+    const auto m = std::find_if(P.log.begin(), P.log.end(), [&](const ProducerMsg& x) { return x.id == id; });
+    if (m == P.log.end() || which < 0 || which >= int(m->acts.size()) || P.running || P.thinking) return;
+    const std::string label = m->options[size_t(which)].label;
+    const bool leave = which + 1 == int(m->acts.size());
+    P.choice = std::move(m->acts[size_t(which)]);
+    m->options.clear(), m->acts.clear(), m->height = 0;
+    for (auto card = std::make_reverse_iterator(m); card != P.log.rend(); ++card)   // la tarjeta que se había quedado esperando
+        if (card->text == kWaiting) {
+            card->text = leave ? kProposal : "Me has contestado:", card->card = leave ? Card::Dropped : Card::Stopped, card->height = 0;
+            break;
+        }
+    P.question = 0;
+    producerDrop();
+    if (leave) return P.choice(), producerSay("Vale, la dejo como está.", 0);
+    producerPropose({{{kChoice, "", label}}, {}, {}}, label, "", {}, false, true);
+}
+
 App::ProducerMsg* App::producerCard() {
     for (auto it = producer_.log.rbegin(); it != producer_.log.rend(); ++it)
         if (it->id == producer_.card) return &*it;
@@ -149,9 +204,14 @@ void App::producerAsk(const std::string& asked) {
 }
 
 void App::producerRules(const std::string& request) {
+    if (producerAnswered(request)) return;
+    // Una duda antes de contestar: se responde, y la pregunta sigue con sus botones.
+    if (producer_.question && replies::fearsLoss(request)) return producerSay("No se pierde nada. Lo que has grabado y deje de tener sitio se queda en su pista, callado, y con «deshaz» vuelve todo como estaba. ¿Qué hago?", 0);
+    const int waiting = std::exchange(producer_.question, 0);   // habla de otra cosa
     if (producerFixAsked(request)) return;
     if (hasProject_ && !project_.song.empty()) songui::ready(*this);
     const lang::Reply r = producer_.talk.say(request, producerContext(), producer_.hasPending);
+    if (waiting && r.plan.steps.empty() && (r.lost || r.vague || r.kind == lang::Reply::Kind::Plan)) producer_.question = waiting;   // no ha pedido nada: sigue en pie
     if (settings_.producerEngine == 1 && !platform::kIsWeb && (r.lost || !r.doubts.empty())) return producerAskModel(request, r);
     producerAnswer(r, request);
 }
@@ -184,6 +244,10 @@ void App::producerAnswer(const lang::Reply& r, const std::string& request, bool 
             if (ProducerMsg* old = producerCard()) old->card = Card::Dropped, old->height = 0;
         }
         producerPropose(plan, request, plan.reply, warnings, fromModel, r.sure && !fromModel && (!settings_.producerConfirm || std::all_of(steps.begin(), steps.end(), harmless)));
+        if (!r.others.empty() && P.hasPending) {
+            producerSay("Si no era eso, ¿era algo de esto?", kText2);
+            P.log.back().options = r.others;
+        }
     } else if (!r.plan.reply.empty() || (!r.ask && !warnings.empty())) {
         producerSay(r.plan.reply.empty() ? warnings[0] : r.plan.reply, 0, std::vector<std::string>(warnings.begin() + (r.plan.reply.empty() ? 1 : 0), warnings.end()));
         if (r.ask) P.log.back().options = r.ask->options;
@@ -225,7 +289,7 @@ void App::producerDrop() {
 void App::producerExecute() {
     auto& P = producer_;
     if (!P.hasPending || P.running) return;
-    P.hasPending = P.failed = P.missed = P.asked = false;
+    P.hasPending = P.failed = P.missed = P.asked = P.waits = false;
     P.doing = -1;
     P.queue.clear();
     int line = 0, edits = 0;
@@ -234,7 +298,7 @@ void App::producerExecute() {
         P.queue.push_back({s, line});
         line += !choosing(s);
         edits += changes(s);
-        history = history || starts(s.command, "history.");
+        history = history || starts(s.command, "history.") || s.command == "producer.undo_all";
     }
     // Varias cosas son un solo paso de deshacer. Una sola ya pone el suyo, y así no se queda nada abierto mientras tarda.
     P.grouped = hasProject_ && edits > 1 && !history;
@@ -291,6 +355,7 @@ void App::producerStop() {
 void App::producerLeave() {
     auto& P = producer_;
     for (ProducerMsg& m : P.log) m.undoTop = 0, m.undoSteps = 0;   // esos pasos de deshacer ya no están
+    P.talk.leave();
     if (P.stepping) {
         if (std::exchange(P.grouped, false)) editGroup_ = std::max(0, editGroup_ - 1);
         P.undoBefore = 0;
@@ -305,8 +370,9 @@ void App::producerLeave() {
     if (P.running) producerCancelJobs(), P.talk.dropped();
     if (P.grouped) editGroup_ = std::max(0, editGroup_ - 1);
     P.queue.clear(), P.later.clear();
-    P.running = P.grouped = P.hasPending = P.failed = P.missed = false;
+    P.running = P.grouped = P.hasPending = P.failed = P.missed = P.waits = false;
     P.doing = -1;
+    P.question = 0, P.whole.clear();
     P.heard = 0, P.fixing = {0, 0}, P.before = nullptr;
 }
 
@@ -318,17 +384,17 @@ void App::producerTick() {
     const auto mark = [&](int line, char how) {
         if (ProducerMsg* m = producerCard(); m && line >= 0 && size_t(line) < m->ticks.size()) m->ticks[size_t(line)] = how, m->height = 0;
     };
-    if (P.doing >= 0 && !busy()) mark(P.doing, P.failed || P.missed ? 2 : 1), P.doing = -1, P.missed = false;
+    if (P.doing >= 0 && !busy()) mark(P.doing, P.waits ? 0 : P.failed || P.missed ? 2 : 1), P.doing = -1, P.missed = false;
     while (!P.queue.empty() && !busy()) {
         const auto [step, line] = P.queue.front();
         P.queue.erase(P.queue.begin());
         std::string result;
         P.stepping = true;
-        const bool ok = runCommand(step.arg.empty() ? step.command : step.command + " " + step.arg, result), asks = ok && leaveThen_;
+        const bool ok = step.command == kChoice ? std::exchange(P.choice, nullptr)(), true : runCommand(step.arg.empty() ? step.command : step.command + " " + step.arg, result), asks = ok && leaveThen_;
         P.stepping = false;
         P.asked = P.asked || asks;
         if (!choosing(step)) {
-            mark(line, !ok ? 2 : asks ? 0 : busy() ? 3 : 1);
+            mark(line, !ok ? 2 : asks || P.waits ? 0 : busy() ? 3 : P.missed ? 2 : 1);
             if (ok && busy()) P.doing = line;
         }
         if (!ok) {
@@ -340,6 +406,7 @@ void App::producerTick() {
             continue;
         }
         if (step.command == "audio.analyze") producerSay(result, 0);   // aquí el resultado es la respuesta
+        if (ProducerMsg* m = producerCard(); m && step.command == "history.undo" && line >= 0 && size_t(line) < m->lines.size() && result.rfind("Deshecho: ", 0) == 0) m->lines[size_t(line)] = result, m->height = 0;   // qué se ha deshecho
         if (opens(step)) P.focusInput = false, P.front = 0, P.inSong = hasProject_, ImGui::NavMoveRequestCancel();   // la ventana que se abre se queda delante
         P.scrollDown = 2;
     }
@@ -354,10 +421,11 @@ void App::producerTick() {
     }
     P.running = false;
     const bool talked = !P.fixing.first && !P.pendingRequest.empty();   // lo que se ha hecho es lo que se venía hablando
-    if (talked) any ? P.talk.done() : P.talk.dropped();
+    if (talked) any ? P.talk.done(history_.undoCount() > P.undoBefore ? history_.topId() : 0) : P.talk.dropped();
     if (m) {
         m->card = P.failed && !any ? Card::Stopped : Card::Done;
-        if (P.asked) m->text = "Antes dime qué hago con los cambios que no has guardado:";
+        if (P.waits) m->text = any ? "Hecho, menos lo que te pregunto debajo:" : kWaiting, m->card = any ? Card::Done : Card::Stopped;
+        else if (P.asked) m->text = "Antes dime qué hago con los cambios que no has guardado:";
         else if (m->text == kProposal) m->text = any ? "Hecho:" : "No ha podido ser:";
         m->undoSteps = history_.undoCount() - std::min(history_.undoCount(), P.undoBefore);
         m->undoTop = m->undoSteps ? history_.topId() : 0;
@@ -404,6 +472,8 @@ bool App::producerTyped() {
         any = true;
     }
     if (any) P.focusInput = true, phraseEnd();
+    // Donde el cuadro no se queda con el teclado (un móvil o una tableta con teclado de verdad), Intro también lo envía.
+    if (!any && (!P.input.empty() || P.hasPending) && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) any = P.sendInput = true;
     return any;
 }
 
@@ -664,7 +734,7 @@ void bubble(App& app, App::ProducerMsg& m, bool fresh, float s, std::string& ask
     const ImVec2 p = ImGui::GetCursorScreenPos();
     if (m.height > 0 && m.width == full && !ImGui::IsRectVisible(ImVec2(full, m.height))) return ImGui::Dummy(ImVec2(full, m.height));
     ImGui::PushID(m.id);
-    const bool card = m.card != Card::None, gone = m.card == Card::Dropped, buttons = !m.options.empty() && fresh && !P.running, heard = !m.project.empty();
+    const bool card = m.card != Card::None, gone = m.card == Card::Dropped, buttons = !m.options.empty() && (fresh || m.id == P.question) && !P.running, heard = !m.project.empty();
     const bool undoable = m.card == Card::Done && m.undoTop && m.undoTop == app.history_.topId() && !P.running;
     const float most = std::min((full - av) * (m.user ? 0.84f : 1.0f), 660 * s) - 2 * padX, ind = 22 * s;
     float w = ImGui::CalcTextSize(folded(m.text, most).c_str(), nullptr, false, most).x;
@@ -777,7 +847,7 @@ void options(App& app, float s) {
     dimText("Sin esto, lo que entienda del todo lo hace al momento. Lo dudoso lo pregunta siempre, y todo se deshace.");
     if (!P.log.empty()) {
         ImGui::BeginDisabled(P.running || P.thinking);
-        if (ImGui::Button("Borrar la conversación")) P.log.clear(), P.talk.forget(), P.hasPending = false;
+        if (ImGui::Button("Borrar la conversación")) P.log.clear(), P.talk.forget(), P.hasPending = false, P.question = 0;
         ImGui::EndDisabled();
     }
     if (!platform::kIsWeb) {
@@ -882,8 +952,11 @@ void drawProducer(App& app) {
 
     if (working) {
         const auto jobs = app.jobs_.active();
-        const std::string what = P.thinking ? "Preguntando al modelo" : !jobs.empty() ? jobs.front().label : "Trabajando";
-        const double f = P.thinking || jobs.empty() ? -1 : jobs.front().progress;
+        const std::string what = P.thinking ? "Preguntando al modelo" : !P.whole.empty() ? P.whole : !jobs.empty() ? jobs.front().label : "Trabajando";
+        // Un trabajo por tramos lleva una sola barra: la del tramo de ahora, en su trozo. Puede haber otros trabajos en marcha que no son suyos.
+        const auto mine = std::find_if(jobs.begin(), jobs.end(), [&](const auto& j) { return P.whole.empty() || starts(j.label, P.whole.substr(0, P.whole.find(' ')).c_str()); });
+        const double now = mine == jobs.end() ? 0 : std::clamp(double(mine->progress), 0.0, 1.0);
+        const double f = P.thinking ? -1 : !P.whole.empty() ? P.from + P.part * now : jobs.empty() ? -1 : now;
         char t[160];
         std::snprintf(t, sizeof t, f > 0.005 ? "%s · %.0f %%" : "%s...", shortText(what, 90).c_str(), f * 100);
         ImGui::ProgressBar(f > 0.005 ? float(f) : float(-ImGui::GetTime()), ImVec2(-(buttonWidth("Parar") + 8 * s), 0), t);
@@ -904,8 +977,8 @@ void drawProducer(App& app) {
     }
 
     // Entrada
-    if (P.focusInput && !asking && !platform::kIsWeb) ImGui::SetKeyboardFocusHere();   // en un móvil saldría el teclado sin pedirlo
-    P.focusInput = P.focusInput && asking && !platform::kIsWeb;
+    if (P.focusInput && !asking && mayFocus()) ImGui::SetKeyboardFocusHere();   // en un móvil saldría el teclado sin pedirlo
+    P.focusInput = P.focusInput && asking && mayFocus();
     bool space = false;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12 * s);
@@ -919,7 +992,7 @@ void drawProducer(App& app) {
     const bool click = primaryButton(ph ? "##enviar" : width < 420 * s ? "»##enviar" : P.input.empty() && P.hasPending ? "Hacerlo##enviar" : "Enviar##enviar", ImVec2(-1, inputH));
     ImGui::EndDisabled();
     if (ph) drawIcon(ImGui::GetWindowDrawList(), Icon::Up, ImVec2(arrow.x + ImGui::GetItemRectSize().x * 0.5f, arrow.y + inputH * 0.5f), 18 * s, col(textOnAccent(), P.input.empty() && !P.hasPending ? 0.4f : 1.0f));
-    if (enter || click) {
+    if (enter || click || std::exchange(P.sendInput, false)) {
         if (!P.input.empty()) ask = P.input, P.input.clear();
         else if (P.hasPending) ask = "\x01";
     }
@@ -928,6 +1001,7 @@ void drawProducer(App& app) {
     else if (ask == "\x02") app.producerDrop();
     else if (ask == "\x03") app.producerAsk("deshaz");
     else if (!ask.empty() && ask[0] == '\x04') app.producerFix(std::atoi(ask.c_str() + 1), std::atoi(ask.c_str() + ask.find(' ')));
+    else if (!ask.empty() && ask[0] == '\x05') app.producerChoose(std::atoi(ask.c_str() + 1), std::atoi(ask.c_str() + ask.find(' ')));
     else if (!ask.empty()) app.producerAsk(ask);
     ImGui::End();
 }

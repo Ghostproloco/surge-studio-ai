@@ -9,6 +9,45 @@
 
 namespace surge::song {
 
+std::string noteName(int midi) {
+    static const char* const k[] = {"Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si"};
+    return std::string(k[((midi % 12) + 12) % 12]) + std::to_string(midi / 12 - 1);
+}
+
+std::pair<int, int> sungRange(const Song& s) {
+    int low = 127, high = 0;
+    for (const SungLine& l : s.parts.empty() ? std::vector<SungLine>() : s.parts[0].lines)
+        for (const auto& v : l.notes)
+            for (const SungNote& q : v)
+                if (l.delivery != Delivery::Spoken) low = std::min(low, q.pitch), high = std::max(high, q.pitch);   // al que rapea el tono le da igual
+    return {low, high};
+}
+
+std::string reach(const Song& s) {
+    // Hasta dónde canta cómoda una persona sin entrenar: desde dónde, hasta dónde y a partir de qué nota hay que apretar o irse al falsete.
+    struct Limits {
+        int low, high, strain;
+    };
+    static constexpr Limits k[] = {{55, 71, 74}, {52, 68, 71}, {47, 64, 67}, {42, 60, 63}};   // en el orden de singers()
+    const SungLine* top = nullptr;
+    const auto [low, high] = sungRange(s);
+    if (high == 0) return "Va rapeada: no hay notas a las que llegar.";
+    for (const SungLine& l : s.parts[0].lines)   // el primero en el que sale
+        for (const auto& v : l.notes)
+            for (const SungNote& q : v)
+                if (!top && l.delivery != Delivery::Spoken && q.pitch == high) top = &l;
+    const auto verdict = [&](size_t i) -> std::string {
+        const std::string who = singers()[i].who;
+        const Limits& x = k[i];
+        if (high > x.strain) return "A " + who + " se le va demasiado arriba. ";
+        if (high > x.high) return "A " + who + " le queda alta: en lo de arriba hay que apretar. ";
+        if (low < x.low - 3) return "A " + who + " se le va demasiado abajo. ";
+        return "U" + who.substr(1) + " llega con comodidad. ";
+    };
+    const int who = singerOf(s.request.voice);
+    return (who >= 0 ? verdict(size_t(who)) : verdict(0) + verdict(2)) + "La nota más alta es un " + noteName(high) + (top ? ", en «" + shortText(top->line) + "»." : ".");
+}
+
 SongStats measure(const Song& s) {
     SongStats m;
     if (!s.ok || s.parts.empty()) return m;

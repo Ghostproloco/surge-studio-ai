@@ -7,6 +7,7 @@
 #include "services/plugins/plugin_fx.h"
 #include "services/plugins/vst3_host.h"
 #include "ui/app.h"
+#include "ui/components/search_box.h"
 #include "ui/components/widgets.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
@@ -204,7 +205,7 @@ void drawPluginParams(App& app, Effect& e) {
 
     static char filter[64] = "";
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##filtro", "Buscar parámetro...", filter, sizeof filter);
+    searchBox("##filtro", "Buscar parámetro...", filter, sizeof filter);
     std::string f = filter;
     for (char& c : f) c = char(std::tolower(static_cast<unsigned char>(c)));
 

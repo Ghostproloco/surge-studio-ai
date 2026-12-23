@@ -80,6 +80,25 @@ struct BeatSeat {
     bool operator==(const BeatSeat&) const = default;
 };
 
+// Lo que se pide solo para una parte: «la batería, más agresiva», y todo lo demás como estaba. Se suma a lo que lleva la instrumental entera.
+struct BeatTouch {
+    Part part = Part::Kick;
+    Mood mood = Mood::None;              // None: el de todos
+    int energy = 0, density = 0, bass = 0, bright = 0;
+    uint32_t seed = 0;                   // otra versión de sus notas, con los mismos acordes (0: la que le toca)
+    bool operator==(const BeatTouch&) const = default;
+};
+// Quién suena en una parte de la canción: «sin batería en los versos», «solo piano en la intro», «con batería en la intro».
+struct BeatSpot {
+    enum Who : int { Quiet, Only, Also };
+    SectionKind where = SectionKind::Verse;
+    int nth = 0;                         // 0: en todas las de su clase; 1, 2...: solo en esa; -1: en la última
+    Who who = Quiet;
+    std::vector<Part> parts;
+    std::vector<Sound> sounds;           // los que se nombran por su instrumento
+    bool operator==(const BeatSpot&) const = default;
+};
+
 // Los faders como los dejo el programa la ultima vez ("bombo" -> dB), que salen de medir y no de la receta: con ellos se sabe que ha cambiado la persona.
 // Son un apunte: dos peticiones iguales lo siguen siendo con otros.
 struct BeatFaders {
@@ -109,6 +128,8 @@ struct BeatRequest {
     bool glide = false;                  // pidio expresamente glides en el 808
     std::vector<Sound> want, avoid;
     std::vector<BeatSeat> seats;         // los que han cambiado de instrumento sin cambiar de notas
+    std::vector<BeatTouch> touches;      // una por parte
+    std::vector<BeatSpot> spots;         // en orden: el último manda
     std::vector<SectionKind> sections;   // forma pedida entera; vacia: la del genero
     std::vector<int> sectionBars;        // compases de cada una de 'sections' (vacio: los de costumbre)
     bool heldForm = false;               // 'sections' y 'sectionBars' son los que ya habia: ha cambiado el tempo y la forma se queda (keepForm)
@@ -140,6 +161,7 @@ struct ParsedRequest {
     std::vector<std::string> warnings;    // avisos (artista nombrado, tempo raro...)
     std::vector<Sound> missing;           // instrumentos pedidos que no van a sonar (lo llena compose/build)
     bool hadPrevious = false;             // habia una instrumental a la que pedir cambios
+    int semitones = 0;                    // "sube un tono": cuánto, y hacia dónde. Si solo se dice el tono al que va, 0
     bool tempo = false;                   // se pide un tempo, o que sea mas rapida o mas lenta. (Un ambiente tambien lo mueve un poco, sin pedirlo.)
     std::vector<Part> named;              // en un cambio: las partes que se piden por su nombre ("ponle otra vez el piano", "con bateria")
     int count = 1;                        // cuantas propuestas pide ("hazme tres opciones"): para proposals()
@@ -158,6 +180,8 @@ ParsedRequest parseRequest(const std::string& text, const BeatRequest* previous 
 void keepForm(const BeatRequest& before, BeatRequest& after, bool anyGenre = false);
 // La misma, a otro tempo: es lo que queda al acelerar o frenar la cancion entera.
 BeatRequest atTempo(const BeatRequest& r, double bpm);
+// La misma, en otro tono: las mismas notas, movidas. 'mode': 1 mayor, 2 menor, 0 el que tenga.
+BeatRequest inKey(const BeatRequest& r, int key, int mode = 0);
 
 // ---- La base para una voz que ya esta grabada ----
 // A una voz sola se le mide mal el tempo, y la medida no sabe cuando se equivoca. Lo que no falla es oirla entera y por mitades: si las tres veces sale lo
@@ -168,6 +192,24 @@ struct VoicePace {
     std::vector<double> maybe;           // si no: lo mas probable, primero
     double beatAt = 0;                   // segundos hasta un tiempo del compas, si es seguro
 };
+// Las sílabas que se notan de una voz sola: cuándo entran y cuánto se apoya en ellas (las fuertes, y más las que se alargan).
+struct VoiceHit {
+    double at = 0, length = 0;           // segundos
+    double weight = 0;
+    bool phrase = false;                 // empieza una frase
+};
+std::vector<VoiceHit> voiceHits(const float* mono, int64_t frames, int sampleRate);
+// Con ellas y su tempo, dónde caen los tiempos: donde más se apoya.
+struct VoiceBeat {
+    bool ok = false;                     // false: no canta a ese tempo, o hay muy poco que oír
+    double at = 0, barAt = 0;            // segundos hasta un tiempo, y hasta el uno más cercano a donde entra
+    bool sure = false;                   // false: otra semicorchea los pone casi igual de bien
+    double other = 0;                    // esa otra
+};
+VoiceBeat voiceBeat(const std::vector<VoiceHit>& hits, double bpm, int beatsPerBar = 4);
+// La forma de una base para una voz que canta 'bars' compases: una entrada corta (o de 'entry' compases), partes para lo que dura la voz y un final. Devuelve
+// cuántos dura la entrada.
+int formForVoice(BeatRequest& r, int bars, int entry = 0);
 VoicePace voicePace(const analysis::TempoResult& whole, const analysis::TempoResult& firstHalf, const analysis::TempoResult& secondHalf);
 // El mismo tempo, o su doble o su mitad si es lo que se lleva en ese genero: una balada a 68 se oye tambien a 136.
 double paceFor(double bpm, Genre g);
@@ -292,6 +334,14 @@ struct ApplyResult {
 // Si es la misma con cambios (y no otra idea), lo que la persona haya tocado en la mezcla de sus pistas y sus buses se conserva: volumen, panorama,
 // silencio, efectos y envios, como diferencia respecto a lo que puso el programa.
 bool apply(Project& p, const BeatBuild& b, const ApplyOptions& o, ApplyResult& out, std::string& error);
+// La instrumental a otro tono, con lo que cada pista tenga puesto a mano: las notas de los instrumentos se mueven 'by' semitonos (0: por el camino más
+// corto); la batería y los efectos, igual. De menor a mayor, o al revés, cambian las que hacen falta. Lo grabado no se toca. false si no hay instrumental o ya
+// está en ese tono.
+bool rekey(Project& p, int key, int mode, int by = 0);
+int semitonesTo(int from, int to);   // el camino más corto entre dos tonos: de -5 a 6
+// La instrumental dura lo que la voz, que acaba en 'to' (muestras): se quitan sus partes de sobra, o se repiten, y el final se queda. No toca lo demás de la
+// canción. 'text': lo que ha hecho o, si no se puede, por qué.
+bool fitToVoice(Project& p, int64_t to, std::string& text);
 // La cancion entera a otro tempo: la instrumental, con sus partes y sus compases, y todo lo demas en su sitio del compas. El audio grabado se mueve pero no
 // se estira: eso va aparte (clips::scaleAudio). false si no hay instrumental o el tempo no vale.
 bool retime(Project& p, double bpm);

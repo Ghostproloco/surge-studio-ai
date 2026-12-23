@@ -298,6 +298,10 @@ void App::recordTick() {
         else if (webMicState() != "pending") startRecording();
         animating_ = true;
     }
+    if (punchBack_ && micWait_ <= 0) {   // la toma ya se la ha apuntado, o al final no se graba
+        project_.punchIn = punchBack_->in, project_.punchOut = punchBack_->out, project_.punchEnabled = punchBack_->on;
+        punchBack_.reset();
+    }
     // En un teléfono no se deja abierto: gasta, enciende su aviso y con auriculares Bluetooth todo se oye peor. Unos segundos después de
     // grabar, por si se repite la toma enseguida.
     if (micDrop_ > 0) {

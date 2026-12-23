@@ -280,7 +280,8 @@ TEST(cancion_se_sabe_que_versos_ya_no_estan_en_su_sitio) {
 // Al quitar, repetir o mover una parte, cada frase se va entera con la suya, también la que entra antes de su compás: ni se corta la primera sílaba ni se
 // queda suelta al final de la parte de antes.
 TEST(cancion_mover_partes_no_corta_silabas) {
-    edit::beforeTimeEdit = cutByParts;
+    edit::beforeTimeEdit = [](Project& p, const std::vector<int64_t>& at) { cutByParts(p, at); };
+    edit::afterTimeEdit = [](Project& p, const std::vector<int64_t>& at) { joinByParts(p, at); };
     int early = 0;
     for (const char* style : {"pop", "reggaeton", "balada"}) {
         Studio s(style);
@@ -349,7 +350,7 @@ TEST(cancion_mover_partes_no_corta_silabas) {
         }
     }
     CHECK(early > 4);   // que la prueba vea frases que se adelantan
-    edit::beforeTimeEdit = nullptr;
+    edit::beforeTimeEdit = edit::afterTimeEdit = nullptr;
 }
 
 TEST(cancion_lo_grabado_encima_se_queda) {

@@ -180,7 +180,9 @@ void drawMastering(App& app) {
     ImGui::Separator();
     const auto& presets = masterPresets();
     M.preset = std::clamp(M.preset, 0, int(presets.size()) - 1);
-    ImGui::SetNextItemWidth(320 * s);
+    // El nombre va detras del campo: que quede sitio para el, tambien con las letras grandes.
+    const auto field = [&](float want, const char* label) { ImGui::SetNextItemWidth(phone::on() ? want : std::clamp(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x - ImGui::GetStyle().ItemInnerSpacing.x, 60 * s, want)); };
+    field(320 * s, "Objetivo");
     if (ui::beginCombo("Objetivo", presets[size_t(M.preset)].name)) {
         for (int i = 0; i < int(presets.size()); ++i) {
             char lbl[160];
@@ -189,8 +191,8 @@ void drawMastering(App& app) {
         }
         ImGui::EndCombo();
     }
-    ImGui::TextDisabled("%s", presets[size_t(M.preset)].note);
-    ImGui::SetNextItemWidth(200 * s);
+    dimText("%s", presets[size_t(M.preset)].note);
+    field(200 * s, "Techo true peak");
     ui::sliderFloat("Techo true peak", &M.ceilingDb, -3.0f, -0.1f, "%.1f dBTP");
     ImGui::SetItemTooltip("-1 dBTP deja margen para que la conversión a MP3/AAC de las plataformas no sature.");
     ui::checkbox("Corrección tonal suave (como mucho 2 dB)", &M.tonal);
@@ -206,13 +208,18 @@ void drawMastering(App& app) {
         }
         ImGui::SetItemTooltip("Se analiza la mezcla entera; tarda unos segundos por minuto de canción.");
     }
-    if (!M.error.empty() && !M.running) ImGui::TextColored(ImColor(col(kYellow)), "%s", M.error.c_str());
+    const auto wrapped = [](unsigned color, const std::string& text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(color));
+        ImGui::TextWrapped("%s", text.c_str());
+        ImGui::PopStyleColor();
+    };
+    if (!M.error.empty() && !M.running) wrapped(kYellow, M.error);
 
     const MasteringInfo& I = app.project_.mastering;
     if (I.active) {
         ImGui::Separator();
         const MasterPreset* pr = findMasterPreset(I.preset);
-        ImGui::TextColored(ImColor(col(kGreen)), "Mastering aplicado: %s", pr ? pr->name : I.preset.c_str());
+        wrapped(kGreen, std::string("Mastering aplicado: ") + (pr ? pr->name : I.preset.c_str()));
         ImGui::PushTextWrapPos(-1.0f);  // las columnas se miden por su texto
         if (ImGui::BeginTable("##mres", 3, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableNextRow();
@@ -242,10 +249,7 @@ void drawMastering(App& app) {
             ImGui::EndTable();
         }
         ImGui::PopTextWrapPos();
-        for (const std::string& n : I.notes) {
-            if (phone::on()) ImGui::Bullet(), ImGui::TextWrapped("%s", n.c_str());
-            else ImGui::BulletText("%s", n.c_str());
-        }
+        for (const std::string& n : I.notes) ImGui::Bullet(), ImGui::TextWrapped("%s", n.c_str());
         bool bypass = app.masteringBypassed();
         if (ui::checkbox("Escuchar sin mastering (A/B)", &bypass)) app.masteringSetBypass(bypass);
         ImGui::SetItemTooltip("Sin mastering suena %.1f dB más bajo: compara el carácter, no el volumen.",
@@ -253,9 +257,7 @@ void drawMastering(App& app) {
         ui::sameLineIfFits(ui::buttonWidth("Quitar mastering"));
         if (ImGui::Button("Quitar mastering")) app.masteringRemove();
         if (std::fabs(app.project_.masterVolumeDb) > 0.05f)
-            ImGui::TextColored(ImColor(col(kYellow)),
-                               "El fader del master (%.1f dB) va después del mastering: el resultado ya no es el medido.",
-                               app.project_.masterVolumeDb);
+            wrapped(kYellow, "El fader del master (" + formatDb(app.project_.masterVolumeDb) + " dB) va después del mastering: el resultado ya no es el medido.");
         dimText("Si cambias la mezcla, vuelve a masterizar para que la sonoridad siga en el objetivo.");
     }
     ImGui::End();

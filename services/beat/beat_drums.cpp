@@ -504,6 +504,8 @@ const std::vector<GrooveDef>& groovesOf(Genre g) {
     }
 }
 
+Sound pieceSound(int pitch) { return pitch == kClap ? Sound::Claps : pitch == kOpen ? Sound::OpenHats : soundOfPitch(pitch); }
+
 const GrooveDef& pickGroove(const Ctx& c) {
     const auto& v = groovesOf(c.g.genre);
     Rng rng(mixSeed(c.r.seeds.idea, 0x6400));

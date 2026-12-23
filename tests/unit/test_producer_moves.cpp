@@ -276,3 +276,67 @@ TEST(producer_arreglos_repetir_hasta_el_final) {
     CHECK_NEAR(s.level(6.1, 6.9), s.level(0.1, 1.9), 0.2);
     CHECK(!moves::fill(s.p, beat).ok);   // ya llega
 }
+
+// «Cambia la guitarra por un piano»: la pista pasa a llamarse piano, y así se la encuentra después. El nombre que ha escrito la persona no se toca.
+TEST(producer_arreglos_el_nombre_va_con_el_instrumento) {
+    Project p;
+    const auto named = [&](const std::string& name, const std::string& words) {
+        const std::string id = edit::addInstrumentTrack(p, name, InstrumentType::Plucked).id;
+        const moves::Result r = moves::setInstrument(p, id, words);
+        CHECK(r.ok);
+        return p.findTrack(id)->name;
+    };
+    const std::string piano = findInstrumentPreset("piano_cola")->name, flute = findInstrumentPreset("flauta")->name, guitar = findInstrumentPreset("guitarra_nailon")->name;
+    CHECK(named("Arpegio · " + guitar, "piano").rfind("Arpegio · Piano", 0) == 0);
+    CHECK(named("Melodía · " + std::string(findInstrumentPreset("campana_cristal")->name), "flauta") == "Melodía · " + flute);
+    CHECK(named(guitar, "piano de cola") == piano);
+    CHECK(named("SURGE Synth 3", "flauta") == flute);
+    CHECK(named("Melodía", "flauta") == "Melodía · " + flute);
+    CHECK(named("La guitarra de mi primo", "piano") == "La guitarra de mi primo");
+    // Una batería que pasa a ser otra cosa lo dice; con otro kit, sigue siendo el bombo.
+    CHECK(named("Caja y palmas", "piano de cola") == "Caja y palmas · " + piano);
+    CHECK(moves::nameWithSound("Bombo", instrumentPresets(InstrumentType::Kit)[0].name) == "Bombo" && moves::nameWithSound("Bombo", instrumentInfo(InstrumentType::Kit).name) == "Bombo");
+    CHECK(moves::nameWithSound("Bombo · " + piano, instrumentPresets(InstrumentType::Kit)[0].name).rfind("Bombo · ", 0) == 0);
+    CHECK(named("Intro · toma buena", "piano") == "Intro · toma buena");
+    // Suena lo que dice, y lo que no se puede se explica.
+    const std::string id = p.tracks[1].id;
+    CHECK(p.findTrack(id)->instrument.type == findInstrumentPreset("flauta")->type && p.findTrack(id)->instrument.params == findInstrumentPreset("flauta")->params);
+    const std::string voice = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    CHECK(!moves::setInstrument(p, voice, "piano").ok && !moves::setInstrument(p, id, "zanfona").ok && !moves::setInstrument(p, "no está", "piano").ok);
+}
+
+// «Acorta la base a lo que dura la voz», cuando la base es un audio: acaba en el compás siguiente, apagándose. La voz no se toca.
+TEST(producer_arreglos_la_base_acaba_con_la_voz) {
+    Song s;
+    s.p.bpm = 120;   // compases de dos segundos
+    const std::string voice = s.add("Voz", TrackRole::LeadVocal, sine(1, 21 * kRate, kRate, 300, 0.2f), 2 * kRate);
+    const std::string beat = s.add("Beat", TrackRole::Instrumental, sine(2, 80 * kRate, kRate, 110, 0.2f)), late = s.add("Barrido", TrackRole::Other, sine(1, 4 * kRate, kRate, 900, 0.2f), 60 * kRate);
+    const Clip sung = s.track(voice).clips[0];
+    const moves::Result r = moves::endWith(s.p, {voice}, sung.end());
+    CHECK(r.ok && r.text.find("0:26") != std::string::npos);
+    CHECK(s.track(voice).clips[0].end() == sung.end() && s.track(beat).clips[0].end() == 26 * kRate && s.track(beat).clips[0].fadeOut == 2 * kRate && s.track(late).clips.empty());
+    CHECK(!moves::endWith(s.p, {voice}, sung.end()).ok);   // ya está
+    CHECK(!moves::endWith(s.p, {voice}, 60 * kRate).ok);   // no se inventa música que falta
+    Song lone;
+    CHECK(!moves::endWith(lone.p, {}, kRate).ok);
+}
+
+// «Sin batería en los versos» y luego «con batería otra vez»: suena como el resto, aunque entre medias se le subieran 2 dB en silencio.
+TEST(producer_lo_callado_en_una_parte_vuelve) {
+    Project p;
+    p.sampleRate = 48000;
+    const std::string id = edit::addTrack(p, "Batería", TrackRole::Drums).id;
+    Clip c;
+    c.id = "c", c.mediaId = "m", c.length = 48000 * 60;
+    p.findTrack(id)->clips.push_back(c);
+    const int64_t s = 48000;
+    const std::vector<moves::Span> verse{{10 * s, 20 * s}, {30 * s, 40 * s}};
+    const auto at = [&](int64_t t) { return automationDbAt(p.findTrack(id)->volumeAuto, t); };
+    CHECK(!moves::restore(p, id, verse).ok);   // no estaba callada
+    CHECK(moves::gain(p, id, verse, -60).ok && moves::gain(p, id, {verse[0]}, 2).ok);
+    CHECK(at(15 * s) < -50 && at(35 * s) < -50 && at(25 * s) > -0.1f);
+    CHECK(moves::restore(p, id, verse).ok);
+    for (const int64_t t : {5, 11, 15, 19, 25, 31, 35, 39, 45}) CHECK(std::fabs(at(t * s)) < 0.1f);
+    // Un trozo flojo, pero no callado, se queda como está.
+    CHECK(moves::gain(p, id, {verse[0]}, -12).ok && !moves::restore(p, id, verse).ok && std::fabs(at(15 * s) + 12) < 0.1f);
+}

@@ -75,6 +75,20 @@ bool setVelocity(Clip& c, const std::vector<int>& idx0, int velocity) {
     return any;
 }
 
+bool paintVelocity(Clip& c, const std::vector<int>& only, int64_t t0, float v0, int64_t t1, float v1, int64_t near) {
+    if (t1 < t0) std::swap(t0, t1), std::swap(v0, v1);
+    bool any = false;
+    for (int i : only.empty() ? allNotes(c) : valid(c, only)) {
+        MidiNote& n = c.notes[size_t(i)];
+        if (n.start < t0 - near || n.start > t1 + near) continue;
+        const double at = t1 > t0 ? std::clamp(double(n.start - t0) / double(t1 - t0), 0.0, 1.0) : 1.0;
+        const int v = std::clamp(int(std::lround(double(v0) + (double(v1) - double(v0)) * at)), 1, 127);
+        any = any || n.velocity != v;
+        n.velocity = v;
+    }
+    return any;
+}
+
 bool addVelocity(Clip& c, const std::vector<int>& idx0, int delta) {
     const auto idx = valid(c, idx0);
     bool any = false;

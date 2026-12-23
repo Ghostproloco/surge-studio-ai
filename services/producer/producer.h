@@ -5,6 +5,8 @@
 //    hace en un solo paso de deshacer. Son reglas propias, sin red ni modelos: ver language.h.
 // 2) Mezcla automática: cadena de voz en las voces sin efectos, una reverb común y el equilibrio de lo que suena, midiéndolo. Lo que ya viene
 //    equilibrado no se toca, y con una voz delante el resultado se tiene que entender.
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -48,8 +50,14 @@ struct ProducerContext {
     std::string noVoice;  // por qué ninguna voz entrenada puede cantar ahora; vacío: puede, o no se sabe
     bool song = false;                   // hay una canción hecha desde la letra
     std::vector<std::string> songParts;  // sus partes con voz: "Verso 1", "Estribillo"...
+    std::string guide;                   // y la pista que toca lo que se canta, para seguirla al grabar
     std::string clip;                    // nombre del clip elegido (vacío: ninguno)
     double seconds = 0;                  // lo que dura la canción
+    std::string name;                    // cómo se llama la canción
+    std::vector<std::string> recent;     // cómo se llaman las últimas que se han abierto, sin la de ahora
+    bool playing = false, metronome = false, loop = false;   // qué está sonando o encendido
+    int mine = 0;                        // cuántos cambios suyos siguen hechos, para deshacerlos todos
+    std::function<bool(uint64_t)> made;  // si un paso del historial sigue hecho; vacía: no se sabe
 };
 
 struct ProducerStep {

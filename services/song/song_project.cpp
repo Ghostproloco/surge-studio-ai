@@ -15,24 +15,29 @@
 
 namespace surge::song {
 
+std::string labelOf(const Syllable& s) { return s.wordEnd || s.joined ? s.text : s.text + "-"; }
+
+static double ticksToSamples(const Project& p) { return p.samplesPerBeat() / beat::kTicksPerBeat; }
+double ticksToSamples(const Project& p, double bpm) { return double(p.sampleRate) * 60.0 / bpm / beat::kTicksPerBeat; }
+
+std::string shortText(const Line& l) {
+    Text t = toText32(l.text);
+    if (t.size() > 28) t = t.substr(0, 27) + U"…";
+    return toUtf8(t);
+}
+
 namespace {
 
 constexpr const char* kGuideSound = "lead_flauta";   // se distingue bien encima de cualquier instrumental y no suena a voz
-
-// Lo que se lee en la nota: "bai-" si la palabra sigue.
-std::string labelOf(const Syllable& s) { return s.wordEnd || s.joined ? s.text : s.text + "-"; }
-
-double ticksToSamples(const Project& p) { return p.samplesPerBeat() / beat::kTicksPerBeat; }
-double ticksToSamples(const Project& p, double bpm) { return double(p.sampleRate) * 60.0 / bpm / beat::kTicksPerBeat; }
+constexpr const char* kChoirSound = "voces_suaves";
 
 // Un clip por parte de la canción. Si la primera frase empieza antes del compás (anacrusa), el clip la incluye.
-std::vector<Clip> melodyClips(const Project& p, const Song& s, int64_t start) {
+std::vector<Clip> melodyClips(const Project& p, const Song& s, int64_t start, const std::vector<SungLine>& lines) {
     const double k = ticksToSamples(p);
     const auto at = [&](int tick) { return start + int64_t(std::llround(double(tick) * k)); };
     std::vector<int> cut;
     for (const SongSection& x : s.sections) cut.push_back(x.firstBar * s.barTicks());
     cut.push_back(s.ticks());
-    const std::vector<SungLine>& lines = s.parts[0].lines;
     const int grid = beat::kTicksPerBeat / 4;
     for (const SungLine& l : lines)
         if (!l.empty()) cut[size_t(l.section)] = std::min(cut[size_t(l.section)], std::max(0, l.start() / grid * grid));
@@ -155,12 +160,6 @@ std::vector<int> matchNotes(const std::vector<Found>& notes, const std::vector<s
     return of;
 }
 
-std::string shortText(const Line& l) {
-    Text t = toText32(l.text);
-    if (t.size() > 28) t = t.substr(0, 27) + U"…";
-    return toUtf8(t);
-}
-
 // ---- Las voces ----
 TrackRole roleOf(VoiceRole r) {
     switch (r) {
@@ -199,11 +198,17 @@ int trackIndexOf(const Project& p, const std::string& id) {
     return 0;
 }
 
-// Parte los clips de audio que pasen por ahí.
-void cutAt(Project& p, const std::string& trackId, int64_t cut) {
+// Lo que ha cantado el programa. En los proyectos de antes no consta: se da todo por suyo.
+bool sungByUs(const SongInfo& song, const Clip& c) {
+    const auto known = [&](const std::string& id) { return !id.empty() && std::find(song.media.begin(), song.media.end(), id) != song.media.end(); };
+    return song.media.empty() || known(c.mediaId) || known(c.tune.sourceMediaId) || known(c.restore.sourceMediaId) || known(c.stretch.sourceMediaId);
+}
+
+// Parte los clips de audio que pasen por ahí. 'sung': solo los que ha cantado el programa.
+void cutAt(Project& p, const std::string& trackId, int64_t cut, bool sung = false) {
     std::vector<std::string> cross;
     for (const Clip& c : p.findTrack(trackId)->clips)
-        if (!c.midi && c.start < cut && c.end() > cut) cross.push_back(c.id);
+        if (!c.midi && c.start < cut && c.end() > cut && (!sung || sungByUs(p.song, c))) cross.push_back(c.id);
     for (const std::string& id : cross) edit::splitClip(p, id, cut);
 }
 
@@ -253,12 +258,6 @@ void forgetLost(const Project& p, Song& s, const std::set<std::string>& moved) {
         }
     }
     if (!any) s.sungBy.clear();
-}
-
-// Lo que ha cantado el programa. En los proyectos de antes no consta: se da todo por suyo.
-bool sungByUs(const SongInfo& song, const Clip& c) {
-    const auto known = [&](const std::string& id) { return !id.empty() && std::find(song.media.begin(), song.media.end(), id) != song.media.end(); };
-    return song.media.empty() || known(c.mediaId) || known(c.tune.sourceMediaId) || known(c.restore.sourceMediaId) || known(c.stretch.sourceMediaId);
 }
 
 // Baja todo lo que no son las voces de la canción.
@@ -311,7 +310,7 @@ bool apply(Project& p, const Song& s, const ApplyOptions& o, ApplyResult& out, s
         edit::moveTrack(p, id, 0);
     }
     Track& t = *p.findTrack(id);
-    std::vector<Clip> clips = melodyClips(p, s, start);
+    std::vector<Clip> clips = melodyClips(p, s, start, s.parts[0].lines);
     // Si hay los mismos clips, conservan su identidad: el piano roll abierto sigue enseñando el suyo.
     const bool same = t.clips.size() == clips.size();
     for (size_t i = 0; i < clips.size(); ++i) clips[i].id = same ? t.clips[i].id : newId();
@@ -321,6 +320,27 @@ bool apply(Project& p, const Song& s, const ApplyOptions& o, ApplyResult& out, s
         const double k = ticksToSamples(p);
         for (const SungLine& l : s.parts[0].lines)
             if (!l.empty()) p.lyrics.push_back({start + int64_t(std::llround(double(l.start()) * k)), l.line.text});
+    }
+    // Los coros, en otra pista y callada: suenan a la vez que la voz y despistan. Los dobles no hacen falta, que son la misma melodía.
+    std::vector<SungLine> backing;
+    for (size_t i = 1; i < s.parts.size(); ++i)
+        if (s.parts[i].role != VoiceRole::Double) backing.insert(backing.end(), s.parts[i].lines.begin(), s.parts[i].lines.end());
+    std::erase_if(backing, [](const SungLine& l) { return l.empty(); });
+    if (p.findTrack(p.song.choirId) && backing.empty()) edit::removeTrack(p, p.song.choirId), p.song.choirId.clear();
+    if (o.choirs && !backing.empty() && !p.findTrack(p.song.choirId) && p.tracks.size() < size_t(kMaxTracks)) {
+        const InstrumentPreset* const sound = findInstrumentPreset(kChoirSound);
+        Track& c = edit::addInstrumentTrack(p, "Melodía de los coros", sound ? sound->type : InstrumentType::Synth);
+        if (sound) c.instrument.params = sound->params;
+        c.role = TrackRole::Harmonies;
+        c.color = trackRoleColor(TrackRole::Harmonies);
+        c.volumeDb = -12.0f;
+        c.mute = true;
+        p.song.choirId = c.id;
+        edit::moveTrack(p, p.song.choirId, trackIndexOf(p, id) + 1);
+    }
+    if (Track* const c = p.findTrack(p.song.choirId)) {
+        c->clips = melodyClips(p, s, start, backing);
+        for (Clip& x : c->clips) x.id = newId();
     }
     p.song.recipe = songToText(s);
     p.song.start = start;
@@ -410,11 +430,15 @@ int moveSung(Project& p, const Song& was, Song& now) {
             }
         }
         for (const Run& r : runs) {
-            cutAt(p, trackId, r.a);
-            if (r.b != INT64_MAX) cutAt(p, trackId, r.b);
+            cutAt(p, trackId, r.a, true);
+            if (r.b != INT64_MAX) cutAt(p, trackId, r.b, true);
         }
         std::vector<Clip> keep;
         for (Clip c : p.findTrack(trackId)->clips) {
+            if (!sungByUs(p.song, c)) {   // de la persona: lo mueve followSong
+                keep.push_back(std::move(c));
+                continue;
+            }
             if (own.count(c.id)) {
                 int64_t shift = 0;
                 for (const Run& x : runs)
@@ -459,15 +483,87 @@ std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::s
     return readEdits(p, s, warnings, moved);
 }
 
+std::vector<std::string> handNotes(const Project& p, bool self) {
+    std::vector<std::string> all;
+    std::set<std::string> moved;
+    Song s;
+    if (p.song.empty() || !songFromText(p.song.recipe, s)) return all;
+    readEdits(p, s, &all, moved);
+    if (!self) return all;
+    // Quien canta no necesita saber cómo se leen las notas: solo por qué la lista no va en el orden en que suena.
+    return moved.empty() ? std::vector<std::string>() : std::vector<std::string>{"Has movido partes de la canción: aquí se ven en el orden de la letra."};
+}
+
 std::set<std::string> astray(const Project& p) {
     std::set<std::string> moved;
     if (Song s; !p.song.empty() && songFromText(p.song.recipe, s)) readEdits(p, s, nullptr, moved);
     return moved;
 }
 
-void cutByParts(Project& p) {
+std::vector<SungSpan> phrasesNow(const Project& p, const Song& s) {
+    std::vector<SungSpan> out;
+    if (p.song.empty() || !s.ok || s.parts.empty()) return out;
+    const double k = ticksToSamples(p, s.bpm);
+    const auto samples = [&](int ticks) { return int64_t(std::llround(double(ticks) * k)); };
+    if (astray(p).empty()) {
+        const int64_t start = placeOf(p, s).start;
+        for (const VoicePart& v : s.parts)
+            if (&v == &s.parts[0] || v.id == "coros")
+                for (const SungLine& l : v.lines)
+                    if (!l.empty()) out.push_back({{l.id}, start + samples(l.start()), start + samples(l.end())});
+    } else {
+        // Cada verso está donde sus sílabas caen a la distancia que les toca: lo votan todas, que alguna se puede haber cambiado a mano. La altura desempata
+        // entre dos que dicen lo mismo con otra melodía.
+        std::multimap<std::string, std::pair<int64_t, int>> notes;
+        for (const midi::AbsNote& n : trackNotes(p))
+            if (!n.text.empty() && n.text != "-") notes.emplace(n.text, std::pair{n.start, n.pitch});
+        const int64_t near = p.sampleRate / 50;
+        struct Seen {
+            SungSpan phrase;
+            double share = 0;
+        };
+        std::vector<Seen> seen;
+        for (const SungLine& l : s.parts[0].lines) {
+            std::vector<std::pair<int64_t, bool>> votes;
+            size_t all = 0;
+            for (size_t i = 0; i < l.notes.size(); ++i) {
+                if (l.notes[i].empty()) continue;
+                ++all;
+                const auto [a, b] = notes.equal_range(labelOf(l.line.syllables[i]));
+                for (auto it = a; it != b; ++it) votes.push_back({it->second.first - samples(l.notes[i][0].start - l.start()), it->second.second == l.notes[i][0].pitch});
+            }
+            std::sort(votes.begin(), votes.end());
+            for (size_t i = 0, j = 0; i < votes.size(); i = j) {
+                while (j < votes.size() && votes[j].first - votes[i].first <= near) ++j;
+                if (3 * (j - i) < 2 * all) continue;
+                const int64_t from = votes[(i + j) / 2].first;
+                const auto same = std::count_if(votes.begin() + long(i), votes.begin() + long(j), [](const auto& v) { return v.second; });
+                seen.push_back({{{l.id}, from, from + samples(l.end() - l.start())}, (double(j - i) + 0.5 * double(same)) / double(all)});
+            }
+        }
+        std::stable_sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.share > b.share; });
+        std::vector<double> best;   // lo bien que casa el primero de cada sitio: los demás que valen casan igual
+        for (const Seen& x : seen) {
+            const SungSpan& f = x.phrase;
+            // Dos frases se pueden pisar un poco, si se han juntado partes; más de la mitad, es la misma leída de otra manera.
+            const auto over = std::find_if(out.begin(), out.end(), [&](const SungSpan& o) { return 2 * (std::min(o.to, f.to) - std::max(o.from, f.from)) > std::min(o.to - o.from, f.to - f.from); });
+            if (over == out.end()) out.push_back(f), best.push_back(x.share);
+            else if (std::llabs(over->from - f.from) <= near && x.share > best[size_t(over - out.begin())] - 0.05) over->lines.push_back(f.lines[0]);
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const SungSpan& a, const SungSpan& b) { return a.from < b.from; });
+    return out;
+}
+
+bool sungHere(const Project& p, const Track& t, const Clip& c) {
+    return !c.midi && std::any_of(p.song.tracks.begin(), p.song.tracks.end(), [&](const auto& x) { return x.second == t.id; }) && sungByUs(p.song, c);
+}
+
+void cutByParts(Project& p, const std::vector<int64_t>& at, const MediaPool* pool) {
     Song s;
-    if (p.song.tracks.empty() || p.song.empty() || !songFromText(p.song.recipe, s)) return;
+    if (p.song.empty() || !songFromText(p.song.recipe, s)) return;
+    cutOwnVoice(p, at, pool);
+    if (p.song.tracks.empty()) return;
     std::set<std::string> moved;
     readEdits(p, s, nullptr, moved);
     if (!moved.empty()) return;   // ya se han movido partes: entonces se partió
@@ -482,18 +578,16 @@ void cutByParts(Project& p) {
             for (const SungLine& l : v->lines)
                 if (!l.empty()) (l.section < int(i) ? before = std::max(before, l.end()) : after = std::min(after, l.start()));
             const int lo = before + ticks(0.2), hi = after - ticks(0.25), bar = s.sections[i].firstBar * s.barTicks();   // que suelte la última nota, y que coja aire
-            const int64_t cut = start + int64_t(std::llround(double(lo <= hi ? std::clamp(bar, lo, hi) : before + (after - before) * 35 / 100) * k));
-            std::vector<std::string> cross;
-            for (const Clip& c : p.findTrack(id)->clips)
-                if (!c.midi && c.start < cut && c.end() > cut && sungByUs(p.song, c)) cross.push_back(c.id);
-            for (const std::string& c : cross) edit::splitClip(p, c, cut);
+            cutAt(p, id, start + int64_t(std::llround(double(lo <= hi ? std::clamp(bar, lo, hi) : before + (after - before) * 35 / 100) * k)), true);
         }
     }
 }
 
-void clearSung(Project& p) {
+size_t clearSung(Project& p) {
+    size_t n = 0;
     for (const auto& [part, id] : p.song.tracks)
-        if (Track* const t = p.findTrack(id)) std::erase_if(t->clips, [&](const Clip& c) { return sungByUs(p.song, c); });
+        if (Track* const t = p.findTrack(id)) n += std::erase_if(t->clips, [&](const Clip& c) { return sungByUs(p.song, c); });
+    return n;
 }
 
 namespace {
@@ -514,9 +608,16 @@ std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::s
     std::vector<size_t> order;
     for (size_t i = 0; i < lines.size(); ++i)
         if (!lines[i].empty()) order.push_back(i);
+    // Las sílabas de cada línea: una nota que lleva la de otra no es suya, aunque haya quedado en su hueco al mover partes.
+    std::vector<std::vector<std::string>> says(lines.size());
+    std::set<std::string> any;
+    for (const size_t i : order)
+        for (const Syllable& y : lines[i].line.syllables) says[i].push_back(labelOf(y)), any.insert(says[i].back());
     // Fronteras entre líneas: en mitad del silencio que las separa.
     size_t next = 0;
     std::vector<std::pair<size_t, std::vector<std::vector<SungNote>>>> edits;
+    std::vector<std::string> elsewhere;   // líneas que ya no están donde iban
+    std::vector<size_t> loose;            // cambios de una línea que no tiene sus sílabas donde estaban
     for (size_t o = 0; o < order.size(); ++o) {
         SungLine& l = lines[order[o]];
         const int limit = o + 1 < order.size() ? (l.end() + lines[order[o + 1]].start()) / 2 : 1 << 30;
@@ -532,6 +633,34 @@ std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::s
         };
         if (same()) continue;
         const std::string name = shortText(l.line);
+        const std::vector<std::string>& labels = says[order[o]];
+        // Las de otra frase. Si son casi todas, nadie ha retocado esta: se han movido partes enteras de la canción. Si son unas pocas, están de paso.
+        const auto theirs = [&](const std::string& w) { return !w.empty() && w != "-" && any.count(w) && std::find(labels.begin(), labels.end(), w) == labels.end(); };
+        const auto others = size_t(std::count_if(mine.begin(), mine.end(), [&](const Found& f) { return theirs(f.text); })), hers = size_t(std::count_if(mine.begin(), mine.end(), [&](const Found& f) { return !theirs(f.text) && !f.text.empty() && f.text != "-"; }));
+        // Con alguna de paso, la línea sigue ahí si sus sílabas están donde las dejó.
+        const auto stands = [&] {
+            size_t all = 0, there = 0;
+            for (size_t i = 0; i < l.notes.size(); ++i) {
+                if (l.notes[i].empty()) continue;
+                ++all;
+                there += std::any_of(mine.begin(), mine.end(), [&](const Found& f) { return std::abs(f.note.start - l.notes[i][0].start) < 30 && (f.text.empty() || f.text == labels[i]); });
+            }
+            return 3 * there >= 2 * all;
+        };
+        if (o + 1 == order.size() && stands()) {   // detrás de la última puede haber una copia de su parte
+            std::erase_if(mine, [&](const Found& f) { return f.note.start >= std::max(l.to, l.end()); });
+            if (same()) continue;
+        }
+        if (others > hers || (others > 0 && !stands())) {
+            moved.insert(l.id);
+            elsewhere.push_back(name);
+            continue;
+        }
+        if (others > 0) {
+            bool out = false;   // con ellas se va lo que alargan
+            std::erase_if(mine, [&](const Found& f) { return out = theirs(f.text) || (out && f.text == "-"); });
+            if (same()) continue;
+        }
         // Dos notas a la vez: la voz canta la que lleva la sílaba o, si no lo dice ninguna, la más larga.
         const size_t all0 = mine.size();
         for (size_t i = 0; i + 1 < mine.size();) {
@@ -553,22 +682,36 @@ std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::s
             if (warnings) warnings->push_back("«" + name + "» se ha quedado sin notas en la pista de la melodía. Deshaz el borrado o quita la línea de la letra.");
             continue;
         }
+        {
+            const std::vector<int> of = matchNotes(mine, labels);
+            // Lo mismo si las palabras coinciden pero no el orden. Y una con otra sílaba, detrás de la que ya la lleva, es de la frase que viene, que ha quedado
+            // pegada.
+            size_t right = 0, wrong = 0;
+            std::vector<char> own(labels.size(), 0), passing(mine.size(), 0);
+            for (size_t i = 0; i < mine.size(); ++i) {
+                const size_t at = size_t(std::max(0, of[i]));
+                const std::string& w = mine[i].text;
+                if (w.empty()) continue;
+                if (w == "-") {
+                    passing[i] = i > 0 && passing[i - 1];
+                } else if (of[i] >= 0 && w == labels[at]) {
+                    ++right, own[at] = 1;
+                } else {
+                    ++wrong, passing[i] = own[at];
+                }
+            }
+            if (wrong > right || (std::count(passing.begin(), passing.end(), 1) > 0 && !stands())) {
+                moved.insert(l.id);
+                elsewhere.push_back(name);
+                continue;
+            }
+            size_t i = 0;
+            if (std::erase_if(mine, [&](const Found&) { return passing[i++] != 0; }) > 0 && same()) continue;
+        }
         // Una voz solo canta una nota a la vez.
         for (size_t i = 0; i + 1 < mine.size(); ++i)
             mine[i].note.length = std::min(mine[i].note.length, std::max(30, mine[i + 1].note.start - mine[i].note.start));
-        std::vector<std::string> labels;
-        for (const Syllable& y : l.line.syllables) labels.push_back(labelOf(y));
         const std::vector<int> of = matchNotes(mine, labels);
-        // Si casi todas llevan la letra de otra frase, nadie ha retocado esta: se han movido partes enteras de la canción.
-        size_t hers = 0, others = 0;
-        for (size_t i = 0; i < mine.size(); ++i)
-            if (const std::string& w = mine[i].text; !w.empty() && w != "-") ++(of[i] >= 0 && labels[size_t(of[i])] == w ? hers : others);
-        if (others > hers) {
-            moved.insert(l.id);
-            if (warnings) warnings->push_back("Donde iba «" + name + "» hay ahora notas de otra frase, así que esa línea se queda como estaba. Si has movido partes "
-                                              "de la canción, deshazlo antes de volver a cantarla.");
-            continue;
-        }
         std::vector<std::vector<SungNote>> notes(labels.size());
         for (size_t i = 0; i < mine.size(); ++i) notes[size_t(std::max(0, of[i]))].push_back(mine[i].note);
         // Una sílaba sin nota se canta con la de al lado: se reparten su última nota.
@@ -594,8 +737,20 @@ std::vector<std::string> readEdits(const Project& p, Song& s, std::vector<std::s
             }
             if (warnings) warnings->push_back("La sílaba «" + l.line.syllables[i].text + "» de «" + name + "» no tiene nota: se canta junto a la de al lado.");
         }
+        if (!stands()) loose.push_back(edits.size());
         edits.emplace_back(order[o], std::move(notes));
     }
+    // Si se han movido partes, esas llevan debajo otra que dice lo mismo, y no un retoque.
+    for (size_t i = loose.size(); i-- > 0 && !moved.empty();) {
+        const SungLine& l = lines[edits[loose[i]].first];
+        moved.insert(l.id);
+        elsewhere.push_back(shortText(l.line));
+        edits.erase(edits.begin() + long(loose[i]));
+    }
+    if (warnings && elsewhere.size() == 1)
+        warnings->push_back("Donde iba «" + elsewhere[0] + "» hay ahora notas de otra frase, así que esa línea se queda como estaba. Si has movido partes de la canción, deshazlo antes de volver a cantarla.");
+    else if (warnings && !elsewhere.empty())   // un aviso, y no veinte iguales
+        warnings->push_back("Has movido partes de la canción: " + std::to_string(elsewhere.size()) + " líneas, desde «" + elsewhere[0] + "», tienen ahora debajo notas de otra frase. Se quedan como estaban. Para volver a cantarlas, deshaz antes ese cambio.");
     if (edits.empty()) return changed;
     const Song was = s;
     for (auto& [i, notes] : edits) {
@@ -758,7 +913,7 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
         lowerMusic(p, m.musicDb);
         // De la que hace el programa no hay nada que contar: es su mezcla.
         const auto ours = [](const std::vector<std::pair<std::string, std::string>>& v, const std::string& id) { return std::any_of(v.begin(), v.end(), [&](const auto& x) { return x.second == id; }); };
-        if (std::none_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return !t.clips.empty() && t.id != p.song.melodyId && !ours(p.song.tracks, t.id) && !ours(p.beat.tracks, t.id); })) return;
+        if (std::none_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return !t.clips.empty() && t.id != p.song.melodyId && t.id != p.song.choirId && !ours(p.song.tracks, t.id) && !ours(p.beat.tracks, t.id); })) return;
         char say[160];
         std::snprintf(say, sizeof say, "La música estaba muy fuerte para esta voz: la he bajado %.0f dB. El volumen final lo pone el máster.", double(-m.musicDb));
         out.tell.push_back(say);

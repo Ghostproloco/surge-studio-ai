@@ -7,6 +7,7 @@
 // escribe a disco ni registra mensajes. Todo el estado esta preasignado.
 
 #include <atomic>
+#include <memory>
 #include <cstdint>
 #include <vector>
 
@@ -54,7 +55,7 @@ private:
     void renderTrackFx(const RenderGraph& g, const GTrack& t, int64_t pos, int n, bool anyMono, bool anyStereo,
                        bool automated, float* outL, float* outR, Meters* meters);
     // autoPos: posicion en la linea de tiempo de la primera muestra (para la automatizacion; -1 = sin ella).
-    void runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos = -1);
+    void runChain(const std::vector<GFx>& fx, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos = -1, int bus = -1);
     void processFx(const GFx& f, float* L, float* R, int n, const FxContext& ctx, int64_t autoPos);
     // Suma los clips de la pista leidos desde 'rpos' en mono_ / stL_, stR_.
     void accumulateClips(const GTrack& t, int64_t rpos, int n, bool& anyMono, bool& anyStereo);
@@ -63,6 +64,10 @@ private:
     void primeTrack(const GTrack& t, int64_t from, int64_t len, const FxContext& ctx);
     float* busL(int b) { return busBuf_.data() + size_t(b) * 2 * kMaxBlock; }
     float* busR(int b) { return busBuf_.data() + (size_t(b) * 2 + 1) * kMaxBlock; }
+
+    std::unique_ptr<Renderer> whole_;  // el de RenderGraph::whole
+    std::vector<float> taps_;          // en ese, lo que entra en cada efecto de cada bus; vacio en los demas
+    float* tap(int bus, size_t fx, int ch) { return taps_.data() + ((size_t(bus) * kMaxInserts + fx) * 2 + size_t(ch)) * kMaxBlock; }
 
     LiveLoudness live_;  // solo con medidores (reproduccion); la exportacion mide aparte
     float mono_[kMaxBlock];

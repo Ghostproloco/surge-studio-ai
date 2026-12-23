@@ -342,6 +342,16 @@ HeldForm heldForm(const SongRequest& r, const Lyrics& l, const FlowDef& f, const
             out.lines[i][k] = {double(x->to - x->from) / bar, same, same && steady};
         }
     }
+    // Y la que vuelve después de haberse quitado, con los compases que tenía.
+    for (size_t i = 0; i < now.size(); ++i)
+        for (const GoneVerse& g : was.gone) {
+            if (parts[i] >= 0 || g.kind != now[i].kind || g.lines.size() != now[i].lines.size() || out.bars[i] > 0) continue;
+            std::vector<HeldLine> held(g.lines.size());
+            for (size_t k = 0; k < held.size(); ++k)
+                for (const SungLine& x : g.lines)
+                    if (lineNumber(x.id) == k && plainText(x.line.text) == now[i].lines[k]) held[k] = {double(x.to - x.from) / bar, true, steady};
+            if (std::all_of(held.begin(), held.end(), [](const HeldLine& h) { return h.same; })) out.lines[i] = std::move(held), out.bars[i] = g.bars;
+        }
     for (const SongSection& x : was.sections)
         if (x.lyric < 0) out.silent.emplace(x.kind, x.bars);
     // Cuántos estribillos distintos traía la letra, y si alguno sonaba dos veces.

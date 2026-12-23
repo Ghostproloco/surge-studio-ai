@@ -5,6 +5,7 @@
 // De cada melodía se escriben muchas versiones y se queda la que mejor suena; las líneas que la comparten la imitan
 // adaptándola a sus sílabas y a sus acordes. El estribillo que vuelve se copia nota por nota.
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -72,7 +73,8 @@ bool Song::operator==(const Song& o) const {
     for (size_t i = 0; i < chords.size(); ++i)
         if (chords[i].root != o.chords[i].root || chords[i].quality != o.chords[i].quality || chords[i].bass != o.chords[i].bass) return false;
     return ok == o.ok && error == o.error && request == o.request && beat == o.beat && title == o.title && bpm == o.bpm && num == o.num && den == o.den && key == o.key && scale == o.scale &&
-           chordTicks == o.chordTicks && low == o.low && high == o.high && sections == o.sections && parts == o.parts && style == o.style && sungBy == o.sungBy && notices == o.notices;
+           chordTicks == o.chordTicks && low == o.low && high == o.high && sections == o.sections && parts == o.parts && style == o.style && sungBy == o.sungBy && notices == o.notices &&
+           gone == o.gone && kept == o.kept && cuts == o.cuts;
 }
 
 Stage::Stage(const Song& song) : s(song), f(flowDef(song.beat.genre)), bar(song.barTicks()) {
@@ -781,6 +783,43 @@ bool sameMetre(const Line& a, const Line& b) {
     return true;
 }
 
+// La melodía que tenía ese verso cuando se quitó, si ha vuelto con las mismas palabras al mismo sitio de su estrofa y sobre los mismos acordes. Se saca de lo
+// guardado.
+bool backWithTune(const Stage& st, Song& s, SungLine& l) {
+    const SectionKind kind = s.sections[size_t(l.section)].kind;
+    const std::string words = plainText(l.line.text);
+    for (size_t v = 0; v < s.gone.size(); ++v) {
+        GoneVerse& g = s.gone[v];
+        const int d = mod12(s.key - g.key), at = st.sectionStart(l.section);
+        if (g.kind != kind || g.scale != s.scale || g.chordTicks != s.chordTicks || g.chords.size() != s.chords.size()) continue;
+        bool chords = true;
+        for (size_t i = 0; i < g.chords.size(); ++i) {
+            const Chord &a = g.chords[i], &b = s.chords[i];
+            chords = chords && a.quality == b.quality && mod12(a.root + d) == b.root && (a.bass < 0 ? a.bass : mod12(a.bass + d)) == b.bass;
+        }
+        if (!chords) continue;
+        for (size_t k = 0; k < g.lines.size(); ++k) {
+            const SungLine& o = g.lines[k];
+            if (o.delivery != l.delivery || o.from + at != l.from || o.to + at != l.to || o.notes.size() != l.line.syllables.size() || o.start() + at < 0 || plainText(o.line.text) != words || !sayable(st, o)) continue;
+            int shift = d, best = INT_MAX;
+            for (int c = d - 36; c <= d + 24; c += 12) {   // la octava en la que le queda a esta voz
+                int cost = std::abs(c);
+                for (const auto& n : o.notes)
+                    for (const SungNote& q : n) cost += 100 * std::max({0, q.pitch + c - s.high - 1, s.low - 1 - q.pitch - c});
+                if (cost < best) best = cost, shift = c;
+            }
+            l.notes = o.notes;
+            for (auto& n : l.notes)
+                for (SungNote& q : n) q.start += at, q.pitch = std::clamp(q.pitch + shift, 0, 127);
+            l.tune = -1, l.seed = o.seed, l.edited = o.edited, l.triplet = o.triplet, l.take = o.take;
+            g.lines.erase(g.lines.begin() + long(k));
+            if (g.lines.empty()) s.gone.erase(s.gone.begin() + long(v));
+            return true;
+        }
+    }
+    return false;
+}
+
 // Antes de la primera sílaba tiene que caber su consonante y la voz guía necesita un poco de silencio delante, también si la
 // canción empieza cantando.
 constexpr double kLeadIn = 0.30;
@@ -814,6 +853,7 @@ namespace {
 Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, std::set<std::string>& adapted) {
     Song s;
     s.request = r;
+    if (was) s.gone = was->gone;
     const auto fail = [&](const std::string& why) {
         s.ok = false;
         s.error = why;
@@ -923,6 +963,11 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
         for (VoicePart& part : s.parts)
             for (SungLine& l : part.lines) {
                 const auto t = twins.find(l.id);
+                if ((t == twins.end() || plainText(t->second->line.text) != plainText(l.line.text)) && backWithTune(st, s, l)) {
+                    twins.erase(l.id);
+                    kept.insert(l.id);
+                    continue;
+                }
                 if (t == twins.end()) continue;
                 const SungLine& o = *t->second;
                 if (o.delivery != l.delivery) {
@@ -1284,6 +1329,28 @@ Song recompose(const SongRequest& asked, const Song& before) {
             if (const auto t = twins.find(l.id); t != twins.end()) l.take = t->second->take, l.sung = p.id == "principal" || p.id == "coros" ? t->second->sung : std::string();
     s.sungBy = before.sungBy;
     keepMusic(s, before, before.beat);
+    // Lo que ya no está, por si vuelve.
+    for (size_t i = before.sections.size(); i-- > 0;) {
+        const SongSection& x = before.sections[i];
+        GoneVerse g{x.kind, x.bars, before.key, before.scale, before.chords, before.chordTicks, {}};
+        for (const VoicePart& p : before.parts) {
+            if (p.id != "principal" && p.id != "coros") continue;
+            for (const SungLine& l : p.lines) {
+                if (l.section != int(i) || l.empty() || std::any_of(twins.begin(), twins.end(), [&](const auto& t) {
+                        const SungLine* const now = t.second == &l ? s.find(t.first, p.id) : nullptr;
+                        return now && plainText(now->line.text) == plainText(l.line.text);
+                    })) continue;
+                SungLine& y = g.lines.emplace_back(l);
+                const int at = x.firstBar * before.barTicks();
+                y.section = 0, y.from -= at, y.to -= at, y.sung.clear();
+                for (auto& n : y.notes)
+                    for (SungNote& q : n) q.start -= at;
+            }
+        }
+        if (!g.lines.empty()) s.gone.insert(s.gone.begin(), std::move(g));
+    }
+    if (s.gone.size() > 12) s.gone.resize(12);
+    s.kept = before.kept, s.cuts = before.cuts;
     return s;
 }
 

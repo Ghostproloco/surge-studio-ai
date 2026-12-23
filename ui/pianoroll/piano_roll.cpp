@@ -15,6 +15,7 @@
 
 #include "engine/timeline/midi_edit.h"
 #include "services/midi/smf.h"
+#include "services/producer/mix_moves.h"
 #include "services/projects/project_io.h"
 #include "services/settings/settings.h"
 #include "services/util/paths.h"
@@ -86,6 +87,8 @@ struct DragState {
     std::vector<int> selBefore;
     double viewStart0 = 0;
     float scrollY0 = 0;
+    int64_t lastT = 0;           // velocidad: por donde iba el raton en el fotograma anterior
+    float lastV = 0;
 };
 DragState g;
 
@@ -138,6 +141,19 @@ void App::pianoOpen(const std::string& clipId) {
         piano_.spp = 0;       // ajustar la vista al abrir
         piano_.scrollY = -1;
     }
+}
+
+void App::togglePianoRoll() {
+    if (const Clip* const c = project_.findClip(selectedClip_); !(c && c->midi) && !project_.findClip(piano_.clipId)) {
+        const Track* t = project_.findTrack(selectedTrack_);
+        const auto notes = [](const Clip& x) { return x.midi; };
+        if (!t || std::none_of(t->clips.begin(), t->clips.end(), notes)) {
+            const auto it = std::find_if(project_.tracks.begin(), project_.tracks.end(), [&](const Track& x) { return std::any_of(x.clips.begin(), x.clips.end(), notes); });
+            t = it == project_.tracks.end() ? nullptr : &*it;
+        }
+        if (t) piano_.clipId = std::find_if(t->clips.begin(), t->clips.end(), notes)->id, piano_.sel.clear(), piano_.spp = 0, piano_.scrollY = -1;
+    }
+    toggleWindow(&showPianoRoll_);
 }
 
 std::string App::addInstrumentTrack(InstrumentType type, const InstrumentPreset* sound) {
@@ -311,7 +327,7 @@ void drawInstrumentEditor(App& app, Track& t) {
     ImGui::TextUnformatted("Instrumento");
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(160 * s);
+    ImGui::SetNextItemWidth(std::min(160 * s, ImGui::GetContentRegionAvail().x));
     if (ui::beginCombo("##insttype", ii.name)) {
         for (int k = 0; k < int(InstrumentType::Count); ++k) {
             const InstrumentInfo& o = instrumentInfo(InstrumentType(k));
@@ -319,6 +335,10 @@ void drawInstrumentEditor(App& app, Track& t) {
                 app.beginEdit("Cambiar instrumento");
                 in.type = o.type;
                 in.params = instrumentDefaults(o.type);
+                const char* sound = o.name;   // el que trae de salida, si tiene nombre
+                for (const InstrumentPreset& q : instrumentPresets(o.type))
+                    if (q.params == in.params) sound = q.name;
+                if (Track* const mine = app.project_.findTrack(tid)) mine->name = moves::nameWithSound(mine->name, sound);
                 app.endEdit();
             }
         }
@@ -340,7 +360,7 @@ void drawInstrumentEditor(App& app, Track& t) {
         if (ImGui::Button("Cargar muestra...")) app.loadSamplerSample(tid);
         ImGui::SetItemTooltip("También puedes arrastrar un audio sobre la pista del Sampler");
         if (!in.sampleMediaId.empty()) {
-            ImGui::SameLine();
+            sameLineIfFits(buttonWidth("Quitar muestra"));
             if (ImGui::Button("Quitar muestra")) {
                 app.beginEdit("Quitar muestra");
                 in.sampleMediaId.clear();
@@ -360,6 +380,7 @@ void drawInstrumentEditor(App& app, Track& t) {
                 if (ImGui::Selectable(q.name, &q == now)) {
                     app.beginEdit("Cambiar sonido");
                     in.params = q.params;
+                    if (Track* const mine = app.project_.findTrack(tid)) mine->name = moves::nameWithSound(mine->name, q.name);
                     app.endEdit();
                 }
             ImGui::EndCombo();
@@ -433,9 +454,9 @@ void drawInstrumentEditor(App& app, Track& t) {
     if (first) {
         const std::string cid = first->id;
         if (ImGui::Button("Abrir piano roll")) app.pianoOpen(cid);
-        ImGui::SameLine();
+        sameLineIfFits(buttonWidth("Nuevo clip en el cursor"));
     }
-    if (ImGui::Button("Nuevo clip MIDI en el cursor")) app.newMidiClip(tid, app.engine_.position());
+    if (ImGui::Button("Nuevo clip en el cursor")) app.newMidiClip(tid, app.engine_.position());
 }
 
 // ---------------------------------------------------------------------------
@@ -1137,17 +1158,18 @@ void drawPianoRoll(App& app) {
         }
         case Drag::Velocity: {
             if (!leftDown) break;
-            const int v = std::clamp(int(std::lround((vy1 - 2 * s - mouse.y) / (vy1 - vy0 - 6 * s) * 127.0f)), 1, 127);
-            std::vector<int> hit;
-            for (int i = 0; i < int(clip->notes.size()); ++i) {
-                if (!U.sel.empty() && !inSel(i)) continue;
-                if (std::fabs(xOf(double(origin + clip->notes[size_t(i)].start)) - mouse.x) <= (touch ? 12 : 4) * s) hit.push_back(i);
-            }
-            if (!hit.empty()) {
+            const float v = std::clamp((vy1 - 2 * s - mouse.y) / (vy1 - vy0 - 6 * s) * 127.0f, 1.0f, 127.0f);
+            if (!g.moved) g.moved = true, g.lastT = mRel, g.lastV = v;
+            // Todas las notas por las que ha pasado desde el fotograma anterior: deprisa, el raton se salta varias. Una nota recien puesta queda elegida
+            // sin que nadie la elija, asi que solo cuentan las elegidas si son varias.
+            Clip next = *clip;
+            if (midi::paintVelocity(next, U.sel.size() > 1 ? U.sel : std::vector<int>{}, g.lastT, g.lastV, mRel, v, std::llround(double((touch ? 12 : 4) * s) * U.spp))) {
                 pushHistory("Velocidad");
-                if (midi::setVelocity(*clip, hit, v)) app.endEdit();
-                ImGui::SetTooltip("Velocidad %d", v);
+                *clip = std::move(next);
+                app.endEdit();
             }
+            g.lastT = mRel, g.lastV = v;
+            ImGui::SetTooltip("Velocidad %d", int(std::lround(v)));
             break;
         }
         case Drag::Keys: {
@@ -1200,7 +1222,7 @@ void drawPianoRoll(App& app) {
     if (hovered && io.MouseWheelH != 0.0f) U.viewStart = std::max(0.0, U.viewStart - double(io.MouseWheelH) * 60.0 * s * U.spp);
 
     // ---- Teclado ----
-    if (app.pianoFocused_ && !io.WantTextInput) {
+    if (app.pianoFocused_ && !io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {  // con una lista desplegada se esta eligiendo
         auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
         auto repeat = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, true); };
         Clip* c = P.findClip(cid);

@@ -36,10 +36,6 @@ bool blank(const std::string& t) { return t.find_first_not_of(" \t\r\n") == std:
 std::string count(int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 // "+2 semitonos", "su altura"
 std::string heightText(int st) { return st == 0 ? "La suya" : (st > 0 ? "+" : "\u2212") + count(std::abs(st), "semitono", "semitonos"); }
-std::string noteText(int midi) {
-    static const char* const k[] = {"Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si"};
-    return std::string(k[((midi % 12) + 12) % 12]) + std::to_string(midi / 12 - 1);
-}
 
 // Texto apagado que ocupa lo que haga falta.
 void small(const std::string& text, unsigned color = kTextOff) {
@@ -73,7 +69,7 @@ int row(const char* label, const char* id, int on, const char* const items[], in
     // Estrecha: «Como el estilo» se queda en «Estilo» en vez de cortarse.
     const char* list[4];
     std::copy_n(items, std::min(n, 4), list);
-    if (n == 4 && ImGui::GetContentRegionAvail().x / 4 < ImGui::CalcTextSize(items[0]).x + 12 * s) list[0] = "Estilo";
+    if (std::string(items[0]) == "Como el estilo" && ImGui::GetContentRegionAvail().x / 4 < ImGui::CalcTextSize(items[0]).x + 12 * s) list[0] = "Estilo";
     int v = on;
     return segmented(id, &v, list, std::min(n, 4)) ? v : -1;
 }
@@ -84,8 +80,22 @@ float tuneAt(int step) {
 }
 int tuneStep(float tune) { return tune < 0 ? 0 : tune < 0.22f ? 1 : tune < 0.65f ? 2 : 3; }
 
-// Cambia 'r' y dice si ha cambiado. Las mismas filas valen para la que se va a crear y para la que ya hay.
-bool voiceRows(App& app, SongRequest& r, const Song& now) {
+// Las notas que hay que dar: entre cuáles va, si se llega dicho con palabras, y las dos puntas para probarlas.
+void reachLine(App& app, const Song& now) {
+    int low = 127, high = 0;
+    for (const SungLine& l : now.parts.empty() ? std::vector<SungLine>() : now.parts[0].lines)
+        for (const auto& v : l.notes)
+            for (const song::SungNote& q : v)
+                if (l.delivery != song::Delivery::Spoken) low = std::min(low, q.pitch), high = std::max(high, q.pitch);
+    small(song::reach(now), kText2);
+    if (high == 0) return;
+    if (ui::smallButton("Oír la más alta")) songui::playNote(app, high);
+    sameLineIfFits(buttonWidth("Oír la más grave"));
+    if (ui::smallButton("Oír la más grave")) songui::playNote(app, low);
+}
+
+// Cambia 'r' y dice si ha cambiado. Las mismas filas valen para la que se va a crear y para la que ya hay. 'self': la canta la persona.
+bool voiceRows(App& app, SongRequest& r, const Song& now, bool self) {
     const float s = app.uiScale();
     constexpr const char* says[] = {"Como el estilo", "Cantada", "Melódica", "Rapeada"};
     constexpr const char* back[] = {"Como el estilo", "Sin coros", "Pocos", "Muchos"};
@@ -93,11 +103,22 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     constexpr const char* pace[] = {"Suelta", "Normal", "Apretada"};
     constexpr const char* accent[] = {"Latino", "De España"};
     const SongRequest before = r;
+    if (self) {
+        const auto& who = song::singers();
+        const char* names[4];
+        for (size_t i = 0; i < 4; ++i) names[i] = who[i].name;
+        if (const int v = row("Tu voz", "tuvoz", song::singerOf(r.voice), names, 4, s, "La canción se hace a la altura de quien la va a cantar"); v >= 0) r.voice = who[size_t(v)].range;
+        if (now.ok) reachLine(app, now), ImGui::Dummy(ImVec2(0, 3 * s));
+    }
     if (const int v = row("Estrofas", "estrofas", int(r.verse), says, 4, s, "Cómo se dice la letra de las estrofas. «Melódica» es rap con melodía."); v >= 0) r.verse = song::Delivery(v);
     if (const int v = row("Estribillo", "estribillo", int(r.chorus), says, 4, s, "Cómo se dice la letra del estribillo"); v >= 0) r.chorus = song::Delivery(v);
     const bool same = r.doubles == r.harmonies && r.harmonies == r.adlibs;
-    if (const int v = row("Coros", "coros", same ? r.doubles + 1 : -1, back, 4, s, "Dobles, segundas voces y adornos, cantados también por la voz"); v >= 0) r.doubles = r.harmonies = r.adlibs = v - 1;
-    if (const int v = row("Autotune", "autotune", tuneStep(r.tune), tune, 4, s, "Cuánto se nota la afinación. «Natural» deja los pequeños deslices de una voz de verdad."); v >= 0) r.tune = tuneAt(v);
+    if (const int v = row("Coros", "coros", same ? r.doubles + 1 : -1, back, 4, s, self ? "Cuántas voces de apoyo. Su melodía va en otra pista, callada, para que las oigas y las grabes. Los dobles son tu misma melodía, cantada otra vez." : "Dobles, segundas voces y adornos, cantados también por la voz"); v >= 0) r.doubles = r.harmonies = r.adlibs = v - 1;
+    if (self) {   // el autotune es un efecto de su pista: hasta que no la hay, no hay a qué ponérselo
+        constexpr const char* mine[] = {"Sin él", "Suave", "Marcado"};
+        if (const int at = &r != &app.sg_->asked && &now == &app.sg_->now.song ? songui::tuneVoice(app) : -1; at >= 0)
+            if (const int v = row("Autotune", "autotune", at, mine, 3, s, "Se lo pone a la pista de tu voz, en el tono de la canción"); v >= 0 && v != at) songui::tuneVoice(app, v);
+    } else if (const int v = row("Autotune", "autotune", tuneStep(r.tune), tune, 4, s, "Cuánto se nota la afinación. «Natural» deja los pequeños deslices de una voz de verdad."); v >= 0) r.tune = tuneAt(v);
     if (const int v = row("Letra", "ritmo", r.pace + 1, pace, 3, s, "Suelta: más aire entre las palabras. Apretada: más sílabas por compás."); v >= 0) r.pace = v - 1;
     if (const int v = row("Acento", "acento", int(r.accent), accent, 2, s, "De España distingue la zeta: «corazón», «cielo»"); v >= 0) r.accent = song::Accent(v);
 
@@ -115,8 +136,8 @@ bool voiceRows(App& app, SongRequest& r, const Song& now) {
     ImGui::TextUnformatted(h.c_str());
     ImGui::SameLine(x + w + 6 * s);
     if (iconButton("##sube", Icon::Forward, tap(27 * s), false, r.transpose >= SongRequest::kMaxTranspose, "Un semitono más aguda")) ++r.transpose;
-    if (now.ok) {
-        const std::string t = "De " + noteText(now.low) + " a " + noteText(now.high);
+    if (const auto [low, high] = song::sungRange(now); now.ok && high > 0) {   // lo que se canta, y no hasta dónde podría llegar
+        const std::string t = "De " + song::noteName(low) + " a " + song::noteName(high);
         ImGui::SameLine(0, 10 * s);
         ImGui::AlignTextToFramePadding();
         if (ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize(t.c_str()).x) ImGui::TextDisabled("%s", t.c_str());
@@ -345,14 +366,15 @@ void styleColumn(App& app) {
             voiceui::voicePicker(app);
             voiceProblem(app);
         } else {
-            small("Te dejo la melodía en una pista, con cada sílaba en su nota, para que la oigas y grabes encima. La letra sale en el apuntador.", kText2);
+            const bool choirs = std::any_of(sg.draft.parts.begin(), sg.draft.parts.end(), [&](const song::VoicePart& v) { return &v != &sg.draft.parts[0] && v.role != song::VoiceRole::Double && !v.lines.empty(); });
+            small("Te dejo la melodía en una pista, con cada sílaba en su nota, para que la oigas y grabes encima. " + std::string(choirs ? "La de los coros va en otra, callada. " : "") + "La letra sale en el apuntador.", kText2);
         }
     }
     ImGui::Dummy(ImVec2(0, 5 * s));
 
     heading("Cómo canta");
     SongRequest q = sg.asked;
-    if (voiceRows(app, q, sg.draft)) {
+    if (voiceRows(app, q, sg.draft, platform::kIsWeb || !sg.sing)) {
         const SongRequest& was = sg.asked;
         auto& k = sg.pick;
         if (q.accent != was.accent) k.accent = int(q.accent);
@@ -361,6 +383,7 @@ void styleColumn(App& app) {
         if (q.doubles != was.doubles || q.harmonies != was.harmonies || q.adlibs != was.adlibs) k.backing = q.doubles < 0 ? 3 : q.doubles;
         if (q.tune != was.tune) k.tune = q.tune < 0 ? 3 : tuneStep(q.tune) - 1;
         if (q.pace != was.pace) k.pace = q.pace;
+        if (q.voice.mid != was.voice.mid) k.who = song::singerOf(q.voice);
         k.transpose += q.transpose - was.transpose;
         songui::read(app, true);
     }
@@ -567,7 +590,7 @@ void strip(App& app, const voice::SingProgress& w, float h) {
         for (const SungLine& l : p.lines) {
             const auto it = sg.stage == Stage::Singing || sg.stage == Stage::Mixing ? w.lines.find(l.id) : w.lines.end();
             const bool now = it != w.lines.end() && it->second.state == voice::SingProgress::State::Singing;
-            const bool todo = sg.now.pending.count(l.id) != 0 && !(it != w.lines.end() && it->second.state == voice::SingProgress::State::Done);
+            const bool todo = sg.now.pending.count(l.id) != 0 && !sg.own.voice.lines.count(l.id) && !(it != w.lines.end() && it->second.state == voice::SingProgress::State::Done);
             const unsigned c = k == 0 ? mineColor : mix(mineColor, kCyan, 0.55f);
             const float alpha = (k == 0 ? 1.0f : 0.40f) * (todo ? 0.42f : 0.95f), lit = k == 0 || p.id == "coros" ? changedLight(app, l.id) : 0;
             for (const auto& y : l.notes)
@@ -605,6 +628,7 @@ void strip(App& app, const voice::SingProgress& w, float h) {
 
 struct LineLook {
     bool todo, queued, singing, done, failed;
+    bool mine, redo;   // lo ha grabado la persona; y hay que volver a grabarlo
     double value;
     std::string message;
 };
@@ -648,7 +672,7 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
         const bool left = !sg.editingFocus && ImGui::IsItemDeactivated();
         sg.editingFocus = false;
         if (sg.editingText != (wait ? wait->now : song::lyricLine(d.request.lyrics, l.line.source)))
-            app.typing([&app, source = l.line.source, now = sg.editingText] { app.sg_->editingId.clear(), songui::rewrite(app, source, now); });
+            app.typing([&app, source = l.line.source, now = sg.editingText] { app.sg_->editingId.clear(), songui::rewrite(app, source, now); }, true);
         if (enter || left) {   // salir haciendo clic en otro sitio también vale; con Escape vuelve a decir lo de antes
             sg.editingId.clear();
             act = [&app, source = l.line.source, now = sg.editingText] { songui::rewrite(app, source, now); };
@@ -671,6 +695,8 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
         std::string tip = touch ? "El lápiz cambia su letra." : "Doble clic para cambiar su letra.";
         if (k.failed) tip = "No ha salido: " + (k.message.empty() ? std::string("vuelve a pedirla") : k.message) + "\n" + tip;
         else if (wait) tip = "Se cambia en cuanto acabe lo que está haciendo.\n" + tip;
+        else if (k.redo) tip = "La grabaste con otra melodía, o con otras palabras: hay que volver a grabarla.\n" + tip;
+        else if (k.mine) tip = "La tienes grabada.\n" + tip;
         else if (k.todo && voiced) tip = "Aún no la ha cantado la voz.\n" + tip;
         if (l.edited) tip = "Su melodía la has escrito tú: no se cambia sola.\n" + tip;
         ImGui::SetItemTooltip("%s", tip.c_str());
@@ -687,6 +713,10 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
         drawIcon(dl, Icon::Warning, dot, 15 * s, col(kYellow));
     } else if (k.queued || wait) {
         progressRing(dl, dot, 6 * s, 2 * s, 0.25);
+    } else if (k.redo) {
+        drawIcon(dl, Icon::Warning, dot, 15 * s, col(kYellow));
+    } else if (k.mine) {
+        drawIcon(dl, Icon::Mic, dot, 13 * s, col(kGreen));
     } else if (!voiced) {
         dl->AddCircleFilled(dot, 2.5f * s, col(kTextOff, 0.8f));
     } else if (k.todo) {
@@ -722,6 +752,7 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
     auto& sg = *app.sg_;
     const Song& d = sg.now.song;
     const float s = app.uiScale();
+    if (!sg.whole && !sg.wholeLeft.empty() && sg.wholeOf == d.request.lyrics) sg.whole = true, sg.wholeText = std::exchange(sg.wholeLeft, {});   // se quedó a medias
     if (sg.whole) {   // la letra entera
         heading("La letra entera");
         const ImVec2 av = ImGui::GetContentRegionAvail();
@@ -732,7 +763,7 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
         ImGui::BeginDisabled(same || songui::busy(sg));
         if (primaryButton("Aplicar", ImVec2(120 * s, tap(30 * s)))) act = apply;
         ImGui::EndDisabled();
-        if (!same) app.typing(apply);
+        if (!same) app.typing([] {}, true);   // hay algo sin guardar, pero solo entra con «Aplicar»: si se cierra el programa, la caja vuelve como estaba
         ImGui::SameLine(0, 8 * s);
         if (ImGui::Button("Dejarla como estaba", ImVec2(0, tap(30 * s)))) sg.whole = false;
         return;
@@ -784,6 +815,8 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
         using State = voice::SingProgress::State;
         k.queued = std::any_of(sg.queue.begin(), sg.queue.end(), [&](const SongUi::Ask& q) { return q.line == l.id; });
         k.todo = sg.now.pending.count(l.id) != 0;
+        k.mine = sg.own.voice.lines.count(l.id) != 0;
+        k.redo = sg.own.redo.count(l.id) != 0;   // también si lo de antes está callado y ya no cuenta como grabado
         if (it != w.lines.end()) {
             k.singing = it->second.state == State::Singing;
             k.failed = it->second.state == State::Failed;
@@ -813,6 +846,53 @@ struct Quick {
 constexpr Quick kQuick[] = {{"Más lenta", "más lenta"}, {"Más rápida", "más rápida"}, {"Más triste", "más triste"}, {"Más alegre", "más alegre"}, {"Más oscura", "más oscura"}, {"Más energía", "con más energía"},
                             {"Con piano", "con piano"}, {"Con guitarra", "con guitarra"}, {"Con 808", "con 808"}, {"Otra música", "cambia los sonidos"}};
 
+// La canta la persona, y no una voz entrenada.
+bool bySelf(App& app) {
+    const auto& sg = *app.sg_;
+    return sg.now.song.sungBy.empty() && (!sg.own.voice.tracks.empty() || !sg.sing || !songui::singer(app) || !songui::blocked(app).empty());
+}
+
+// Lo que lleva grabado la persona, lo que tiene que volver a grabar y las melodías que la acompañan.
+void ownVoice(App& app, Act& act) {
+    const auto& sg = *app.sg_;
+    const Project& p = app.project_;
+    const float s = app.uiScale();
+    const Track *const guide = p.findTrack(p.song.melodyId), *const choir = p.findTrack(p.song.choirId);
+    const std::vector<song::VoicePart>& parts = sg.now.song.parts;
+    const bool any = !sg.own.voice.lines.empty(),
+               lacks = !choir && bySelf(app) && std::any_of(parts.begin(), parts.end(), [&](const song::VoicePart& v) { return &v != &parts[0] && v.role != song::VoiceRole::Double && !v.lines.empty(); });
+    if (!any && !choir && !lacks && sg.own.redo.empty()) return;
+    heading("Tu voz");
+    if (any) {
+        const int all = int(songui::verses(sg.now.song).size()), have = std::min(all, int(sg.own.voice.lines.size()));
+        small(have == all ? std::string("Tienes grabados todos los versos.") : "Tienes grabados " + std::to_string(have) + " de " + count(all, "verso", "versos") + ".", kText2);
+    }
+    if (!sg.own.redo.empty()) {
+        const std::string id = sg.own.redo.begin()->first;
+        voiceui::note(kYellow, sg.own.redo.size() == 1 ? "Hay un verso que tienes que volver a grabar: lo que dice o su melodía ha cambiado." : "Hay " + std::to_string(sg.own.redo.size()) + " versos que tienes que volver a grabar: lo que dicen o su melodía ha cambiado. Están marcados en la lista.");
+        if (ui::smallButton("Ir al primero")) act = [&app, id] { songui::hear(app, id); };
+        sameLineIfFits(buttonWidth("Así me vale"));
+        if (ui::smallButton("Así me vale")) act = [&app] { app.sg_->own.redo.clear(); };
+    }
+    const auto toggle = [&](const Track* t, const char* label, const char* tip) {
+        if (!t) return;
+        bool on = !t->mute;
+        if (ui::checkbox(label, &on)) act = [&app, id = t->id, on, name = std::string(label)] {
+            app.beginEdit(name);
+            if (Track* const x = app.project_.findTrack(id)) x->mute = !on;
+            app.endEdit();
+        };
+        ImGui::SetItemTooltip("%s", tip);
+    };
+    if (any) toggle(guide, "Oír la melodía de guía", "El sinte que toca tus notas. Para grabar viene bien; con tu voz puesta, sobra.");
+    toggle(choir, "Oír la melodía de los coros", "Va en su propia pista: enciéndela para aprendértelos y grábalos en otra.");
+    if (lacks) {
+        if (ui::smallButton("Poner la melodía de los coros")) act = [&app] { songui::addChoirs(app); };
+        ImGui::SetItemTooltip("Los coros los cantas tú. Con esto tienes su melodía en una pista, callada, para aprendértelos y grabarlos.");
+    }
+    ImGui::Dummy(ImVec2(0, 5 * s));
+}
+
 void changesColumn(App& app, Act& act) {
     auto& sg = *app.sg_;
     const float s = app.uiScale();
@@ -838,11 +918,14 @@ void changesColumn(App& app, Act& act) {
             };
         ImGui::Dummy(ImVec2(0, 4 * s));
     }
-    const size_t edits = std::min<size_t>(sg.now.edits.size(), 3);
-    for (size_t i = 0; i < edits; ++i) voiceui::note(kYellow, sg.now.edits[i]);
-    if (sg.now.edits.size() > edits) small("Y " + count(int(sg.now.edits.size() - edits), "aviso más de la melodía cambiada a mano.", "avisos más de la melodía cambiada a mano."));
+    const bool self = bySelf(app);
+    const std::vector<std::string>& hand = self ? sg.now.selfEdits : sg.now.edits;
+    const size_t edits = std::min<size_t>(hand.size(), 3);
+    for (size_t i = 0; i < edits; ++i) voiceui::note(self ? kText2 : kYellow, hand[i]);
+    if (hand.size() > edits) small("Y " + count(int(hand.size() - edits), "aviso más de la melodía cambiada a mano.", "avisos más de la melodía cambiada a mano."));
     for (const std::string& t : sg.warnings) voiceui::note(kYellow, t);
     if (edits > 0 || !sg.warnings.empty()) ImGui::Dummy(ImVec2(0, 4 * s));
+    ownVoice(app, act);
 
     heading("Pídele un cambio");
     bool space = false;
@@ -861,10 +944,10 @@ void changesColumn(App& app, Act& act) {
     ImGui::BeginDisabled(busy);
     heading("Cómo canta");
     SongRequest q = sg.now.song.request;
-    if (voiceRows(app, q, sg.now.song)) act = [&app, q] { songui::change(app, q, "Cambiar cómo canta", false); };
+    if (voiceRows(app, q, sg.now.song, bySelf(app))) act = [&app, q] { songui::change(app, q, "Cambiar cómo canta", false); };
     ImGui::EndDisabled();
     ImGui::Dummy(ImVec2(0, 5 * s));
-    if (!platform::kIsWeb) voiceProblem(app);
+    if (!platform::kIsWeb && sg.sing && sg.own.voice.tracks.empty()) voiceProblem(app);   // a quien la canta no le hace falta el motor de voz
     small("La instrumental y la melodía son tuyas y se tocan como cualquier pista: el piano roll cambia la melodía nota a nota.");
     if (!sg.now.song.sungBy.empty()) small("Lleva una voz hecha con IA: al distribuirla (DistroKid y demás) hay que marcarlo.");
 }

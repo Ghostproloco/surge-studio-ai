@@ -478,21 +478,20 @@ KeyGuess detectKey(const Track& t, const std::vector<Note>& notes) {
         }
         return (sxx > 0 && syy > 0) ? sxy / std::sqrt(sxx * syy) : 0.0;
     };
-    double best = -2.0;
-    for (int k = 0; k < 12; ++k) {
-        const double a = corr(maj, k), b = corr(mnr, k);
-        if (a > best) {
-            best = a;
-            g.key = k;
-            g.scale = Scale::Major;
+    // Dos tonalidades vecinas se parecen mucho por el perfil. Lo que se canta fuera de la escala las separa: cuenta en contra.
+    const auto outside = [&](Scale s, int key) {
+        const uint16_t mask = uint16_t(scaleMask(s, key) | (s == Scale::Minor ? 1u << ((key + 11) % 12) : 0u));   // la sensible del menor es suya
+        double out = 0;
+        for (int i = 0; i < 12; ++i)
+            if (!(mask >> i & 1)) out += h[size_t(i)] / total;
+        return out;
+    };
+    double best = -9.0;
+    for (int k = 0; k < 12; ++k)
+        for (const Scale s : {Scale::Major, Scale::Minor}) {
+            const double like = corr(s == Scale::Major ? maj : mnr, k), v = like - 1.5 * outside(s, k);
+            if (v > best) best = v, g.key = k, g.scale = s, g.score = float(like);
         }
-        if (b > best) {
-            best = b;
-            g.key = k;
-            g.scale = Scale::Minor;
-        }
-    }
-    g.score = float(best);
     g.ok = true;
     return g;
 }

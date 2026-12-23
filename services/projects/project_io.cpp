@@ -227,6 +227,7 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
     j["bpm"] = p.bpm;
     j["timeSignature"] = {p.timeSigNum, p.timeSigDen};
     j["key"] = p.key;
+    if (!p.heardKey.empty() || p.heardBpm > 0) j["heard"] = {{"key", p.heardKey}, {"bpm", p.heardBpm}};
     j["masterVolumeDb"] = p.masterVolumeDb;
     j["loop"] = {{"enabled", p.loopEnabled}, {"start", p.loopStart}, {"end", p.loopEnd}};
     if (p.punchOut > p.punchIn) j["punch"] = {{"enabled", p.punchEnabled}, {"in", p.punchIn}, {"out", p.punchOut}};
@@ -397,6 +398,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         json jt = json::array();
         for (const auto& [part, id] : p.song.tracks) jt.push_back(json::array({part, id}));
         j["song"] = {{"recipe", p.song.recipe}, {"start", p.song.start}, {"melody", p.song.melodyId}, {"tracks", jt}, {"buses", p.song.busIds}, {"sung", p.song.media}};
+        if (!p.song.choirId.empty()) j["song"]["choir"] = p.song.choirId;
+        if (!p.song.asideId.empty()) j["song"]["aside"] = p.song.asideId;
     }
     return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
@@ -438,6 +441,7 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             p.timeSigDen = std::clamp(j["timeSignature"][1].get<int>(), 1, 32);
         }
         p.key = j.value("key", "");
+        if (j.contains("heard") && j["heard"].is_object()) p.heardKey = j["heard"].value("key", ""), p.heardBpm = j["heard"].value("bpm", 0.0);
         p.masterVolumeDb = std::clamp(j.value("masterVolumeDb", 0.0f), -120.0f, 12.0f);
         if (j.contains("loop")) {
             p.loopEnabled = j["loop"].value("enabled", false);
@@ -743,6 +747,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
             s.recipe = js.value("recipe", "");
             s.start = js.value("start", int64_t(0));   // negativo si se le quitó la intro
             s.melodyId = js.value("melody", "");
+            s.choirId = js.value("choir", "");
+            s.asideId = js.value("aside", "");
             for (auto& x : js.value("tracks", json::array()))
                 if (x.is_array() && x.size() == 2 && x[0].is_string() && x[1].is_string()) s.tracks.emplace_back(x[0].get<std::string>(), x[1].get<std::string>());
             for (auto& x : js.value("buses", json::array()))

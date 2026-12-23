@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 
 #include "services/beat/beat_internal.h"
 
@@ -311,6 +312,43 @@ BeatRequest atTempo(const BeatRequest& r, double bpm) {
     return n;
 }
 
+// Una entrada corta, lo que dura la voz y un final. Lo de dentro se reparte como en las canciones de ese género.
+int formForVoice(BeatRequest& r, int bars, int entry) {
+    const GenreDef& g = genreDef(r.genre);
+    const double barSec = 60.0 / (r.bpm > 0 ? r.bpm : double(g.bpmMid)) * 4.0 * g.num / g.den;
+    const int body = std::max(4, (bars + 3) / 4 * 4), edge = 4 * barSec <= 11.5 ? 4 : 2;
+    const bool wide = g.genre == Genre::Trap || g.genre == Genre::Drill || g.genre == Genre::Corrido;
+    std::vector<Slot> best;
+    double low = 1e9;
+    for (const char* s : formsOf(g.genre)) {
+        std::vector<Slot> f = parseForm(s);
+        editForm(f, r);
+        std::erase_if(f, [](const Slot& x) { return x.kind == SectionKind::Intro || x.kind == SectionKind::Outro; });
+        for (int extra = 0; extra < 8 && !f.empty(); ++extra) {
+            std::vector<Slot> x = f;
+            const double cost = fit(x, body, wide) + 0.4 * extra;
+            int sum = 0;
+            for (const Slot& y : x) sum += y.bars;
+            if (sum == body && cost < low) low = cost, best = std::move(x);
+            if (body <= 128 || !addRound(f)) break;
+        }
+    }
+    if (best.empty()) best = {{SectionKind::Chorus, body}};
+    const int intro = entry > 0 ? entry : wants(r.dropSections, SectionKind::Intro) || r.startWithChorus ? 0 : edge;
+    if (intro) best.insert(best.begin(), {SectionKind::Intro, intro});
+    if (!wants(r.dropSections, SectionKind::Outro)) best.push_back({SectionKind::Outro, 4});
+    r.sections.clear();
+    r.sectionBars.clear();
+    for (const Slot& x : best) r.sections.push_back(x.kind), r.sectionBars.push_back(x.bars);
+    r.heldForm = true;
+    r.addSections.clear();
+    r.dropSections.clear();
+    r.startWithChorus = false;
+    r.seconds = 0;
+    r.bars = 0;
+    return intro;
+}
+
 VoicePace voicePace(const analysis::TempoResult& whole, const analysis::TempoResult& firstHalf, const analysis::TempoResult& secondHalf) {
     const auto same = [](const analysis::TempoResult& a, const analysis::TempoResult& b, double within) {
         if (!a.ok || !b.ok || a.bpmRaw <= 0 || b.bpmRaw <= 0) return false;
@@ -329,6 +367,129 @@ VoicePace voicePace(const analysis::TempoResult& whole, const analysis::TempoRes
     for (const auto* t : heard)
         if (t->ok && t->confidence >= 0.1f && std::none_of(apart.begin(), apart.end(), [&](const auto* o) { return same(*t, *o, 0.03); })) apart.push_back(t), p.maybe.push_back(std::round(t->bpm));
     return p;
+}
+
+// ---- Dónde se apoya una voz ----
+// Las sílabas que se notan: cuando sube la voz, en la zona de las vocales.
+std::vector<VoiceHit> voiceHits(const float* x, int64_t n, int sr) {
+    // Paso alto a 250 Hz y paso bajo a 3500: ni golpes de boca ni eses.
+    struct Filter {
+        double b0, b1, b2, a1, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        Filter(double hz, int rate, bool high) {
+            const double w = 2 * std::numbers::pi * hz / rate, c = std::cos(w), alpha = std::sin(w) * 0.70710678, a0 = 1 + alpha;
+            b1 = (high ? -(1 + c) : 1 - c) / a0, b0 = b2 = (high ? 1 + c : 1 - c) / 2 / a0, a1 = -2 * c / a0, a2 = (1 - alpha) / a0;
+        }
+        double operator()(double v) {
+            double y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            if (std::fabs(y) < 1e-25) y = 0;   // en el silencio, los números tan pequeños van muy lentos
+            x2 = x1, x1 = v, y2 = y1, y1 = y;
+            return y;
+        }
+    };
+    constexpr int kPerSecond = 200, kSide = 6, kNear = 12;   // medidas de 5 ms: sube de 30 ms antes a 30 después, y no hay dos sílabas a menos de 60
+    const int64_t hop = std::max(1, sr / kPerSecond), count = n / hop;
+    std::vector<VoiceHit> out;
+    if (!x || sr <= 0 || count < kPerSecond) return out;
+    Filter high(250, sr, true), low(std::min(3500.0, sr * 0.45), sr, false);
+    std::vector<double> power(size_t(count), 0.0), level(size_t(count), 0.0);
+    for (int64_t k = 0; k < count; ++k) {
+        for (int64_t i = 0; i < hop; ++i) {
+            const double v = low(high(double(x[k * hop + i])));
+            power[size_t(k)] += v * v;
+        }
+        power[size_t(k)] /= double(hop);
+    }
+    double peak = -200;
+    for (int64_t k = 0; k < count; ++k) {
+        static constexpr double shape[] = {1.0, 0.75, 0.25};
+        double sum = 0, all = 0;
+        for (int d = -2; d <= 2; ++d)
+            if (k + d >= 0 && k + d < count) sum += shape[std::abs(d)] * power[size_t(k + d)], all += shape[std::abs(d)];
+        level[size_t(k)] = 10 * std::log10(sum / all + 1e-12);
+        peak = std::max(peak, level[size_t(k)]);
+    }
+    std::vector<double> heard;
+    for (double v : level)
+        if (v > peak - 45) heard.push_back(v);
+    if (peak < -80 || heard.empty()) return out;
+    std::nth_element(heard.begin(), heard.begin() + long(heard.size() * 95 / 100), heard.end());
+    const double top = heard[heard.size() * 95 / 100];
+    for (double& v : level) v = std::max(v, top - 35);
+    const auto rise = [&](int64_t k) { return k < kSide || k + kSide >= count ? 0.0 : std::max(0.0, level[size_t(k + kSide)] - level[size_t(k - kSide)]); };
+    std::vector<int64_t> at;
+    for (int64_t k = kSide; k + kSide < count; ++k) {
+        const double v = rise(k);
+        if (v < 3) continue;
+        bool best = true;
+        for (int64_t j = std::max<int64_t>(0, k - kNear); j <= std::min(count - 1, k + kNear) && best; ++j) best = rise(j) < v || (rise(j) == v && j >= k);
+        if (best) at.push_back(k), k += kNear;
+    }
+    double quiet = -1;   // hasta cuándo sonó la de antes
+    for (size_t i = 0; i < at.size(); ++i) {
+        const int64_t end = i + 1 < at.size() ? at[i + 1] : count;
+        double loud = -200;
+        for (int64_t k = at[i] + 4; k < std::min(count, at[i] + 16); ++k) loud = std::max(loud, level[size_t(k)]);
+        int64_t k = at[i] + 4;
+        while (k < end && level[size_t(k)] > std::max(top - 22, loud - 14)) ++k;
+        VoiceHit h;
+        h.at = double(at[i]) * double(hop) / sr;
+        h.length = double(k - at[i]) * double(hop) / sr;
+        h.weight = std::pow(std::min(h.length, 1.5), 1.5) * std::pow(10.0, (loud - top) / 40);   // lo que se sostiene pesa más que lo que solo golpea
+        h.phrase = quiet < 0 || h.at - quiet > 0.35;
+        quiet = h.at + h.length;
+        out.push_back(h);
+    }
+    return out;
+}
+
+VoiceBeat voiceBeat(const std::vector<VoiceHit>& hits, double bpm, int beatsPerBar) {
+    VoiceBeat v;
+    if (hits.size() < 8 || bpm <= 0) return v;
+    const double beat = 60 / bpm, step = beat / 4;
+    // La rejilla de semicorcheas en la que caen las sílabas; y de sus cuatro sitios, el que más se apoya es el tiempo.
+    double x = 0, y = 0, all = 0;
+    for (const VoiceHit& h : hits) {
+        const double a = 2 * std::numbers::pi * h.at / step;
+        x += h.weight * std::cos(a), y += h.weight * std::sin(a), all += h.weight;
+    }
+    if (all <= 0 || std::hypot(x, y) < 0.2 * all) return v;   // no va a ese tempo, o habla
+    double grid = std::atan2(y, x) / (2 * std::numbers::pi) * step;
+    if (grid < 0) grid += step;
+    double lean[4] = {};
+    for (const VoiceHit& h : hits) lean[size_t(((std::llround((h.at - grid) / step) % 4) + 4) % 4)] += h.weight;
+    int best = 0, next = -1;
+    for (int k = 1; k < 4; ++k)
+        if (lean[k] > lean[best]) best = k;
+    for (int k = 0; k < 4; ++k)
+        if (k != best && (next < 0 || lean[k] > lean[next])) next = k;
+    v.ok = true;
+    v.at = std::fmod(grid + best * step, beat);
+    v.other = std::fmod(grid + next * step, beat);
+    v.sure = lean[next] < 0.75 * lean[best];
+    // El uno: las frases empiezan cerca de él, y se canta más apoyado en el uno y el tres.
+    const int bar = std::clamp(beatsPerBar, 2, 8);
+    std::vector<double> on(size_t(bar), 0.0), starts(size_t(bar), 0.0);
+    double phrases = 0, held = 0;
+    for (const VoiceHit& h : hits) {
+        const double b = (h.at - v.at) / beat;
+        const int64_t k = std::llround(b);
+        if (std::fabs(b - double(k)) < 0.13) on[size_t(((k % bar) + bar) % bar)] += h.weight, held += h.weight;
+        if (!h.phrase) continue;
+        phrases += 1;
+        for (int j = 0; j < bar; ++j) starts[size_t(j)] += std::max(0.0, 1 - std::fabs(std::remainder(b - j, double(bar))));
+    }
+    int one = 0;
+    double most = -1;
+    for (int j = 0; j < bar; ++j) {
+        const double pair = bar == 4 ? on[size_t((j + 2) % 4)] : 0;
+        const double s = 2 * (on[size_t(j)] + pair) / std::max(1e-9, held) + starts[size_t(j)] / std::max(1.0, phrases);
+        if (s > most) most = s, one = j;
+    }
+    // Ese uno, el más cercano a la primera sílaba.
+    const double length = bar * beat, first = hits.front().at;
+    v.barAt = v.at + one * beat;
+    v.barAt += std::floor((first - v.barAt) / length + 0.499) * length;
+    return v;
 }
 
 double paceFor(double bpm, Genre g) {

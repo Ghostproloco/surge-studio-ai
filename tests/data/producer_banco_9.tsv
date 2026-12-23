@@ -62,13 +62,13 @@ Autotune	D	en q tono esta esto	^-: producer\.listen tono$
 Autotune	D	afiname la voz pero q siga sonando a mi	^Voz: fx\.add tune\s*$ && ^Voz: fx\.set tune speed [4-9]\d$ && seguro
 Autotune	D	el autotune hace cosas raras en las notas largas	^-: producer\.listen pista$ || ^Voz: fx\.(nudge tune -[1-3]|set tune speed [3-9]\d)$
 Coros	D	hazme coros con mi propia voz	^Voz: vocal\.parts terceras?$ && seguro
-Coros	D	ponme una segunda voz mas aguda en el estribillo	? && =solo en una parte, todavía no && [toda la canción] ^Voz: vocal\.parts tercera$
+Coros	D	ponme una segunda voz mas aguda en el estribillo	^Voz: vocal\.parts tercera$ && ^Voz: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro
 Coros	D	los dobles no van al mismo tiempo q la principal	^Dobles: edit\.align Voz$ && seguro
-Coros	D	doblame la voz en el hook	? && =solo en una parte, todavía no && [toda la canción] ^Voz: vocal\.parts dobles$
+Coros	D	doblame la voz en el hook	^Voz: vocal\.parts dobles$ && ^Voz: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro
 Coros	D	coros bien abiertos y con arta reverb	^Coros: vocal\.parts dobles$ && ^Coros: track\.send_reverb -[3-9]$
 Coros	D	quita los dobles de las estrofas	^Dobles: section\.gain -60 Verso\|Verso 2$ && seguro
 Coros	D	los dobles se oyen mas q yo	^Dobles: track\.set_volume (-12|-11\.5|-11|-10\.5|-10|-9\.5|-9)$ && seguro
-Coros	D	metele una octava abajo a la voz en el coro	? && =solo en una parte, todavía no && [toda la canción] ^Voz: vocal\.parts octava-abajo$
+Coros	D	metele una octava abajo a la voz en el coro	^Voz: vocal\.parts octava-abajo$ && ^Voz: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro
 Coros	D	metele ad libs en los huecos	? && =hay que grabarlos && [Crear la pista] ^-: track\.create_vocal Adlibs$
 Coros	D	borra los coros del segundo verso	^Coros: section\.gain -60 Verso 2$ && seguro
 Coros	D	borra todo y empezamos de cero	? && [Canción nueva] ^-: project\.new\s*$ && [Guardar] ^-: project\.save\s*$

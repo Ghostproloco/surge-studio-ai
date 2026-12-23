@@ -450,4 +450,50 @@ void composeHarmony(Ctx& c) {
     }
 }
 
+// ---- De un tono a otro ----
+int turnStep(int above, int chordAbove, bool toMajor) {
+    const int n = pcOf(above), root = pcOf(chordAbove);
+    if (toMajor) {   // suben la tercera, la sexta y la séptima. El acorde de séptima grado se queda: en mayor también se usa, y el otro suena a error
+        if (root == 1) return 0;
+        return n == 3 || n == 8 || (n == 10 && root != 10) ? 1 : 0;
+    }
+    if (n == 4) return -1;
+    if (n == 9) return root == 2 ? 0 : -1;   // el segundo grado, sin la quinta disminuida
+    return n == 11 && root != 7 ? -1 : 0;    // y el quinto sigue llevando a casa
+}
+
+int semitonesTo(int from, int to) {
+    const int up = pcOf(to - from);
+    return up > 6 ? up - 12 : up;
+}
+
+BeatRequest inKey(const BeatRequest& r, int key, int mode) {
+    const BeatPlan was = compose(r);
+    const bool major = was.scale == pitch::Scale::Major, turn = mode != 0 && (mode == 1) != major;
+    BeatRequest n = r;
+    n.key = pcOf(key);
+    n.mode = turn ? mode : major ? 1 : 2;
+    if (!turn) {
+        n.progression = transposed(r.progression, was.key, n.key, was.scale);
+        return n;
+    }
+    std::vector<Chord> chords = was.chords;
+    for (Chord& c : chords) {
+        const int root = c.root - was.key;
+        std::vector<int> tones;   // sobre la tónica
+        for (int iv : compose::chordIntervals(c.quality)) tones.push_back(root + iv + turnStep(root + iv, root, mode == 1));
+        const int home = tones[0];
+        Quality best = tones.size() > 1 && tones[1] - home <= 3 ? Quality::Minor : Quality::Major;
+        for (int q = 0; q < int(Quality::Count); ++q) {
+            const std::vector<int> iv = compose::chordIntervals(Quality(q));
+            if (std::equal(iv.begin(), iv.end(), tones.begin(), tones.end(), [&](int a, int b) { return a == b - home; })) best = Quality(q);
+        }
+        if (c.bass >= 0) c.bass = pcOf(c.bass + turnStep(c.bass - was.key, root, mode == 1));
+        c.root = pcOf(was.key + home);
+        c.quality = best;
+    }
+    n.progression = chordNames(chords, n.key - was.key);
+    return n;
+}
+
 }  // namespace surge::beat

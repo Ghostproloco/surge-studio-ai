@@ -111,6 +111,7 @@ add_library(surge_core STATIC
     services/producer/language_read.cpp
     services/producer/similar.cpp
     services/producer/language_mix.cpp
+    services/producer/language_talk.cpp
     services/producer/language_voice.cpp
     services/producer/ear.cpp
     services/producer/replies.cpp
@@ -150,6 +151,7 @@ add_library(surge_core STATIC
     services/song/song_text.cpp
     services/song/song_sing.cpp
     services/song/song_project.cpp
+    services/song/song_recorded.cpp
     services/smartedit/smart_edit.cpp
     services/projects/templates.cpp
     services/update/update_check.cpp
@@ -414,6 +416,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_song_lyrics.cpp
         tests/unit/test_song.cpp
         tests/unit/test_song_voices.cpp
+        tests/unit/test_song_recorded.cpp
         tests/unit/test_vst3.cpp
         tests/unit/test_master.cpp
         tests/unit/test_mp3.cpp

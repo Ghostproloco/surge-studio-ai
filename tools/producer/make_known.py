@@ -25,7 +25,7 @@ def plain(text):
 
 def main():
     seen, out = set(), []
-    for path in sorted(glob.glob(os.path.join(os.environ.get('BANCOS', ROOT), "tests/data/producer_banco_*.tsv")), key=lambda p: int(re.search(r"(\d+)\.tsv", p).group(1))):
+    for path in sorted(glob.glob(os.path.join(ROOT, "tests/data/producer_banco_*.tsv")), key=lambda p: int(re.search(r"(\d+)\.tsv", p).group(1))):
         for line in open(path, encoding="utf8"):
             cell = line.rstrip("\n").split("\t")
             if line.startswith("#") or len(cell) < 4 or ">>" in cell[2]:

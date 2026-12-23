@@ -1211,7 +1211,7 @@ void windowUi(App& app, Box& b) {
     }
     ImGui::EndGroup();
     b.footH = ImGui::GetItemRectSize().y;
-    if (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) open = false;
+    if (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !keysBusy()) open = false;
     ImGui::End();
     if (!open) discard(b);
 }

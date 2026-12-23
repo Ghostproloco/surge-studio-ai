@@ -178,6 +178,8 @@ bool outroPlays(const Ctx& c, Part part, const SectionPlan& s, int bar, const Mo
 bool plays(const Ctx& c, Part part, size_t section, int bar) {
     const SectionPlan& s = c.plan.sections[section];
     if (part == Part::Fx || part == Part::Ambience) return true;
+    if (!c.r.spots.empty())   // «solo piano en la intro»: ahí suena de principio a fin
+        if (const PartPlan* const x = c.plan.find(part); x && std::any_of(c.r.spots.begin(), c.r.spots.end(), [&](const BeatSpot& r) { return r.who != BeatSpot::Quiet && spotHere(r, c.plan.sections, section) && spotNames(r, *x); })) return true;
     const Moves m = movesOf(c);
     // Sin bateria o sin melodia, lo que queda no puede callar tanto: no habria nada sonando.
     const bool thin = (c.r.noDrums && c.g.genre != Genre::Corrido) || c.r.noMelody;

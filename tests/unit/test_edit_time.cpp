@@ -123,6 +123,32 @@ constexpr int64_t kMargin = 4800;  // 100 ms alrededor de una union (cruce y sua
 
 }  // namespace
 
+// Al quitar un trozo se dice antes qué clips se van con él; al moverlo no, que solo cambia de sitio.
+TEST(edicion_quitar_un_trozo_dice_lo_que_se_va) {
+    Song s;
+    const int64_t B = Song::B;
+    std::vector<std::pair<std::string, Clip>> gone;
+    int asked = 0;
+    edit::beforeTimeDelete = [&](Project& p, const std::vector<std::pair<std::string, Clip>>& v) {
+        ++asked;
+        for (const auto& [track, c] : v) CHECK(p.findTrack(track) && p.findClip(c.id));   // todavía están
+        gone = v;
+    };
+    Project q = s.p;
+    CHECK(edit::moveTime(q, 4 * B, 8 * B, 12 * B) && asked == 0);
+    q = s.p;
+    CHECK(!edit::duplicateTime(q, 4 * B, 8 * B, 8 * B).empty() && asked == 0);
+    q = s.p;
+    CHECK(edit::deleteTime(q, 4 * B, 8 * B) && asked == 1);
+    edit::beforeTimeDelete = nullptr;
+    int takes = 0, muted = 0;
+    for (const auto& [track, c] : gone) {
+        CHECK(!c.midi && !q.findClip(c.id) && c.start >= 4 * B && c.start < 8 * B);
+        takes += track == s.voice, muted += track == s.voice && c.muted;
+    }
+    CHECK(takes >= 3 && muted >= 2);   // también las tomas calladas
+}
+
 TEST(tiempo_duplicar_un_tramo_con_todo) {
     Song s;
     const int64_t B = Song::B;

@@ -40,6 +40,18 @@ bool SongRequest::operator==(const SongRequest& o) const {
            tune == o.tune && repeatChorus == o.repeatChorus;
 }
 
+const std::vector<Singer>& singers() {
+    static const std::vector<Singer> k = {{"De mujer", "una mujer", voice::rangeForRegister("aguda")}, {"Mujer, grave", "una mujer de voz grave", {140, 185, 310}}, {"De hombre", "un hombre", {98, 139, 233}},
+                                          {"Hombre, grave", "un hombre de voz grave", voice::rangeForRegister("grave")}};
+    return k;
+}
+int singerOf(const voice::VoiceRange& v) {
+    const auto& k = singers();
+    for (size_t i = 0; i < k.size(); ++i)
+        if (k[i].range.low == v.low && k[i].range.mid == v.mid && k[i].range.high == v.high) return int(i);
+    return -1;
+}
+
 namespace {
 
 struct Phrase {
@@ -116,12 +128,12 @@ const std::vector<Phrase>& phrases() {
         };
         singer({"voz de mujer", "voz de chica", "voz femenina", "cantado por una mujer", "cantada por una mujer", "cantado por una chica", "cantada por una chica", "que cante una mujer",
                 "que cante una chica", "que la cante una mujer", "que la cante una chica", "una cantante", "cantante femenina", "voz aguda de mujer", "voz de mujer aguda", "voz femenina aguda"},
-               "Voz: de mujer", [](SongRequest& r) { r.voice = voice::rangeForRegister("aguda"); });
-        singer({"voz grave de mujer", "voz de mujer grave", "voz femenina grave"}, "Voz: de mujer, grave", [](SongRequest& r) { r.voice = {140, 185, 310}; });
+               "Voz: de mujer", [](SongRequest& r) { r.voice = singers()[0].range; });
+        singer({"voz grave de mujer", "voz de mujer grave", "voz femenina grave"}, "Voz: de mujer, grave", [](SongRequest& r) { r.voice = singers()[1].range; });
         singer({"voz de hombre", "voz de chico", "voz masculina", "cantado por un hombre", "cantada por un hombre", "cantado por un chico", "cantada por un chico", "que cante un hombre",
                 "que cante un chico", "que la cante un hombre", "que la cante un chico", "un cantante", "cantante masculino"},
-               "Voz: de hombre", [](SongRequest& r) { r.voice = {98, 139, 233}; });
-        singer({"voz grave de hombre", "voz de hombre grave", "voz masculina grave", "voz grave"}, "Voz: grave", [](SongRequest& r) { r.voice = voice::rangeForRegister("grave"); });
+               "Voz: de hombre", [](SongRequest& r) { r.voice = singers()[2].range; });
+        singer({"voz grave de hombre", "voz de hombre grave", "voz masculina grave", "voz grave"}, "Voz: grave", [](SongRequest& r) { r.voice = singers()[3].range; });
         singer({"voz aguda de hombre", "voz de hombre aguda", "voz masculina aguda"}, "Voz: de hombre, aguda", [](SongRequest& r) { r.voice = voice::rangeForRegister("media"); });
         singer({"voz aguda"}, "Voz: aguda", [](SongRequest& r) { r.voice = voice::rangeForRegister("aguda"); });
         const auto words = [](const std::string& s) { return std::count(s.begin(), s.end(), ' '); };

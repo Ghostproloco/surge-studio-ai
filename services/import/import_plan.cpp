@@ -324,29 +324,79 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
     return out;
 }
 
+namespace {
+
+// Las palabras de un nombre: "LeadVox_Dbl02" -> lead, vox, dbl, 02. Asi se compara siempre con palabras enteras.
+std::vector<std::string> nameWords(const std::string& fileName) {
+    const std::string s = composed(stemOf(fileName));
+    std::string apart;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const auto kind = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) ? 1 : std::isupper(static_cast<unsigned char>(c)) ? 2 : std::islower(static_cast<unsigned char>(c)) ? 3 : 0; };
+        const int a = i ? kind(s[i - 1]) : 0, b = kind(s[i]);
+        if (a && b && ((a == 1) != (b == 1) || (a == 3 && b == 2))) apart += ' ';
+        apart += s[i];
+    }
+    return words(plain(apart));
+}
+
+}  // namespace
+
 TrackRole roleFor(const std::string& fileName) {
-    const std::string s = plain(stemOf(fileName));
-    std::vector<std::string> w = words(s);
-    // "Voz2", "Kick01": la palabra sin el numero.
-    for (std::string& x : w)
-        while (x.size() > 1 && std::isdigit(static_cast<unsigned char>(x.back())) && !digits(x)) x.pop_back();
-    auto word = [&](std::initializer_list<const char*> list) {
-        return std::any_of(list.begin(), list.end(), [&](const char* k) { return std::find(w.begin(), w.end(), k) != w.end(); });
+    using List = std::initializer_list<const char*>;
+    const std::vector<std::string> w = nameWords(fileName);
+    std::string text = " ";
+    for (const std::string& x : w) text += x + " ";
+    const auto has = [&](List list) { return std::any_of(list.begin(), list.end(), [&](const char* k) { return text.find(std::string(" ") + k + " ") != std::string::npos; }); };  // palabras, o varias seguidas
+    // Trozos que no engañan: vocals, leadvocal, kickdrum, baterías.
+    const auto piece = [&](List list) {
+        return std::any_of(list.begin(), list.end(), [&](const std::string k) { return std::any_of(w.begin(), w.end(), [&](const std::string& x) { return x.starts_with(k) || x.ends_with(k) || x.ends_with(k + "s"); }); });
     };
-    auto part = [&](std::initializer_list<const char*> list) { return std::any_of(list.begin(), list.end(), [&](const char* k) { return s.find(k) != std::string::npos; }); };
-    if (part({"adlib", "ad-lib", "ad lib", "ad_lib"})) return TrackRole::Adlibs;
-    if (part({"doble", "double", "doblad", "dubs"}) || word({"dbl", "dub", "dbls"})) return TrackRole::Doubles;
-    if (part({"armon", "harmon", "backing", "background"}) || word({"coro", "coros", "choir", "chorus", "harm", "harms", "bgv", "bvs", "bv", "bgvs", "terceras", "tercera"})) return TrackRole::Harmonies;
-    if (part({"segunda voz", "segunda_voz", "second voc", "voz b", "voz_b"})) return TrackRole::SecondVocal;
+    // Una palabra, menos si lo que viene detrás dice que es otra cosa.
+    const auto unless = [&](const char* word, List next) {
+        for (size_t i = 0; i < w.size(); ++i)
+            if (w[i] == word && (i + 1 == w.size() || std::none_of(next.begin(), next.end(), [&](const char* n) { return w[i + 1] == n; }))) return true;
+        return false;
+    };
+    // El bajo de «Bajo la luna» no es un instrumento; el de «Bajo La menor», sí.
+    const auto bassWord = [&] {
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (w[i] != "bajo") continue;
+            const auto at = [&](size_t k) { return i + k < w.size() ? w[i + k] : std::string(); };
+            static const std::set<std::string> kUnder = {"el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "mis", "tu", "tus", "su", "sus", "este", "esta", "ese", "esa", "cero", "presion", "agua", "tierra", "lluvia", "control", "llave"},
+                                               kKey = {"menor", "mayor", "sostenido", "bemol", "m", "min", "maj"};
+            if (!kUnder.count(at(1)) || kKey.count(at(2)) || at(2).starts_with("#")) return true;
+        }
+        return false;
+    };
+    const bool sings = piece({"vocal"}) || has({"voz", "voces", "vox", "voc", "vocs", "voice", "voices", "acapella", "acappella", "capella", "cappella", "cantante", "singer"});
     // "Instrumental sin voz", "No vocals": la palabra voz no manda.
-    const bool without = part({"no voc", "no_voc", "novoc", "no-voc", "sin voz", "sin_voz", "without voc", "minus one"});
-    if (!without && (part({"vocal", "acapella", "a capella", "acappella", "lead voc"}) || word({"voz", "voces", "vox", "voc", "vocs", "cantante", "rap", "verso", "voice"}))) return TrackRole::LeadVocal;
-    if (part({"drum", "bateria", "percus", "kick", "snare", "hihat", "hi-hat", "hi hat", "cymbal", "breakbeat", "dembow"}) ||
-        word({"bombo", "caja", "hat", "hats", "hh", "ohh", "chh", "clap", "claps", "perc", "percs", "toms", "tom", "rim", "ride", "crash", "shaker", "platos", "palmas", "conga", "congas", "bongo", "timbal", "cowbell", "guira"}))
-        return TrackRole::Drums;
-    if (part({"808", "sub bass", "subbass"}) || word({"bass", "bajo", "bajos", "sub", "reese"})) return TrackRole::Bass;
-    if (word({"fx", "sfx", "ambient", "ambience", "ambiente", "ambientes", "atmos", "riser", "impact", "noise", "sweep", "foley", "efectos", "transition"})) return TrackRole::Ambience;
-    if (without || part({"instrumental"}) || word({"inst", "beat", "base", "pista", "instru", "karaoke"})) return TrackRole::Instrumental;
+    const bool without = has({"no vocal", "no vocals", "no voc", "no vocs", "no vox", "no voz", "no voice", "novocals", "sin voz", "sin voces", "sin vocal", "without vocals", "without vocal", "minus one"});
+    const bool drum = piece({"drum", "bateria", "kick", "snare", "hihat", "cymbal", "breakbeat", "dembow"}) || std::any_of(w.begin(), w.end(), [](const std::string& x) { return x.starts_with("percus"); }) ||
+                      has({"bombo", "bombos", "caja", "cajas", "redoble", "redobles", "hat", "hats", "hi hat", "hi hats", "hh", "ohh", "chh", "clap", "claps", "perc", "percs", "toms", "tom", "rim", "ride", "crash", "shaker", "platos", "palmas", "conga", "congas", "bongo", "bongos",
+                           "timbal", "timbales", "cowbell", "guira"});
+    const bool bass = has({"808", "808s", "sub", "subbass", "bass", "bajos", "reese"}) || bassWord();
+    const bool noise = has({"fx", "sfx", "ambient", "ambience", "ambiente", "ambientes", "atmos", "riser", "risers", "impact", "noise", "sweep", "foley", "efectos", "transition", "transitions"});
+    const bool backing = has({"backing track", "backing tracks", "background music"});
+    const bool base = without || backing || piece({"instrumental"}) || has({"inst", "beat", "beats", "pista", "instru", "karaoke"}) || (has({"base", "bases"}) && !has({"a base de"}));
+    const bool other = piece({"guitar", "guitarra", "piano", "synth", "violin"}) || has({"teclado", "teclados", "keys", "sinte", "sintes", "sintetizador", "pad", "pads", "cuerdas", "strings", "chelo", "cello", "trompeta", "trompetas", "trumpet", "brass", "metales", "saxo", "sax", "flauta", "flute",
+                                                                                           "campana", "campanas", "bell", "bells", "pluck", "plucks", "arp", "arpegio", "organo", "organ", "melodia", "melody", "acordeon", "marimba", "armonica", "harmonica"});
+    const bool played = drum || bass || noise || base || other;  // suena un instrumento: «coro» o «verso» dicen en qué parte
+    const bool alone = std::all_of(w.begin(), w.end(), [](const std::string& x) { return digits(x) || x == "dub" || x == "l" || x == "r"; });
+
+    if (piece({"adlib"}) || has({"ad lib", "ad libs"})) return TrackRole::Adlibs;
+    if (!drum && !bass && (std::any_of(w.begin(), w.end(), [](const std::string& x) { return x.starts_with("doblad"); }) || has({"doble", "dobles", "double", "doubles", "doubled", "dbl", "dbls", "dubs", "overdub", "overdubs"}) || (has({"dub"}) && (sings || alone))))
+        return TrackRole::Doubles;
+    if (std::any_of(w.begin(), w.end(), [](const std::string& x) { return x.starts_with("armonia") || x.starts_with("armoniz") || x.starts_with("harmony") || x.starts_with("harmoni") ? !x.starts_with("harmonic") && !x.starts_with("harmoniu") : false; }) ||
+        has({"coros", "choir", "choirs", "harm", "harms", "bgv", "bgvs", "bv", "bvs", "terceras"}) || (unless("tercera", {"toma", "version", "parte", "prueba", "mezcla", "vez", "grabacion", "idea", "pista"}) && !played) ||
+        (has({"coro", "chorus", "backing", "background"}) && (!played || (sings && !without && !backing))))
+        return TrackRole::Harmonies;
+    if (has({"segunda voz", "segundas voces", "second vocal", "second vocals", "second voice", "second vox", "voz b"})) return TrackRole::SecondVocal;
+    if (sings && !without) return TrackRole::LeadVocal;
+    if (drum) return TrackRole::Drums;
+    if (bass) return TrackRole::Bass;
+    if (noise) return TrackRole::Ambience;
+    if (base) return TrackRole::Instrumental;
+    if (!other && has({"rap", "rapeo", "verso", "versos"})) return TrackRole::LeadVocal;
     return TrackRole::Other;
 }
 

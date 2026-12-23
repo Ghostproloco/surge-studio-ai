@@ -13,6 +13,7 @@
 #include "engine/timeline/edit_time.h"
 #include "engine/timeline/midi_edit.h"
 #include "services/import/import_place.h"
+#include "services/import/import_plan.h"
 #include "services/export/join_clips.h"
 #include "services/export/wav_writer.h"
 #include "services/projects/project_io.h"
@@ -286,6 +287,44 @@ void fitTempo(App& app, const std::vector<std::string>& clipIds, double bpm) {
         measureTempo(app, ids, [&app, ids] { applyTempo(app, ids, 0); });
 }
 
+static edit::Source sourceOf(const App& app, const Clip& c) {
+    const std::string& src = edit::stretchSource(c);
+    const auto it = g_tempo.find(src);
+    const auto m = app.pool_.get(src);
+    const int64_t frames = sourceFrames(app, c);  // 0 si aun se esta cargando
+    const double named = m ? import::tempoInName(m->name) : 0;
+    return {frames > 0 ? frames : c.offset + c.length, it != g_tempo.end() && import::sure(it->second) ? it->second.bpm : named, named > 0};
+}
+edit::Paces paces(const App& app) {
+    return edit::paces(app.project_, [&](const Clip& c) { return sourceOf(app, c); });
+}
+void alignAlone(App& app) {
+    Clip* one = nullptr;
+    for (Track& t : app.project_.tracks)
+        for (Clip& c : t.clips) {
+            if (one || c.midi) return;   // hay algo mas: moverlo solo lo descuadraria
+            one = &c;
+        }
+    if (!one) return;
+    if (const auto it = g_tempo.find(edit::stretchSource(*one)); it != g_tempo.end() && it->second.ok) align(*one, it->second, app.project_);
+}
+bool correctsTempo(const App& app, double bpm, const edit::Paces& pace) {
+    return edit::correctsTempo(app.project_, bpm, pace, [&](const Clip& c) { return sourceOf(app, c); });
+}
+
+void scaleAudio(App& app, double factor, const std::vector<std::string>& ids) {
+    size_t stuck = 0;
+    for (const std::string& id : ids) {
+        Clip* const c = app.project_.findClip(id);
+        if (!c || c->midi) continue;
+        auto s = settingsOf(app, *c);
+        s.ratio *= factor;
+        if (std::fabs(s.ratio - 1) < 1e-6) s.ratio = 1;  // de vuelta en su tempo: otra vez el original
+        if (s.ratio < edit::kStretchMin || s.ratio > edit::kStretchMax || !edit::stretchClip(*c, s, sourceFrames(app, *c), hop(app))) ++stuck;
+    }
+    if (stuck) app.toast(plural(stuck, "clip no se puede estirar tanto", "clips no se pueden estirar tanto") + ": sigue igual", kYellow, 5);
+}
+
 void adoptTempo(App& app) { adoptTempo(app, app.selectedClip_); }
 
 void adoptTempo(App& app, const std::string& id, const std::string& key, bool alone) {
@@ -318,6 +357,7 @@ void adoptTempo(App& app, const std::string& id, const std::string& key, bool al
             align(*now, it->second, app.project_);
         }
         if (!key.empty()) app.project_.key = key;
+        if (alone) app.project_.heardBpm = bpm, app.project_.heardKey = key;   // no lo ha elegido nadie
         app.endEdit();
         const std::string text = "La canción va ahora a " + bpmText(bpm) + " BPM" + (key.empty() ? "" : " y en " + key) + ", como \"" + keep.name + "\"";
         if (!alone) return app.toast(text, kGreen, 5);
@@ -329,15 +369,8 @@ void adoptTempo(App& app, const std::string& id, const std::string& key, bool al
 }
 
 void scaleAudio(App& app, double factor) {
-    size_t stuck = 0;
-    for (Track& t : app.project_.tracks)
-        for (Clip& c : t.clips) {
-            if (c.midi) continue;  // sus notas ya se han movido con el tempo
-            auto s = settingsOf(app, c);
-            s.ratio *= factor;
-            if (s.ratio < edit::kStretchMin || s.ratio > edit::kStretchMax || !edit::stretchClip(c, s, sourceFrames(app, c), hop(app))) ++stuck;
-        }
-    if (stuck) app.toast(plural(stuck, "clip no se puede estirar tanto", "clips no se pueden estirar tanto") + ": sigue igual", kYellow, 5);
+    const int stuck = stretch::scaleAudio(app.project_, app.pool_, factor);
+    if (stuck) app.toast(plural(size_t(stuck), "clip no se puede estirar tanto", "clips no se pueden estirar tanto") + ": sigue igual", kYellow, 5);
 }
 
 // ---------------------------------------------------------------- Repetir, normalizar y unir
@@ -537,6 +570,13 @@ void menu(App& app, const Clip& c) {
 
 void inspector(App& app, const Clip& c) {
     const float s = app.uiScale(), w = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
+    // Botones a partes iguales: en cada fila, los que quepan enteros.
+    const auto share = [&](std::initializer_list<const char*> labels) {
+        float need = 0;
+        for (const char* l : labels) need = std::max(need, ImGui::CalcTextSize(l).x + 8 * s);
+        const float n = std::clamp(std::floor((w + gap) / (need + gap)), 1.0f, float(labels.size()));
+        return std::floor((w - (n - 1) * gap) / n);
+    };
     ImGui::Spacing();
     ImGui::PushFont(fonts().semibold);
     ImGui::TextUnformatted("Tiempo y tono");
@@ -552,13 +592,13 @@ void inspector(App& app, const Clip& c) {
             if (ImGui::Button(text, ImVec2(b4, 0))) change(app, st.text, [&](auto& x, bool) { x.semitones += st.semitones; });
             ImGui::SetItemTooltip("%s", st.text);
         }
-        const float b3 = (w - 2 * gap) / 3;
+        const float b3 = share({"Más rápido", "Más lento", "Al revés"});
         if (ImGui::Button("Más rápido", ImVec2(b3, 0))) change(app, "Al doble de velocidad", [](auto& x, bool) { x.ratio /= 2; });
         ImGui::SetItemTooltip("Al doble de velocidad: dura la mitad");
-        ImGui::SameLine();
+        sameLineIfFits(b3);
         if (ImGui::Button("Más lento", ImVec2(b3, 0))) change(app, "A la mitad de velocidad", [](auto& x, bool) { x.ratio *= 2; });
         ImGui::SetItemTooltip("A la mitad de velocidad: dura el doble");
-        ImGui::SameLine();
+        sameLineIfFits(b3);
         if (ImGui::Button("Al revés", ImVec2(b3, 0))) change(app, "Al revés", [](auto& x, bool) { x.reverse = true; });
         ImGui::PopID();
         return;
@@ -575,9 +615,10 @@ void inspector(App& app, const Clip& c) {
     }
     g_held = false;
     auto row = [&](const char* label) {
+        const float at = std::min(130 * s, ImGui::GetWindowWidth() * 0.44f);  // como el resto del Inspector
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", label);
-        ImGui::SameLine(130 * s);
+        ImGui::TextDisabled("%s", fitText(label, at - ImGui::GetStyle().WindowPadding.x - 4 * s).c_str());
+        ImGui::SameLine(at);
         ImGui::SetNextItemWidth(-1);
     };
     row("Velocidad");
@@ -587,7 +628,7 @@ void inspector(App& app, const Clip& c) {
     if (ImGui::IsItemDeactivatedAfterEdit()) change(app, "Velocidad del clip", [v = double(g_speed)](auto& x, bool midi) { if (!midi) x.ratio = 100.0 / v; });
     row("Tono");
     ImGui::BeginDisabled(now.mode == 2);
-    barSlider("##tono", &g_pitch, -24.0f, 24.0f, 0.0f, "%+.1f semitonos", ImGuiSliderFlags_AlwaysClamp);
+    barSlider("##tono", &g_pitch, -24.0f, 24.0f, 0.0f, ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize("-24.0 semitonos").x ? "%+.1f semitonos" : "%+.1f st", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemActive() && !ImGui::GetIO().WantTextInput) g_pitch = std::round(g_pitch);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip(now.mode == 2 ? "En modo Cinta el tono lo da la velocidad" : "Semitonos enteros. Ctrl + clic para escribir decimales.");
@@ -599,10 +640,10 @@ void inspector(App& app, const Clip& c) {
     if (segmented("modo", &mode, kModes, 3)) change(app, "Tipo de estirado", [mode](auto& x, bool midi) { if (!midi) x.mode = mode; });
     ImGui::SetItemTooltip("Ritmo: baterías y canciones enteras, conserva los golpes.\nVoz: voces y melodías, conserva el timbre.\nCinta: como un vinilo, más rápido es más agudo.");
 
-    const float b2 = (w - gap) / 2;
+    const float b2 = share({"Ajustar al tempo", "Del derecho"});
     if (ImGui::Button("Ajustar al tempo", ImVec2(b2, 0))) fitTempo(app);
     ImGui::SetItemTooltip("Mide el tempo del audio y lo pone a %s BPM, con su primer tiempo en el compás", bpmText(app.project_.bpm).c_str());
-    ImGui::SameLine();
+    sameLineIfFits(b2);
     if (ImGui::Button(now.reverse ? "Del derecho" : "Al revés", ImVec2(b2, 0))) change(app, "Al revés", [](auto& x, bool midi) { if (!midi) x.reverse = !x.reverse; });
 
     row("Tempo del audio");

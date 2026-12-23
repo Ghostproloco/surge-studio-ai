@@ -44,6 +44,8 @@ const char* soundPreset(Sound s, const BeatRequest& r);
 Sound soundOfPreset(const char* preset);
 // ¿Son el mismo instrumento para quien escucha? Todas las guitarras, las flautas, las campanas...
 bool sameFamily(Sound a, Sound b);
+// En minúsculas y sin tildes; los signos, como un espacio.
+std::string plainWords(const std::string& text);
 // Tonalidad con sus alteraciones de costumbre: "Sib menor" y no "La# menor".
 std::string keyText(int key, pitch::Scale scale);
 
@@ -154,11 +156,20 @@ const GrooveDef& pickGroove(const Ctx& c);
 std::string patternProblem();
 
 void pickHarmony(Ctx& c);   // tonalidad, modo, acordes y lo que dura cada uno
+// Los acordes con su nombre ("Fm Db Ab Eb"), movidos 'shift' semitonos; y unos ya escritos, llevados de un tono a otro.
+std::string chordNames(const std::vector<Chord>& chords, int shift);
+std::string transposed(const std::string& text, int from, int to, pitch::Scale scale);
+// De menor a mayor, o al revés: cuánto se mueve una nota que está 'above' semitonos por encima de la tónica cuando suena el acorde de ese grado.
+int turnStep(int above, int chordAbove, bool toMajor);
 void planMoves(Ctx& c);     // cortes y rellenos entre partes
 // Milisegundos a pulsos al tempo de la cancion.
 inline int msTicks(const Ctx& c, double ms) { return int(ms * c.plan.bpm * kTicksPerBeat / 60000.0 + 0.5); }
 // Si la parte suena en ese compas de esa seccion (el arreglo). 'bar' cuenta desde el principio de la seccion.
 bool plays(const Ctx& c, Part part, size_t section, int bar);
+// «Sin batería en los versos»: si habla de esa parte de la canción, y si nombra a esa pista.
+bool spotHere(const BeatSpot& r, const std::vector<SectionPlan>& all, size_t section);
+bool spotNames(const BeatSpot& r, const PartPlan& x);
+Sound pieceSound(int pitch);   // qué suena en esa nota de la batería: palmas, congas... Sound::Count si no es de las que se piden por su nombre
 bool asked(const BeatRequest& r, Sound s);
 bool banned(const BeatRequest& r, Sound s);
 bool moodIs(const BeatRequest& r, Mood m);

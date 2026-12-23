@@ -100,7 +100,7 @@ const FxParamInfo kRev[] = {
 
 const FxParamInfo kDly[] = {
     P("time", "Tiempo", "ms", 1, 2000, 375, S::Log),
-    C("sync", "Sincronia", 10, 6, kSyncChoices),
+    C("sync", "Sincronía", 10, 6, kSyncChoices),
     P("feedback", "Realimentación", "%", 0, 95, 35, S::Linear),
     P("pingpong", "Ping-pong", "", 0, 1, 0, S::Toggle),
     Off(P("lowcut", "Corte de graves", "Hz", 20, 2000, 200, S::Log), 20),

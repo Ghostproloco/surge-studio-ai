@@ -3,9 +3,11 @@
 #include <cmath>
 
 #include "imgui_internal.h"
+#include "dsp/pitch/pitch.h"
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
 #include "ui/components/widgets.h"
+#include "ui/key_move.h"
 #include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
@@ -70,7 +72,7 @@ static bool drawLogo(float s, bool withText = true) {  // true: se ha pulsado
 // Qué pasa con los clips al cambiar el tempo, y las otras formas de ponerlo: con golpes o el de un clip.
 void App::tempoMenu() {
     ImGui::TextDisabled("Al cambiar el tempo");
-    static const char* const kModes[] = {"Cambiar solo la cuadrícula", "Mover los clips con los compases", "Mover los clips y estirar el audio"};
+    static const char* const kModes[] = {"Cambiar solo la cuadrícula", "Mover los clips; los bucles lo siguen", "Mover los clips y estirar todo el audio"};
     for (int m : {1, 2, 0})
         if (ImGui::MenuItem(kModes[m], nullptr, settings_.tempoMode == m)) {
             settings_.tempoMode = m;
@@ -151,12 +153,57 @@ void App::keyCombo() {
     int kc = 0;
     for (int i = 0; i < IM_ARRAYSIZE(keys); ++i)
         if (project_.key == keys[i]) kc = i;
-    if (ui::combo("##key", &kc, keys, IM_ARRAYSIZE(keys))) {
-        beginEdit("Tonalidad");
-        project_.key = kc == 0 ? "" : keys[kc];
+    if (ui::combo("##key", &kc, keys, IM_ARRAYSIZE(keys))) setKey(kc == 0 ? "" : keys[kc]);
+    ImGui::SetItemTooltip("Tonalidad de la canción. Se pone sola al importar o al crear una instrumental, y aquí la cambias.\nCambiarla no mueve las notas: después puedes pasar la música a ese tono con un botón.");
+}
+
+void App::setKey(const std::string& key) {
+    const auto last = musicKey_.find(history_.topId());
+    const std::string was = last == musicKey_.end() ? project_.key : last->second;
+    beginEdit("Tonalidad");
+    project_.key = key;
+    endEdit();
+    if (producer_.stepping) return;  // el asistente ya dice lo que hace
+    musicKey_[history_.topId()] = was;
+    offerKey(was);
+}
+
+void App::offerKey(const std::string& was) {
+    const ui::KeyMove m = ui::keyMove(project_, was);
+    if (!m.any()) return;
+    const bool guess = m.heard && !m.notes;   // lo que habia puesto el programa al oir el audio: se dice sin dar por hecho que quiera moverlo
+    const bool music = (m.notes || (m.audio && m.moves())) && m.from >= 0 && (m.semitones || !m.sameMode());
+    const std::string now = pitch::keyName(m.to, m.now), there = pitch::keyName(m.to, m.from < 0 ? m.now : m.old);  // al moverla conserva su modo
+    const uint64_t step = history_.topId();
+    std::vector<std::pair<std::string, std::function<void()>>> what;
+    // La orden de siempre parte del tono en el que está la música y deja puesto el nuevo. Va en el mismo paso que la etiqueta: deshacer lo devuelve todo.
+    if (m.moves()) what.push_back({(guess ? "Que el audio pase a " : "Pasar la música a ") + there, [this, was, n = m.semitones, step, title = "Pasar la música a " + there] {
+        const std::string label = project_.key;
+        if (history_.topId() != step) beginEdit(title);
+        ++editGroup_;
+        project_.key = was;
+        std::string r;
+        const bool ok = runCommand("project.transpose " + std::to_string(n), r);
+        if (!ok) project_.key = label;
+        else musicKey_.erase(step);
+        --editGroup_;
         endEdit();
-    }
-    ImGui::SetItemTooltip("Tonalidad declarada (la detección automática llegará con el análisis de audio)");
+        toast(r, ok ? kGreen : kYellow, 5);
+    }});
+    if (m.tune) what.push_back({music ? "Solo el autotune" : "Poner el autotune en " + now, [this, m, now, step] {
+        if (history_.topId() != step) beginEdit("Tono del autotune");
+        for (Track& t : project_.tracks)
+            for (Effect& e : t.inserts)
+                if (e.type == FxType::Tune) e.params[size_t(fxp::TuneKey)] = float(m.to), e.params[size_t(fxp::TuneScale)] = float(int(m.now));
+        endEdit();
+        toast("Autotune en " + now, kGreen, 4);
+    }});
+    if ((!m.notes || guess) && what.size() > 1) std::swap(what[0], what[1]);  // con una base grabada, lo que casi siempre falta es el autotune
+    std::string text = "La tonalidad dice ahora " + now + ", pero " + (music ? "la música sigue en " + pitch::keyName(m.from, m.old) : "el autotune sigue en " + pitch::keyName(m.tuneKey, m.tuneScale)) + ".";
+    if (guess && !m.tune) text = "Tonalidad: " + now + ". El audio suena igual que antes; si lo que quieres es que cambie de tono, pásalo.";
+    if (music && !m.sameMode()) text += std::string(" De ") + (m.old == pitch::Scale::Major ? "mayor a menor" : "menor a mayor") + " no se puede pasar sola.";
+    offer(text, std::move(what), kYellow, 25);
+    toasts_.back().tag = "deshacer";
 }
 
 void App::drawSnapControl() {
@@ -226,6 +273,57 @@ void App::askSaveAs() {
     showPathPrompt_ = true;
 }
 
+void App::fileMenu() {
+    const bool hp = hasProject_;
+    if (ImGui::MenuItem("Nuevo proyecto...", platform::kIsWeb ? nullptr : ui::keys("Ctrl+N"))) showNewProject_ = true;  // en el navegador abre otra ventana
+    if (ImGui::MenuItem("Abrir proyecto...", ui::keys("Ctrl+O"))) requestOpenProject();
+    if (ImGui::MenuItem("Guardar", ui::keys("Ctrl+S"), false, hp)) saveProject();
+    if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) askSaveAs();
+    if (ImGui::MenuItem(platform::kIsWeb ? "Descargar el proyecto (.zip)..." : "Guardar una copia en ZIP...", nullptr, false, hp && !zipping_)) downloadProject();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Importar audio...", ui::keys("Ctrl+I"))) requestImportDialog();
+    if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) openWindow(&showLinks_);
+    if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Exportar la canción...", ui::keys("Ctrl+E"), false, hp)) showExport_ = true;
+    if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
+    ImGui::Separator();
+    if (!platform::kIsWeb && ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty())) platform::revealInFileManager(projectDir());
+    if (ImGui::MenuItem("Cerrar proyecto", nullptr, false, hp)) leaveProject([this] { closeProject(); });
+}
+
+void App::windowsMenu() {
+    const char* const pc = platform::kIsWeb ? "Solo en la app de PC" : nullptr;
+    const struct {
+        const char* label;
+        bool* open;
+        const char* note = nullptr;
+    } items[] = {{"Playlist", &showPlaylist_, platform::kIsWeb ? nullptr : ui::keys("F5")},
+                 {"Mezclador", &showMixer_, ui::keys("F9")},
+                 {"Piano roll", &showPianoRoll_, ui::keys("F7")},
+                 {"Navegador", &showBrowser_},
+                 {"Inspector", &showInspector_},
+                 {"Editor de efectos", &showFxEditor_},
+                 {"Historial y revisiones", &showHistory_},
+                 {"Voice Lab", &showVoiceLab_, pc},
+                 {"Audio desde enlaces", &showLinks_, pc},
+                 {"Canción desde la letra", &showSong_},
+                 {"Crear una instrumental", &showBeat_},
+                 {"SURGE TUNE (afinación)", &showTune_},
+                 {"Restaurar audio", &showRestore_},
+                 {"Separar pistas", &showStems_, pc},
+                 {"Mastering", &showMaster_},
+                 {"Voz inteligente", &showVocal_},
+                 {"SURGE PRODUCER (asistente)", &showProducer_},
+                 {"Composición (acordes, batería, melodía)", &showCompose_},
+                 {"Edición inteligente (silencios, respiraciones, golpes, dobles)", &showSmartEdit_},
+                 {"Letras", &showLyrics_},
+                 {"Apuntador (letra grande)", &showPrompter_},
+                 {"Monitor del sistema", &showMonitor_}};
+    for (const auto& w : items)
+        if (ImGui::MenuItem(w.label, w.note, *w.open)) w.open == &showPianoRoll_ ? togglePianoRoll() : toggleWindow(w.open);
+}
+
 void App::drawTopBar() {
     const float s = uiScale();
     const bool touch = phone::touch();  // una tableta: botones de 44, y en la barra, menos cosas
@@ -247,13 +345,13 @@ void App::drawTopBar() {
         // Pantallas estrechas (movil): solo transporte y acciones; el resto pasa al menu.
         const bool compact = vp->Size.x < (touch ? 1500 : 1100) * s, roomy = touch && vp->Size.x > 1000 * s;
         const bool medium = !compact && vp->Size.x < 1640 * s;  // sin estadisticas ni botones pendientes
-        const bool tiny = vp->Size.x < 520 * s;
+        const bool tiny = vp->Size.x < 520 * s, tight = medium && vp->Size.x < 1500 * s;
+        // Con sitio: un menu «Archivo» con su nombre y los botones de las tres ventanas grandes. Si no, todo detras del engranaje.
+        const bool named = !touch && vp->Size.x > 860 * s, views = named && (compact || vp->Size.x > 1240 * s);
         // Lo de la derecha (guardar, exportar y el menu) tiene que verse siempre. Lo que no quepa a la izquierda se encoge por este
         // orden: el nombre, el estado y el ajuste, que tambien esta en el menu.
         const float sp = ImGui::GetStyle().ItemSpacing.x;
-        const float rightW = compact  ? (btn + sp) * (tiny ? 3 : 5)
-                             : medium ? 12 * s + sp + (btn + sp) * 5
-                                      : 395 * s;
+        const float rightW = (views ? (btn + sp) * 3 + 7 + sp : 0) + (compact ? (btn + sp) * (tiny ? 3 : 5) : (medium ? 0 : 238 * s + sp) + (btn + sp) * 4);
         static float rest = 0, snapW = 0;  // lo que ocuparon los demas en el fotograma anterior
         const char* const state = !hasProject_ ? "" : isDirty() ? (projectFile_.empty() ? "sin guardar" : "cambios sin guardar") : saveTicket_ ? "guardando..." : projectFile_.empty() ? "sin guardar" : "guardado";
         const float stateRoom = ImGui::CalcTextSize("cambios sin guardar").x;  // siempre el mismo sitio: al guardar no se mueve ningun boton
@@ -272,7 +370,18 @@ void App::drawTopBar() {
         }
         float nameW = 0, stateW = 0, snapNow = 0;
         ImGui::SetCursorPosY((h - btn) * 0.5f);
-        if (drawLogo(s, !tiny)) showAppearance_ = !showAppearance_;
+        if (drawLogo(s, !tiny && !tight)) showAppearance_ = !showAppearance_;
+        if (named) {
+            ImGui::SameLine();
+            if (ImGui::Button("Archivo", ImVec2(0, btn))) ImGui::OpenPopup("##archivo");
+            ImGui::SetItemTooltip("Nuevo, abrir, guardar, importar y exportar");
+            ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4 * s));
+            if (ImGui::BeginPopup("##archivo")) {
+                fileMenu();
+                if (!platform::kIsWeb && ImGui::MenuItem("Salir") && requestQuit()) quitConfirmed_ = true;
+                ImGui::EndPopup();
+            }
+        }
         vsep();
 
         // Proyecto y estado de guardado.
@@ -430,7 +539,8 @@ void App::drawTopBar() {
             if (snap) {
                 const float before = ImGui::GetItemRectMax().x;
                 vsep();
-                drawSnapControl();
+                if (tight) ImGui::SetNextItemWidth(108 * s), snapCombo();  // sin su nombre: lo dice al pasar por encima
+                else drawSnapControl();
                 snapW = snapNow = ImGui::GetItemRectMax().x - before;
             }
         }
@@ -442,8 +552,7 @@ void App::drawTopBar() {
         rest = afterLast - ImGui::GetStyle().WindowPadding.x - nameW - stateW - snapNow;
         ImGui::SameLine(std::max(afterLast + 14 * s, avail - rightW));
         auto st = engine_.stats();
-        if (!compact) {
-        if (!medium) {
+        if (!compact && !medium) {  // en una ventana mas estrecha, lo del audio se lee abajo, en la barra de estado
         ImGui::PushFont(fonts().mono);
         ImGui::AlignTextToFramePadding();
         unsigned cpuCol = st.cpuLoad > 0.8f ? kRed : (st.cpuLoad > 0.5f ? kYellow : kText2);
@@ -468,7 +577,6 @@ void App::drawTopBar() {
                               "física de ida y vuelta.");
         ImGui::PopFont();
         ImGui::SameLine();
-        }
         {
             ImVec2 p = ImGui::GetCursorScreenPos();
             float hh = ImGui::GetFrameHeight();
@@ -481,8 +589,14 @@ void App::drawTopBar() {
             if (ImGui::IsItemClicked()) showAudioSettings_ = true;
         }
         ImGui::SameLine();
-        if (iconButton("gpu", Icon::Monitor, btn, showMonitor_, false, "Monitor del sistema")) showMonitor_ = !showMonitor_;
-        ImGui::SameLine();
+        }
+        if (views) {
+            if (iconButton("playlist", Icon::Playlist, btn, hp && showPlaylist_, !hp, platform::kIsWeb ? "Playlist: la lista de pistas" : "Playlist: la lista de pistas (F5)")) toggleWindow(&showPlaylist_);
+            ImGui::SameLine();
+            if (iconButton("pianoroll", Icon::Keys, btn, hp && showPianoRoll_, !hp, "Piano roll: las notas (F7)")) togglePianoRoll();
+            ImGui::SameLine();
+            if (iconButton("mixer", Icon::Mixer, btn, hp && showMixer_, !hp, "Mezclador (F9)")) toggleWindow(&showMixer_);
+            vsep();
         }
         if (compact) {
             if (iconButton("import", Icon::Plus, btn, false, false, "Importar audio")) requestImportDialog();
@@ -498,13 +612,15 @@ void App::drawTopBar() {
             if (iconButton("ai", Icon::Spark, btn, showProducer_, false,
                            "SURGE PRODUCER: pídeselo con tus palabras.\n«Sube la voz», «hazme un trap triste», «déjala lista para Spotify»...",
                            kVioletHi)) {
-                showProducer_ = !showProducer_;
+                toggleWindow(&showProducer_);
                 producer_.focusInput = showProducer_ && mayFocus();
             }
             ImGui::SameLine();
         }
-        if (iconButton("menu", Icon::Gear, btn, false, false, "Menú")) ImGui::OpenPopup("##mainmenu");
+        if (iconButton("menu", Icon::Gear, btn, false, false, named ? "Más: crear, ventanas, grabación, audio y apariencia" : "Menú")) ImGui::OpenPopup("##mainmenu");
         if (ImGui::BeginPopup("##mainmenu")) {
+            if (ImGui::MenuItem("Buscar una orden...", ui::keys("Ctrl+K"))) showCommandPalette_ = true;
+            ImGui::Separator();
             if (compact && hp) {
                 if (ImGui::MenuItem("Deshacer", nullptr, false, history_.canUndo())) undo();
                 if (ImGui::MenuItem("Rehacer", nullptr, false, history_.canRedo())) redo();
@@ -513,7 +629,6 @@ void App::drawTopBar() {
                     endSubmenu();
                 }
                 if (ImGui::MenuItem("Bucle", nullptr, project_.loopEnabled)) toggleLoop();
-                if (ImGui::MenuItem("Comandos de SURGE")) showCommandPalette_ = true;
                 ImGui::Separator();
             } else if (hp && !snap && beginSubmenu("Tempo, compás y ajuste")) {
                 drawTempoControls(true);
@@ -540,49 +655,16 @@ void App::drawTopBar() {
                 if (ImGui::MenuItem("Quitar selección", ui::keys("Esc"), false, sel)) clearClipSelection();
                 endSubmenu();
             }
-            if (ImGui::MenuItem("Nuevo proyecto...", platform::kIsWeb ? nullptr : "Ctrl+N")) showNewProject_ = true;  // en el navegador abre otra ventana
-            if (ImGui::MenuItem("Abrir proyecto...", ui::keys("Ctrl+O"))) requestOpenProject();
-            if (ImGui::MenuItem("Guardar", ui::keys("Ctrl+S"), false, hp)) saveProject();
-            if (ImGui::MenuItem("Guardar como...", nullptr, false, hp)) askSaveAs();
-            if (ImGui::MenuItem(platform::kIsWeb ? "Descargar el proyecto (.zip)..." : "Guardar una copia en ZIP...", nullptr, false, hp && !zipping_)) downloadProject();
-            if (ImGui::MenuItem("Importar audio...", ui::keys("Ctrl+I"), false, true)) requestImportDialog();
-            if (!platform::kIsWeb && ImGui::MenuItem("Audio desde enlaces...")) showLinks_ = true;
-            if (ImGui::MenuItem("Importar MIDI (.mid)...", nullptr, false, hp)) importMidiDialog();
-            if (ImGui::MenuItem("Exportar MIDI de todo el proyecto (.mid)...", nullptr, false, hp)) exportMidi("");
+            if (!named) fileMenu(), ImGui::Separator();
             if (ImGui::MenuItem("Canción desde la letra...")) openSong();
             if (ImGui::MenuItem("Crear una instrumental...")) openBeat();
             if (hp && beginSubmenu("Nueva pista de instrumento")) {
                 instrumentMenu();
                 endSubmenu();
             }
-            if (ImGui::MenuItem("Exportar...", ui::keys("Ctrl+E"), false, hp)) showExport_ = true;
-            if (!platform::kIsWeb && ImGui::MenuItem("Abrir carpeta del proyecto", nullptr, false, !projectFile_.empty()))
-                platform::revealInFileManager(projectDir());
-            if (ImGui::MenuItem("Cerrar proyecto", nullptr, false, hp)) leaveProject([this] { closeProject(); });
             ImGui::Separator();
             if (beginSubmenu("Ventanas")) {
-                ImGui::MenuItem("Playlist", nullptr, &showPlaylist_);
-                ImGui::MenuItem("Navegador", nullptr, &showBrowser_);
-                ImGui::MenuItem("Inspector", nullptr, &showInspector_);
-                ImGui::MenuItem("Mezclador", nullptr, &showMixer_);
-                ImGui::MenuItem("Editor de efectos", nullptr, &showFxEditor_);
-                ImGui::MenuItem("Historial y revisiones", nullptr, &showHistory_);
-                ImGui::MenuItem("Voice Lab", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showVoiceLab_);
-                ImGui::MenuItem("Audio desde enlaces", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showLinks_);
-                ImGui::MenuItem("Canción desde la letra", nullptr, &showSong_);
-                ImGui::MenuItem("Crear una instrumental", nullptr, &showBeat_);
-                ImGui::MenuItem("SURGE TUNE (afinación)", nullptr, &showTune_);
-                ImGui::MenuItem("Restaurar audio", nullptr, &showRestore_);
-                ImGui::MenuItem("Separar pistas", platform::kIsWeb ? "Solo en la app de PC" : nullptr, &showStems_);
-                ImGui::MenuItem("Mastering", nullptr, &showMaster_);
-                ImGui::MenuItem("Voz inteligente", nullptr, &showVocal_);
-                ImGui::MenuItem("SURGE PRODUCER (asistente)", nullptr, &showProducer_);
-                ImGui::MenuItem("Composición (acordes, batería, melodía)", nullptr, &showCompose_);
-                ImGui::MenuItem("Edición inteligente (silencios, respiraciones, golpes, dobles)", nullptr, &showSmartEdit_);
-                ImGui::MenuItem("Piano roll", nullptr, &showPianoRoll_);
-                ImGui::MenuItem("Letras", nullptr, &showLyrics_);
-                ImGui::MenuItem("Apuntador (letra grande)", nullptr, &showPrompter_);
-                ImGui::MenuItem("Monitor del sistema", nullptr, &showMonitor_);
+                windowsMenu();
                 endSubmenu();
             }
             if (beginSubmenu("Espacio de trabajo")) {
@@ -657,7 +739,7 @@ void App::drawTopBar() {
             if (ImGui::MenuItem("Acerca de SURGE STUDIO AI")) showAbout_ = true;
             if (platform::kIsWeb) {
                 if (ImGui::MenuItem("Descargar versión completa para Windows")) platform::openUrl(kWindowsDownloadUrl);
-            } else if (ImGui::MenuItem("Salir")) {
+            } else if (!named && ImGui::MenuItem("Salir")) {
                 if (requestQuit()) quitConfirmed_ = true;
             }
             ImGui::EndPopup();
@@ -704,13 +786,16 @@ void App::drawStatusBar() {
             ImGui::TextColored(vec(kText2), "%d Hz  |  %zu %s  |  %s", project_.sampleRate, project_.tracks.size(), project_.tracks.size() == 1 ? "pista" : "pistas",
                                formatTime(double(project_.contentEnd()) / project_.sampleRate).c_str());
         auto jobs = jobs_.active();
+        // Lo que el asistente hace por tramos (escuchar la canción y luego cada toma) lleva una sola barra, como en su ventana.
+        const std::string whole = producer_.autoRunning ? producer_.whole : "";
         for (auto& j : jobs) {
+            const bool part = !whole.empty() && j.label.rfind(whole.substr(0, whole.find(' ')), 0) == 0;
             ImGui::SameLine();
             ImGui::TextDisabled(" | ");
             ImGui::SameLine();
-            ImGui::TextUnformatted(j.label.c_str());
+            ImGui::TextUnformatted(part ? whole.c_str() : j.label.c_str());
             ImGui::SameLine();
-            ImGui::ProgressBar(float(j.progress), ImVec2(110 * s, ImGui::GetTextLineHeight()));
+            ImGui::ProgressBar(float(part ? producer_.from + producer_.part * j.progress : double(j.progress)), ImVec2(110 * s, ImGui::GetTextLineHeight()));
         }
         if (!statusLine_.empty()) {
             ImGui::SameLine(0, 20 * s);

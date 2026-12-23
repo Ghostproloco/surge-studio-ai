@@ -10,6 +10,7 @@
 #include "services/export/exporter.h"
 #include "services/producer/mix_moves.h"
 #include "ui/app.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
@@ -64,7 +65,8 @@ std::vector<moves::Span> spans(const std::vector<sections::Block>& v) {
     for (const sections::Block& b : v) out.push_back({b.from, b.to});
     return out;
 }
-bool drums(const Track& t) { return t.role == TrackRole::Drums || (t.isInstrument() && t.instrument.type == InstrumentType::Drums); }
+bool drums(const Track& t) { return t.role == TrackRole::Drums || (t.isInstrument() && isDrumMap(t.instrument.type)); }
+bool noTone(const Track& t) { return drums(t) || (t.isInstrument() && t.instrument.type == InstrumentType::Fx); }   // en las transiciones cada nota es otro efecto, no un tono
 
 }  // namespace
 
@@ -405,16 +407,7 @@ void App::producerCommands() {
             if (Track* t = project_.findTrack(id)) t->volumeDb = std::clamp(t->volumeDb + float(db), -60.0f, 6.0f), ++n;
         return say(n > 0, n ? dB(db) + " en " + std::to_string(n) + (n == 1 ? " pista" : " pistas") : "No están esas pistas");
     });
-    onTrack("track.instrument", "Cambiar el instrumento de la pista", "guitarra, piano, 808...", "Cambiar instrumento", [=, this](auto& id, auto& a) {
-        Track* t = project_.findTrack(id);
-        InstrumentType type = InstrumentType::Synth;
-        const InstrumentPreset* sound = nullptr;
-        if (!t->isInstrument()) return say(false, "«" + t->name + "» es audio grabado: no se le puede cambiar el instrumento");
-        if (!findInstrument(a, type, sound)) return say(false, "No hay un instrumento que se llame «" + a + "»");
-        t->instrument.type = type;
-        t->instrument.params = sound ? sound->params : instrumentDefaults(type);
-        return say(true, "«" + t->name + "» suena ahora con " + (sound ? sound->name : instrumentInfo(type).name));
-    });
+    onTrack("track.instrument", "Cambiar el instrumento de la pista", "guitarra, piano, 808...", "Cambiar instrumento", [this](auto& id, auto& a) { return moves::setInstrument(project_, id, a); });
 
     // ---- Clips ----
     commands_.push_back({"track.select_clips", "Elegir todos los clips de la pista, o de varias", "[id|id]", [=, this](const std::string& a, std::string& r) {
@@ -457,10 +450,17 @@ void App::producerCommands() {
         if (!needProject(r)) return false;
         if (!number(a, v) || std::lround(v) == 0 || std::fabs(v) > 12) return r = "Indica de -12 a 12 semitonos", false;
         const int n = int(std::lround(v));
+        if (song::Song s; song::currentSong(project_, s)) {   // una canción desde la letra se mueve entera, con su receta: si no, su melodía parecería cambiada a mano
+            const int key = ((s.key + n) % 12 + 12) % 12;
+            beginEdit("Tono de la canción");
+            const bool ok = song::rekey(project_, pool_, {n, key, s.scale == pitch::Scale::Major, false, true}, {n, false});
+            endEdit();
+            return r = !ok ? "No se ha podido cambiar el tono" : (n > 0 ? "Subida " : "Bajada ") + std::to_string(std::abs(n)) + (std::abs(n) == 1 ? " semitono" : " semitonos"), ok;
+        }
         const Strs was = selectedClipIds();
         Strs ids;
         for (const Track& t : project_.tracks)
-            if (!drums(t))
+            if (!noTone(t))
                 for (const Clip& c : t.clips) ids.push_back(c.id);
         if (ids.empty()) return r = "No hay nada que cambiar de tono", false;
         beginEdit("Tono de la canción");
@@ -476,7 +476,7 @@ void App::producerCommands() {
         for (Track& t : project_.tracks)   // el autotune sigue a la canción
             for (Effect& e : t.inserts)
                 if (e.type == FxType::Tune) e.params[fxp::TuneKey] = float(turn(int(std::lround(e.params[fxp::TuneKey]))));
-        if (beat::BeatRequest q; beat::currentRequest(project_, q) && q.key >= 0) q.key = turn(q.key), project_.beat.recipe = beat::requestToText(q);
+        if (beat::BeatRequest q; beat::currentRequest(project_, q) && q.key >= 0) project_.beat.recipe = beat::requestToText(beat::inKey(q, turn(q.key)));
         endEdit();
         return r = (n > 0 ? "Subida " : "Bajada ") + std::to_string(std::abs(n)) + (std::abs(n) == 1 ? " semitono" : " semitonos"), true;
     }});
@@ -529,6 +529,17 @@ void App::producerCommands() {
         return v.empty() ? say(false, error) : moves::gain(project_, id, spans(v), std::clamp(db, -60.0, 12.0));
     };
     onTrack("section.gain", "Subir o bajar la pista en una parte de la canción", "2 Estribillo", "Volumen por partes", gains);
+    onTrack("section.restore", "Que la pista vuelva a sonar en las partes en las que se calló (sin parte: en todas)", "Verso|Verso 2", "Volver a oírla en esa parte", [=, this](auto& id, auto& a) {
+        std::string error;
+        std::vector<moves::Span> where;
+        if (a.empty()) where = spans(sections::list(project_));
+        else where = spans(partsOf(*this, a, error));
+        if (where.empty() && a.empty()) where.push_back({0, project_.contentEnd()});
+        if (where.empty()) return say(false, error);
+        if (Track* const t = project_.findTrack(id); t && t->mute) t->mute = false;
+        const moves::Result m = moves::restore(project_, id, where);
+        return say(true, m.ok ? "Vuelve a sonar" : "Ya sonaba ahí");
+    });
     onProject("section.gain_all", "Subir o bajar una parte entera de la canción", "2 Estribillo", "Volumen por partes", [gains](auto& a) { return gains({}, a); });
     onProject("section.solo", "Que en una parte de la canción suenen solo unas pistas", "id|id Puente", "Una parte con menos pistas", [=, this](auto& a) {
         const size_t sp = a.find(' ');
@@ -562,8 +573,8 @@ void App::producerCommands() {
         double v = 0;
         return number(a, v) ? std::clamp(v, 0.2, 60.0) : def;
     };
-    onProject("song.fade_in", "Que la canción entre poco a poco", "segundos", "Entrada poco a poco", [=, this](auto& a) { return moves::fadeIn(project_, seconds(a, 3)); });
-    onProject("song.fade_out", "Que la canción se vaya apagando al final", "segundos", "Final poco a poco", [=, this](auto& a) { return moves::fadeOut(project_, seconds(a, 6)); });
+    onProject("song.fade_in", "Que la canción entre poco a poco (por defecto 3)", "segundos", "Entrada poco a poco", [=, this](auto& a) { return moves::fadeIn(project_, seconds(a, 3)); });
+    onProject("song.fade_out", "Que la canción se vaya apagando al final (por defecto 6)", "segundos", "Final poco a poco", [=, this](auto& a) { return moves::fadeOut(project_, seconds(a, 6)); });
     onProject("song.trim_start", "Quitar el silencio del principio de la canción", "", "Quitar silencio del principio", [this](auto&) { return moves::trimStart(project_, pool_); });
     onProject("song.trim_end", "Quitar el silencio del final de la canción", "", "Quitar silencio del final", [this](auto&) { return moves::trimEnd(project_, pool_); });
 
@@ -610,9 +621,9 @@ void App::producerCommands() {
         return r = "Canción nueva", hasProject_;
     }});
 
-    commands_.push_back({"project.save_as", "Guardar la canción con otro nombre (en otra carpeta; la de antes se queda)", "nombre", [=, this](const std::string& a, std::string& r) {
+    commands_.push_back({"project.save_as", "Guardar como: la canción con otro nombre (la de antes se queda)", "nombre, opcional", [=, this](const std::string& a, std::string& r) {
         if (!needProject(r)) return false;
-        if (a.empty()) return r = "Falta el nombre", false;
+        if (a.empty()) return producer_.stepping ? (r = "Falta el nombre", false) : (askSaveAs(), true);
         if (!saveProjectAs(settings_.projectsDir, a)) return r = "No se ha podido guardar", false;
         return r = "Guardada como «" + a + "»", true;
     }});
@@ -664,17 +675,14 @@ void App::producerCommands() {
     }});
 
     // ---- Ventanas que no tenían orden ----
-    const auto window = [this](const char* name, const char* label, bool App::*shown, const char* id) {
-        commands_.push_back({name, label, "", [this, shown, id, label](const std::string&, std::string& r) {
-            this->*shown = true;
-            ImGui::SetWindowFocus(id);
-            return r = label, true;
-        }});
+    const auto window = [this](const char* name, const char* label, bool App::*shown) {
+        commands_.push_back({name, label, "", [this, shown, label](const std::string&, std::string& r) { return openWindow(&(this->*shown)), r = label, true; }});
     };
-    window("view.mixer", "Mostrar el mezclador", &App::showMixer_, "Mezclador###mixer");
-    window("view.inspector", "Mostrar el Inspector", &App::showInspector_, "Inspector###inspector");
-    window("view.browser", "Mostrar el navegador de archivos", &App::showBrowser_, "Navegador###browser");
-    window("view.history", "Mostrar el historial y las revisiones", &App::showHistory_, "Historial###history");
+    window("view.playlist", "Mostrar la Playlist: la lista de pistas", &App::showPlaylist_);
+    window("view.mixer", "Mostrar el mezclador", &App::showMixer_);
+    window("view.inspector", "Mostrar el Inspector", &App::showInspector_);
+    window("view.browser", "Mostrar el navegador de archivos", &App::showBrowser_);
+    window("view.history", "Mostrar el historial y las revisiones", &App::showHistory_);
 
     // ---- Un trozo de la canción por su tiempo ----
     // "80 81 s id|id": de dónde a dónde, en segundos o en compases, y qué pistas. "fin": hasta el final. Sin pistas: todas.
@@ -756,6 +764,27 @@ void App::producerCommands() {
     });
 
     // ---- Tomas, grupos y preguntas ----
+    onTrack("take.choose", "Elegir qué toma suena", "número de la toma", "Elegir la toma", [=, this](auto& id, auto& a) {
+        const Track* const t = project_.findTrack(id);
+        const Clip* const seen = project_.findClip(selectedClip_);
+        std::string group = seen && std::any_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) { return c.id == seen->id; }) ? seen->takeGroup : std::string();
+        if (group.empty())
+            for (const Clip& c : t->clips)
+                if (!c.takeGroup.empty()) group = c.takeGroup;   // las últimas que se grabaron
+        if (group.empty()) return say(false, "En «" + t->name + "» no hay varias tomas entre las que elegir");
+        const int want = std::atoi(a.c_str());
+        int most = 0;
+        Strs those;
+        for (const Clip& c : t->clips)
+            if (c.takeGroup == group) {
+                most = std::max(most, c.takeNo);
+                if (c.takeNo == want) those.push_back(c.id);
+            }
+        if (those.empty()) return say(false, "Ahí hay " + std::to_string(most) + (most == 1 ? " toma" : " tomas") + ": dime un número del 1 al " + std::to_string(most));
+        for (const std::string& c : those) edit::chooseTake(project_, c);
+        selectedClip_ = those[0];
+        return say(true, "Suena la toma " + std::to_string(want));
+    });
     onTrack("take.delete", "Borrar la última toma grabada en la pista; vuelve a sonar la de antes", "", "Borrar la última toma", [=, this](auto& id, auto&) {
         const Track* const t = project_.findTrack(id);
         // La del grupo que se está mirando: al grabar, la toma nueva queda elegida.
@@ -802,9 +831,129 @@ void App::producerCommands() {
         std::string text = platform::kIsWeb ? "«" + project_.name + "» se guarda en este navegador, y en ningún otro sitio. Para tenerla fuera, dime «guárdala en un ZIP»."
                            : projectFile_.empty() ? "Todavía no la has guardado. Dime «guárdala como Verano» y la guardo en " + settings_.projectsDir + "."
                                                   : "La canción está guardada aquí: " + projectFile_;
+        if (!projectFile_.empty()) text += dirty_ ? "\nLo último que has cambiado todavía no: dime «guarda»." : "\nY está todo guardado, hasta lo último.";
         const auto out = std::find_if(export_.results.rbegin(), export_.results.rend(), [](const ExportResult& x) { return x.ok; });
         if (out != export_.results.rend() && !platform::kIsWeb) text += "\nLo último que has exportado: " + pathToUtf8(out->path);
         return producerSay(text, 0), r = "Dicho", true;
+    }});
+
+    // ---- El nombre, otra canción, la carpeta, empezar de cero y cerrar ----
+    onProject("project.rename", "Cambiar el nombre de la canción", "nombre", "Cambiar el nombre", [=, this](auto& a) {
+        if (a.empty() || a.size() > 200) return say(false, "Escribe el nombre nuevo");
+        if (a == project_.name) return say(false, "Ya se llama así");
+        project_.name = a;
+        return say(true, "Ahora se llama «" + a + "»");
+    });
+    commands_.push_back({"project.open_recent", "Abrir una de las últimas canciones por su nombre", "nombre", [this](const std::string& a, std::string& r) {
+        const std::string want = producerNormalize(a);
+        for (const std::string& file : settings_.recentProjects)
+            if ((!hasProject_ || file != projectFile_) && producerNormalize(pathToUtf8(pathFromUtf8(file).stem())) == want) return switchProject(std::string(file)), r = "Abrir «" + a + "»", true;
+        return r = "No veo ninguna que se llame «" + a + "» entre las últimas", false;
+    }});
+    commands_.push_back({"project.folder", "Abrir la carpeta de la canción, o la de lo último que se ha exportado", "", [=, this](const std::string&, std::string& r) {
+        if (!needProject(r)) return false;
+        if (platform::kIsWeb) return r = "En el navegador no hay carpeta: descarga la canción para tenerla fuera", false;
+        const auto out = std::find_if(export_.results.rbegin(), export_.results.rend(), [](const ExportResult& x) { return x.ok; });
+        const std::string dir = out != export_.results.rend() ? pathToUtf8(out->path.parent_path()) : projectFile_.empty() ? settings_.projectsDir : projectDir();
+        platform::revealInFileManager(dir);
+        return r = "Abierta: " + dir, true;
+    }});
+    onProject("mixer.reset", "Dejar la mezcla de cero: sin efectos ni mastering y con los volúmenes a 0 dB. Lo grabado no se toca", "", "Mezcla de cero", [=, this](auto&) {
+        Strs ours;   // lo que ha hecho el programa ya viene equilibrado: sin sus volúmenes no sonaría a nada
+        for (const auto& [part, id] : project_.beat.tracks) ours.push_back(id);
+        for (const auto& [part, id] : project_.song.tracks) ours.push_back(id);
+        int n = 0, kept = 0;
+        for (Track& t : project_.tracks) {
+            if (std::find(ours.begin(), ours.end(), t.id) != ours.end()) {
+                ++kept;
+                continue;
+            }
+            const std::string id = t.id;
+            const bool fx = moves::removeFx(project_, id, "todos").ok;
+            Track& now = *project_.findTrack(id);
+            n += fx || now.volumeDb != 0 || now.pan != 0;
+            now.volumeDb = now.pan = 0;
+        }
+        n += project_.masterVolumeDb != 0 || project_.mastering.active;
+        project_.masterVolumeDb = 0;
+        ++editGroup_;
+        masteringRemove();
+        --editGroup_;
+        return n ? say(true, std::string("Mezcla de cero") + (kept ? ". Lo que ha hecho el programa se queda como estaba" : "")) : say(false, kept ? "No hay nada que quitar: la música de SURGE ya viene equilibrada, y esa no la toco" : "No hay efectos ni volúmenes que quitar");
+    });
+    commands_.push_back({"producer.undo_all", "Deshacer todo lo que ha hecho el asistente en esta canción", "", [=, this](const std::string&, std::string& r) {
+        if (!needProject(r)) return false;
+        const std::vector<uint64_t> steps = producer_.talk.steps();
+        const auto left = [&] { return std::any_of(steps.begin(), steps.end(), [&](uint64_t s) { return history_.has(s); }); };
+        int mine = 0, yours = 0;
+        while (left() && history_.canUndo()) {
+            const uint64_t top = history_.topId();
+            const bool own = std::find(steps.begin(), steps.end(), top) != steps.end();
+            size_t n = 1;   // mezclar y masterizar son dos pasos de un solo cambio
+            for (const ProducerMsg& m : producer_.log)
+                if (own && m.undoTop == top) n = std::max<size_t>(1, m.undoSteps);
+            ++(own ? mine : yours);
+            for (; n > 0 && history_.canUndo(); --n) undo();
+        }
+        if (!mine) return r = "No queda ningún cambio mío que deshacer", false;
+        r = "Deshecho: " + std::to_string(mine) + (mine == 1 ? " cambio" : " cambios");
+        if (yours) producerSay(yours == 1 ? "Para llegar ahí he deshecho también un cambio tuyo que iba en medio. Con «rehaz» vuelve." : "Para llegar ahí he deshecho también " + std::to_string(yours) + " cambios tuyos que iban en medio. Con «rehaz» vuelven, de uno en uno.", 0);
+        return true;
+    }});
+    commands_.push_back({"app.quit", "Cerrar el programa (con cambios sin guardar, pregunta antes)", "", [this](const std::string&, std::string& r) {
+        if (platform::kIsWeb) return r = "Se cierra con la pestaña del navegador", false;
+        requestQuit();
+        return r = "Cerrar el programa", true;
+    }});
+
+    // ---- Voces solo en una parte, y grabar solo un trozo ----
+    onProject("vocal.parts_in", "Que los dobles o los coros que se acaban de crear suenen solo en unas partes", "Estribillo|Estribillo 2", "Voces por partes", [=, this](auto& a) {
+        std::string error;
+        std::vector<moves::Span> in = spans(partsOf(*this, a, error)), out;
+        if (in.empty()) return say(false, error);
+        std::sort(in.begin(), in.end(), [](const moves::Span& x, const moves::Span& y) { return x.from < y.from; });
+        int64_t at = 0;
+        for (const moves::Span& s : in) {
+            if (s.from > at) out.push_back({at, s.from});
+            at = std::max(at, s.to);
+        }
+        if (at < project_.contentEnd()) out.push_back({at, project_.contentEnd()});
+        int n = 0;
+        for (const std::string& id : vocal_.partsTracks)
+            if (project_.findTrack(id)) n += out.empty() || moves::gain(project_, id, out, -60).ok;
+        return n ? say(true, "Suenan solo ahí") : say(false, "No hay voces recién creadas");
+    });
+    onProject("vocal.parts_level", "Subir o bajar los dobles o los coros que se acaban de crear", "-3", "Volumen de las voces nuevas", [=, this](auto& a) {
+        double db = 0;
+        if (!number(a, db) || db < -40 || db > 12) return say(false, "Escribe cuántos dB: «-3»");
+        int n = 0;
+        for (const std::string& id : vocal_.partsTracks)
+            if (Track* t = project_.findTrack(id)) t->volumeDb = std::clamp(t->volumeDb + float(db), -60.0f, 6.0f), ++n;
+        return n ? say(true, db < 0 ? "Más bajas" : "Más altas") : say(false, "No hay voces recién creadas");
+    });
+    commands_.push_back({"record.span", "Grabar solo un trozo de la canción en la pista elegida: empieza un poco antes y para solo", "45 65 (segundos)", [=, this](const std::string& a, std::string& r) {
+        double from = 0, to = 0;
+        std::string rest;
+        if (!needTrack(r)) return false;
+        if (!numberFirst(a, from, rest) || !number(rest, to) || from < 0 || to <= from) return r = "Escribe desde qué segundo y hasta cuál: «45 65»", false;
+        if (rec_.active) return r = "Ya se está grabando", false;
+        if (project_.loopEnabled) beginEdit("Bucle"), project_.loopEnabled = false, endEdit();   // en bucle grabaría vuelta tras vuelta
+        if (!punchBack_) punchBack_ = Punch{project_.punchIn, project_.punchOut, project_.punchEnabled};   // la próxima vez que se grabe, sin límites: ver recordTick
+        project_.punchIn = int64_t(std::llround(from * project_.sampleRate)), project_.punchOut = int64_t(std::llround(to * project_.sampleRate)), project_.punchEnabled = true;
+        armTrack(selectedTrack_, true);
+        toggleRecord();
+        const bool asking = micWait_ > 0;   // en el navegador, mientras pide permiso, empieza después
+        r = rec_.active ? "Grabando solo ese trozo" : asking ? "Permite el micrófono y empieza a grabar solo" : "No se pudo empezar a grabar";
+        return rec_.active || asking;
+    }});
+
+    // ---- La voz y su base ----
+    commands_.push_back({"beat.fit_voice", "Que la base dure lo mismo que la voz: quita lo que sobra detrás, o repite lo que falta", "", [this](const std::string&, std::string& r) { return beatui::lastAsVoice(*this, r); }});
+    commands_.push_back({"voice.nudge", "Mover la voz un pelo: una semicorchea antes o después", "-1|1", [=, this](const std::string& a, std::string& r) {
+        double n = 0;
+        if (!needProject(r)) return false;
+        if (!number(a, n) || std::lround(n) == 0 || std::fabs(n) > 16) return r = "Escribe -1 para una semicorchea antes, o 1 para una después", false;
+        return beatui::nudgeVoice(*this, int(std::lround(n)), r);
     }});
 }
 

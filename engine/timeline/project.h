@@ -301,6 +301,8 @@ struct SongInfo {
     std::string recipe;    // vacia = el proyecto no tiene ninguna
     int64_t start = 0;     // donde empieza (muestras)
     std::string melodyId;  // pista MIDI con la melodia y su letra
+    std::string choirId;   // y la de los coros, callada: para quien la canta el mismo
+    std::string asideId;   // donde queda, callada, la voz de la persona de los versos que ya no estan
     std::vector<std::pair<std::string, std::string>> tracks;  // voz ("principal", "coro-alto"...) -> id de su pista de audio
     std::vector<std::string> busIds;
     std::vector<std::string> media;   // los audios que ha cantado el programa: lo demás que haya en esas pistas es de la persona
@@ -322,6 +324,9 @@ struct Project {
     int timeSigNum = 4;
     int timeSigDen = 4;
     std::string key;           // tonalidad declarada por el usuario
+    // Lo que puso el programa al oir lo que se importaba. Mientras 'key' y 'bpm' sigan siendo esos, nadie los ha elegido.
+    std::string heardKey;
+    double heardBpm = 0;
     float masterVolumeDb = 0.0f;
     // Pinchazo automatico (1.3): al grabar solo se cambia [punchIn, punchOut); antes suena el preroll.
     bool punchEnabled = false;

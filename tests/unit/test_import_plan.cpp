@@ -250,3 +250,23 @@ TEST(importar_ordena_como_una_persona) {
     CHECK(!im::naturalLess("a", "a"));
     CHECK(im::naturalLess("007.wav", "8.wav"));
 }
+
+TEST(importar_compara_palabras_enteras) {
+    const std::pair<const char*, TrackRole> kCases[] = {
+        // Lo que se cuela al buscar trozos: «voz b» en «voz balada», «808» en una fecha, «doble» en «redoble», «armon» en «armónica».
+        {"Mi voz balada.wav", TrackRole::LeadVocal}, {"voz buena.wav", TrackRole::LeadVocal}, {"Mi voz.wav", TrackRole::LeadVocal}, {"voz b.wav", TrackRole::SecondVocal}, {"Voz_B_90bpm.wav", TrackRole::SecondVocal},
+        {"AUD-20230808-WA0012.mp3", TrackRole::Other}, {"redoble final.wav", TrackRole::Drums}, {"Armónica.wav", TrackRole::Other}, {"repercusion.wav", TrackRole::Other},
+        // Nombres de verdad.
+        {"bajo la luna.wav", TrackRole::Other}, {"Bajo cero.mp3", TrackRole::Other}, {"Bajo La menor 90bpm.wav", TrackRole::Bass}, {"bajo.wav", TrackRole::Bass}, {"Bajo verso.wav", TrackRole::Bass}, {"808Bass.wav", TrackRole::Bass}, {"Double bass.wav", TrackRole::Bass},
+        {"coro final.wav", TrackRole::Harmonies}, {"Coros.wav", TrackRole::Harmonies}, {"Guitarra coro.wav", TrackRole::Other}, {"Drums chorus.wav", TrackRole::Drums}, {"armonías agudas.wav", TrackRole::Harmonies}, {"Tercera voz.wav", TrackRole::Harmonies}, {"Tercera toma voz.wav", TrackRole::LeadVocal},
+        {"adlibs 2.wav", TrackRole::Adlibs}, {"Ad libs estribillo.wav", TrackRole::Adlibs},
+        {"voz principal doblada.wav", TrackRole::Doubles}, {"Doblaje voz.wav", TrackRole::LeadVocal}, {"doble bombo.wav", TrackRole::Drums}, {"Vox_Dub_L.wav", TrackRole::Doubles}, {"dub techno.wav", TrackRole::Other},
+        {"guitarrazo.wav", TrackRole::Other}, {"verso 1.wav", TrackRole::LeadVocal}, {"Piano verso.wav", TrackRole::Other},
+        {"LeadVocal.wav", TrackRole::LeadVocal}, {"KickDrum01.wav", TrackRole::Drums}, {"Grabación de voz 3.m4a", TrackRole::LeadVocal}, {"Voice 003.m4a", TrackRole::LeadVocal},
+        {"beat de rap.mp3", TrackRole::Instrumental}, {"Rap tema 2.wav", TrackRole::LeadVocal}, {"Backing track.mp3", TrackRole::Instrumental}, {"base reggaeton.mp3", TrackRole::Instrumental}, {"a base de besos.mp3", TrackRole::Other},
+        {"subo subo.wav", TrackRole::Other}, {"Dembow 95.wav", TrackRole::Drums}, {"Percusión.wav", TrackRole::Drums}, {"hi-hat.wav", TrackRole::Drums}};
+    for (const auto& [name, role] : kCases) {
+        if (im::roleFor(name) != role) std::printf("  %s -> %s\n", name, trackRoleName(im::roleFor(name)));
+        CHECK(im::roleFor(name) == role);
+    }
+}

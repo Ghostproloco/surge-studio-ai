@@ -17,4 +17,8 @@ std::shared_ptr<AudioBuffer> renderClip(const AudioBuffer& source, const ClipStr
 // Se decide por el tipo de pista, que es lo que sabe quien la creo.
 int modeForRole(TrackRole role);
 
+// Todo el audio de la cancion dura 'factor' veces mas: el tempo ha cambiado con el (edit::scaleTempo mueve lo demas). Devuelve cuantos clips no dan mas de
+// si; esos siguen igual.
+int scaleAudio(Project& p, const MediaPool& pool, double factor);
+
 }  // namespace surge::stretch

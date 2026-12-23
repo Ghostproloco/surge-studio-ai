@@ -55,7 +55,7 @@ Letra	D	ponle nombre a la cancion que no se me ocurre ninguno	? && =título lo p
 Letra	S	ahora que la cante mi propia voz la que entrene	^-: song\.sing\s*$ && seguro
 Tempo_tono	D	va muy rapido no me da tiempo a respirar	^-: project\.(speed|set_tempo) 8[0-7]$
 Tempo_tono	J	bajale hasta 88 bpms nomas	^-: beat\.create a 88 bpm$ || ^-: project\.(speed|set_tempo) 88$
-Tempo_tono	D	ponlo en noventa y cinco >> no mejor cien	^-: project\.set_tempo 100$ && seguro
+Tempo_tono	D	ponlo en noventa y cinco >> no mejor cien	^-: project\.speed 100$ && seguro
 Tempo_tono	D	aque velocidad va esto y en que nota esta	^-: producer\.listen (tempo|tono)$ && =90 BPM y en La menor
 Tempo_tono	D	no llego alos agudos bajame la musica un tono y medio >> otro medio tono mas	^Beat: clip\.pitch -4$ && ^Bajo: clip\.pitch -4$ && ^Guitarra: clip\.pitch -4$ && ^Piano: clip\.pitch -4$	^-: project\.set_key Fm$
 Tempo_tono	D	subele medio tono al ultimo estribillo	? && =en la canción entera && [Subir toda la canción] ^-: project\.transpose 1$
@@ -107,7 +107,7 @@ Grabar	D	esa toma es una mierda borrala y otra vez	^Voz: take\.delete\s*$ && ^Vo
 Grabar	D	grabame desde el segundo coro	^-: section\.go Estribillo 2$ && ^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$
 Grabar	D	me oigo con retraso en los cascos	^-: audio\.devices\s*$ && =latencia
 Grabar	D	el micro no pilla nada	^-: audio\.devices\s*$
-Grabar	D	ponme el clic pa no perderme	^-: record\.metronome\s*$ && seguro
+Grabar	D	ponme el clic pa no perderme	^-: record\.metronome on$ && seguro
 Grabar	D	quiero grabar varias tomas seguidas y quedarme la mejor	^-: time\.loop 0 fin$ && ^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && =Cada vuelta es una toma
 Grabar	D	repite me el estribillo en bucle que voy a ensayar	^-: section\.loop Estribillo$ && seguro
 Grabar	D	dale plei desde el puente	^-: section\.go Puente$ && ^-: transport\.play\s*$ && seguro
@@ -157,7 +157,7 @@ Seguir	J	otro beat igual que este pero menos cargado	^-: beat\.create .*parecida
 Seguir	J	mas perreo	^-: beat\.create .*ritmo.*$ && seguro
 Seguir	S	dame otra frase	? && =La letra la pones tú && [Abrir la letra] ^-: song\.open\s*$
 Seguir	S	dame otra frase >> esa no	? && =yo no propongo versos
-Seguir	D	ponlo en noventa y cinco	^-: project\.set_tempo 95$ && seguro
+Seguir	D	ponlo en noventa y cinco	^-: project\.speed 95$ && seguro
 Seguir	D	no llego alos agudos bajame la musica un tono y medio	^Beat: clip\.pitch -3$ && ^Bajo: clip\.pitch -3$ && ^Guitarra: clip\.pitch -3$ && ^Piano: clip\.pitch -3$ && =voz se queda	^-: project\.set_key F#m$
 Seguir	D	los dobles fuera no me gustan	^Dobles: (track\.mute on|track\.delete\s*)$
 Seguir	J	quiero un saxo de fondo	? && =No tengo saxofón && [trompeta] ^-: beat\.create añade trompeta$

@@ -29,8 +29,11 @@ bool hasDigit(const std::string& s) {
     return std::any_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
 }
 
+constexpr const char kOptional[] = ", opcional";
+
 // El valor es un numero (dB, bpm, tiempo, tramo) o un texto libre (nombre, estilo).
-bool numericHint(const std::string& hint) {
+bool numericHint(std::string hint) {
+    if (hint.ends_with(kOptional)) hint.resize(hint.size() - (sizeof kOptional - 1));
     return hasDigit(hint) || hint == "dB" || hint == "bpm" || hint == "valor" || hint == "ms ms" || hint == "m:ss";
 }
 
@@ -61,12 +64,23 @@ int wordScore(const std::string& q, const std::vector<std::string>& label, const
     return best;
 }
 
+// «abrir canción desde la letra», «ver mezclador»: en las que abren una ventana, el verbo no dice nada más.
+bool opens(const std::string& w) {
+    static const char* const k[] = {"abrir", "abre", "abreme", "mostrar", "muestra", "muestrame", "ver", "ventana", "panel"};
+    return std::any_of(std::begin(k), std::end(k), [&](const char* x) { return w == x; });
+}
+
 bool filler(const std::string& w) {
     static const char* const k[] = {"a", "al", "de", "del", "el", "en", "la", "las", "lo", "los", "un", "una", "y", "con", "por"};
     return std::any_of(std::begin(k), std::end(k), [&](const char* x) { return w == x; });
 }
 
 }  // namespace
+
+bool opensWindow(const std::string& name) {
+    static const char* const k[] = {"song.open", "beat.create", "media.links", "audio.devices", "voice.library", "voice.train", "render.export"};
+    return name.rfind("view.", 0) == 0 || std::any_of(std::begin(k), std::end(k), [&](const char* x) { return name == x; });
+}
 
 std::vector<CommandHit> searchCommands(const std::string& query, const std::vector<CommandText>& all,
                                        const std::vector<std::string>& recent) {
@@ -99,13 +113,18 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
         const std::vector<std::string> label = foldedWords(c.label), id = foldedWords(c.name), also = foldedWords(commandAlso(c.name));
         // Se quita lo minimo del final para que sea el valor: primero nada, luego una palabra, luego dos...
         const size_t most = c.argHint.empty() ? 0 : raw.size() - 1;
-        for (size_t k = 0; k <= most; ++k) {
+        // «tema claro», «añadir efecto delay»: si la última palabra es uno de sus valores, ya está dicho cuál.
+        const std::vector<std::string> options = commandOptions(c.argHint);
+        const auto option = [&](const std::string& w, bool whole) { return std::any_of(options.begin(), options.end(), [&](const std::string& o) { return whole ? o == w : o.rfind(w, 0) == 0; }); };
+        const bool said = raw.size() > 1 && option(producerNormalize(raw.back()), true);
+        for (size_t k = said ? 1 : 0; k <= most; ++k) {
             int sum = 0, used = 0;
             bool ok = true;
             for (size_t j = 0; j + k < raw.size() && ok; ++j)
                 for (const std::string& q : foldedWords(raw[j])) {
                     if (filler(q) && raw.size() > 1) continue;
-                    const int p = wordScore(q, label, id, also);
+                    int p = wordScore(q, label, id, also);
+                    if (p == 0 && opens(q) && opensWindow(c.name)) p = 4;
                     ok = ok && p > 0;
                     sum += p;
                     ++used;
@@ -117,11 +136,14 @@ std::vector<CommandHit> searchCommands(const std::string& query, const std::vect
                 value += (value.empty() ? "" : " ") + raw[j];
                 number = number && hasDigit(raw[j]);
             }
-            if (k > 0 && numericHint(c.argHint) && !number) break;  // "volumen hola": no es un valor
+            const bool chosen = said && k == 1;
+            if (k > 0 && !chosen && numericHint(c.argHint) && !number) break;  // "volumen hola": no es un valor
+            if (k > 0 && !options.empty() && !option(producerNormalize(raw[raw.size() - k]), false)) break;   // ni «hola» un efecto
             // A igualdad, antes la frase corta. Una palabra tomada como valor cuenta en contra: si otra orden las explica todas
             // ("crear pista vocal"), es esa y no un bus llamado "pista vocal".
-            int score = 100 * sum / used + 20 * used - (number ? 15 : 400) * int(k) - int(std::min<size_t>(label.size(), 14));
-            if (k == 0 && foldedWords(query) == label) score += 5000;  // su nombre, entero
+            int score = 100 * sum / used + 20 * used - (number ? 15 : chosen ? -250 : 400) * int(k) - int(std::min<size_t>(label.size(), 14));
+            if (const std::vector<std::string> q = foldedWords(query); k == 0 && q == label) score += 5000;  // su nombre, entero
+            else if (k == 0 && q.size() > 1 && q.size() < label.size() && std::equal(q.begin(), q.end(), label.begin())) score += 150;  // o como empieza: "guardar como"
             out.push_back({int(i), value, score});
             break;
         }
@@ -144,8 +166,36 @@ std::vector<std::string> commandOptions(const std::string& argHint) {
     return out;
 }
 
+std::string defaultValue(const CommandText& c) {
+    constexpr const char kSays[] = "por defecto ";
+    size_t at = c.label.find(kSays);
+    if (at == std::string::npos) return {};
+    at += sizeof kSays - 1;
+    return c.label.substr(at, c.label.find_first_of("),.;", at) - at);
+}
+
+bool valueOptional(const CommandText& c) {
+    return c.argHint.starts_with("[") || c.argHint.ends_with(kOptional) || c.label.find("opcional") != std::string::npos || !defaultValue(c).empty();
+}
+
+std::vector<CommandValue> commandValues(const CommandText& c, const std::string& typed) {
+    std::vector<CommandValue> rows;
+    const std::vector<std::string> options = commandOptions(c.argHint);
+    const std::string usual = defaultValue(c), want = producerNormalize(typed);
+    const size_t from = typed.find_first_not_of(' ');
+    if (from == std::string::npos && valueOptional(c)) rows.push_back({usual.empty() ? "Sin valor" : usual, usual.empty() ? "" : "si no escribes nada", c.name});
+    for (const std::string& o : options)
+        if ((from != std::string::npos || o != usual) && producerNormalize(o).find(want) != std::string::npos) rows.push_back({o, "", c.name + " " + o});
+    if (rows.empty() && from != std::string::npos) {  // si no vale, la orden dice que se puede poner
+        const std::string value = typed.substr(from, typed.find_last_not_of(' ') + 1 - from);
+        rows.push_back({value, "", c.name + " " + value});
+    }
+    return rows;
+}
+
 const char* commandAlso(const std::string& name) {
     static const struct { const char *name, *words; } k[] = {
+        {"project.save_as", "copia duplicar renombrar"},
         {"clip.delete", "eliminar quitar suprimir"},
         {"track.delete", "eliminar borrar"},
         {"time.delete", "borrar eliminar trozo compases"},
@@ -180,6 +230,8 @@ const char* commandAlso(const std::string& name) {
         {"view.appearance", "tema claro oscuro ajustes"},
         {"view.lights", "leds"},
         {"beat.create", "beat base trap reggaeton drill hacer"},
+        {"beat.fit_voice", "acortar alargar duracion instrumental beat"},
+        {"voice.nudge", "adelantar atrasar retrasar tarde pronto tiempo destiempo"},
         {"song.open", "generar crear hacer letra"},
         {"voice.train", "clonar entrenamiento rvc"},
         {"voice.convert", "cambiar"},
@@ -210,6 +262,10 @@ const char* commandShortcut(const std::string& name) {
         {"project.save", "Ctrl+S"},  {"transport.play", "Espacio"}, {"transport.loop", "L"},  {"clip.split", "S"},
         {"clip.duplicate", "Ctrl+D"}, {"clip.import", "Ctrl+I"},    {"render.export", "Ctrl+E"}, {"record.toggle", "Ctrl+R"},
         {"history.undo", "Ctrl+Z"},  {"history.redo", "Ctrl+Y"},    {"track.mute", "M"},      {"clip.delete", "Supr"},
+#ifndef __EMSCRIPTEN__
+        {"view.playlist", "F5"},  // en el navegador, F5 recarga la pagina
+#endif
+        {"view.pianoroll", "F7"},    {"view.mixer", "F9"},
     };
     for (const auto& x : k)
         if (name == x.name) return x.keys;

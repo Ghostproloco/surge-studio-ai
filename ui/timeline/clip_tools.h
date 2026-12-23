@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dsp/analysis/tempo_key.h"
+#include "engine/timeline/clip_grid.h"
 #include "engine/timeline/clip_stretch.h"
 
 namespace surge {
@@ -37,6 +38,10 @@ void adoptTempo(App& app, const std::string& clipId, const std::string& key = {}
 void rememberTempo(const std::string& mediaId, const analysis::TempoResult& tempo);
 // Todo el audio de la cancion dura 'factor' veces mas (el tempo cambia con el audio). Entre beginEdit y endEdit.
 void scaleAudio(App& app, double factor);
+void scaleAudio(App& app, double factor, const std::vector<std::string>& ids);  // solo esos clips
+edit::Paces paces(const App& app);  // cuales van con el tempo de la cancion
+void alignAlone(App& app);  // el unico audio de la cancion: su primer golpe, en un compas
+bool correctsTempo(const App& app, double bpm, const edit::Paces& pace);  // quien escribe ese tempo esta corrigiendo lo que midio el programa
 void repeat(App& app, int times);
 int64_t repeatEvery(const App& app);  // cada cuanto caen las copias de lo elegido
 void normalize(App& app, float peakDb = -1.0f);

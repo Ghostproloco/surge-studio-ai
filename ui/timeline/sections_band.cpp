@@ -201,7 +201,7 @@ std::vector<Block> list(const Project& p) {
 }
 
 std::string remove(Project& p, const Block& b) {
-    if (edit::beforeTimeEdit) edit::beforeTimeEdit(p);
+    if (edit::beforeTimeEdit) edit::beforeTimeEdit(p, {b.from, b.to});
     const int64_t bar = std::llround(p.samplesPerBar());
     const bool room = edit::leadIn(p, b.to) > b.from && b.to - b.from > bar;
     edit::deleteTime(p, b.from, room ? b.to - bar : b.to);
@@ -212,7 +212,7 @@ std::string remove(Project& p, const Block& b) {
 }
 
 int64_t makeRoom(Project& p, const Block& b) {
-    if (edit::beforeTimeEdit) edit::beforeTimeEdit(p);
+    if (edit::beforeTimeEdit) edit::beforeTimeEdit(p, {b.from, b.to});
     if (edit::leadIn(p, b.from) <= 0) return 0;
     const int64_t bar = std::llround(p.samplesPerBar());
     return edit::insertTime(p, 0, bar) ? bar : 0;
@@ -363,10 +363,11 @@ void draw(App& app, ImDrawList* dl, const View& v) {
             } else if (copy || to < b.from || to > b.to) {
                 app.beginEdit((copy ? "Copiar: " : "Mover: ") + b.name);
                 std::vector<std::string> ids;
+                const int64_t room = to == 0 ? makeRoom(P, b) : 0;   // si la voz entra antes de su compás, que quepa
                 if (copy)
-                    ids = edit::duplicateTime(P, b.from, b.to, to);
+                    ids = edit::duplicateTime(P, b.from + room, b.to + room, to + room);
                 else
-                    edit::moveTime(P, b.from, b.to, to);
+                    edit::moveTime(P, b.from + room, b.to + room, to + room);
                 app.endEdit();
                 if (copy) app.setClipSelection(ids);
                 app.toast((copy ? "Copiada: " : "Movida: ") + printable(b.name), kGreen, 3);

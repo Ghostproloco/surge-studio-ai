@@ -198,14 +198,14 @@ std::vector<Candidate> tempoCandidates(const Onsets& on) {
     return peaks;
 }
 
-// Afina el tempo (+-1,5 %) con los golpes de todo el audio en 1, 2 y 4 veces el tiempo.
-double refineTempo(const Onsets& on, double bpm0, double seconds) {
+// Afina el tempo (+-1,5 %) con los golpes de todo el audio en 1, 2 y 4 veces el tiempo. 'coarse': solo para compararlo con otros.
+double refineTempo(const Onsets& on, double bpm0, double seconds, bool coarse = false) {
     auto score = [&](double bpm) {
         const double f = bpm / 60;
         return std::abs(component(on.all, f, on.fps)) + std::abs(component(on.all, 2 * f, on.fps)) +
                1.5 * std::abs(component(on.all, 4 * f, on.fps));
     };
-    const double step = std::max(0.004, 60.0 / seconds / 24);
+    const double step = std::max(0.004, 60.0 / seconds / (coarse ? 10 : 24));
     double best = bpm0, bestScore = -1;
     for (double b = bpm0 * 0.985; b <= bpm0 * 1.015; b += step)
         if (const double s = score(b); s > bestScore) {
@@ -218,6 +218,29 @@ double refineTempo(const Onsets& on, double bpm0, double seconds) {
         if (den < 0) best += std::clamp(0.5 * h * (a - c) / den, -h, h);
     }
     return best;
+}
+
+// Cuantos golpes caen en la rejilla de ese tempo: en los tiempos y en las corcheas y semicorcheas, o en los tresillos si los tiempos tambien se marcan. Un 3-3-2 (drill, dembow)
+// se repite cada tres semicorcheas, y a la autocorrelacion le parece otro tempo, a 2/3 del de verdad: ahi casi no cae ninguno.
+double gridSupport(const Onsets& on, double bpm) {
+    const auto c = [&](int k) { return std::abs(component(on.all, k * bpm / 60, on.fps)); };
+    const double one = c(1), three = c(3);
+    return one + std::max(c(2) + 1.5 * c(4), one > 0.25 * three ? three + 1.5 * c(6) : 0.0);
+}
+
+// Las lecturas que se sostienen, de la mejor a la peor, con el tempo sin afinar.
+std::vector<Candidate> standing(const Onsets& on, const std::vector<Candidate>& peaks, double seconds) {
+    std::vector<Candidate> some;   // las distintas: alrededor de un tempo hay varios picos seguidos
+    for (const Candidate& p : peaks)
+        if (some.size() < 6 && p.score > 0.25 * peaks[0].score && std::none_of(some.begin(), some.end(), [&](const Candidate& x) { return std::fabs(x.bpm / p.bpm - 1) < 0.015; })) some.push_back(p);
+    if (some.size() < 2) return some;
+    std::vector<double> support;
+    for (const Candidate& p : some) support.push_back(gridSupport(on, refineTempo(on, p.bpm, seconds, true)));
+    const double top = *std::max_element(support.begin(), support.end());
+    std::vector<Candidate> out;
+    for (size_t i = 0; i < some.size(); ++i)
+        if (support[i] >= 0.4 * top) out.push_back(some[i]);
+    return out;
 }
 
 // Cuanto cambia el acorde en cada tiempo respecto al anterior (0..1), agrupado por su posicion en el compas.
@@ -281,10 +304,11 @@ TempoResult detectTempo(const float* mono, int64_t frames, int sr, const Progres
     };
     Onsets on;
     if (!findOnsets(mono, n, sr, on, part(0.0f, 0.6f))) return r;
-    const std::vector<Candidate> peaks = tempoCandidates(on);
+    std::vector<Candidate> peaks = tempoCandidates(on);
     if (peaks.empty() || peaks[0].score <= 0) return r;
     if (progress && !progress(0.65f)) return r;
     const double seconds = double(on.size()) / on.fps;
+    peaks = standing(on, peaks, seconds);
     r.bpmRaw = r.bpm = refineTempo(on, peaks[0].bpm, seconds);
     // Se redondea solo si con el tempo redondo el audio entero se desvia menos de 0,12 tiempos (0,06 si es medio).
     const double beats = seconds * r.bpmRaw / 60;
@@ -331,12 +355,11 @@ TempoResult detectTempo(const float* mono, int64_t frames, int sr, const Progres
     while (downbeat < on.firstSound - beat / 8) downbeat += 4 * beat;
     r.firstDownbeat = std::max(0.0, downbeat);
 
-    // Confianza: cuanto gana a la mejor lectura que no es la misma a mitad, doble, tresillo...
+    // Confianza: cuanto gana a la mejor lectura que tambien se sostiene y no es la misma a la mitad o al doble. A 2/3 seria otro tempo: si las dos valen, no se sabe.
     double rival = 0;
     for (size_t i = 1; i < peaks.size() && rival <= 0; ++i) {
         bool related = false;
-        for (double q : {0.5, 2.0, 2.0 / 3, 1.5, 4.0 / 3, 0.75})
-            related = related || std::fabs(peaks[i].bpm / peaks[0].bpm - q) < 0.03;
+        for (double q : {0.5, 2.0}) related = related || std::fabs(peaks[i].bpm / peaks[0].bpm - q) < 0.03;
         if (!related) rival = peaks[i].score;
     }
     r.confidence =

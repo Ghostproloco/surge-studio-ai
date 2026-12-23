@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <utility>
 
@@ -747,8 +748,76 @@ bool moreButton(const char* id) {
     return hit;
 }
 
+static int g_toolFrame = -10;
+static bool g_busy = false;
+bool toolHasKeys() { return ImGui::GetFrameCount() - g_toolFrame <= 1; }
+void keysTick() { g_busy = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup); }
+bool keysBusy() { return g_busy; }
+
+static void floats(bool* open) {
+    if (ImGui::IsWindowDocked() || !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
+    g_toolFrame = ImGui::GetFrameCount();
+    if (open && !g_busy && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) *open = false;
+}
+
+// Las pestañas de las ventanas acopladas. Si no caben con su nombre, la de delante lo conserva y las demás se quedan con su icono; el nombre sale al
+// pasar por encima. Va delante de Begin, y al destruirse lo dibuja: la barra de pestañas ya está hecha cuando empieza la ventana.
+namespace {
+class Tab {
+public:
+    Tab(const char* name, Icon icon) : label(name), icon_(icon) {
+        const char* const id = std::strstr(name, "###");
+        if (!id) return;
+        const ImGuiWindow* const w = ImGui::FindWindowByName(name);
+        name_ = names()[ImHashStr(name)] = std::string(name, id);
+        if (!w || !w->DockIsActive || !w->DockNode || !w->DockNode->TabBar) return;
+        bare_ = w->Name[0] == ' ';  // así está dibujada en este fotograma
+        if (!w->DockTabIsVisible && crowded(*w->DockNode->TabBar)) label = std::string("   ") + id;
+    }
+    bool* open(bool* o) const { return label[0] == ' ' ? nullptr : o; }  // la que lleva solo el icono, sin su aspa: así queda sitio para el nombre de la de delante
+    void draw() const {
+        const ImGuiWindow* const w = ImGui::GetCurrentWindow();
+        if (!bare_ || !w->DockIsActive || !w->DockNode || !w->DockNode->TabBar || !w->DockNode->HostWindow) return;
+        ImGuiTabBar& bar = *w->DockNode->TabBar;
+        const ImGuiTabItem* const t = ImGui::TabBarFindTabByID(&bar, w->TabId);
+        if (!t || t->Width < 6) return;
+        const float s = ImGui::GetFontSize() / 15.0f, x = bar.BarRect.Min.x + std::floor(t->Offset - bar.ScrollingAnim);
+        const ImVec2 a(x, bar.BarRect.Min.y), b(x + t->Width, bar.BarRect.Max.y);
+        const bool over = ImGui::GetHoveredID() == t->ID;
+        ImDrawList* const dl = w->DockNode->HostWindow->DrawList;
+        dl->PushClipRect(a, b, false);
+        drawIcon(dl, icon_, ImVec2(a.x + std::min(t->Width * 0.5f, bar.FramePadding.x + 9 * s), (a.y + b.y) * 0.5f), 14 * s, col(over ? kText : kText2));
+        dl->PopClipRect();
+        if (over && ImGui::GetCurrentContext()->HoveredIdTimer > 0.15f) ImGui::SetTooltip("%s", name_.c_str());
+    }
+    std::string label;
+
+private:
+    static std::map<ImGuiID, std::string>& names() {
+        static std::map<ImGuiID, std::string> all;
+        return all;
+    }
+    static bool crowded(const ImGuiTabBar& bar) {  // con los nombres enteros, se vean o no: si no, parpadearía
+        float all = 0;
+        for (const ImGuiTabItem& t : bar.Tabs) {
+            const auto it = names().find(t.Window ? t.Window->ID : 0);
+            all += ImGui::TabItemCalcSize(it != names().end() ? it->second.c_str() : t.Window ? t.Window->Name : "", true).x + ImGui::GetStyle().ItemInnerSpacing.x;
+        }
+        return all > bar.BarRect.GetWidth();
+    }
+    std::string name_;
+    Icon icon_;
+    bool bare_ = false;
+};
+}  // namespace
+
 bool beginPanel(const char* name, bool* open, Icon icon, ImGuiWindowFlags flags) {
-    return phone::on() ? phone::begin(name, open, icon, flags) : ImGui::Begin(name, open, flags);
+    if (phone::on()) return phone::begin(name, open, icon, flags);
+    const Tab tab(name, icon);
+    const bool vis = ImGui::Begin(tab.label.c_str(), tab.open(open), flags);
+    tab.draw();
+    if (flags & ImGuiWindowFlags_NoDocking) floats(open);
+    return vis;
 }
 
 bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindowFlags flags) {
@@ -774,10 +843,13 @@ bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindow
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * s, 8 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 12 * s));
+    const Tab tab(name, icon);
     ImGui::PushFont(fonts().semibold);
-    const bool vis = ImGui::Begin(name, open, flags | ImGuiWindowFlags_NoCollapse);  // plegada no hay nada que diga como abrirla
+    const bool vis = ImGui::Begin(tab.label.c_str(), tab.open(open), flags | ImGuiWindowFlags_NoCollapse);  // plegada no hay nada que diga como abrirla
     ImGui::PopFont();
+    tab.draw();
     ImGui::PopStyleVar(4);
+    floats(open);
     if (!vis || ImGui::IsWindowDocked()) return vis;
     const ImGuiWindow* w = ImGui::GetCurrentWindow();
     const ImRect tb = w->TitleBarRect();
@@ -808,8 +880,16 @@ bool inputText(const char* id, std::string* text, const char* hint) {
 
 static constexpr ImGuiInputTextFlags kLines = ImGuiInputTextFlags_Multiline;  // aqui la pista gris se ve tambien en las de varias lineas
 
+// Con Escape, ImGui deja el texto como estaba al entrar en el cuadro. En un nombre está bien; con una letra se perdía entera. En las de varias líneas
+// solo suelta el teclado.
+static bool leftByEscape() { return ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false); }
+
 bool inputMultiline(const char* id, std::string* text, ImVec2 size, const char* hint) {
-    return ImGui::InputTextEx(id, hint, text->data(), int(text->capacity()) + 1, size, kLines | ImGuiInputTextFlags_CallbackResize, growText, text);
+    const std::string was = *text;
+    const bool changed = ImGui::InputTextEx(id, hint, text->data(), int(text->capacity()) + 1, size, kLines | ImGuiInputTextFlags_CallbackResize, growText, text);
+    if (!leftByEscape()) return changed;
+    *text = was;
+    return false;
 }
 
 // Dear ImGui (esta version) no parte lineas en las cajas de texto. Se hace cambiando espacios por saltos: son los mismos
@@ -875,6 +955,7 @@ bool inputPhrase(const char* id, std::string* text, ImVec2 size, const char* hin
                                           kLines | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_CallbackAlways |
                                               ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_NoHorizontalScroll | (bars ? ImGuiInputTextFlags_CallbackCharFilter : 0),
                                           keep, &d);
+    if (leftByEscape()) return false;
     if (enter && space && mayFocus()) ImGui::SetKeyboardFocusHere(-1);
     std::replace(d.text.begin(), d.text.end(), '\n', ' ');
     *text = d.text;

@@ -95,7 +95,14 @@ void keepInside(Clip& c) {
 
 }  // namespace
 
-void (*beforeTimeEdit)(Project&) = nullptr;
+std::function<void(Project&, const std::vector<int64_t>& at)> beforeTimeEdit, afterTimeEdit;
+std::function<void(Project&, const std::vector<std::pair<std::string, Clip>>& gone)> beforeTimeDelete;
+
+// Al quitar o mover una parte no se toca.
+bool setAside(const Project& p, const Track& t) {
+    if (p.song.asideId.empty() || t.id.empty()) return false;
+    return t.id == p.song.asideId || (t.mute && t.name.rfind(std::string(kAsideTrack) + " ", 0) == 0);
+}
 
 int64_t leadIn(const Project& p, int64_t at) {
     int64_t most = 0;
@@ -110,7 +117,7 @@ int splitAllAt(Project& p, int64_t at) {
     for (const Track& t : p.tracks)
         for (const Clip& c : t.clips) {
             const int64_t spill = spillOf(p, c);
-            if (at - c.start > spill && c.end() - at > spill) ids.push_back(c.id);
+            if (at - c.start > spill && c.end() - at > spill && !setAside(p, t)) ids.push_back(c.id);
         }
     for (const std::string& id : ids) splitClip(p, id, at);
     return int(ids.size());
@@ -118,10 +125,11 @@ int splitAllAt(Project& p, int64_t at) {
 
 bool insertTime(Project& p, int64_t at, int64_t len) {
     if (len <= 0 || at < 0) return false;
-    if (beforeTimeEdit) beforeTimeEdit(p);
+    if (beforeTimeEdit) beforeTimeEdit(p, {at});
     const int64_t step = secondsToSamples(p, kAutoStepSec);
     splitAllAt(p, at);
     for (Track& t : p.tracks) {
+        if (setAside(p, t)) continue;
         for (Clip& c : t.clips)
             if (isAfter(p, c, at)) c.start += len;
         eachLane(t, [&](const std::string&, Points& v) {
@@ -151,13 +159,22 @@ bool insertTime(Project& p, int64_t at, int64_t len) {
     return true;
 }
 
-bool deleteTime(Project& p, int64_t from, int64_t to) {
+// 'keep': lo que se va no se pierde, porque se va a poner en otro sitio.
+static bool takeOut(Project& p, int64_t from, int64_t to, bool keep) {
     if (to <= from || from < 0) return false;
-    if (beforeTimeEdit) beforeTimeEdit(p);
+    if (beforeTimeEdit) beforeTimeEdit(p, {from, to});
     const int64_t len = to - from, step = secondsToSamples(p, kAutoStepSec);
     splitAllAt(p, from);
     splitAllAt(p, to);
+    if (!keep && beforeTimeDelete) {
+        std::vector<std::pair<std::string, Clip>> gone;
+        for (const Track& t : p.tracks)
+            for (const Clip& c : t.clips)
+                if (!c.midi && !setAside(p, t) && isAfter(p, c, from) && !isAfter(p, c, to)) gone.emplace_back(t.id, c);
+        if (!gone.empty()) beforeTimeDelete(p, gone);
+    }
     for (Track& t : p.tracks) {
+        if (setAside(p, t)) continue;
         std::erase_if(t.clips, [&](const Clip& c) { return isAfter(p, c, from) && !isAfter(p, c, to); });
         for (Clip& c : t.clips)
             if (isAfter(p, c, to)) c.start -= len, keepInside(c);
@@ -191,8 +208,11 @@ bool deleteTime(Project& p, int64_t from, int64_t to) {
     if (p.loopEnd <= p.loopStart) p.loopEnabled = false;
     if (p.punchOut <= p.punchIn) p.punchEnabled = false;
     joinSeams(p, from);
+    if (!keep && afterTimeEdit) afterTimeEdit(p, {from});
     return true;
 }
+
+bool deleteTime(Project& p, int64_t from, int64_t to) { return takeOut(p, from, to, false); }
 
 TimeRange copyTime(const Project& src, int64_t from, int64_t to) {
     TimeRange r;
@@ -203,6 +223,7 @@ TimeRange copyTime(const Project& src, int64_t from, int64_t to) {
     splitAllAt(p, to);
     r.length = to - from;
     for (Track& t : p.tracks) {
+        if (setAside(p, t)) continue;
         TimeRange::Content x;
         x.trackId = t.id;
         for (const Clip& c : t.clips)
@@ -284,20 +305,23 @@ std::vector<std::string> pasteTime(Project& p, const TimeRange& r, int64_t at, b
 }
 
 std::vector<std::string> duplicateTime(Project& p, int64_t from, int64_t to, int64_t at) {
-    if (beforeTimeEdit) beforeTimeEdit(p);
+    if (beforeTimeEdit) beforeTimeEdit(p, {from, to, at});
     const TimeRange r = copyTime(p, from, to);
     if (r.length <= 0 || !insertTime(p, at, r.length)) return {};
-    return pasteTime(p, r, at, true);
+    const std::vector<std::string> ids = pasteTime(p, r, at, true);
+    if (afterTimeEdit) afterTimeEdit(p, {at, at + r.length});
+    return ids;
 }
 
 bool moveTime(Project& p, int64_t from, int64_t to, int64_t dest) {
     if (to <= from || from < 0 || dest < 0 || (dest >= from && dest <= to)) return false;
-    if (beforeTimeEdit) beforeTimeEdit(p);
+    if (beforeTimeEdit) beforeTimeEdit(p, {from, to, dest});
     const TimeRange r = copyTime(p, from, to);
-    deleteTime(p, from, to);
+    takeOut(p, from, to, true);
     const int64_t at = dest > from ? dest - r.length : dest;
     insertTime(p, at, r.length);
     pasteTime(p, r, at, false);
+    if (afterTimeEdit) afterTimeEdit(p, {at, at + r.length, at <= from ? from + r.length : from});   // donde se ha puesto, y de donde se ha quitado
     return true;
 }
 

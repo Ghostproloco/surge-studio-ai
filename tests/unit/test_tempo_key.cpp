@@ -19,7 +19,7 @@ struct Beat {
     int sr = 48000;
 };
 
-// style: dembow, house, trap, boombap o pads (sin bateria). lead: silencio antes del compas 1.
+// style: dembow, house, trap, drill (platos en 3-3-2), boombap o pads (sin bateria). lead: silencio antes del compas 1.
 Beat makeBeat(const std::string& style, double bpm, int key, bool minor, double lead, double seconds, int sr,
               unsigned seed, double swing = 0, double cents = 0) {
     std::mt19937 rng(seed);
@@ -71,7 +71,8 @@ Beat makeBeat(const std::string& style, double bpm, int key, bool minor, double 
             for (int i = 0; i < 4; ++i) tone(t0 + i * beat, beat * 0.5, root + 24, 0.05, 6, 3);
             continue;
         }
-        for (int s : {0, 6, 10}) tone(at(s), beat * 0.75, root - 12, 0.3, 2.5, 3);
+        const std::vector<int> three{0, 3, 6, 8, 11, 14};   // 3-3-2
+        for (int s : style == "drill" ? three : std::vector<int>{0, 6, 10}) tone(at(s), beat * 0.75, root - 12, 0.3, 2.5, 3);
         if (style == "dembow") {
             for (int s : {0, 4, 8, 12}) kick(at(s));
             for (int s : {3, 6, 11, 14}) snare(at(s));
@@ -82,6 +83,12 @@ Beat makeBeat(const std::string& style, double bpm, int key, bool minor, double 
             kick(at(0));
             kick(at(n % 2 ? 7 : 10));
             snare(at(8));
+        } else if (style == "drill") {
+            kick(at(0));
+            if (n % 2) kick(at(10));
+            snare(at(8)), snare(at(n % 2 ? 11 : 14));
+            for (int s : three) hat(at(s)), hat(at(s)), tone(at(s), beat * 0.4, root + 24, 0.06, 6, 4);
+            continue;
         } else {
             for (int s : {0, 7, 10}) kick(at(s));
             for (int s : {4, 12}) snare(at(s));
@@ -121,6 +128,17 @@ TEST(tempo_y_primer_tiempo_de_beats_con_bateria) {
         CHECK_NEAR(downbeatError(r, c.lead, c.bpm), 0.0, 0.02);
         CHECK(r.confidence > 0.3f);
     }
+}
+
+// Los platos en 3-3-2 se repiten cada tres semicorcheas: antes se leía a 2/3 (un drill a 142, a 93), y se daba por bueno.
+TEST(tempo_de_un_drill_y_un_trap_no_sale_a_dos_tercios) {
+    for (const char* style : {"drill", "trap"})
+        for (double bpm : {133.0, 142.0, 151.0}) {
+            const auto r = tempoOf(makeBeat(style, bpm, 10, true, 0.2, 40, 48000, 7));
+            const double times = r.bpm / bpm;
+            CHECK(r.ok && r.confidence > 0.35f);
+            CHECK(std::fabs(times - 1) < 1e-3 || std::fabs(times - 0.5) < 1e-3);
+        }
 }
 
 TEST(tempo_a_mitad_o_doble_queda_en_las_alternativas) {

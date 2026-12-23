@@ -69,8 +69,13 @@ float markWidth(const char* label);  // lo que ocupan checkbox y radio
 // Ventana de herramienta: la primera vez se abre centrada en la zona de trabajo y en cascada; titulo centrado,
 // icono a la izquierda y barra de titulo mas alta. Sustituye a SetNextWindowSize + Begin.
 bool beginTool(const char* name, bool* open, ImVec2 size, Icon icon, ImGuiWindowFlags flags = 0);
-// Igual, para las que en el ordenador van acopladas: ImGui::Begin y nada más. En el teléfono, a pantalla completa.
+// Igual, para las que en el ordenador van acopladas: si las pestañas no caben, las de detrás se quedan con su icono. En el teléfono, a pantalla completa.
 bool beginPanel(const char* name, bool* open, Icon icon, ImGuiWindowFlags flags = 0);
+// Las que flotan por encima de la canción (las de beginTool sin acoplar, Exportar y Audio): Escape cierra la que tiene el teclado, si no se
+// está escribiendo ni arrastrando ni hay un menú abierto.
+bool toolHasKeys();  // el teclado lo tiene una de ellas
+void keysTick();     // al acabar cada fotograma. ImGui suelta lo que hubiera nada más pulsar Escape: aquí se guarda cómo estaba
+bool keysBusy();     // al acabar el anterior se escribía, se arrastraba algo o había un menú abierto
 
 // Boton de texto pequeno tipo "chip" (M, S, ...).
 bool chipButton(const char* label, bool active, unsigned activeColor, ImVec2 size, const char* tooltip = nullptr);

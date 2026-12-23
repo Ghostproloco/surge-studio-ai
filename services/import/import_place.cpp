@@ -124,9 +124,9 @@ Placed place(Project& p, const std::vector<Ready>& items, const Plan& plan) {
     if (plan.tempo == Follow::SongToAudio && plan.bpm > 0) {
         at = int64_t(std::llround(double(at) * p.bpm / plan.bpm));  // soltado en el compas 5: con el tempo nuevo, tambien
         if (p.contentEnd() > 0) edit::scaleTempo(p, plan.bpm);
-        p.bpm = plan.bpm;
+        p.bpm = p.heardBpm = plan.bpm;
     }
-    if (!plan.songKey.empty()) p.key = plan.songKey;
+    if (!plan.songKey.empty()) p.key = p.heardKey = plan.songKey;
     int songKey = 0;
     bool songMinor = false;
     const bool haveKey = projectKey(p.key, songKey, songMinor);

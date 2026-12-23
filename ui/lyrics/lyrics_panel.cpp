@@ -27,21 +27,6 @@ using namespace surge::ui;
 
 namespace {
 
-int resizeCallback(ImGuiInputTextCallbackData* d) {
-    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-        auto* s = static_cast<std::string*>(d->UserData);
-        s->resize(size_t(d->BufTextLen));
-        d->Buf = s->data();
-    }
-    return 0;
-}
-
-bool inputMultiline(const char* id, std::string& s, ImVec2 size) {
-    if (s.capacity() < 64) s.reserve(64);
-    return ImGui::InputTextMultiline(id, s.data(), s.capacity() + 1, size, ImGuiInputTextFlags_CallbackResize,
-                                     resizeCallback, &s);
-}
-
 // Lo escrito pasa a la cancion.
 void putLyrics(App& app) {
     auto& L = app.lyr_;
@@ -85,7 +70,7 @@ void App::lyricsImportFile(const std::string& pathUtf8, bool here) {
     project_.lyrics = std::move(lines);
     endEdit();
     lyr_.markIdx = 0;
-    showLyrics_ = true;
+    openWindow(&showLyrics_);
     int timed = 0;
     for (auto& l : project_.lyrics) timed += l.time >= 0;
     const std::string what = std::to_string(project_.lyrics.size()) + " líneas" + (timed ? ", " + std::to_string(timed) + " con tiempo" : " (sin tiempos: sincronízala)");
@@ -210,7 +195,7 @@ void drawLyrics(App& app) {
             ImGui::TextWrapped("Una línea por verso. Si quieres tiempos, van delante: [m:ss.cc]");
             ImGui::PopStyleColor();
             const float h = std::max(120 * s, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing());
-            inputMultiline("##lytext", L.buf, ImVec2(-1, h));
+            inputMultiline("##lytext", &L.buf, ImVec2(-1, h));
             L.editing = ImGui::IsItemActive();
             if (ImGui::IsItemDeactivated()) app.typing({});
             if (L.editing && L.buf != L.put) app.typing([&app] { putLyrics(app); });

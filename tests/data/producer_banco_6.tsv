@@ -33,7 +33,7 @@ General	D	revisame la mezcla	^-: producer\.listen todo\s*$
 General	D	mezclame y masterizame esto	^-: producer\.auto streaming\s*$
 General	D	hazlo sonar profesional	^-: producer\.auto streaming\s*$
 General	D	dejala lista para subir a spotify	^-: producer\.auto streaming\s*$
-General	D	quiero que suene como bad bunny	^-: producer\.auto streaming\s*$
+General	D	quiero que suene como bad bunny	? && =Bad Bunny no lo copio && [Mi voz, con ese aire] ^Voz: vocal\.chain urbano afinar$ && [Una base de ese estilo] ^-: beat\.create hazme una base tipo Bad Bunny$ && [Mezclarla] ^-: producer\.auto streaming$
 General	D	ponle magia	^-: producer\.auto streaming\s*$
 General	D	hazla mas bonita	^-: producer\.auto streaming\s*$
 General	D	inventame un beat triste con piano	^-: beat\.create un beat triste con piano\s*$
@@ -49,7 +49,7 @@ General	D	baja este video https://youtu.be/abc123	^-: media\.links https://youtu
 General	D	busca un beat en youtube	?
 General	D	hazme la portada del disco	?
 General	D	sube la cancion a tiktok	^-: producer\.auto streaming\s*$ && ^-: render\.export wav\s*$ && ^-: render\.run\s*$
-General	D	sacame la acapella	^-: view\.stems\s*$
+General	D	sacame la acapella	^Voz: track\.solo on$ && ^Dobles: track\.solo on$ && ^Coros: track\.solo on$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && ^Voz: track\.solo off$ && ^Dobles: track\.solo off$ && ^Coros: track\.solo off$
 General	D	deshaz todo	^-: history\.undo\s*$
 General	D	me equivoque, vuelve atras	^-: history\.undo\s*$
 General	D	sube la voz y baja el beat	^Voz: track\.set_volume 2\s*$ && ^Beat: track\.set_volume -5\s*$
@@ -117,8 +117,8 @@ General	A	no se oye nada	^-: audio\.devices\s*$
 General	A	no me funciona	^-: audio\.devices\s*$
 General	A	esta muy fuerte todo	^-: mixer\.master_volume -2\s*$
 General	A	suena muy bajo todo	^-: producer\.auto streaming\s*$
-General	A	mas bajo	^Beat: track\.set_volume -5\s*$
-General	A	mas alto	^Beat: track\.set_volume -1\s*$
+General	A	mas bajo	? && =Qué bajo
+General	A	mas alto	? && =Qué subo
 General	A	si	=Vale\. ¿Qué más hacemos\?
 General	A	no	=Vale\. Dime qué hacemos\.
 General	A	sube	^Beat: track\.set_volume -1\s*$
@@ -143,7 +143,7 @@ General	D	añade un 808	^-: compose\.bass\s*$
 General	D	mete un audio	^-: clip\.import\s*$
 General	D	ponme el modo claro	^-: view\.theme claro\s*$
 General	D	convierte la voz	^-: view\.voice_lab\s*$
-General	D	corta la cancion en 2:30	^-: transport\.seek 150\s*$ && ^-: clip\.split\s*$
+General	D	corta la cancion en 2:30	^-: song\.cut 150 fin$
 General	D	mueve el beat dos compases	^Beat: clip\.move 2 compases\s*$
 General	D	pon el beat al reves	^Beat: clip\.reverse\s*$
 General	D	quien eres	=Soy SURGE PRODUCER, el asist
@@ -213,7 +213,7 @@ Efectos	D	ponle reverb a la voz >> mas	^Voz: track\.send_reverb -10\s*$
 Efectos	D	ponle reverb a la voz >> te has pasado	^Voz: track\.send_reverb -18\s*$
 Efectos	D	ponle reverb a la voz >> un poco menos	^Voz: track\.send_reverb -16\s*$
 Efectos	D	ponle eco a la voz >> mas	^Voz: fx\.nudge delay 1\s*$
-Efectos	D	ponle eco a la voz >> mas >> y a los coros tambien	^Coros: fx\.nudge delay 1\s*$
+Efectos	D	ponle eco a la voz >> mas >> y a los coros tambien	^Coros: fx\.add delay 2$ && seguro
 Efectos	D	ponle brillo a la voz >> mucho mas	^Voz: tone\.shape brillo 4\s*$
 Efectos	S	ponle reverb a la voz	^Voz principal: track\.send_reverb -14\s*$
 Efectos	A	pon la voz con eco como en un estadio	^Voz principal: fx\.add delay\s*$
@@ -278,7 +278,7 @@ Partes	D	quita el bajo en la intro	^Bajo: section\.gain -60 Intro\s*$
 Partes	D	haz que termine con un fade	^-: song\.fade_out 6\s*$
 Partes	D	que la musica se vaya bajando al final	^-: song\.fade_out 6\s*$
 Partes	D	la voz desafina en el estribillo	?
-Partes	D	doblame la voz en el estribillo	?
+Partes	D	doblame la voz en el estribillo	^Voz: vocal\.parts dobles$ && ^Voz: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro
 Partes	S	cambia el estribillo por ven conmigo esta noche que te quiero ver	^-: song\.rewrite Estribillo/ven conmigo esta noche que te quiero ver\s*$
 Partes	S	canta otra vez el estribillo	^-: song\.again Estribillo\s*$
 Partes	S	que el estribillo diga ven conmigo a bailar	^-: song\.rewrite Estribillo/ven conmigo a bailar\s*$
@@ -379,7 +379,7 @@ Proyecto	D	graba los coros	^Coros: record\.arm\s*$ && ^-: record\.toggle\s*$
 Proyecto	D	para	^-: transport\.stop\s*$
 Proyecto	D	stop	^-: transport\.stop\s*$
 Proyecto	D	dale play	^-: transport\.play\s*$
-Proyecto	D	pon el metronomo	^-: record\.metronome\s*$
+Proyecto	D	pon el metronomo	^-: record\.metronome on$
 Proyecto	D	abre el mezclador	^-: view\.mixer\s*$
 Proyecto	I	mas lenta	^-: beat\.create mas lenta\s*$
 Proyecto	I	ponla en re menor	^-: beat\.create en Re menor\s*$
@@ -408,7 +408,7 @@ Proyecto	D	importa un beat	^-: clip\.import\s*$
 Proyecto	D	abre los ajustes de audio	^-: audio\.devices\s*$
 Proyecto	D	abre mis voces	^-: voice\.library\s*$
 Proyecto	D	estira la guitarra al tempo	^Guitarra: clip\.fit_tempo\s*$
-Proyecto	D	sube el beat un semitono	^Beat: clip\.pitch 1\s*$
+Proyecto	D	sube el beat un semitono	^Beat: clip\.pitch 1$ && ^Bajo: clip\.pitch 1$ && ^Guitarra: clip\.pitch 1$ && ^Piano: clip\.pitch 1$ && ^-: project\.set_key A#m$ && =La voz se queda en su tono && confirmar
 Proyecto	D	baja la cancion dos tonos	^-: project\.transpose -4\s*$
 Proyecto	D	pasa la cancion a mi menor	^-: project\.transpose -5\s*$
 Proyecto	D	exporta cada pista por separado	^-: render\.export wav pistas\s*$ && ^-: render\.run\s*$

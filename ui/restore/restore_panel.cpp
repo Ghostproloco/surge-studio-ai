@@ -40,7 +40,7 @@ void App::restoreOpen(const std::string& clipId, bool show) {
         if (show) toast("La restauración es para audio; este es un clip MIDI", kYellow, 5);
         return;
     }
-    if (show) showRestore_ = true;
+    if (show) openWindow(&showRestore_);
     if (restore_.clipId == clipId) return;
     restore_.clipId = clipId;
     if (!c->restore.empty()) {

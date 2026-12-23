@@ -51,6 +51,7 @@ TEST(importar_pistas_de_una_cancion_quedan_juntas_y_a_su_tempo) {
     const Placed r = place(p, items, plan);
     CHECK_NEAR(p.bpm, 140, 1e-9);
     CHECK(p.key == "Am");
+    CHECK(p.heardKey == "Am" && p.heardBpm == 140);   // los ha puesto el programa: no los ha elegido nadie
     CHECK((p.tracks.size()) == (size_t(3)));
     CHECK((r.clips.size()) == (size_t(3)));
     CHECK((r.tracks.size()) == (size_t(3)));

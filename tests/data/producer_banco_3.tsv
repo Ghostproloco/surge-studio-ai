@@ -23,7 +23,7 @@ Sonido	Ab	el beat tiene demasiados graves	^Beat: tone\.shape graves -
 Sonido	Ab	hay mucho grave	tone\.(shape|master) graves -|producer\.
 Sonido	Ab	quiero que la voz suene mas cerca	^Voz principal: (tone\.|track\.send_reverb -(1[6-9]|2\d)|track\.set_volume)
 Sonido	Ab	mete reverb a tope en los adlibs	^Adlibs: track\.send_reverb -([4-9]|1[0-2])$
-Sonido	Ab	que haya eco al final de las frases de la voz	^Voz principal: fx\.add delay
+Sonido	Ab	que haya eco al final de las frases de la voz	? && =solo en unas palabras, todavía no && [Un poco de eco] ^Voz principal: fx\.add delay
 Sonido	Ab	ponle a la voz el efecto ese de robot	^Voz principal: fx\.add tune && ^Voz principal: fx\.set tune speed 0
 Sonido	Ab	sin reverb la voz por favor	^Voz principal: fx\.remove reverb
 Sonido	B	la caja suena floja, dale mas punch	^Caja: (tone\.shape pegada|track\.set_volume)	^Caja: track\.set_volume
@@ -41,7 +41,7 @@ Voz	Ab	revisa la voz por si hay algo mal	^Voz principal: vocal\.analyze|producer
 Partes	Ab	en el estribillo quiero que explote todo	section\.gain(_all)? -?[\d.]+ .*Estribillo
 Partes	Ab	la intro es muy larga	section || *
 Partes	Ab	que en la segunda estrofa el beat este mas bajo	^Beat: section\.gain(_all)? -?[\d.]+ .*Verso
-Partes	Ab	ponme otra vez el estribillo	section\.(go|loop) Estribillo
+Partes	Ab	ponme otra vez el estribillo	section\.(go|loop) Estribillo	^-: transport\.play
 Partes	Ab	que la cancion acabe desvaneciendose	song\.fade_out
 Partes	Ab	corta el silencio del final	song\.trim_end
 Partes	Ab	donde esta el estribillo	=Estribillo: de 1:00

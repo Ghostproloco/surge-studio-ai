@@ -58,8 +58,8 @@ Otras maneras	D	repite la toma	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ &
 Otras maneras	D	ve al segundo coro	^-: section\.go Estribillo 2$ && seguro
 Otras maneras	D	grabame desde el segundo estribillo	^-: section\.go Estribillo 2$ && ^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro
 Otras maneras	D	listo dale a grabar	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro
-Otras maneras	D	ponme el clic	^-: record\.metronome\s*$ && seguro
-Otras maneras	D	pon la claqueta	^-: record\.metronome\s*$ && seguro
+Otras maneras	D	ponme el clic	^-: record\.metronome on$ && seguro
+Otras maneras	D	pon la claqueta	^-: record\.metronome on$ && seguro
 Otras maneras	D	tengo un mp3	^-: clip\.import\s*$ && seguro
 Otras maneras	D	quitale la voz a la cancion	^Voz: track\.mute on$ && ^Dobles: track\.mute on$ && ^Coros: track\.mute on$ && seguro
 Otras maneras	D	cuanto tiempo tengo que grabar para entrenar mi voz	* && =Con 10 minutos de tu voz ya sale bien, y con 2
@@ -135,7 +135,7 @@ Otras maneras	D	sube los coros en el estribillo	^Coros: section\.gain 2 Estribil
 Otras maneras	D	repite el coro dos veces	x2 ^-: section\.repeat Estribillo$ && seguro
 Otras maneras	D	silencio antes del coro	^-: section\.drop_all Estribillo\|Estribillo 2$ && seguro
 Otras maneras	D	que la guitarra entre en el segundo coro	^Guitarra: section\.gain -60 Intro\|Verso\|Estribillo\|Verso 2$ && seguro
-Otras maneras	D	dobla la voz en el coro	? && =Una voz nueva se hace para toda la canción
+Otras maneras	D	dobla la voz en el coro	^Voz: vocal\.parts dobles$ && ^Voz: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro
 Otras maneras	D	baja la musica del 1 20 al 1 30	^-: time\.gain -2 80 90 s d4$ && seguro
 Otras maneras	D	silencia el beat entre el segundo 10 y el 15	^-: time\.gain -60 10 15 s d4$ && seguro
 Otras maneras	D	quita del minuto uno al minuto uno y medio	^-: song\.cut 60 90$ && seguro
@@ -243,7 +243,7 @@ Otras maneras	V	quiero grabar una cancion	^-: track\.create_vocal Voz$ && ^-: re
 Otras maneras	V	tengo una letra	? && =Pégamela aquí \(«hazme una canción con esta let
 Otras maneras	V	hazme un beat triste con piano y violin	^-: beat\.create hazme un beat triste con piano y violin$
 Otras maneras	V	un reggaeton lento como los de antes	^-: beat\.create un reggaeton lento como los de antes$ && seguro
-Otras maneras	V	pon un metronomo a 90	^-: project\.set_tempo 90$ && ^-: record\.metronome\s*$ && seguro
+Otras maneras	V	pon un metronomo a 90	^-: project\.set_tempo 90$ && ^-: record\.metronome on$ && seguro
 Otras maneras	V	quiero hacer un tema de amor	^-: beat\.create quiero hacer un tema de amor$
 Otras maneras	S	cambia bebé por mami	^-: song\.rewrite «bebé»/mami$ && seguro
 Otras maneras	S	que la cante mi voz entrenada	^-: song\.sing\s*$ && seguro
@@ -275,7 +275,7 @@ Otras maneras	N	sube la voz	? && =No hay ninguna canción abierta
 Otras maneras	N	que puedes hacer	* && =Pídemelo como te salga, con faltas y todo
 Otras maneras	N	hola	* && =Hola
 Otras maneras	N	quiero hacer una cancion	? && =Por dónde empezamos
-Otras maneras	N	donde estan mis canciones	? && =No hay ninguna canción abierta
+Otras maneras	N	donde estan mis canciones	? && =Cada canción es una carpeta && [Abrir una canción] ^-: project\.open\s*$ && [Abrir la última] ^-: project\.open ultimo$
 Otras maneras	N	baja esta cancion de youtube	^-: media\.links\s*$ && seguro
 Otras maneras	D	la voz se queda atras	^Voz: track\.set_volume 2$ && seguro
 Otras maneras	D	los coros se comen a la voz principal	^Coros: track\.set_volume -8$ && seguro
@@ -321,7 +321,7 @@ Otras maneras	D	desafino en el puente	? && =El autotune va en la pista entera
 Otras maneras	D	hazme una voz mas grave por debajo	^Voz: vocal\.parts octava-abajo$ && seguro
 Otras maneras	D	coros a tres voces	^Voz: vocal\.parts terceras$ && seguro
 Otras maneras	D	quiero que canten mas voces	^Voz: vocal\.parts terceras$ && seguro
-Otras maneras	D	ponle segundas voces al estribillo	? && =Una voz nueva se hace para toda la canción
+Otras maneras	D	ponle segundas voces al estribillo	^Voz: vocal\.parts tercera$ && ^Voz: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro
 Otras maneras	D	los dobles van adelantados	^Dobles: edit\.align Voz$ && seguro
 Otras maneras	D	los coros entran tarde	^Coros: edit\.align Voz$ && seguro
 Otras maneras	D	atrasa la guitarra 20 milisegundos	^Guitarra: clip\.move 20 ms$ && seguro
@@ -372,7 +372,7 @@ Otras maneras	D	mandamela al correo	^-: render\.export mp3$ && ^-: render\.run\s
 Otras maneras	D	subela a youtube	^-: producer\.auto streaming$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && seguro
 Otras maneras	D	quiero escucharla en el celular	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro
 Otras maneras	D	guardala por si acaso	^-: project\.create_snapshot\s*$ && seguro
-Otras maneras	D	cual es el nombre de la cancion	? && =Eso no lo sé contestar
+Otras maneras	D	cual es el nombre de la cancion	* && =^Se llama «Noche fría»\.
 Otras maneras	D	quien canta esta cancion	? && =Eso no lo sé contestar
 Otras maneras	D	de que genero es	? && =Eso no lo sé contestar
 Otras maneras	D	suena profesional?	^-: producer\.listen todo$ && seguro
@@ -396,8 +396,8 @@ Otras maneras	D	hazla sonar cara	^-: producer\.auto streaming$ && seguro
 Otras maneras	D	que suene a estudio	^-: producer\.auto streaming$ && seguro
 Otras maneras	D	que no suene casera	^-: producer\.auto streaming$ && seguro
 Otras maneras	D	dejamela niquelada	^-: producer\.auto streaming$ && seguro
-Otras maneras	D	ponle sazon	? && =No te he entendido
-Otras maneras	D	ponle sabor	? && =No te he entendido
+Otras maneras	D	ponle sazon	? && =más vida && [Más pegada] ^-: tone\.master pegada
+Otras maneras	D	ponle sabor	? && =más vida && [Más pegada] ^-: tone\.master pegada
 Otras maneras	D	le falta algo	^-: producer\.listen todo$ && seguro
 Otras maneras	D	esta rara	? && =A qué te refieres con «esta rara»
 Otras maneras	D	suena mal	^-: producer\.listen todo$ && seguro
@@ -422,7 +422,7 @@ Otras maneras	D	duplica los coros	^Coros: track\.duplicate\s*$ && seguro
 Otras maneras	D	crea una pista de audio	^-: track\.create\s*$ && seguro
 Otras maneras	D	crea otra pista de voz	^-: track\.create_vocal Voz$ && seguro
 Otras maneras	D	separa la voz del beat	^-: view\.stems\s*$ && seguro
-Otras maneras	D	quiero la acapella	^-: view\.stems\s*$ && seguro
+Otras maneras	D	quiero la acapella	^Voz: track\.solo on$ && ^Dobles: track\.solo on$ && ^Coros: track\.solo on$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && ^Voz: track\.solo off$ && ^Dobles: track\.solo off$ && ^Coros: track\.solo off$ && seguro
 Otras maneras	D	saca la bateria del beat	? && =No hay una pista de batería
 Otras maneras	J	hazlo mas rapido	^-: beat\.create hazlo mas rapido$ && seguro
 Otras maneras	J	hazlo mas lento	^-: beat\.create hazlo mas lento$ && seguro
@@ -472,7 +472,7 @@ Otras maneras	V	trap	^-: beat\.create trap$ && seguro
 Otras maneras	V	reggaeton	^-: beat\.create reggaeton$ && seguro
 Otras maneras	V	quiero una pista para rapear	? && =De qué estilo
 Otras maneras	V	una instrumental para cantar bachata	^-: beat\.create una instrumental para cantar bachata$
-Otras maneras	V	hazme musica	? && =La canción está vacía
+Otras maneras	V	hazme musica	? && =De qué estilo la quieres && [Trap] ^-: beat\.create hazme una base de trap$
 Otras maneras	V	quiero hacer musica	? && =La canción está vacía
 Otras maneras	V	no se por donde empezar	? && =Depende de lo que tengas
 Otras maneras	V	quiero algo oscuro	^-: beat\.create una base oscuro$
@@ -490,7 +490,7 @@ Otras maneras	D	el piano suena altisimo	^Piano: track\.set_volume -8$ && seguro
 Otras maneras	D	esta altisima la voz	^Voz: track\.set_volume -2$ && seguro
 Otras maneras	D	subele a mi voz que no me escucho	^Voz: track\.set_volume 2$ && seguro
 Otras maneras	D	yo me oigo muy bajito	^Voz: track\.set_volume 2$ && seguro
-Otras maneras	D	no me escucho con el beat	^Voz: track\.set_volume 2$ && seguro
+Otras maneras	D	no me escucho con el beat	^Beat: track\.set_volume -5$ && seguro || ^Voz: track\.set_volume 2$ && seguro
 Otras maneras	D	el beat me gana	? && =Qué le hago a la pista «Beat»
 Otras maneras	D	que la guitarra no opaque a la voz	^Guitarra: track\.set_volume -7$ && seguro
 Otras maneras	D	ponme al frente	^Voz: track\.set_volume 2$ && seguro
@@ -529,7 +529,7 @@ Seguir	D	sube la voz >> a los coros tambien	^Coros: track\.set_volume -4$ && seg
 Seguir	D	mezcla la cancion >> mas suave	^-: producer\.auto apple$ && seguro
 Seguir	D	donde desafino >> afinala	^Voz: fx\.add tune$ && seguro
 Seguir	D	como suena la voz >> arreglala	^Voz: vocal\.chain pop$ && seguro
-Seguir	D	a que tempo va >> ponlo a 100	^-: project\.set_tempo 100$ && seguro
+Seguir	D	a que tempo va >> ponlo a 100	^-: project\.speed 100$ && seguro
 Otras maneras	D	en el 1 30 mete un silencio	^-: time\.gain -60 90 91 s$ && seguro
 Otras maneras	D	del 0 50 al 1 05 sin beat	^-: time\.gain -60 50 65 s d4$ && seguro
 Otras maneras	D	los ultimos 10 segundos solo la voz	^-: time\.gain -60 230 fin s d2\|d3\|d4\|d5\|d6\|d7$ && seguro
@@ -542,7 +542,7 @@ Otras maneras	D	quita la segunda estrofa	^-: section\.delete Verso 2$ && confirm
 Otras maneras	D	cambia de sitio el puente	? && =Adónde llevo «Puente»
 Otras maneras	D	pon el puente antes del segundo estribillo	^-: section\.move Puente\|antes\|Estribillo 2$ && seguro
 Otras maneras	D	el estribillo que suene el doble de fuerte	^-: section\.gain_all 6 Estribillo\|Estribillo 2$ && seguro
-Otras maneras	D	dobla el volumen del coro	^Coros: track\.set_volume -4$ && seguro
+Otras maneras	D	dobla el volumen del coro	? && =El estribillo, o la pista «Coros» && [La pista «Coros»] ^Coros: track\.set_volume -4$ && [El estribillo entero] ^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$
 Otras maneras	D	en los versos baja la guitarra	^Guitarra: section\.gain -2 Verso\|Verso 2$ && seguro
 Otras maneras	D	en el pre estribillo sube la voz	? && =No hay ninguna parte que se llame así
 Otras maneras	D	el puente me aburre	? && =Qué hago con el puente
@@ -552,9 +552,9 @@ Otras maneras	D	grabar los adlibs en el estribillo	^-: section\.go Estribillo$ &
 Otras maneras	D	repite esa toma	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro
 Otras maneras	D	borra lo que acabo de grabar	^Voz: take\.delete\s*$ && confirmar
 Otras maneras	D	elige la mejor toma	* && =Cuál es la mejor lo decides tú, oyéndolas
-Otras maneras	D	quedate con la segunda toma	* && =Cuál es la mejor lo decides tú, oyéndolas
-Otras maneras	D	ponme el metronomo	^-: record\.metronome\s*$ && seguro
-Otras maneras	D	quita el metronomo	^-: record\.metronome\s*$ && seguro
+Otras maneras	D	quedate con la segunda toma	^Voz: take\.choose 2$ && seguro
+Otras maneras	D	ponme el metronomo	^-: record\.metronome on$ && seguro
+Otras maneras	D	quita el metronomo	^-: record\.metronome off$ && seguro
 Otras maneras	D	mi voz llega tarde a los cascos	^-: audio\.devices\s*$ && seguro
 Otras maneras	D	se oye con delay cuando grabo	^-: audio\.devices\s*$ && seguro
 Otras maneras	D	no me funciona el microfono	^-: audio\.devices\s*$ && seguro
@@ -579,7 +579,7 @@ Otras maneras	D	quita el compresor	^Voz: fx\.remove compressor$ && seguro
 Otras maneras	D	ponle un limitador al master	^-: fx\.master_limiter\s*$ && seguro
 Otras maneras	D	sube el master	^-: mixer\.master_volume 2$ && seguro
 Otras maneras	D	baja el volumen general	^-: mixer\.master_volume -2$ && seguro
-Otras maneras	D	sube el tono medio punto	? && =Cuánto le cambio el tono
+Otras maneras	D	sube el tono medio punto	^-: project\.transpose 1$ && seguro
 Otras maneras	D	baja la voz de tono	? && =Cuánto le cambio el tono a «Voz»
 Otras maneras	D	la voz mas grave	? && =Con más graves, o que suene más abajo de tono
 Otras maneras	D	la voz mas aguda	? && =Con menos graves, o que suene más arriba de to
@@ -624,7 +624,7 @@ Otras maneras	D	repite la voz del segundo 10 al 20	^Voz: track\.solo on$ && ^-: 
 Otras maneras	D	repiteme lo del minuto uno	^-: transport\.seek 60$ && ^-: transport\.play\s*$ && seguro
 Otras maneras	D	repite desde el minuto uno	^-: transport\.seek 60$ && ^-: transport\.play\s*$ && seguro
 Otras maneras	D	ponlo otra vez desde el minuto uno	^-: transport\.seek 60$ && ^-: transport\.play\s*$ && seguro
-Otras maneras	D	deja de repetir	^-: transport\.loop\s*$ && seguro
+Otras maneras	D	deja de repetir	^-: transport\.loop off$ && seguro
 Otras maneras	D	repiteme del segundo 10 al 20 una y otra vez	^-: time\.loop 10 20$ && ^-: transport\.play\s*$ && seguro
 Otras maneras	D	ponme en bucle del segundo 10 al 20	^-: time\.loop 10 20$ && ^-: transport\.play\s*$ && seguro
 Otras maneras	D	loopeame entre los 10 y los 20 segundos	^-: time\.loop 10 20$ && ^-: transport\.play\s*$ && seguro

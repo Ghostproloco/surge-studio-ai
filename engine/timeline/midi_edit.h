@@ -29,6 +29,9 @@ bool resizeNotes(Clip& c, const std::vector<int>& idx, int64_t dlen);
 // Pone la velocidad (1..127) o la cambia en 'delta'.
 bool setVelocity(Clip& c, const std::vector<int>& idx, int velocity);
 bool addVelocity(Clip& c, const std::vector<int>& idx, int delta);
+// Pinta la velocidad por la linea que va de (t0, v0) a (t1, v1): la coge cada nota que empieza en ese trozo, o a menos de 'near' muestras de el (para no
+// exigir punteria). Si 'only' no esta vacia, solo esas. Las posiciones son relativas al origen.
+bool paintVelocity(Clip& c, const std::vector<int>& only, int64_t t0, float v0, int64_t t1, float v1, int64_t near);
 // Cuantiza el inicio a la rejilla 'grid' (muestras) de la linea temporal conservando la
 // duracion; con 'ends' tambien el final (minimo una celda). 'strength' 0..1 acerca solo una parte. Devuelve cuantas notas cambiaron.
 int quantizeNotes(Clip& c, const std::vector<int>& idx, int64_t grid, float strength = 1.0f, bool ends = false);

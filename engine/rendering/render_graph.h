@@ -110,6 +110,9 @@ struct RenderGraph {
     std::vector<GBus> buses;
     std::vector<int> busOrder;    // orden de render de los buses: primero los que salen a otro bus
     std::vector<GFx> masterFx;
+    // Solo al sacar una pista suelta: la cancion entera, con los mismos buses. El compresor de un bus se mueve con todo lo que pasa por el, y a la
+    // pista le toca esa misma ganancia: si no, sumadas no darian la mezcla. El renderizador la calcula a la vez, y para eso reserva memoria.
+    std::shared_ptr<const RenderGraph> whole;
     std::vector<AudioBufferPtr> keepAlive;
     std::vector<std::shared_ptr<FxProcessor>> keepAliveFx;
     std::vector<std::shared_ptr<InstrumentProcessor>> keepAliveInst;

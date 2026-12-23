@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "imgui_internal.h"
 #include "services/projects/fx_presets.h"
 #include "dsp/analysis/loudness.h"
 #include "engine/timeline/edit_time.h"
@@ -325,7 +326,7 @@ void App::drawExportDialog() {
             if (tail > 0.0) {
                 ImGui::Dummy(ImVec2(1, 0));
                 labelGap(160);
-                ImGui::TextDisabled("Acaba cuando se apaga lo último que suena");
+                ImGui::TextDisabled("%s", export_.stems ? "Todas duran lo mismo: al final queda sitio para los ecos" : "Acaba cuando se apaga lo último que suena");
             }
         }
         label("Formato");
@@ -364,7 +365,7 @@ void App::drawExportDialog() {
             ImGui::SetNextItemWidth(220 * s);
             ui::combo("##rate", &export_.rate, rates, IM_ARRAYSIZE(rates));
         }
-        if (project_.mastering.active) {
+        if (project_.mastering.active && (export_.range == 2 || !export_.stems || export_.stemsMaster)) {
             label("Mastering");
             const auto& m = project_.mastering;
             if (masteringBypassed())
@@ -382,6 +383,12 @@ void App::drawExportDialog() {
                 ImGui::TextColored(vec(kYellow), "Con MP3 conviene un techo de -1 dBTP o menos: la codificación sube los picos");
             }
         }
+        if (songui::guideOver(*this)) {   // en una canción desde la letra, el sinte que toca la melodía dobla la voz grabada
+            label("Melodía de guía");
+            ImGui::TextColored(vec(kYellow), "Suena encima de tu voz");
+            sameLineIfFits(buttonWidth("Callarla"));
+            if (ui::smallButton("Callarla")) songui::muteGuide(*this, true);
+        }
         label("Normalizar");
         ui::checkbox("##norm", &export_.normalize);
         ImGui::SameLine();
@@ -389,6 +396,13 @@ void App::drawExportDialog() {
         ImGui::SetNextItemWidth(120 * s);
         ui::sliderFloat("##normdb", &export_.normalizeDb, -12.0f, 0.0f, "pico %.1f dBFS");
         ImGui::EndDisabled();
+        if (export_.normalize && export_.stems && export_.range != 2) {
+            ImGui::Dummy(ImVec2(1, 0));
+            labelGap(160);
+            ImGui::PushStyleColor(ImGuiCol_Text, vec(kYellow));
+            ImGui::TextWrapped("Cada pista sube por su cuenta: juntas ya no suenan como la mezcla.");
+            ImGui::PopStyleColor();
+        }
         label("Pistas por separado");
         const bool oneClip = export_.range == 2;
         bool stems = export_.stems && !oneClip;
@@ -396,6 +410,15 @@ void App::drawExportDialog() {
         if (ui::checkbox("Exportar cada pista como archivo (stems)", &stems)) export_.stems = stems;
         ImGui::EndDisabled();
         if (oneClip) dimText("Sale solo ese clip, con los efectos de su pista y los del master.");
+        if (stems) {
+            ImGui::Dummy(ImVec2(1, 0));
+            labelGap(160);
+            ImGui::BeginGroup();
+            ui::checkbox("Pasarlas también por el máster", &export_.stemsMaster);
+            dimText(export_.stemsMaster ? "Cada una sale ya comprimida y al volumen final. Juntas sonarían más fuerte que la canción: son para usarlas sueltas."
+                                        : "Con sus efectos y su volumen, y sin los del máster: juntas suenan como tu mezcla antes de masterizar. Para mezclarlas en otro programa.");
+            ImGui::EndGroup();
+        }
         label("Nombre");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##fname", export_.fileName, sizeof export_.fileName);
@@ -412,12 +435,18 @@ void App::drawExportDialog() {
         ImGui::EndDisabled();
         if (!ph) ImGui::Separator(), go();
 
+        const bool old = !export_.results.empty() && export_.of != history_.topId();
+        if (old) {
+            ImGui::Separator();
+            ImGui::TextDisabled("Lo último que exportaste es de antes de tus cambios: %s", pathToUtf8(export_.results.front().path.filename()).c_str());
+        }
         // Informe con altura maxima: con muchas pistas se desplaza en lugar de salirse de la pantalla.
-        if (!export_.results.empty()) {
+        const bool report = !export_.results.empty() && !old;
+        if (report) {
             ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, (ph ? 9000 : 300) * s));
             ImGui::BeginChild("##exportresults", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
         }
-        for (size_t i = 0; i < export_.results.size(); ++i) {
+        for (size_t i = 0; report && i < export_.results.size(); ++i) {
             const ExportResult& r = export_.results[i];
             ImGui::PushID(int(i));
             ImGui::Separator();
@@ -468,7 +497,7 @@ void App::drawExportDialog() {
                 platform::revealInFileManager(pathToUtf8(r.path.parent_path()));
             ImGui::PopID();
         }
-        if (!export_.results.empty()) ImGui::EndChild();
+        if (report) ImGui::EndChild();
         if (ph) ImGui::EndChild(), go();
     }
     ImGui::End();
@@ -618,7 +647,7 @@ void App::registerCommands() {
              r = "Audio y dispositivos";
              return true;
          }},
-        {"project.create_snapshot", "Guardar revisión (REVnn)", "descripcion",
+        {"project.create_snapshot", "Guardar revisión (REVnn)", "descripción, opcional",
          [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              std::string err;
@@ -645,13 +674,11 @@ void App::registerCommands() {
                  r = "No entiendo «" + a + "». Prueba con «la menor», «Do#m» o «Bb»";
                  return false;
              }
-             beginEdit("Tonalidad");
-             project_.key = a.empty() ? "" : analysis::projectKeyName(key, scale != pitch::Scale::Major);  // el nombre corto de la barra de arriba
-             endEdit();
+             setKey(a.empty() ? "" : analysis::projectKeyName(key, scale != pitch::Scale::Major));  // el nombre corto de la barra de arriba
              r = "Tonalidad: " + project_.key;
              return true;
          }},
-        {"track.create", "Crear pista de audio", "nombre", [this, needProject](const std::string& a, std::string& r) {
+        {"track.create", "Crear pista de audio", "nombre, opcional", [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              addTrack(TrackRole::Other, a);
              r = "Pista creada";
@@ -704,11 +731,12 @@ void App::registerCommands() {
         {"view.pianoroll", "Mostrar el piano roll del clip MIDI seleccionado", "", [this](const std::string&, std::string& r) {
              const Clip* c = project_.findClip(selectedClip_);
              if (c && c->midi) pianoOpen(c->id);
-             else showPianoRoll_ = true;
+             else if (!showPianoRoll_) togglePianoRoll();  // con las notas de la pista elegida
+             else openWindow(&showPianoRoll_);
              r = "Piano roll";
              return true;
          }},
-        {"track.create_vocal", "Crear pista vocal", "nombre", [this, needProject](const std::string& a, std::string& r) {
+        {"track.create_vocal", "Crear pista vocal", "nombre, opcional", [this, needProject](const std::string& a, std::string& r) {
              if (!needProject(r)) return false;
              addTrack(TrackRole::LeadVocal, a.empty() ? "Voz principal" : a);
              r = "Pista vocal creada";
@@ -842,7 +870,7 @@ void App::registerCommands() {
              r = n ? "Al revés" : "No se puede dar la vuelta a ese clip";
              return n > 0;
          }},
-        {"clip.fit_tempo", "Ajustar el clip al tempo de la canción (se mide solo, o escribe sus BPM)", "bpm", [this, needClip](const std::string& a, std::string& r) {
+        {"clip.fit_tempo", "Ajustar el clip al tempo de la canción (se mide solo, o escribe sus BPM)", "bpm, opcional", [this, needClip](const std::string& a, std::string& r) {
              float v = 0;
              if (!needClip(r)) return false;
              if (!a.empty() && (!parseFloat(a, v) || v < 20 || v > 400)) {
@@ -859,7 +887,7 @@ void App::registerCommands() {
              r = "Midiendo el tempo del clip";
              return true;
          }},
-        {"clip.repeat", "Repetir el clip varias veces seguidas", "veces", [this, needClip](const std::string& a, std::string& r) {
+        {"clip.repeat", "Repetir el clip varias veces seguidas (por defecto 1)", "veces", [this, needClip](const std::string& a, std::string& r) {
              float v = 1;
              if (!needClip(r)) return false;
              if (!a.empty() && (!parseFloat(a, v) || v < 1 || v > 128)) {
@@ -870,7 +898,7 @@ void App::registerCommands() {
              r = v < 2 ? "Clip repetido" : "Clip repetido " + std::to_string(int(v)) + " veces";
              return true;
          }},
-        {"clip.normalize", "Normalizar el clip (sube o baja hasta que su pico quede a -1 dB)", "dB", [this, needClip](const std::string& a, std::string& r) {
+        {"clip.normalize", "Normalizar el clip: sube o baja hasta que su pico quede a ese nivel (por defecto -1)", "dB", [this, needClip](const std::string& a, std::string& r) {
              float v = -1;
              if (!needClip(r)) return false;
              if (!a.empty() && (!parseFloat(a, v) || v < -40 || v > 0)) {
@@ -1340,7 +1368,7 @@ void App::registerCommands() {
              r = "Apariencia y luces";
              return true;
          }},
-        {"view.lights", "Luces RGB: apagadas | suaves | espectro | música | color", "modo",
+        {"view.lights", "Luces RGB: apagadas, suaves, espectro, música o un color", "apagadas|suaves|espectro|musica|rojo|azul|verde|violeta|rosa|ambar|cian|blanco",
          [this](const std::string& a, std::string& r) {
              static const char* const names[5] = {"apagadas", "suaves", "espectro", "musica", "color"};
              static const std::pair<const char*, unsigned> colors[] = {{"rojo", 0xFF3B4E}, {"azul", 0x3E94FF}, {"verde", 0x34D995}, {"violeta", 0x8A63FF}, {"rosa", 0xFF5CC8}, {"ambar", 0xFFA62B}, {"cian", 0x32D8E9}, {"blanco", 0xF2F4FF}};
@@ -1359,14 +1387,14 @@ void App::registerCommands() {
          }},
         {"view.tune", "Mostrar SURGE TUNE (afinación nota a nota) con el clip seleccionado", "",
          [this](const std::string&, std::string& r) {
-             showTune_ = true;
+             openWindow(&showTune_);
              if (!selectedClip_.empty()) tuneOpen(selectedClip_);
              r = "SURGE TUNE";
              return true;
          }},
         {"view.restore", "Mostrar Restaurar audio (ruido, clics, zumbido, saturación) con el clip seleccionado", "",
          [this](const std::string&, std::string& r) {
-             showRestore_ = true;
+             openWindow(&showRestore_);
              if (!selectedClip_.empty()) restoreOpen(selectedClip_);
              r = "Restaurar audio";
              return true;
@@ -1379,11 +1407,11 @@ void App::registerCommands() {
          }},
         {"view.master", "Mostrar la ventana Mastering (mastering automático)", "",
          [this](const std::string&, std::string& r) {
-             showMaster_ = true;
+             openWindow(&showMaster_);
              r = "Mastering";
              return true;
          }},
-        {"master.auto", "Masterizar la canción: streaming, apple, loud o podcast (por defecto streaming)", "streaming",
+        {"master.auto", "Masterizar la canción: streaming, apple, loud o podcast (por defecto streaming)", "streaming|apple|loud|podcast",
          [this](const std::string& a, std::string& r) {
              std::string key = a.empty() ? "streaming" : a;
              if (!producer_.stepping) showMaster_ = true;
@@ -1394,13 +1422,13 @@ void App::registerCommands() {
          }},
         {"view.compose", "Mostrar Composición (acordes, bajo, batería y melodía por reglas)", "",
          [this](const std::string&, std::string& r) {
-             showCompose_ = true;
+             openWindow(&showCompose_);
              r = "Composición";
              return true;
          }},
         {"compose.chords", "Crear acordes en el cursor: progresión (I V vi IV, Am F C G...) y, si quieres, @ritmo "
                            "(sostenidos, blancas, negras, corcheas, arpegio, tresillo)",
-         "progresion",
+         "progresión, opcional",
          [this](const std::string& a, std::string& r) {
              std::string prog = a, rhythm;
              if (const size_t at = a.find('@'); at != std::string::npos) {
@@ -1424,7 +1452,7 @@ void App::registerCommands() {
              r = std::string("Acordes creados: ") + compose_.prog;
              return true;
          }},
-        {"compose.bass", "Crear el bajo de la progresión en el cursor (fundamental, corcheas, octavas, tresillo)", "estilo",
+        {"compose.bass", "Crear el bajo de la progresión en el cursor (estilo opcional)", "fundamental|corcheas|octavas|tresillo",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::bassStyleFromKey(a, compose_.s.bassStyle)) {
                  r = "Estilo de bajo desconocido: " + a;
@@ -1434,7 +1462,7 @@ void App::registerCommands() {
              r = "Bajo creado";
              return true;
          }},
-        {"compose.drums", "Crear un patrón de batería en el cursor: reggaetón, trap, boombap, pop, house o rock", "estilo",
+        {"compose.drums", "Crear un patrón de batería en el cursor (estilo opcional)", "reggaeton|trap|boombap|pop|house|rock",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
                  r = "Estilo de batería desconocido: " + a;
@@ -1444,8 +1472,8 @@ void App::registerCommands() {
              r = std::string("Batería creada: ") + compose::drumStyleName(compose_.s.drumStyle);
              return true;
          }},
-        {"compose.melody", "Crear una melodía sobre la progresión en el cursor (pocas, normal o muchas notas; otra = otra variación)",
-         "notas",
+        {"compose.melody", "Crear una melodía sobre la progresión en el cursor: pocas, normal o muchas notas (opcional), u otra variación",
+         "pocas|normal|muchas|otra",
          [this](const std::string& a, std::string& r) {
              if (a == "pocas") compose_.s.melody.density = 0.15f;
              else if (a == "normal") compose_.s.melody.density = 0.5f;
@@ -1459,7 +1487,7 @@ void App::registerCommands() {
              r = "Melodía creada";
              return true;
          }},
-        {"compose.all", "Crear acordes, bajo, batería y melodía en el cursor (estilo de batería opcional)", "estilo",
+        {"compose.all", "Crear acordes, bajo, batería y melodía en el cursor (estilo de batería opcional)", "reggaeton|trap|boombap|pop|house|rock",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && !compose::drumStyleFromKey(a, compose_.s.drumStyle)) {
                  r = "Estilo de batería desconocido: " + a;
@@ -1483,7 +1511,7 @@ void App::registerCommands() {
              r = "Canción desde la letra";
              return true;
          }},
-        {"song.change", "Cambiar la canción que hay con una frase: más lenta, con piano, sin coros, rapeada...", "petición",
+        {"song.change", "Cambiar la canción que hay con una frase: más lenta, con piano, sin coros, rapeada...", "petición, opcional",
          [this](const std::string& a, std::string& r) {
              if (!hasProject_ || project_.song.empty()) {
                  r = "Este proyecto no tiene una canción hecha desde la letra";
@@ -1518,7 +1546,7 @@ void App::registerCommands() {
              r = !why.empty() ? why : !songui::singer(*this) ? "Elige una voz que pueda cantar" : "Esta voz ya la ha cantado entera";
              return false;
          }},
-        {"beat.create", "Crear o cambiar una instrumental con una frase: trap oscuro a 140 con campanas, más triste, sin piano...", "petición",
+        {"beat.create", "Crear o cambiar una instrumental con una frase: trap oscuro a 140 con campanas, más triste, sin piano...", "petición, opcional",
          [this](const std::string& a, std::string& r) {
              if (a.empty()) {
                  openBeat();
@@ -1529,7 +1557,7 @@ void App::registerCommands() {
              r = "Instrumental en marcha";
              return true;
          }},
-        {"project.template", "Empezar con una plantilla: voz | beat | stems | podcast (en un proyecto vacío)", "plantilla",
+        {"project.template", "Empezar con una plantilla: voz, beat, stems o podcast (en un proyecto vacío)", "voz|beat|stems|podcast",
          [this](const std::string& a, std::string& r) {
              templates::Kind k;
              if (!templates::fromKey(a, k)) {
@@ -1542,7 +1570,7 @@ void App::registerCommands() {
          }},
         {"view.smartedit", "Mostrar Edición inteligente (silencios, respiraciones, golpes, alinear dobles)", "",
          [this](const std::string&, std::string& r) {
-             showSmartEdit_ = true;
+             openWindow(&showSmartEdit_);
              r = "Edición inteligente";
              return true;
          }},
@@ -1588,7 +1616,7 @@ void App::registerCommands() {
              if (ok) r = queued ? "Respiraciones: en cola (se hace al terminar lo anterior)" : "Buscando las respiraciones...";
              return ok;
          }},
-        {"edit.split_transients", "Dividir en cada golpe (transitorio); 'cuantizar' los pone en la rejilla", "cuantizar",
+        {"edit.split_transients", "Dividir en cada golpe (transitorio); 'cuantizar' los pone en la rejilla", "cuantizar, opcional",
          [this](const std::string& a, std::string& r) {
              if (!a.empty() && a != "cuantizar") {
                  r = "Argumento desconocido: " + a + " (solo 'cuantizar')";
@@ -1610,7 +1638,7 @@ void App::registerCommands() {
              r = ok ? d : e;
              return ok;
          }},
-        {"edit.align", "Alinear los clips (dobles) con una pista guía, sin cambiar el tono", "pista guía",
+        {"edit.align", "Alinear los clips (dobles) con una pista guía, sin cambiar el tono (por defecto la voz principal)", "pista guía",
          [this](const std::string& a, std::string& r) {
              std::string gid;
              if (a.empty()) {
@@ -1636,7 +1664,7 @@ void App::registerCommands() {
          }},
         {"view.vocal", "Mostrar Voz inteligente (análisis de la toma y cadena de voz por estilo)", "",
          [this](const std::string&, std::string& r) {
-             showVocal_ = true;
+             openWindow(&showVocal_);
              r = "Voz inteligente";
              return true;
          }},
@@ -1651,7 +1679,7 @@ void App::registerCommands() {
              r = "Analizando la voz de '" + (t ? t->name : std::string()) + "'...";
              return true;
          }},
-        {"vocal.chain", "Cadena de voz ajustada a la toma: urbano, pop, rnb, rap o podcast (+ afinar)", "pop",
+        {"vocal.chain", "Cadena de voz ajustada a la toma: pop, urbano, rnb, rap o podcast, y si quieres detrás «afinar» (por defecto pop)", "pop|urbano|rnb|rap|podcast",
          [this](const std::string& a, std::string& r) {
              vocal::Style st = vocal::Style::Pop;
              if (!a.empty() && !vocal::styleFromText(a, st)) {
@@ -1671,7 +1699,7 @@ void App::registerCommands() {
                  "...";
              return true;
          }},
-        {"vocal.parts", "Dobles y armonías de la voz seleccionada: dobles, tercera, tercera-abajo, quinta, octava-abajo",
+        {"vocal.parts", "Dobles y armonías de la voz seleccionada: dobles, tercera, tercera-abajo, quinta, octava-abajo (por defecto dobles y tercera)",
          "dobles tercera", [this](const std::string& a, std::string& r) {
              std::vector<vocal::PartKind> kinds;
              if (!vocal::parsePartList(a.empty() ? std::string("dobles tercera") : a, kinds, r)) return false;
@@ -1697,13 +1725,13 @@ void App::registerCommands() {
          }},
         {"view.lyrics", "Mostrar las letras (escribir, sincronizar, importar y exportar .lrc)", "",
          [this](const std::string&, std::string& r) {
-             showLyrics_ = true;
+             openWindow(&showLyrics_);
              r = "Letras";
              return true;
          }},
         {"view.prompter", "Mostrar el apuntador (letra grande que sigue la canción)", "",
          [this](const std::string&, std::string& r) {
-             showPrompter_ = true;
+             openWindow(&showPrompter_);
              r = "Apuntador";
              return true;
          }},
@@ -1751,7 +1779,7 @@ void App::registerCommands() {
                  return false;
              }
              if (!hasProject_) newUntitledProject();
-             showLinks_ = true;
+             openWindow(&showLinks_);
              if (!a.empty()) lk_.text = a;
              r = "Audio desde enlaces";
              return true;
@@ -1787,8 +1815,9 @@ void App::registerCommands() {
          }},
         {"history.undo", "Deshacer", "[veces]", [this](const std::string& a, std::string& r) {
              bool can = history_.canUndo();
-             for (int n = std::clamp(std::atoi(a.c_str()), 1, 20); n > 0 && history_.canUndo(); --n) undo();
-             r = can ? "Deshecho" : "Nada que deshacer";
+             std::string what;
+             for (int n = std::clamp(std::atoi(a.c_str()), 1, 20); n > 0 && history_.canUndo(); --n) what += (what.empty() ? "" : ", ") + undo();
+             r = can ? "Deshecho: " + what : "Nada que deshacer";
              return can;
          }},
         {"history.redo", "Rehacer", "", [this](const std::string&, std::string& r) {
@@ -1897,7 +1926,7 @@ void App::registerCommands() {
                              : "Toma " + std::to_string(n) + " en " + formatTime(s0) + " - " + formatTime(s1);
              return !ids.empty();
          }},
-        {"track.send_reverb", "Enviar la pista seleccionada al bus de reverb (lo crea si no hay)", "dB",
+        {"track.send_reverb", "Enviar la pista seleccionada al bus de reverb, que se crea si no hay (por defecto -14)", "dB",
          [this, needTrack](const std::string& a, std::string& r) {
              Track* t = needTrack(r);
              if (!t) return false;
@@ -1930,7 +1959,7 @@ void App::registerCommands() {
              r = export_.waiting ? "La exportación empieza en cuanto estén listos los audios" : "Exportando y verificando el archivo...";
              return true;
          }},
-        {"producer.auto", "Mezcla automática y mastering: streaming, apple, loud, podcast o none", "streaming",
+        {"producer.auto", "Mezcla automática y mastering: streaming, apple, loud, podcast o none, sin mastering (por defecto streaming)", "streaming|apple|loud|podcast|none",
          [this](const std::string& a, std::string& r) {
              std::string err;
              if (!producerAutoStart(a.empty() ? "streaming" : a, err)) {
@@ -1955,7 +1984,7 @@ void App::registerCommands() {
              return true;
          }},
         {"view.producer", "Mostrar SURGE PRODUCER (asistente: pídelo con palabras)", "", [this](const std::string&, std::string& r) {
-             showProducer_ = true;
+             openWindow(&showProducer_);
              producer_.focusInput = true;
              r = "SURGE PRODUCER";
              return true;
@@ -2062,9 +2091,21 @@ void App::drawCommandPalette() {
                             ImVec2(0.5f, 0));
     ImGui::SetNextWindowSize(ImVec2(dialogWidth(680), 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * s, 12 * s));
-    const bool open = ImGui::BeginPopup("##palette");
+    const bool was = std::exchange(paletteOpen_, ImGui::BeginPopup("##palette"));
     ImGui::PopStyleVar();
-    if (!open) return;
+    if (!paletteOpen_) {
+        // Se ha cerrado sin hacer nada: quien estaba escribiendo sigue en su cuadro, y lo que teclee mientras tanto no son atajos.
+        if (was && !std::exchange(paletteRan_, false) && paletteFrom_) {
+            ImGuiContext& g = *ImGui::GetCurrentContext();
+            ImGui::ActivateItemByID(paletteFrom_);
+            g.NavNextActivateFlags = ImGuiActivateFlags_PreferInput | ImGuiActivateFlags_TryToPreserveState;
+            textUntil_ = ImGui::GetTime() + 1.2;
+            textBack_.id = paletteFrom_, textBack_.frames = 15;
+            animating_ = true;
+        }
+        if (was) paletteFrom_ = 0;
+        return;
+    }
 
     // --- Caja de texto ---
     const bool asking = paletteAsk_ >= 0 && paletteAsk_ < int(commands_.size());
@@ -2074,6 +2115,11 @@ void App::drawCommandPalette() {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(40 * s, 12 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9 * s);
     ImGui::SetNextItemWidth(-1);
+    // El cuadro no suelta el teclado: con Intro o un clic a su lado se quedaba sin él, y lo que se escribía no salía en ninguna parte.
+    const ImGuiID boxId = ImGui::GetID(asking ? "##valor" : "##orden");
+    std::vector<ImWchar> early;  // lo que se teclea en el instante que tarda en cogerlo también es para él, y al activarse lo tiraría
+    if (ImGui::GetActiveID() != boxId) early.assign(ImGui::GetIO().InputQueueCharacters.begin(), ImGui::GetIO().InputQueueCharacters.end());
+    if (!ImGui::IsAnyItemActive() && mayFocus()) paletteFocus_ = true;
     if (paletteFocus_) ImGui::SetKeyboardFocusHere();
     struct Arrows {
         int move = 0;
@@ -2084,15 +2130,22 @@ void App::drawCommandPalette() {
         }
     } arrows;
     const std::string before = paletteQuery_;
-    const std::string ask = asking ? commands_[size_t(paletteAsk_)].label + ": escribe el valor (" +
-                                         commands_[size_t(paletteAsk_)].argHint + ")"
-                                   : std::string("¿Qué quieres hacer?");
+    const CommandText asked = asking ? CommandText{commands_[size_t(paletteAsk_)].name, commands_[size_t(paletteAsk_)].label, commands_[size_t(paletteAsk_)].argHint} : CommandText{};
+    const std::string ask = !asking ? "¿Qué quieres hacer?" : commandOptions(asked.argHint).empty() ? "Escribe el valor: " + asked.argHint : "Elige uno, o escríbelo";
     const bool enter = ImGui::InputTextWithHint(
         asking ? "##valor" : "##orden", ask.c_str(), paletteQuery_, sizeof paletteQuery_,
         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory, Arrows::callback, &arrows);
     ImGui::PopStyleVar(2);
     drawIcon(dl, asking ? Icon::Forward : Icon::Search, ImVec2(box.x + 21 * s, box.y + boxH * 0.5f), 17 * s, col(kVioletHi));
     if (paletteFocus_ && ImGui::IsItemActive()) paletteFocus_ = false;
+    for (const ImWchar ch : early) {
+        const size_t used = std::strlen(paletteQuery_);
+        if (ch < 32 || used + 5 > sizeof paletteQuery_) continue;
+        ImTextCharToUtf8(paletteQuery_ + used, ch);
+        paletteEnd_ = true;
+    }
+    if (paletteEnd_ && ImGui::IsItemActive())
+        if (ImGuiInputTextState* const st = ImGui::GetInputTextState(boxId)) st->ReloadUserBufAndMoveToEnd(), paletteEnd_ = false;
     if (before != paletteQuery_) {
         paletteSel_ = 0;
         paletteFailed_ = false;
@@ -2110,14 +2163,7 @@ void App::drawCommandPalette() {
     std::vector<Row> rows;
     const std::string query = paletteQuery_;
     if (asking) {
-        const Command& c = commands_[size_t(paletteAsk_)];
-        const std::vector<std::string> options = commandOptions(c.argHint);
-        const std::string typed = producerNormalize(query);
-        for (const std::string& o : options)
-            if (producerNormalize(o).find(typed) != std::string::npos) rows.push_back({Icon::Check, o, "", c.name + " " + o});
-        if (options.empty() && !query.empty()) rows.push_back({Icon::Check, c.label, query, c.name + " " + query});
-        if (query.empty() && !c.argHint.empty() && c.argHint.front() == '[')
-            rows.insert(rows.begin(), Row{Icon::Check, c.label, "sin valor", c.name});
+        for (CommandValue& v : commandValues(asked, query)) rows.push_back({Icon::Check, std::move(v.text), std::move(v.note), std::move(v.line)});
     } else {
         std::vector<CommandText> all;
         all.reserve(commands_.size());
@@ -2125,7 +2171,8 @@ void App::drawCommandPalette() {
         for (const CommandHit& h : searchCommands(query, all, paletteRecent_)) {
             const Command& c = commands_[size_t(h.index)];
             const bool recent = query.empty() && h.score > 0;
-            Row r{recent ? Icon::Undo : Icon::Forward, c.label, h.value.empty() ? c.argHint : h.value,
+            const bool list = !commandOptions(c.argHint).empty();  // «streaming|apple|loud» no se lee: al elegirla salen de una en una
+            Row r{recent ? Icon::Undo : Icon::Forward, c.label, !h.value.empty() ? h.value : list ? std::string() : c.argHint,
                   h.value.empty() ? c.name : c.name + " " + h.value, commandShortcut(c.name)};
             if (h.value.empty() && !c.argHint.empty()) r.askFor = h.index;
             rows.push_back(std::move(r));
@@ -2138,6 +2185,12 @@ void App::drawCommandPalette() {
     paletteSel_ = std::clamp(paletteSel_, 0, std::max(0, int(rows.size()) - 1));
 
     int chosen = enter && !rows.empty() ? paletteSel_ : -1;
+    if (enter && rows.empty() && asking) paletteFailed_ = true, paletteResult_ = "Falta el valor: " + asked.argHint;
+    if (asking) {
+        ImGui::PushTextWrapPos(0);
+        dimText("%s", asked.label.c_str());
+        ImGui::PopTextWrapPos();
+    }
     const float rowH = tap(ImGui::GetTextLineHeight() + 14.0f * s);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2 * s));
     ImGui::BeginChild("##filas", ImVec2(0, std::min(float(rows.size()), narrowScreen() ? 6.0f : 9.0f) * (rowH + 2 * s) + 2));
@@ -2149,8 +2202,7 @@ void App::drawCommandPalette() {
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
-    if (rows.empty())
-        ImGui::TextDisabled(asking ? "Escribe el valor y pulsa Intro." : "No hay ninguna orden con esas palabras.");
+    if (rows.empty() && !asking) ImGui::TextDisabled("No hay ninguna orden con esas palabras.");
 
     if (chosen >= 0) {
         const Row r = rows[size_t(chosen)];
@@ -2162,7 +2214,7 @@ void App::drawCommandPalette() {
             paletteFailed_ = false;
             paletteFocus_ = true;
         } else if (r.producer) {
-            showProducer_ = true;
+            openWindow(&showProducer_);
             producer_.focusInput = true;
             producerAsk(r.line);
             ImGui::CloseCurrentPopup();
@@ -2174,11 +2226,12 @@ void App::drawCommandPalette() {
             const bool said = toasts_.size() != told || (told && toasts_.back().text != last);  // ya lo ha contado la propia orden
             paletteFailed_ = !ok;
             if (ok) {
+                paletteRan_ = true;
                 const std::string name = r.line.substr(0, r.line.find(' '));
                 paletteRecent_.erase(std::remove(paletteRecent_.begin(), paletteRecent_.end(), name), paletteRecent_.end());
                 paletteRecent_.insert(paletteRecent_.begin(), name);
                 if (paletteRecent_.size() > 6) paletteRecent_.resize(6);
-                const bool seen = phone::on() && phoneTool() != tool;  // ha abierto una herramienta a pantalla completa: no hace falta decirlo
+                const bool seen = phone::on() ? phoneTool() != tool : front_ || opensWindow(name);  // ha abierto una ventana, y se ve: no hace falta decirlo
                 if (!said && !seen) toast(paletteResult_, kGreen, 4);
                 ImGui::CloseCurrentPopup();
             } else {
@@ -2280,7 +2333,7 @@ void App::drawAbout() {
         ImGui::BulletText("nlohmann/json - MIT");
         ImGui::BulletText("LAME, para los MP3 - LGPL 2, biblioteca aparte (lame.sourceforge.io)");
         ImGui::BulletText("Inter y JetBrains Mono - SIL Open Font License 1.1");
-        if (ImGui::Button("Cerrar")) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cerrar") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
@@ -2316,7 +2369,7 @@ void App::drawQuitConfirm() {
             ImGui::CloseCurrentPopup();
         }
         if (!stack) ImGui::SameLine();
-        if (sideButton("Cancelar", w(110))) {
+        if (sideButton("Cancelar", w(110)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             leaveThen_ = {};
             exportQuit_ = false;  // se queda: si vuelve a cerrar con algo a medias, se le pregunta otra vez
             if (const auto cancelled = std::exchange(leaveCancelled_, {})) cancelled();
@@ -2336,7 +2389,7 @@ void App::drawQuitConfirm() {
             for (const auto& j : jobs_.active()) f = std::max(j.progress, 0.0);
         ImGui::ProgressBar(float(f), ImVec2(-1, 0));
         ImGui::Spacing();
-        if (primaryButton("Esperar", ImVec2(130 * s, 0)) || (!export_.running && !zipping_ && !singing)) ImGui::CloseCurrentPopup();
+        if (primaryButton("Esperar", ImVec2(130 * s, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (!export_.running && !zipping_ && !singing)) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
         if (sideButton("Salir sin esperar", 170 * s)) {
             exportQuit_ = true;
@@ -2375,7 +2428,7 @@ void App::drawPathPrompt() {
         const bool yes = primaryButton(pathPromptName_ ? "Guardar" : "Aceptar", ImVec2(130 * s, 0)) || (enter && pathPromptBuf_[0]);
         ImGui::EndDisabled();
         ImGui::SameLine();
-        const bool no = sideButton("Cancelar", 110 * s);
+        const bool no = sideButton("Cancelar", 110 * s) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (yes || no) {
             ImGui::CloseCurrentPopup();
             pathPromptName_ = false;
@@ -2407,7 +2460,7 @@ void App::drawSaveWorkspace() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar")) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancelar") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }

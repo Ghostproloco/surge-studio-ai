@@ -8,6 +8,7 @@
 #include "services/producer/ear.h"
 #include "services/producer/mix_moves.h"
 #include "services/producer/language_internal.h"
+#include "services/song/song.h"
 
 namespace surge::ear {
 namespace {
@@ -123,6 +124,14 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
     else if (std::none_of(takes.begin(), takes.end(), [](const auto& t) { return t.second.ok && t.second.clipEvents > 2; })) o.good.push_back("no se rompe");
 
     // ---- La voz ----
+    // En una canción desde la letra, un sinte toca la melodía para seguirla al grabar. Con la voz puesta sobra, y tapa justo lo que se canta.
+    std::vector<Moment> guide;
+    if (s.sung)
+        for (const auto& [from, to] : song::guideOver(p))
+            if (lufs(s.voice.power, from, to) > -60) guide.push_back({from, to});
+    if (!guide.empty())
+        add(Level::Warn, 93, "guide", "La melodía de guía suena encima de tu voz", "Es el sinte que toca tus mismas notas para que las sigas. Con tu voz puesta sobra, y la tapa.",
+            on(p.song.melodyId, {"track.mute", "on", "Callar la melodía de guía"}), guide, p.song.melodyId);
     if (s.sung) {
         const Clarity c = clarity(s.voice, s.rest);
         const std::vector<std::string> sing = voices(p);
@@ -147,7 +156,9 @@ Opinion judge(const Project& p, const Song& s, const std::map<std::string, vocal
         if (c.ok) {
             o.clarity = c.index;
             const double music = lufs(s.rest.power), sung = lufs(s.voice.power);
-            if (c.index < 0.45)
+            if (c.index < 0.45 && !guide.empty())
+                o.findings.back().why += " Cállala y vuelve a escucharla: puede que así ya se te entienda.";   // sin ella, la música puede estar bien
+            else if (c.index < 0.45)
                 add(c.index < 0.35 ? Level::Bad : Level::Warn, 90, "masked", c.index < 0.35 ? "La voz casi no se entiende" : "Cuesta entender la voz",
                     "La música la tapa, sobre todo en " + std::string(kZone[c.worst]) + ": " + std::to_string(percent(c.index)) + " sobre 100, y se sigue bien desde 50.",
                     {move(std::clamp(needed(0.54, 0, 14), 1.0, 12.0))}, c.lost);

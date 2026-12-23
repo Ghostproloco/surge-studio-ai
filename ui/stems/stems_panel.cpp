@@ -40,7 +40,7 @@ void App::stemsOpen(const std::string& clipId) {
         toast("Separar pistas es para audio; este es un clip MIDI", kYellow, 5);
         return;
     }
-    showStems_ = true;
+    openWindow(&showStems_);
     if (!clipId.empty()) stems_.clipId = clipId;
 }
 

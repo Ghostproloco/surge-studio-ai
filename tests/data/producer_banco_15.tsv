@@ -1,0 +1,151 @@
+El motivo no es otra orden	D	che el piano esta re fuerte, me tapa todo	^Piano: track\.set_volume -8$ && seguro	
+El motivo no es otra orden	D	la guitarra esta muy alta, no deja oir nada	^Guitarra: track\.set_volume -7$ && seguro	
+El motivo no es otra orden	D	en el puente quiero que se quede solo la voz con el piano y que lo demas se calle y luego ya vuelva todo	^-: section\.solo (d1\|d7|Voz\|Piano) Puente$	
+El motivo no es otra orden	D	en el puente solo la voz y el piano	^-: section\.solo (d1\|d7|Voz\|Piano) Puente$	
+El motivo no es otra orden	D	que el coro suene mas duro que el verso, que se sienta el cambio	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$	
+El motivo no es otra orden	D	que el estribillo suene mas duro que el verso	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$	
+El motivo no es otra orden	D	hazme una paradita justo antes del ultimo estribillo, que se quede en silencio	^-: section\.drop_all Estribillo 2$ && seguro	
+El motivo no es otra orden	A	necesito que me suba un poquito la voz principal y que me baje los coros porque es que los coros me están quedando más duro que la voz	^Voz principal: track\.set_volume 1$ && ^Coros: track\.set_volume -6$	
+Una parte sin una pista	D	a la segunda estrofa le sobra la guitarra, quitasela	^Guitarra: section\.gain -60 Verso 2$	
+Una parte sin una pista	D	al estribillo le sobra el piano	^Piano: section\.gain -60 Estribillo\|Estribillo 2$	
+Una parte sin una pista	D	sacale la intro y que arranque cantando de una	^-: section\.delete Intro$	
+Una parte sin una pista	D	sacale el puente	^-: section\.delete Puente$	
+A los lados	D	los dobles ponmelos uno pa ca lao	? && =a los dos lados	
+Grabar	D	me equivoque cantando la segunda estrofa, como la vuelvo a grabar	^-: section\.go Verso 2$ && ^Voz: record\.arm $ && ^-: record\.toggle $	
+Grabar	D	me he equivocado en el puente, quiero repetirlo	^-: section\.go Puente$ && ^Voz: record\.arm $ && ^-: record\.toggle $	
+Grabar	G	que me falta por grabar >> pues vamo con el coro	^-: section\.go Estribillo$ && ^Voz principal: record\.arm $ && ^-: record\.toggle $	
+Grabar	G	graba estribillo	^-: section\.go Estribillo$ && ^Voz principal: record\.arm $ && ^-: record\.toggle $	
+Grabar	G	que me falta por grabar	^-: song\.open $	
+Grabar	G	que versos me quedan por grabar	^-: song\.open $	
+Grabar	V	puedo grabar con el celular	* && =Sí	
+Grabar	D	puedo grabar la voz con el movil?	* && =Sí	
+Deshacer	D	sube la voz >> la liaste, vuelve a como estaba antes	^-: history\.undo $ && seguro	
+Deshacer	D	la liaste, vuelve a como estaba antes	^-: history\.undo $	
+Un sonido	D	a ver yo lo que quiero es que la voz se entienda bien pero sin que quede por encima del beat sabes que esté como metida dentro	^Voz: tone\.shape presencia 2$ && ^Beat: track\.sidechain d1$	
+Un sonido	D	que la voz se entienda bien pero metida en el beat	^Voz: tone\.shape presencia 2$ && ^Beat: track\.sidechain d1$	
+Un sonido	A	ponle el efecto que usa travis scott en la voz	^Voz principal: vocal\.chain urbano afinar$ && seguro	
+Qué sube	D	mas alto	? && =Qué subo	
+Qué sube	D	mas bajo	? && =Qué bajo	
+Qué sube	D	mas alto >> la voz	^Voz: track\.set_volume 2$ && seguro	
+Una duda	D	y si la subo dos semitonos me va a sonar rara la voz?	* && =Dos semitonos	
+Una duda	D	si la bajo un tono se nota mucho?	* && =Un tono	
+A tempo	A	voy tarde en la voz cuadramela con el ritmo	^Voz principal: clip\.move -30 ms$	
+A tempo	A	cuadra la voz con el ritmo	? && =Qué le pasa a «Voz principal»	
+Piropos	A	dimelo manin, ta duro eso	* && =(Me alegro|¡)	
+Piropos	A	esta duro eso	* && =(Me alegro|¡)	
+Piropos	A	ta durisimo	* && =(Me alegro|¡)	
+Autotune	A	que es eso del autotune >> pues ponme un poquito	^Voz principal: fx\.add tune$ && ^Voz principal: fx\.set tune speed 60$	
+Sigue el hilo	A	quiero que suene mas profesional >> mas que todo la voz	^Voz principal: vocal\.chain pop$	
+Instrumental	J	cambiame el beat a uno mas de perreo	^-: beat\.create .*perreo$	
+Instrumental	J	ese piano no me late, pon otro instrumento	? && =no hay ningún piano	
+Instrumental	J	esa guitarra no me late, pon otro instrumento	? && =Por cuál	
+Instrumental	J	la melodia esta muy repetitiva	^-: beat\.create .*melod	
+Instrumental	J	los jaijat mas rapidos	? && =Una pieza suelta no la puedo acelerar	
+Instrumental	J	cambia la caja por unas palmas	^-: beat\.create .*palmas$ && seguro	
+Instrumental	J	se me queda corto el beat, me falta sitio pa otra estrofa	^-: beat\.create .*(estrofa|verso)	
+Instrumental	J	añade otra estrofa al beat	^-: beat\.create .*(estrofa|verso)	
+Instrumental	J	que en las estrofas haya menos cosas sonando para poder cantar tranquilo	^-: beat\.create sin melodia en los versos$	
+Instrumental	J	dejame nada mas la pista sin mi voz para pasarsela a un compa	^Voz: track\.mute on$ && ^-: render\.export wav$ && ^-: render\.run $ && ^Voz: track\.mute off$	
+Instrumental	J	hazme otro beat >> de reggaeton pero romantico >> un poco mas lento	^-: beat\.create .*romantic.*lento$	
+Instrumental	J	bajale a la bateria >> me pase, subela un chin	^Bombo: track\.set_volume -\d.*$ && ^Caja y palmas: track\.set_volume -\d.*$ && ^Charles: track\.set_volume -\d.*$	
+Instrumental	J	la melodia fuera >> bueno ponla solo en el estribillo	^Melodía · Campana de cristal: track\.mute off$ && ^Melodía · Campana de cristal: section\.gain -60 Intro\|Verso\|Verso 2\|Puente\|Final$	
+Instrumental	J	cambiale el bajo >> no ese no, otro	^-: beat\.create cambiale el bajo$	
+Instrumental	V	hazme una base >> de regueton >> pero mas alegre	^-: beat\.create .*mas alegre$	
+Instrumental	N	quiero un beat >> me da igual, sorprendeme	^-: beat\.create 	
+Instrumental	N	necesito una pista de reggaeton viejo como de los 2000 >> mejor mas nueva	^-: beat\.create moderna$	
+La canción	S	que la cante una mujer	^-: song\.change que la cante una mujer$ && =voz	
+La canción	G	quitame la voz esa de guia que me lia	^Melodía de la voz: track\.mute on$	
+La canción	G	como me aprendo la melodia	* && =guía	
+La canción	G	la guia no la oigo casi >> ahora ta muy dura	^Melodía de la voz: track\.set_volume -8$	
+La canción	G	la guia no la oigo casi >> ahora esta muy alta	^Melodía de la voz: track\.set_volume -8$	
+Charla	V	hola wenas	* && =¡Hola!	
+Charla	N	y tu quien ere	* && =Soy SURGE PRODUCER	
+Charla	N	donde quedan guardadas mis canciones	* && =carpeta	
+Charla	N	yo no se cantar pero quiero hacer un tema, se puede?	? && =Sí	
+Solo eso	J	solo la bateria, mas agresiva	^-: beat\.create solo la bateria mas agresiva$ && seguro	
+Solo eso	J	la bateria, mas agresiva	^-: beat\.create la bateria mas agresiva$	
+Solo eso	J	solo la melodia, mas alegre	^-: beat\.create solo la melodia mas alegre$	
+Solo eso	S	solo la bateria, mas agresiva	^-: song\.change solo la bateria mas agresiva$	
+Que vuelva	J	sin melodia en los versos >> con melodia otra vez	^Melodía · Campana de cristal: section\.restore $ && seguro	
+Que vuelva	J	vuelve a poner la bateria en los versos	^Bombo: section\.restore Verso\|Verso 2$ && ^Caja y palmas: section\.restore Verso\|Verso 2$ && ^Charles: section\.restore Verso\|Verso 2$	
+Que vuelva	D	que vuelva la guitarra en el estribillo	^Guitarra: section\.restore Estribillo\|Estribillo 2$	
+Que vuelva	J	baja un poco la guitarra >> sin guitarra	^-: beat\.create sin guitarra$	
+Que vuelva	J	sube un poco la bateria >> sin bateria	^-: beat\.create sin bateria$	
+A tempo	J	retrasa la voz media semicorchea	^Voz: clip\.move 0\.125 tiempos$ && seguro	
+La base, lo que dura la voz	A	que dure lo que mi voz	^-: beat\.fit_voice $	
+La base, lo que dura la voz	A	corta la base donde acaba la voz	^-: beat\.fit_voice $	
+La base, lo que dura la voz	A	que la base acabe cuando acabo de cantar	^-: beat\.fit_voice $	
+Todo, y la voz	J	sube todo un tono, la voz tambien	^-: project\.transpose 2$ && seguro	
+Todo, y la voz	J	sube todo un tono >> y la voz tambien	* && =Ya ha ido con todo	
+La canción	S	quita el verso 1	^-: section\.delete Verso$	
+Volver	J	quita la bateria en la intro >> no, mejor ponla otra vez	^-: history\.undo $ && seguro	
+Volver	D	quita el eco de la voz >> no, vuelve a ponerlo	^-: history\.undo $ && seguro	
+Caña	J	la bateria esta muy floja, dale mas caña solo a eso	^Bombo: tone\.shape pegada 2$ && ^Caja y palmas: tone\.shape pegada 2$ && ^Charles: tone\.shape pegada 2$ && seguro	
+Caña	J	la bateria esta muy floja, dale caña	^Bombo: tone\.shape pegada 2$ && ^Caja y palmas: tone\.shape pegada 2$ && ^Charles: tone\.shape pegada 2$ && seguro	
+Tono	J	sube todo un tono pero la voz no	^-: beat\.create súbela 2 semitonos$ && seguro	
+Tono	J	sube todo un tono menos la voz	^-: beat\.create súbela 2 semitonos$ && seguro	
+Tono	J	sube la base un tono	^-: beat\.create súbela 2 semitonos$ && seguro	
+Tono	J	baja la base medio tono y la voz la dejas igual	^-: beat\.create bájala 1 semitono$ && seguro	
+Tono	A	sube todo un tono menos la voz	^Beat: clip\.pitch 2$ && ^-: project\.set_key Bm$ && =La voz la dejo en su tono	
+Miedo	A	me da miedo que se borre lo que he grabado	* && =no se borra	
+Miedo	A	y si la lio que	* && =se deshace	
+Miedo	A	y si me equivoco	* && =se deshace	
+Miedo	A	se puede deshacer?	* && =se deshace	
+Miedo	A	no quiero perder lo que he hecho	* && =no se borra	
+Miedo	D	la voz se pierde en el estribillo	^Voz: section\.gain && seguro	
+Dura	J	haz que dure lo mismo que mi voz	^-: beat\.fit_voice $ && seguro	
+Dura	A	que acabe a la vez que mi voz	^-: beat\.fit_voice $ && seguro	
+Dura	A	la base sigue sonando cuando yo ya he terminado, cortala	^-: beat\.fit_voice $ && seguro	
+Dura	A	quiero que la base acabe cuando acabo yo	^-: beat\.fit_voice $ && seguro	
+Menos	J	cambia todo menos la bateria	^-: beat\.create cambia todo menos la bateria$	
+Menos	J	no toques la bateria, cambia lo demas	^-: beat\.create cambia todo menos la bateria$ && seguro	
+Menos	J	deja la bateria como esta y cambia lo demas	^-: beat\.create cambia todo menos la bateria$	
+Menos	J	no toques el bajo, lo demas mas alegre	^-: beat\.create todo mas alegre menos el bajo$	
+Entra	J	que caiga el beat en el segundo 30	^-: time\.gain -60 0 30 s && seguro	
+Entra	A	que el beat entre en el segundo 20	^Beat: clip\.move a 20 s\s*$	
+Trozo	A	empieza muy tarde, quita lo que sobra al principio	^-: song\.trim_start $ && seguro	
+Coros	A	ponme unos coros detras	^Voz principal: vocal\.parts terceras$ && seguro	
+Aire	A	quiero sonar como travis	^Voz principal: vocal\.chain urbano afinar$ && =Su voz no la copio	
+Lenta	J	mas lento que asi no me da tiempo a cantar	^-: beat\.create mas lento$ && seguro	
+Ascensor	J	me suena a ascensor	? && =Qué le cambio	
+Lenta	S	que la cante mas despacio	^-: song\.change más lenta$ && seguro	
+Agudo	S	el estribillo va demasiado agudo para mi	? && =Cuánto && [Un tono] ^-: project\.transpose -2$ || ? && =Cuánto && [Un tono] ^-: song\.change baja la canción un tono$	
+Voces	S	que en el estribillo haya mas voces	^Voz principal: vocal\.parts dobles$ && ^Voz principal: vocal\.parts_in Estribillo\|Estribillo 2$ && seguro	
+Voces	S	quita la voz esa y pongo la mia	^Voz principal: track\.mute on$ && =La grabas ahora	
+Tomas	A	quiero repetir solo la ultima frase	? && =De qué segundo a qué segundo	
+Tomas	A	quedate con la segunda toma	^Voz principal: take\.choose 2$ && seguro	
+Tomas	A	pon la toma 3	^Voz principal: take\.choose 3$ && seguro	
+Tomas	A	cual es la mejor toma	* && =lo decides tú	
+Lejos	A	que la voz suene lejos	^Voz principal: track\.send_reverb -8$ && ^Voz principal: track\.set_volume -3$ && seguro	
+Lejos	A	la voz suena lejos	^Voz principal: track\.set_volume 2$ && seguro	
+Reverb	A	pon mucha reverb pero que se entienda	^Voz principal: track\.send_reverb -?\d+$ && seguro	
+Eses	A	la voz pega demasiado en las eses	^Voz principal: fx\.add deesser$ && seguro	
+Ruido	A	se oye el raton	^Voz principal: track\.repair clics$ && seguro	
+Satura	A	la voz satura	? && =Se rompe ya en la grabación && [repararla] ^Voz principal: track\.repair picos$	
+Satura	A	satura cuando grito	? && =Se rompe ya en la grabación	
+Satura	A	satura la voz	^Voz principal: fx\.add saturation$ && seguro	
+Igual	A	unas partes se oyen y otras no	^Voz principal: fx\.add compressor$	
+Aparta	A	que el beat se aparte cuando canto	^Beat: tone\.shape presencia -3$	
+Ayer	A	vuelve a la version de ayer	? && =Backups	
+Ver	A	la letra se ve muy pequeña	^-: view\.size \+$ && seguro	
+Mal	A	no vales para nada	* && =Perdona	
+Reves	A	pon un reverse antes de la voz	? && =todavía no la hago	
+Mover	A	mueve la voz medio segundo adelante	^Voz principal: clip\.move 0\.5 s$ && seguro	
+Estilo	N	trap oscuro a 140 con campanas	^-: beat\.create trap oscuro a 140 con campanas$ && seguro	
+Estilo	N	balada con piano a 70	^-: beat\.create balada con piano a 70$ && seguro	
+Estilo	N	corrido tumbado triste con guitarra	^-: beat\.create corrido tumbado triste con guitarra$ && seguro	
+Estilo	N	lofi para estudiar	^-: beat\.create lofi para estudiar$ && seguro	
+Estilo	N	un trap oscuro a 140 con campanas	^-: beat\.create un trap oscuro a 140 con campanas$ && seguro	
+Estilo	A	trap oscuro a 140 con campanas	^-: beat\.create hazme una base de trap oscuro a 140 con campanas$ && confirmar	
+Estilo	J	trap oscuro a 140 con campanas	? && =Ya hay una instrumental && [desde cero] ^-: beat\.create hazme una base de trap oscuro a 140 con campanas$	
+Estilo	J	algo tipo bad bunny	? && =Ya hay una instrumental	
+Estilo	N	r&b sensual	^-: beat\.create r&b sensual$ && seguro	
+Estilo	N	hazme un R&B triste	^-: beat\.create hazme un R&B triste$ && seguro	
+Estilo	N	hazme un erre and bi triste	^-: beat\.create hazme un rnb triste$	
+Estilo	N	drill para el gimnasio	^-: beat\.create drill para el gimnasio$ && seguro	
+Estilo	N	instrumental	? && =De qué estilo	
+Inicio	N	sigue con lo de ayer	^-: project\.open ultimo$ && seguro	
+Inicio	N	quiero clonar mi voz	^-: voice\.train $ && seguro	
+Inicio	N	quiero grabar encima de un beat	? && =Ya tienes el beat	
+Inicio	N	ayudame a hacer una cancion para mi madre	? && =Por dónde empezamos	
+Inicio	N	ponme la voz de anuel	? && =permiso	

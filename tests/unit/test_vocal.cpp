@@ -508,3 +508,25 @@ TEST(vocal_pista_nueva_para_cada_voz) {
     // Fuente inexistente o de instrumento: nada.
     CHECK(edit::addVocalPart(p, "no", srcId, m, 0, "x", TrackRole::Doubles, 0, 0).trackId.empty());
 }
+
+// Una voz se reconoce por cómo suena, se llame como se llame el archivo.
+TEST(vocal_se_reconoce_una_voz_por_como_suena) {
+    CHECK(vocal::soundsLikeVoice(vocal::analyze(makeTake(Spec{}))));
+    const auto audio = [](auto f) {
+        AudioBuffer b;
+        b.allocate(1, 10 * kSr, kSr);
+        for (int64_t i = 0; i < b.frames; ++i) b.channels[0][size_t(i)] = float(f(double(i) / kSr));
+        return b;
+    };
+    Rng rng;
+    // Una batería: golpes de ruido. Un bajo: todo por debajo de donde está una voz. Un acorde con bajo y charles: una mezcla. Y nada.
+    const AudioBuffer drums = audio([&](double t) { const double k = std::fmod(t, 0.25); return 0.5 * rng.next() * std::exp(-k * 30) + 0.6 * std::sin(2 * kPiV * 55 * k) * std::exp(-k * 12); });
+    const AudioBuffer bass = audio([&](double t) { return 0.5 * std::sin(2 * kPiV * 55 * t) + 0.1 * std::sin(2 * kPiV * 110 * t); });
+    const AudioBuffer mix = audio([&](double t) {
+        double v = 0.45 * std::sin(2 * kPiV * 49 * t) + 0.15 * rng.next() * std::exp(-std::fmod(t, 0.125) * 40);
+        for (double hz : {196.0, 233.1, 293.7, 349.2}) v += 0.05 * std::sin(2 * kPiV * hz * t);
+        return v;
+    });
+    const AudioBuffer none = audio([](double) { return 0.0; });
+    for (const AudioBuffer* b : {&drums, &bass, &mix, &none}) CHECK(!vocal::soundsLikeVoice(vocal::analyze(*b)));
+}

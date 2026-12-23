@@ -236,4 +236,19 @@ int midiOf(double hz);
 // Una nota de la voz de apoyo o del adorno: cuánto dura una sílaba cantada deprisa pero clara.
 constexpr double kShortest = 0.11;     // segundos
 
+// ---- La canción en la línea de tiempo (song_project.cpp) ----
+// Una frase donde está ahora, en muestras. 'lines': qué verso es, o cuáles pueden ser si se repite (las vueltas de un estribillo).
+struct SungSpan {
+    std::vector<std::string> lines;
+    int64_t from = 0, to = 0;
+};
+// En orden. Si se han quitado, repetido o movido partes con las herramientas de la canción, salen de las notas de la guía, que llevan su letra.
+std::vector<SungSpan> phrasesNow(const Project& p, const Song& s);
+std::string labelOf(const Syllable& s);    // lo que se lee en la nota: "bai-" si la palabra sigue
+std::string shortText(const Line& l);
+double ticksToSamples(const Project& p, double bpm);
+bool sungHere(const Project& p, const Track& t, const Clip& c);   // lo ha cantado el programa, y no la persona
+// La voz de la persona, partida entre frase y frase cerca de 'at' (song_recorded.cpp).
+void cutOwnVoice(Project& p, const std::vector<int64_t>& at, const MediaPool* pool);
+
 }  // namespace surge::song

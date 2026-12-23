@@ -33,6 +33,7 @@ struct SongUi {
         int tune = -1;                   // 0 natural, 1 suave, 2 marcado, 3 "según el género" pulsado a mano
         int pace = -2;                   // -1 suelta, 0 normal, 1 apretada
         int transpose = 0;               // semitonos
+        int who = -1;                    // de quién es la voz, si la canta la persona: su sitio en song::singers()
         bool operator==(const Choices&) const = default;
     } pick;
     song::SongRequest said;              // lo que decía la frase la última vez: si cambia, manda sobre el botón
@@ -83,6 +84,7 @@ struct SongUi {
         int64_t start = 0;               // muestra en la que empieza
         std::set<std::string> pending;   // líneas por cantar con la voz elegida
         std::vector<std::string> edits;  // lo cambiado a mano en la melodía que no se puede cantar tal cual
+        std::vector<std::string> selfEdits;   // y lo que de eso le importa a quien la canta por su cuenta
     } now;
     int tab = 0;                         // 0 la canción, 1 crear otra
     bool front = false;                  // ponerse delante de las demás
@@ -99,12 +101,31 @@ struct SongUi {
     std::set<std::string> changed;       // versos que acaban de cambiar, para señalarlos un momento
     double changedAt = -10;
     std::vector<std::string> warnings;   // de la última vez que se cantó
-    bool reform = false;                 // el cambio que viene devuelve la canción a la forma de la letra: ya se ha dicho que sí
+    // Lo que ya se ha contestado para el cambio que viene.
+    struct Said {
+        bool reform = false;             // que vuelva a la forma de la letra
+        bool voice = false;              // qué hacer con lo que ya ha grabado
+        int semitones = 0;               // que suba o baje también
+        bool silence = false;            // que se calle lo que ya no valga: se va a grabar otra vez
+        bool choirs = false;             // que ponga la melodía de los coros, si no está
+        int by = 0;                      // el tono que se pide subir o bajar, si se ha dicho cuánto
+        song::KeyMove key;               // lo que cambia de tono: la canción se mueve entera antes de hacer lo demás
+    } answered;
+    // La voz que ha grabado o traído la persona, y la melodía de guía, que suena encima de ella si no se calla.
+    struct Own {
+        std::string project;             // de qué canción es lo de aquí
+        uint64_t stamp = 0;              // lo último que se miró
+        double lookAt = 0;
+        song::OwnVoice voice;
+        std::set<std::string> known;     // los versos que ya tenía la última vez que se ofreció callar la guía
+        std::map<std::string, std::string> redo;   // los que hay que volver a grabar, y qué audio tenían
+    } own;
     voice::SungRange range;
     std::string editingId, editingText;  // línea que se está reescribiendo
     bool editingFocus = false;
     bool whole = false;                  // la letra entera, en una caja
     std::string wholeText;
+    std::string wholeLeft, wholeOf;      // la que se quedó a medias al cerrarse el programa, y la letra que tenía entonces la canción
     std::string heardLine;               // la que suena, para seguirla en la lista
     std::string seen;                    // proyecto que se miró la última vez: lo de aquí arriba es suyo
     bool shown = false;                  // la ventana estaba abierta en el fotograma anterior
@@ -152,6 +173,16 @@ void sing(App& app, std::vector<std::string> lines = {});
 void again(App& app, const std::string& line, bool melody);
 // Suena desde un poco antes de ese verso.
 void hear(App& app, const std::string& line);
+// Pone la pista con la melodía de los coros, callada: en las canciones de antes no está, y se puede haber quitado.
+void addChoirs(App& app);
+// Callar la melodía de guía, o que vuelva a sonar. Se deshace.
+void muteGuide(App& app, bool mute);
+// Si suena encima de la voz de la persona: para avisar antes de sacar la canción.
+bool guideOver(const App& app);
+// El autotune de la voz de la persona, que es un efecto de su pista: 0 ninguno, 1 suave, 2 marcado. Con 'step' < 0 solo dice cuál tiene (-1: no hay voz).
+int tuneVoice(App& app, int step = -1);
+// Suena esa nota un momento, para probar si se llega.
+void playNote(App& app, int midi);
 void cancel(App& app);
 // Un archivo de letra (.txt, .lrc) que se abre o se suelta con esta ventana delante.
 bool takeLyricsFile(App& app, const std::string& path);

@@ -28,7 +28,7 @@ Sonido	B	dale vida a la bateria	^(Bombo|Caja|Charles): |producer\.
 Sonido	Ab	ponle una puerta de ruido a la voz	^Voz principal: fx\.add gate
 Voz	Ab	mi voz suena horrible	^Voz principal: (vocal\.|fx\.)
 Voz	Ab	ponme voz de cantante famoso	^Voz principal: vocal\.chain
-Voz	Ab	se me escucha tragar saliva y respirar	^Voz principal: edit\.breaths
+Voz	Ab	se me escucha tragar saliva y respirar	^Voz principal: track\.repair clics$ && ^Voz principal: edit\.breaths -10$ && seguro
 Voz	Ab	arregla los gallos	^Voz principal: fx\.add tune|view\.tune
 Voz	Ab	los adlibs no estan a tiempo	^Adlibs: edit\.align Voz principal
 Voz	Ab	hazme una voz mas grave por debajo	^Voz principal: vocal\.parts (octava-abajo|tercera-abajo)

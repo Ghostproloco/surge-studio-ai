@@ -91,10 +91,7 @@ void App::tuneOpen(const std::string& clipId, bool show) {
         tune_.fitPending = true;
         tune_.interacting = tune_.dragging = false;
     }
-    if (show) {
-        showTune_ = true;
-        ImGui::SetWindowFocus("SURGE TUNE###tune");
-    }
+    if (show) openWindow(&showTune_);
 }
 
 void App::tuneAnalyze() {
@@ -702,7 +699,7 @@ void drawTune(App& app) {
     T.viewStart = std::clamp(T.viewStart, 0.0, std::max(0.0, D - w * T.secPerPx));
     T.topMidi = std::clamp(T.topMidi, 30.0f, 110.0f);
     // Teclado (solo con la ventana activa y notas elegidas).
-    if (app.tuneFocused_ && !T.sel.empty() && !T.dragging && !io.WantTextInput) {
+    if (app.tuneFocused_ && !T.sel.empty() && !T.dragging && !io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) step(io.KeyAlt ? 0.1f : 1.0f);
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) step(io.KeyAlt ? -0.1f : -1.0f);
     }

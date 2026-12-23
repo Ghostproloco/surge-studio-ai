@@ -127,6 +127,12 @@ public:
                     if (base && e.kind != Kind::Quiet && s.size() + 1 < w.size()) *base = s;
                     break;
                 }
+        if (e.kind == Kind::None && e.verb == Do::None)   // "un momentico", "un ratito"
+            for (const std::string& s : simpler(w))
+                if (const auto it = words_.find(s); it != words_.end() && it->second.kind == Kind::Filler && it->second.verb == Do::None && s.size() >= 4 && s.size() + 1 < w.size()) {
+                    e.kind = Kind::Filler;
+                    break;
+                }
         return e;
     }
 
@@ -201,6 +207,7 @@ private:
                     for (const char* tail : {"a", "as", "os"}) words_[w.substr(0, w.size() - 1) + tail] = words_[w];
             }
         for (const char* w : {"baja", "bajas"}) words_[w].kind = Kind::Quiet;   // el volumen; "bajo" y "bajos" son también el instrumento
+        words_["demas"].kind = Kind::Common;   // "lo demás", y no el femenino de "demo"
         for (const char* list : {kFiller, kCalls})
             for (const std::string& w : splitWords(list))
                 if (words_[w].kind == Kind::None) words_[w].kind = Kind::Filler;
@@ -210,8 +217,10 @@ private:
             if (words_[w].kind == Kind::None) words_[w].kind = Kind::Plain;
         for (const Verb& v : kVerbs) conjugate(v);
         for (const char* w : {"vaya", "vayan", "vea", "vean", "den"}) words_[w].wish = true;
-        for (const char* w : {"puesto", "puesta", "puestos", "hecho", "hecha", "hechos", "hechas", "dicho", "abierto", "abierta", "abiertos", "abiertas", "compuesto", "deshecho"}) words_[w].order = false;
+        for (const char* w : {"puesto", "puesta", "puestos", "hecho", "hecha", "hechos", "hechas", "dicho", "abierto", "abierta", "abiertos", "abiertas", "compuesto", "deshecho", "dando", "dado", "viendo", "visto"}) words_[w].order = false;
+        for (const char* w : {"tumbado", "tumbada", "tumbados", "tumbadas"}) words_[w] = {}, words_[w].kind = Kind::Common;   // "corridos tumbados": un género
         for (const char* w : {"puse", "hice", "dije", "traje", "quise", "tuve", "supe", "pude", "compuse", "produje"}) words_[w].verb = Do::Other, words_[w].order = words_[w].takes = false;   // ya está hecho: no lo manda
+        for (const char* w : {"equivoque", "trabe", "cague"}) words_[w].verb = Do::Other, words_[w].order = words_[w].takes = words_[w].wish = false;
         for (const auto& [w, e] : words_) heard_[sound(w)].push_back(w);
     }
 
@@ -340,6 +349,33 @@ Strs unglue(const Lexicon& L, const std::string& w, bool heard = false) {
     return w.size() >= 5 && from(0) ? cut : Strs();
 }
 
+// "subelealavozunpoco", "vozmas", "unpoco": por donde sea, en palabras que se conocen. El corte con menos trozos, y más largos. Vacío si no se puede.
+Strs apart(const Lexicon& L, const std::unordered_set<std::string>& names, const std::string& w) {
+    static const std::unordered_set<std::string> tiny = {"a", "y", "de", "la", "el", "lo", "los", "las", "un", "una", "al", "del", "me", "mi", "tu", "su", "te", "le", "les", "se", "que", "en", "con", "por", "mas", "muy", "sin", "no", "si", "ya", "ahi", "asi", "eso", "esa", "ese", "voz", "bus"};
+    const size_t n = w.size();
+    if (n < 6 || n > 80) return {};
+    constexpr double never = 1e9;
+    std::vector<double> best(n + 1, never);
+    std::vector<size_t> from(n + 1, 0);
+    best[0] = 0;
+    for (size_t j = 1; j <= n; ++j)
+        for (size_t i = j > 16 ? j - 16 : 0; i < j; ++i) {
+            const std::string p = w.substr(i, j - i);
+            const bool small = p.size() < 4;
+            if (best[i] >= never || (small ? !tiny.count(p) : !L.find(p).known() && !names.count(p))) continue;
+            const Entry e = L.find(p);
+            const bool odd = !small && !names.count(p) && (e.kind == Kind::Plain || e.verb == Do::Life || e.verb == Do::Other);   // "leala": existe, pero aquí casi nunca es eso
+            const double cost = best[i] + (small ? (p.size() == 1 ? 1.3 : 1.0) : 1 + 1 / double(p.size())) + (odd ? 1.6 : 0);
+            if (cost < best[j]) best[j] = cost, from[j] = i;
+        }
+    if (best[n] >= never || from[n] == 0) return {};
+    Strs out;
+    size_t small = 0;
+    for (size_t j = n; j > 0; j = from[j]) out.insert(out.begin(), w.substr(from[j], j - from[j])), small += out.front().size() < 3;
+    const bool says = std::any_of(out.begin(), out.end(), [](const std::string& p) { return p.size() >= 4; }) || (small == 0 && out.size() == 2);   // "almas" no es "al mas"
+    return says ? out : Strs();
+}
+
 const char* const kUnits[] = {"cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve",
                               "veinte", "veintiuno", "veintidos", "veintitres", "veinticuatro", "veinticinco", "veintiseis", "veintisiete", "veintiocho", "veintinueve"};
 const char* const kTens[] = {"treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"};
@@ -363,6 +399,24 @@ size_t fileName(const std::string& text, size_t i) {
         if (ends(w, x)) return j;
     return 0;
 }
+// "1'20", "1m20s", "1min20", y "el 1.20": un momento escrito sin los dos puntos. Dónde acaba, y en 'seconds' cuánto es; 0 si no lo es.
+size_t clockAt(const std::string& text, size_t i, const std::string& before, double& seconds) {
+    static const std::unordered_set<std::string> when = {"el", "al", "del", "minuto", "los", "las", "dure", "hasta", "desde"};
+    if (i > 0 && (std::isalnum(static_cast<unsigned char>(text[i - 1])) || std::strchr(".,:-+", text[i - 1]))) return 0;
+    const auto free = [&](size_t j) { return j >= text.size() || !(std::isalnum(static_cast<unsigned char>(text[j])) || static_cast<unsigned char>(text[j]) >= 0xC3 || ((text[j] == ':' || text[j] == '.' || text[j] == ',') && j + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[j + 1])))); };
+    int m = 0, s = 0, n = 0;
+    for (const char* shape : {"%2d'%2d%n", "%2dm%2ds%n", "%2dm%2d%n", "%2dmin%2d%n", "%2dm %2ds%n", "%2dmin %2ds%n"})
+        if (n = 0, std::sscanf(text.c_str() + i, shape, &m, &s, &n) == 2 && n > 0 && s >= 0 && s < 60 && free(i + size_t(n))) return seconds = m * 60 + s, i + size_t(n);
+    char tail[3] = {};
+    if (n = 0, when.count(before) && std::sscanf(text.c_str() + i, "%2d%*1[.,]%2[0-9]%n", &m, tail, &n) == 2 && n > 0 && tail[1] && tail[0] < '6' && free(i + size_t(n))) {
+        size_t j = i + size_t(n);
+        while (j < text.size() && text[j] == ' ') ++j;
+        size_t k = j;
+        while (k < text.size() && std::isalpha(static_cast<unsigned char>(text[k]))) ++k;
+        if (const std::string unit = producerNormalize(text.substr(j, k - j)); !measureWord(unit) && unit != "veces") return seconds = m * 60 + std::atoi(tail), i + size_t(n);   // "a 1,50 dB" es un número
+    }
+    return 0;
+}
 // Palabras y signos con su sitio en el texto. "3db" son dos; "1:20", "2,5" y "do#", una.
 std::vector<Token> cutUp(const std::string& text) {
     std::vector<Token> out;
@@ -374,9 +428,17 @@ std::vector<Token> cutUp(const std::string& text) {
         t.raw = t.w = producerNormalize(text.substr(a, b - a));
         if (!t.raw.empty()) out.push_back(t);
     };
+    double when = 0;
     for (size_t i = 0; i < text.size();) {
         const char c = text[i];
-        if (const size_t file = letter(i) && (i == 0 || std::isspace(static_cast<unsigned char>(text[i - 1]))) ? fileName(text, i) : 0; file > i) {
+        if (const size_t to = digit(i) ? clockAt(text, i, out.empty() ? "" : out.back().raw, when) : 0; to > i) {
+            Token t;
+            t.at = i, t.end = to;
+            t.raw = t.w = clock(when);
+            t.kind = Kind::Time;
+            out.push_back(t);
+            i = to;
+        } else if (const size_t file = letter(i) && (i == 0 || std::isspace(static_cast<unsigned char>(text[i - 1]))) ? fileName(text, i) : 0; file > i) {
             Token t;
             t.at = i, t.end = file;
             t.raw = t.w = "archivo";
@@ -405,12 +467,67 @@ std::vector<Token> cutUp(const std::string& text) {
             size_t j = i;
             while (letter(j) || text[j] == '#' || ((text[j] == '-' || text[j] == '&') && letter(j + 1))) j += static_cast<unsigned char>(text[j]) == 0xC3 ? 2 : 1;
             add(i, std::min(j, text.size()));
+            if (const std::string_view r = std::string_view(text).substr(i, j - i); r == "r&b" || r == "R&B" || r == "R&b") out.back().w = out.back().raw = "rnb";
             i = j;
         } else {
             ++i;
         }
     }
     return out;
+}
+
+// El dictado separa el pronombre de su verbo: "arregla me eso", "quita me lo", "mete le un piano", "ponme la mas grave", "hazme lo slowed". En "ponme la voz" y
+// "quita lo de antes" no se junta: ahí va con lo que sigue.
+void attach(const Lexicon& L, std::vector<Token>& t) {
+    using Set = std::unordered_set<std::string>;
+    static const Set weak = {"me", "te", "se", "le", "les", "nos"}, direct = {"lo", "la", "los", "las"}, idle = {"mira", "oye", "dale", "vale", "anda", "venga", "para", "como", "perdona"},
+                     before = {"el", "la", "los", "las", "un", "una", "mi", "tu", "su", "esta", "esa", "este", "ese", "otra", "cada", "que", "quien", "donde", "cuando", "se", "me", "te", "le", "lo", "no", "nos", "de", "del", "al"},
+                     // detrás de esto, "la" y "lo" no son un artículo
+                     loose = {"a", "al", "en", "desde", "hasta", "hacia", "para", "por", "con", "sin", "sobre", "entre", "como", "cuando", "mientras", "donde", "y", "e", "pero", "o", "si", "no", "ya", "ahi", "aqui", "asi", "ahora", "luego", "despues", "antes", "primero", "siempre", "tambien", "igual", "tal", "bien", "muy", "super",
+                              "tan", "poco", "poquito", "bastante", "mucho", "algo", "solo", "todo", "toda", "todos", "todas", "medio", "porfa", "porfavor", "favor", "gracias", "bro", "tio", "illo", "porque", "pues", "entero", "entera", "nada", "despacio", "rapido", "arriba", "abajo", "alante", "adelante", "atras", "detras", "delante", "encima", "debajo", "fuera"},
+                     much = {"poco", "poquito", "poquitin", "pelin", "pelo", "toque", "monton", "tono", "semitono", "db", "punto", "puntito", "tantito", "cacho", "momento", "segundo", "pizca", "barbaridad"}, again = {"nuevo", "una", "golpe", "vuelta", "verdad"},
+                     state = {"sola", "solo", "solas", "solos", "limpia", "limpio", "corta", "corto", "cortita", "larga", "largo", "lenta", "lento", "rapida", "triste", "alegre", "lista", "listo", "slowed", "spedup", "junto", "junta", "natural", "seria", "simple", "tranquila", "tranquilo", "ancha", "abierta"};
+    const auto word = [&](size_t k) { return k < t.size() && t[k].kind != Kind::Comma && t[k].kind != Kind::Name ? t[k].w : std::string(); };
+    const auto join = [&](size_t i) {
+        Token& x = t[i];
+        std::string clitic;
+        const std::string w = x.w + t[i + 1].w;
+        if (L.find(w, &clitic).verb != x.verb || clitic.empty()) return false;
+        x.raw += " " + t[i + 1].raw, x.end = t[i + 1].end;
+        x.w = w, x.clitic = clitic, x.fixed = true;
+        x.kind = Kind::None, x.val.clear();
+        t.erase(t.begin() + long(i) + 1);
+        return true;
+    };
+    for (size_t i = 0; i + 1 < t.size(); ++i) {
+        const Token& x = t[i];
+        if (x.verb == Do::None || !(x.order || x.infinitive) || idle.count(x.w) || (!x.infinitive && i > 0 && before.count(t[i - 1].w))) continue;
+        if (x.clitic.empty() && weak.count(word(i + 1))) {
+            const Token* const z = i + 2 < t.size() ? &t[i + 2] : nullptr;
+            if (z && z->verb != Do::None && !z->infinitive && z->clitic.empty() && !direct.count(z->w)) continue;   // "la mezcla me gusta", "canta se oye mal"
+            if (!join(i)) continue;
+        }
+        const std::string& own = t[i].clitic;
+        if (i + 1 >= t.size() || !direct.count(word(i + 1)) || !(own.empty() || own == "me" || own == "te" || own == "se" || own == "nos")) continue;
+        const std::string q = t[i + 1].w, n = word(i + 2), m = word(i + 3);
+        const Do does = t[i].verb;
+        const bool sets = does == Do::Make || does == Do::Add || does == Do::Leave;
+        bool stands = false;
+        if (n.empty()) {   // "guarda lo". Un "sube la" suelto se ha quedado a medias
+            stands = q == "lo" || !own.empty() || std::any_of(t.begin(), t.begin() + long(i), [](const Token& y) { return y.noun() || y.verb != Do::None || y.kind == Kind::All || y.kind == Kind::Section; });
+        } else if (const Token& y = t[i + 2]; n == "mas" || n == "menos") {
+            stands = sets || q == "lo" || m.empty() || loose.count(m) > 0;   // "ponme la mas grave"; "sube la mas alta" es una pista
+        } else if (y.kind == Kind::Number) {
+            stands = does == Do::Up || does == Do::Down || q == "lo" || measureWord(m);
+        } else if (n == "un" || n == "una") {
+            stands = much.count(m) > 0;
+        } else if (n == "otra" || n == "de") {
+            stands = n == "de" ? again.count(m) > 0 : m == "vez";
+        } else {
+            stands = loose.count(n) > 0 || (y.order && y.kind == Kind::None && !y.wish) || (sets && (state.count(n) || y.kind == Kind::Loud || y.kind == Kind::Quiet || y.kind == Kind::Poor || (y.kind == Kind::Tone && y.val.find('=') == std::string::npos)));
+        }
+        if (stands) join(i);
+    }
 }
 
 }  // namespace
@@ -451,13 +568,18 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
     takeNames(false);
 
     // ---- Lo que el dictado escribe de otra manera
+    static const std::vector<Strs> heard = [] {
+        std::vector<Strs> v;
+        for (const Swap& s : kDictation) v.push_back(splitWords(s.heard));
+        return v;
+    }();
     for (size_t i = 0; i < t.size(); ++i) {
         const Swap* best = nullptr;
         size_t len = 0;
         for (const Swap& s : kDictation) {
-            const Strs h = splitWords(s.heard);
+            const Strs& h = heard[size_t(&s - kDictation)];
             bool same = h.size() > len && i + h.size() <= t.size();
-            for (size_t k = 0; k < h.size() && same; ++k) same = t[i + k].raw == h[k] && t[i + k].kind != Kind::Name;
+            for (size_t k = 0; k < h.size() && same; ++k) same = (t[i + k].raw == h[k] || (h[k] == "voz" && (t[i + k].raw == "vos" || t[i + k].raw == "boz" || t[i + k].raw == "bos"))) && t[i + k].kind != Kind::Name;
             if (same) best = &s, len = h.size();
         }
         if (!best) continue;
@@ -512,7 +634,7 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
         const std::string raw = t[i].raw, before = i ? t[i - 1].w : "";
         if (raw.size() >= 3 && raw.find_first_not_of("sh") == std::string::npos) t[i].w = "siseo", t[i].fixed = true;   // "ese ssss de fondo"
         if (raw.size() >= 3 && raw.find_first_not_of("z") == std::string::npos) t[i].w = "zumbido", t[i].fixed = true;
-        static const std::unordered_set<std::string> whose = {"la", "mi", "tu", "su", "una", "de", "esta", "esa", "otra", "misma", "segunda", "a"};
+        static const std::unordered_set<std::string> whose = {"la", "mi", "tu", "su", "una", "de", "esta", "esa", "otra", "misma", "segunda", "a", "sin", "solo", "mas", "menos", "tanta", "poca", "primera", "propia"};
         if (raw == "vos" && !whose.count(before)) {   // "hacelo vos": tú. "La vos" es la voz
             t[i].kind = Kind::Filler;
             continue;
@@ -533,6 +655,15 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
             t[i].kind = Kind::Instrument;
             t[i].val = raw;
             continue;
+        }
+        if (raw.find('x') != std::string::npos) {   // "escuxa", "muxo": deprisa, la x hace de ch
+            std::string ch;
+            for (const char k : raw) ch += k == 'x' ? std::string("ch") : std::string(1, k);
+            if (known(ch)) {
+                fix(t[i], ch, false);
+                classify(t[i]);
+                continue;
+            }
         }
         // Partida en dos: "re verb", "mas teriza".
         const auto useful = [&](const std::string& w) { const Entry e = L.find(w); return e.noun() || e.order; };
@@ -602,6 +733,7 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
         bool guess = false;
         const std::string same = L.closest(raw, names, guess);
         Strs cut = unglue(L, raw);
+        if (cut.empty() && (same.empty() || guess)) cut = apart(L, names, raw);
         if (cut.empty() && (same.empty() || guess)) cut = unglue(L, raw, true);
         if (!cut.empty()) {
             std::string shown;
@@ -622,6 +754,7 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
         classify(t[i]);
     }
     takeNames(true);
+    attach(L, t);
 
     // ---- Números con letras: "noventa y cinco", "ciento veinte", "uno coma cinco", "tres y medio", "menos seis", "dos decibelios y medio"
     std::vector<Token> out;
@@ -685,6 +818,15 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
         const auto is = [&](size_t k, std::initializer_list<const char*> w) { return k < out.size() && std::any_of(w.begin(), w.end(), [&](const char* x) { return out[k].w == x; }); };
         const auto count = [&](size_t k) { return k < out.size() && out[k].kind == Kind::Number && !out[k].sign; };
         const bool before = i > 0 && count(i - 1);
+        if (!before && !count(i + 1) && out[i].w == "minuto" && is(i + 1, {"y"}) && is(i + 2, {"medio", "media"})) {   // "minuto y medio"
+            const size_t from = i > 0 && (out[i - 1].w == "un" || out[i - 1].w == "1") ? i - 1 : i;
+            Token x = out[from];
+            x.kind = Kind::Time, x.verb = Do::None, x.end = out[i + 2].end, x.raw = x.w = "1:30";
+            out.erase(out.begin() + long(from), out.begin() + long(i) + 3);
+            out.insert(out.begin() + long(from), x);
+            i = from;
+            continue;
+        }
         if (!before && !count(i + 1)) continue;
         const size_t n = before ? i - 1 : i + 1;
         double s = out[n].num * 60;
@@ -765,6 +907,10 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
             x.w = "muy", x.kind = Kind::Degree, x.fixed = true;
             continue;
         }
+        if ((x.w == "lleva" || x.w == "llevan") && (next == "mucho" || next == "mucha" || next == "demasiado" || next == "demasiada" || next == "tanto" || next == "tanta" || next == "poco" || next == "poca" || next == "muy" || next == "un" || next == "bastante" || next == "algo" || (i + 1 < out.size() && (out[i + 1].kind == Kind::Fx || out[i + 1].kind == Kind::AnyFx)))) {   // "lleva mucho eco": tiene
+            x.w = x.w == "lleva" ? "tiene" : "tienen", x.verb = Do::None, x.kind = Kind::Filler, x.order = x.wish = false, x.fixed = true;
+            continue;
+        }
         if ((x.w == "acabo" || x.w == "acabas" || x.w == "acaba" || x.w == "acabamos") && next == "de" && i + 2 < out.size() && out[i + 2].infinitive) {   // "lo que acabo de grabar": hace un momento, y no terminar nada
             x.verb = Do::None, x.kind = Kind::Filler, x.order = x.wish = false;
             continue;
@@ -806,6 +952,9 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
             if (x.kind == Kind::None) x.kind = Kind::Common;
         } else if (x.w == "adelante" && x.verb != Do::None && (prev == "mas" || prev == "para" || prev == "hacia" || prev == "muy")) {
             x.verb = Do::None, x.kind = Kind::Loud;
+        } else if (x.w == "adelante" && x.verb != Do::None && i > 0 && (out[i - 1].noun() || prev == "bien" || prev == "principal" || prev == "quede" || prev == "suene")) {   // "pon la voz alante": no manda adelantar nada
+            x.verb = Do::None;
+            if (x.kind == Kind::None) x.kind = Kind::Common;
         } else if (x.infinitive && (prev == "para" || (prev == "de" && !(i > 1 && out[i - 2].verb == Do::Stop))) && out[0].w != "como") {   // "lista para subir": no manda nada; "¿cómo hago para grabar?", sí
             x.verb = Do::None, x.kind = Kind::Filler;
         } else if (x.w == "bajo" || x.w == "bajos") {
@@ -827,7 +976,7 @@ std::vector<Token> readWords(const std::string& text, const ProducerContext& ctx
             if (last || (first && (x.w == "oye" || (x.w == "mira" && more) || (i + 1 < out.size() && out[i + 1].order && out[i + 1].kind == Kind::None)))) x.verb = Do::None;
             else x.kind = Kind::None;
         } else if (x.verb != Do::None && x.clitic.empty() && x.kind != Kind::None) {
-            const bool noun = !x.order || x.kind == Kind::Filler || article.count(prev) || (adjective.count(x.w) && (state.count(prev) || afterNoun));
+            const bool noun = !x.order || x.kind == Kind::Filler || article.count(prev) || (adjective.count(x.w) && (state.count(prev) || afterNoun || (i > 0 && (out[i - 1].verb == Do::Leave || out[i - 1].verb == Do::Make || out[i - 1].verb == Do::Add) && (out[i - 1].clitic.ends_with("la") || out[i - 1].clitic.ends_with("lo") || out[i - 1].clitic.ends_with("las") || out[i - 1].clitic.ends_with("los")))));   // "déjala limpia"
             if (noun) x.verb = Do::None;
             else x.kind = Kind::None, x.val.clear();
         }

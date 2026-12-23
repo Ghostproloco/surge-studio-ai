@@ -63,7 +63,7 @@ struct Fact {
 };
 const std::vector<Fact>& factList() {
     static const std::vector<Fact> k = {
-        {{"compresor", "compresion"}, "El compresor baja lo que suena más fuerte, así la voz se oye igual de cerca todo el rato.", {"Ponérselo a la voz", "ponle compresor a la voz"}},
+        {{"compresor", "compresion", "comprimir"}, "El compresor baja lo que suena más fuerte, así la voz se oye igual de cerca todo el rato.", {"Ponérselo a la voz", "ponle compresor a la voz"}},
         {{"ecualizador", "eq", "ecualizacion"}, "El ecualizador sube o baja graves, medios y agudos: quita barro, da brillo o hace sitio.", {"Más brillo a la voz", "más brillo a la voz"}},
         {{"deesser", "eses"}, "El de-esser baja solo las eses cuando silban.", {"Ponérselo a la voz", "quita las eses de la voz"}},
         {{"reverb"}, "La reverb es el eco de una sala: aleja la voz y le da espacio. Con poca, la voz suena cerca.", {"Ponerle un poco a la voz", "ponle un poco de reverb a la voz"}},
@@ -78,8 +78,27 @@ const std::vector<Fact>& factList() {
         {{"puerta", "gate", "puerta de ruido"}, "La puerta de ruido calla la pista cuando nadie canta, y así no se oye el fondo.", {"Ponérsela a la voz", "ponle una puerta de ruido a la voz"}},
         {{"saturacion", "distorsion"}, "La saturación redondea y ensucia un poco el sonido: da calor y hace que se note más.", {"Ponerle un poco a la voz", "ponle saturación a la voz"}},
         {{"bus", "buses"}, "Un bus junta varias pistas para subirlas, bajarlas o ponerles un efecto a la vez.", {"Crear uno de reverb", "crea un bus de reverb"}},
-        {{"stems"}, "Los stems son las piezas de una canción por separado: voz, batería, bajo y lo demás.", {"Separar la canción", "abre separar pistas"}},
+        {{"stems", "stem"}, "Los stems son las piezas de una canción por separado: voz, batería, bajo y lo demás.", {"Separar la canción", "abre separar pistas"}},
         {{"midi"}, "MIDI son las notas, no el sonido: puedes cambiar el instrumento y mover cada nota.", {"Crear una pista de piano", "crea una pista de piano"}},
+        {{"808", "ochocientos ocho"}, "El 808 es el bajo del trap: grave, largo y con golpe. Se llama así por la caja de ritmos de la que salió.", {"Más 808", "más bajos"}},
+        {{"limitador", "limiter"}, "El limitador pone un techo: nada pasa de ahí, y así la canción puede sonar fuerte sin romperse.", {"Masterizar", "masteriza la canción"}},
+        {{"mezclar", "mezcla", "mix"}, "Mezclar es colocar cada pista: cuánto suena, de qué lado y con qué efectos, para que todo se oiga y nada se pise.", {"Mezclarla", "mezcla la canción"}},
+        {{"adlibs", "adlib"}, "Los ad-libs son los gritos y palabras sueltas que se meten en los huecos: «yeah», «prr».", {"Crear su pista", "crea una pista de voz para los adlibs"}},
+        {{"graves", "subgraves"}, "Los graves son lo que se siente en el pecho: el bombo y el 808. Con demasiados, la voz se tapa.", {"Más graves", "más graves"}},
+        {{"agudos"}, "Los agudos son lo que brilla: platillos, eses y aire de la voz. Con demasiados, cansa.", {"Más brillo a la voz", "más brillo a la voz"}},
+        {{"medios"}, "Los medios es donde está la voz y casi todo lo que se entiende de una canción.", {}},
+        {{"puente"}, "El puente es la parte distinta que va antes del último estribillo, para que vuelva con más ganas.", {}},
+        {{"drop"}, "El drop es el momento en que entra todo de golpe, después de una subida.", {}},
+        {{"estribillo", "hook", "coro"}, "El estribillo es la parte que se repite y se queda. En América también se le llama coro.", {}},
+        {{"bucle", "loop"}, "Un bucle es un trozo que se repite sin parar.", {"Repetir el estribillo en bucle", "pon el estribillo en bucle"}},
+        {{"clip", "clips"}, "Un clip es cada bloque de sonido de la línea de tiempo. Se mueve, se corta y se copia.", {}},
+        {{"automatizacion"}, "La automatización mueve un mando solo mientras suena la canción: sube la voz en el estribillo y la vuelve a bajar.", {"Subir la voz en el estribillo", "sube la voz en el estribillo"}},
+        {{"latencia"}, "La latencia es lo que tarda tu voz en volver a los cascos cuando grabas.", {"Ajustes de audio", "abre los ajustes de audio"}},
+        {{"wav"}, "WAV es el audio entero, sin comprimir: el que piden las distribuidoras.", {"Sacarla en WAV", "exporta en wav"}},
+        {{"mp3"}, "MP3 pesa poco y suena casi igual: va bien para mandarla o llevarla en el móvil.", {"Sacarla en MP3", "exporta en mp3"}},
+        {{"metronomo", "claqueta"}, "El metrónomo marca el tempo con un clic mientras grabas. No sale en la canción.", {"Encenderlo", "pon el metrónomo"}},
+        {{"acorde", "acordes", "progresion"}, "Los acordes son varias notas a la vez: la base sobre la que se canta.", {"Hacer unos acordes", "hazme unos acordes"}},
+        {{"plugin", "plugins", "vst", "vst3"}, "Un plugin es un efecto o un instrumento hecho por otros que se carga dentro del programa.", {}},
     };
     return k;
 }
@@ -136,29 +155,86 @@ bool Reader::look(Clause& c) {
     if (program && c.any({"color"}))
         if (const std::string color = pick(kColors); !color.empty() && color != "rojo" && color != "blanco") return set("view.accent", color, "Botones de color " + color);
     if (program || c.any({"la letra", "las letras", "letra", "letras", "texto", "textos", "pantalla", "la pantalla"})) {
-        if (c.any({"mas grande", "mas grandes", "grande", "grandes", "agranda", "agrandar", "agrandame"})) return set("view.size", "+", "Hacer más grandes las letras y los botones");
+        if (c.any({"mas grande", "mas grandes", "grande", "grandes", "agranda", "agrandar", "agrandame", "se ve muy pequena", "se ve muy pequeno", "se ven muy pequenas", "se ve pequena", "se ven pequenas", "se ve enana", "no leo bien", "no se lee bien"})) return set("view.size", "+", "Hacer más grandes las letras y los botones");
         if (c.any({"mas pequena", "mas pequeno", "mas pequenas", "mas pequenos", "mas chica", "mas chicas", "mas chico", "mas chicos", "achica"})) return set("view.size", "-", "Hacer más pequeñas las letras y los botones");
     }
     return false;
 }
 
+// "mentira, sí me gustaba", "no, vuelve a ponerlo", "ponlo otra vez": lo último fue deshacer
+bool Reader::regret(Clause& c) {
+    // "quita el puente" "no, espera, ponlo otra vez"
+    static const Set gone = {"section.delete", "section.halve", "song.cut", "time.cut", "time.erase", "edit.strip_silence", "song.trim_end", "song.trim_start", "clip.delete", "track.delete", "fx.remove", "take.delete"};
+    const std::vector<ProducerStep>& just = pending_ ? talk_.steps_ : talk_.did_;
+    if (!c.question && c.size() <= 6 && !just.empty() && gone.count(just.back().command) && hits(c).empty() && !c.first(Kind::Fx) && !c.first(Kind::Section) && !c.first(Kind::Number) && ((c.any({"otra vez", "de nuevo"}) && c.verb({Do::Add, Do::Back, Do::Leave})) || (c.verb({Do::Back}) && (c.verb({Do::Add}) || c.size() <= 2)) || c.any({"mejor dejalo", "mejor dejala", "mejor ponlo", "mejor ponla"}))) return c.done(), undoLast("Volver a poner lo que se acaba de quitar"), true;
+    const bool back = talk_.undone_ && !pending_, no = !pending_ && !shelved_.empty();   // lo último fue deshacer, o decir que no a lo propuesto
+    if ((!back && !no) || c.question || c.size() > 8 || !hits(c).empty() || c.first(Kind::Fx) || c.first(Kind::Tone) || c.first(Kind::Section) || c.first(Kind::Number)) return false;
+    static const Set liked = {"si", "me", "gustaba", "gusta", "gusto", "mentira", "era", "es", "broma", "no", "mejor", "antes", "estaba", "bien", "ya", "que", "asi", "lo", "la", "arrepiento", "arrepenti", "pues", "pero", "mas", "con", "eso", "esto", "sonaba", "quedaba"};
+    const bool likes = c.verb({Do::Like}) || c.any({"mentira", "me arrepiento", "me arrepenti", "mejor antes", "estaba mejor", "sonaba mejor", "mejor si"});
+    const bool backs = !c.any({"mas", "menos"}) && ((c.any({"otra vez", "de nuevo", "como estaba", "como lo tenias", "como la tenias"}) && (c.verb({Do::Add, Do::Make, Do::Leave, Do::Back}) || c.size() <= 3)) || (c.verb({Do::Back}) && c.verb({Do::Add, Do::Make})) || (c.size() <= 3 && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.order && !x.clitic.empty() && (x.verb == Do::Add || x.verb == Do::Make || x.verb == Do::Back || x.verb == Do::Leave); })));
+    // "bueno, sí, hazlo", "va, dale", después de haber dicho que no
+    static const Set yes = {"bueno", "si", "va", "vale", "venga", "dale", "hazlo", "hazla", "hacelo", "ponlo", "ponla", "ponselo", "mejor", "pues", "ok", "okey", "al", "final", "anda", "que", "ya", "adelante", "claro"};
+    const bool agrees = no && !acts_.size() && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return yes.count(x.w) > 0; }) && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.w == "si" || x.w == "dale" || x.w == "hazlo" || x.w == "hazla" || x.w == "hacelo" || x.w == "adelante" || x.w == "ponlo" || x.w == "ponla" || x.w == "va" || x.w == "venga"; });
+    if (!agrees && !backs && !(likes && std::all_of(c.t.begin(), c.t.end(), [&](const Token& x) { return liked.count(x.w) > 0 || x.kind == Kind::Filler; }))) return false;
+    if (likes && !backs && next()) return c.see(0, c.size()), true;   // la siguiente dice qué hacer
+    c.see(0, c.size());
+    if (no && !shelvedSteps_.empty()) {   // otra vez lo mismo que se había propuesto
+        r_.plan.steps = shelvedSteps_, acts_ = shelved_, closed_ = r_.plan.steps.size();
+        return true;
+    }
+    if (!back) return false;
+    step("history.redo", "", "Volver a poner lo que se acaba de quitar");
+    return act(Act::Kind::Other), true;
+}
+
 bool Reader::history(Clause& c) {
+    if (!c.question && c.size() <= 6 && !c.first(Kind::Number)) {
+        const bool last = c.verb({Do::Remove, Do::Undo, Do::Back}) && c.any({"lo ultimo", "eso ultimo", "esto ultimo", "el ultimo cambio", "lo ultimo que hiciste", "lo ultimo que has hecho"}) && !c.any({"grabe", "grabado"});
+        if (c.any({"era broma", "es broma", "era una broma", "de broma", "olvidalo", "me arrepiento", "me arrepenti"}) && c.size() <= 4 && hits(c).empty() && !lately().empty()) return c.done(), undoLast("Deshacer lo último"), true;
+        const bool had = c.any({"como la tenia", "como lo tenia", "como la teniamos", "como lo teniamos", "como las tenia", "como los tenia", "asi no", "asi no me gusta"}) && !c.verb({Do::Make, Do::Up, Do::Down});
+        size_t at = 0;   // "uy no no, devuélvete"
+        while (at + 1 < c.size() && (c.t[at].w == "no" || c.t[at].w == "ay" || c.t[at].w == "uy")) ++at;
+        if (at > 0 && at + 1 == c.size() && c.t[at].verb == Do::Back && c.t[at].order) return needProject() ? (c.done(), undoLast("Volver a como estaba"), true) : true;
+        const bool goes = (c.size() <= 2 && c.t[0].verb == Do::Back && c.t[0].order && c.t[0].w.rfind("volv", 0) != 0 && c.t[0].w.rfind("vuelv", 0) != 0 && hits(c).empty()) || (c.size() == 1 && c.t[0].w.rfind("vuelve", 0) == 0);   // "regresa", "devuélvelo"
+        if (last || had || goes) {
+            if (!needProject()) return true;
+            return c.done(), undoLast(last ? "Deshacer lo último" : "Volver a como estaba"), true;
+        }
+        // "quita lo de la voz": lo que se le hizo a ella. Si lo último fue a otra, ¿qué?
+        if (c.verb({Do::Remove}) && c.any({"lo de", "lo del"}))
+            if (const std::vector<Hit> f = hits(c); f.size() == 1 && !f[0].all && !f[0].missing() && !c.first(Kind::Fx) && !c.first(Kind::Tone)) {
+                const std::string n = track(f[0].ids[0])->name;
+                c.done();
+                if (!lately().empty() && std::find(lately().back().ids.begin(), lately().back().ids.end(), f[0].ids[0]) != lately().back().ids.end()) return undoLast("Quitar lo último que le hice a " + inQuotes(n)), true;
+                return ask("¿Qué quito de " + inQuotes(n) + "?", {{"Los efectos", "quita los efectos de " + n}, {"Que no suene", "silencia " + n}, {"Lo último que se ha hecho", "deshaz"}}), true;
+            }
+    }
     const bool twice = c.any({"veces", "vez"}) && c.first(Kind::Number);
+    // "los coros están muy al frente, mándalos para atrás": más lejos, no deshacer
+    if (const Token& x = c.t[0]; c.size() <= 4 && c.any({"para atras", "hacia atras", "atras"}) && x.order && (x.verb == Do::Share || x.verb == Do::Add || x.verb == Do::Go || x.verb == Do::Move || x.verb == Do::Leave) && (x.clitic == "los" || x.clitic == "las" || ((x.clitic == "la" || x.clitic == "lo") && (i_ > 0 || !about_.empty()))) && (!about_.empty() || (i_ > 0 && !acts_.empty() && acts_.back().kind == Act::Kind::Volume) || (!lately().empty() && !lately().back().ids.empty()))) {
+        Strs ids = !about_.empty() ? about_ : !acts_.empty() ? acts_.back().ids : lately().back().ids;
+        const bool did = i_ > 0 && !acts_.empty() && acts_.back().kind == Act::Kind::Volume && acts_.back().value < 0;   // ya se ha bajado por la queja de delante
+        c.done();
+        return did || ids.empty() || ids[0][0] == '@' ? true : (volume(ids, -2, false), true);
+    }
     const bool back = c.any({"vuelve atras", "volver atras", "atras", "paso atras"}) && !c.first(Kind::Track) && (c.verb({Do::Back}) || c.size() <= 3 || (c.t[0].verb == Do::Add && c.size() <= 6 && (twice || c.has("para atras")) && c.t[0].clitic.empty()));
+    if (c.any({"lo ultimo", "el ultimo cambio", "eso ultimo"}) && c.verb({Do::Like}) && c.has("no") && c.size() <= 6) return needProject() ? (c.done(), undoLast("Deshacer lo último"), true) : true;   // "lo último no me gusta"
+    if (c.any({"recupera", "recuperar", "recuperame", "rescata"}) && c.any({"lo que borre", "lo que quite", "lo que perdi", "lo borrado", "lo que he borrado", "lo que tenia", "lo de antes"})) return c.done(), ask("Lo último se deshace de una vez, y en el historial eliges a qué momento volver.", {{"Deshacer lo último", "deshaz"}, {"Elegirlo en el historial", "abre el historial"}}), true;
     // "me gustaba más el primer beat que me hiciste", "tira para atrás dos veces"
     if (c.verb({Do::Like}) && c.has("mas") && c.any({"el primer", "el primero", "la primera", "el otro", "la otra", "el que hiciste", "el de antes", "la de antes"}) && !c.has("no")) {
         c.done();
         return ask("¿Vuelvo a como estaba antes? Lo último se deshace de una vez, y en el historial eliges a qué momento volver.", {{"Volver a lo de antes", "deshaz"}, {"Elegirlo en el historial", "abre el historial"}}), true;
     }
-    if (c.any({"equivocado", "equivoque", "equivoco", "confundido", "la he liado", "la cague", "la he cagado"})) return c.done(), next() || (undoLast("Deshacer lo último"), true);   // "me he equivocado, vuelve atrás"
+    if (std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.order && x.verb != Do::Back && x.verb != Do::Undo && x.verb != Do::Remove && x.verb != Do::Leave && x.verb != Do::Other; }) && hits(c).empty() && c.any({"equivocado", "equivoque", "equivoco", "confundido", "la he liado", "la cague", "la he cagado"})) return c.done(), next() || (undoLast("Deshacer lo último"), true);   // "me he equivocado, vuelve atrás"
     const bool mine = c.any({"lo que hiciste", "lo que has hecho", "lo ultimo que hiciste"}) && c.verb({Do::Back, Do::Remove, Do::Other});   // "regresa lo que hiciste"
     const bool earlier = c.any({"la de antes", "el de antes", "la anterior", "el anterior"}) && (c.verb({Do::Back, Do::Leave, Do::Want, Do::Add}) || c.has("mejor")) && hits(c).empty();   // "vuelve a la de antes"
+    if (back) c.any({"la has liado", "lo has liado", "la liaste", "has liado", "liado", "la he liado"});   // "vuelve para atrás, que la has liado"
     if (c.verb({Do::Undo}) || back || mine || earlier) {
         const Token* n = c.first(Kind::Number);
         c.any({"eso", "lo ultimo", "ultimo", "ultima", "ultimos", "ultimas", "cambio", "cambios", "cosas", "todo", "lo de antes"});
         const int times = n ? std::clamp(int(n->num), 1, 10) : 1;
         if (!n && c.has("todo")) note("Deshago lo último. Para ir más atrás, repítelo o usa el historial.");
-        if (pending_ && times == 1) return undoLast({}), true;
+        if (pending_) return undoLast({}), true;   // lo propuesto aún no está hecho: basta con dejarlo
         for (int i = 0; i < times; ++i) step("history.undo", "", times > 1 ? "Deshacer (" + std::to_string(i + 1) + " de " + std::to_string(times) + ")" : "Deshacer lo último");
         act(Act::Kind::Other);
         return true;
@@ -167,6 +243,192 @@ bool Reader::history(Clause& c) {
     step("history.redo", "", "Rehacer");
     act(Act::Kind::Other);
     return true;
+}
+
+// "no entiendo", "no lo pillo", "explícame", "¿qué significa eso?", "¿y eso qué es?": va de lo que se acaba de decir, no de la voz. Con lo que se nombró se
+// explica; si había una pregunta, se repite de otra manera; y si no se ha hablado de nada, ejemplos.
+bool Reader::explain(Clause& c) {
+    if (cl_.size() > 2 || c.size() > 9) return false;
+    static const Set idle = {"no", "nada", "eso", "esto", "que", "y", "es", "quiere", "decir", "quieres", "dices", "dijiste", "significa", "bien", "mejor", "otra", "vez", "facil", "sencillo", "palabras", "cristiano", "espanol", "de", "a", "en", "por", "como", "mas", "muy", "pero", "aun", "todavia", "refieres", "dicho", "has", "ultimo", "ultima", "asi", "porque", "haces", "lo", "la", "me", "te", "se", "yo", "tu", "ni", "papa", "jota", "perdon", "oye"};
+    const auto own = [&](std::initializer_list<const char*> w) { return std::any_of(c.t.begin(), c.t.end(), [&](const Token& x) { return std::any_of(w.begin(), w.end(), [&](const char* k) { return x.w == k; }); }); };
+    const bool lost = own({"no", "ni"}) && own({"entiendo", "entendi", "entendido", "pillo", "pille", "pillado", "capto", "capte", "cogi", "enterado", "entero"}), tell = c.t[0].verb == Do::Tell && c.t[0].w.rfind("explic", 0) == 0;
+    const bool what = c.any({"que significa", "que quiere decir", "que quieres decir", "a que te refieres", "eso que es", "que es eso", "que es esto", "esto que es", "como asi", "que dices", "que has dicho", "que dijiste"}) || (c.size() == 1 && c.question && own({"que", "como", "eh"}));
+    const bool why = own({"porque"}) || c.any({"por que"}) || (c.size() <= 4 && c.any({"para que"}) && c.t.back().w == "que");
+    if (!lost && !tell && !what && !(why && c.size() <= 4)) return false;
+    if (!std::all_of(c.t.begin(), c.t.end(), [&](const Token& x) { return idle.count(x.w) > 0 || x.verb == Do::Tell || (lost && (x.verb == Do::Clear || x.w == "entendi" || x.w == "entero" || x.w == "pillo" || x.w == "pille" || x.w == "pillado" || x.w == "capto" || x.w == "capte" || x.w == "cogi" || x.w == "enterado")) || (x.kind == Kind::Filler && x.verb == Do::None); })) return false;
+    const std::vector<Talk::Deed> did = talk_.deeds(ctx_);
+    if (talk_.said_.empty() && did.empty() && (own({"nada", "esto"}) || !ctx_.hasProject)) return false;   // "no entiendo nada de esto": por dónde empezar
+    c.done();
+    // Lo último que se nombró y se sabe explicar.
+    std::string said;
+    for (const char k : producerNormalize(talk_.said_)) said += std::isalnum(static_cast<unsigned char>(k)) ? k : ' ';
+    said = " " + said + " ";
+    const Fact* fact = nullptr;
+    size_t best = std::string::npos;
+    for (const Fact& f : factList())
+        for (const char* w : f.words)
+            if (const size_t at = said.find(" " + std::string(w) + " "); at < best) best = at, fact = &f;
+    if (talk_.question_ && !talk_.offered_.empty()) {
+        std::string again = talk_.said_.substr(talk_.said_.rfind('\n') == std::string::npos ? 0 : talk_.said_.rfind('\n') + 1);
+        if (fact && !lost) say(fact->text);
+        topic_ = talk_.topic_, blank_ = talk_.blank_;
+        return ask("Te preguntaba esto: " + again + " Toca uno de los botones, o dímelo con tus palabras.", talk_.offered_), true;
+    }
+    if (pending_) {   // con algo propuesto delante: qué es, y que aún no se ha hecho
+        std::string list;
+        for (const ProducerStep& t : talk_.steps_)
+            if (t.command != "track.select" && t.command != "track.select_clips") list += "\n· " + t.text;
+        return say("Lo que haría es esto:" + list + (fact ? "\n" + std::string(fact->text) : std::string()) + "\nDime «sí» y lo hago. Con un «no», no toco nada."), true;
+    }
+    if (fact) {
+        say(fact->text);
+        if (!fact->act.label.empty()) r_.ask = Question{"", {fact->act}};
+        return true;
+    }
+    if (!did.empty()) {
+        say("Lo último que he hecho en la canción es esto: " + did.back().text + ". Si no te gusta, se quita con «deshaz».");
+        r_.ask = Question{"", {{"Deshacerlo", "deshaz"}, {"Escuchar cómo está", "escucha la canción"}}};
+        return true;
+    }
+    std::vector<Option> o;
+    for (const std::string& x : examples(ctx_))
+        if (o.size() < 4) o.push_back({x, x});
+    return ask("Dímelo como se lo dirías a alguien que está contigo en el estudio: qué quieres que cambie y de qué. Por ejemplo:", o), true;
+}
+
+// "déjala como al principio", "quita todo lo que has hecho", "quiero la versión original": todos los cambios del asistente. "Reinicia la mezcla", "empieza de
+// cero la mezcla": fuera efectos y volúmenes. Nunca es ir al segundo 0.
+bool Reader::undoAll(Clause& c) {
+    if (c.question || (c.first(Kind::Number) && c.first(Kind::Number)->num != 0) || c.first(Kind::Time) || c.verb({Do::Play, Do::Hear, Do::Save, Do::Export, Do::Compare})) return false;
+    const std::vector<Hit> found = hits(c);
+    const bool noun = std::any_of(found.begin(), found.end(), [](const Hit& h) { return !h.all; });
+    const bool mix = c.any({"la mezcla", "mezcla", "el mix"}), zero = c.any({"de cero", "desde cero", "de 0", "desde 0", "de nuevo", "otra vez"});
+    if (!noun && (c.verb({Do::Reset}) || (mix && zero && c.verb({Do::Begin, Do::Make, Do::Back, Do::Undo})) || (mix && c.verb({Do::Begin}) && c.verb({Do::Back})) || (mix && c.verb({Do::Remove}) && c.any({"toda", "entera", "la mezcla"}) && c.size() <= 4))) {
+        if (!needProject()) return true;
+        if (tracks_.empty()) return ask("La canción está vacía. ¿Por dónde empezamos?", starts()), true;
+        c.done();
+        step("mixer.reset", "", "Dejar la mezcla de cero: sin efectos ni mastering, y los volúmenes a 0 dB. Lo grabado no se toca");
+        return act(Act::Kind::Other), unsure(), true;
+    }
+    const bool start = c.any({"como al principio", "como estaba al principio", "como estaban al principio", "como era al principio", "como estaba al inicio", "como al inicio", "como estaba antes de empezar", "como la traje", "como la grabe", "al estado original", "la original", "el original", "version original", "como la original"}) && !c.first(Kind::Section);
+    const bool all = (c.verb({Do::Remove, Do::Undo, Do::Back}) || c.any({"fuera"})) && (c.any({"todo lo que has hecho", "todo lo que hiciste", "todo lo que has cambiado", "todo lo que has puesto", "todo lo que has tocado", "todo lo hecho", "todos los cambios", "todos tus cambios", "todos esos cambios", "los cambios que has hecho", "los cambios que hiciste", "tus cambios", "deshazlo todo", "deshaz todo", "todo lo tuyo"}) || (c.t[0].verb == Do::Undo && c.has("todo")));
+    const bool plain = c.size() <= 5 && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::None; });   // "como estaba al principio"
+    if (ctx_.mine <= 0 && !start && c.t[0].verb == Do::Undo && c.size() <= 2) return false;   // "deshaz todo", y no he hecho nada: lo último
+    if (noun || !(start || all) || (start && !all && !plain && !c.verb({Do::Back, Do::Leave, Do::Want, Do::Add, Do::Make, Do::Undo, Do::Remove}))) return false;
+    if (!needProject()) return true;
+    c.done();
+    if (ctx_.mine <= 0 && pending_) return undoLast({}), true;
+    if (ctx_.mine <= 0) return ask("Yo no he cambiado nada en esta canción, así que no tengo nada que deshacer. ¿Deshago lo último que has hecho tú?", {{"Sí, deshazlo", "deshaz"}, {"Elegirlo en el historial", "abre el historial"}, {"No, déjalo así", "déjalo así"}}), true;
+    step("producer.undo_all", "", ctx_.mine == 1 ? "Deshacer el único cambio que he hecho" : "Deshacer los " + std::to_string(ctx_.mine) + " cambios que he hecho, desde el primero");
+    return act(Act::Kind::Other), unsure(), true;
+}
+
+// Las canciones: abrir una por su nombre o la lista, cambiarle el nombre a esta, y cerrar el programa.
+bool Reader::songs(Clause& c) {
+    const auto simple = [&](const char* command, const std::string& arg, const std::string& text) {
+        c.done();
+        step(command, arg, text);
+        return act(Act::Kind::Other), true;
+    };
+    const bool leaves = (c.size() == 1 && (c.t[0].w == "sal" || c.t[0].w == "salir" || c.t[0].w == "salte")) || (c.size() <= 5 && c.any({"quiero salir", "salir del programa", "salir de la app", "salir de la aplicacion", "sal del programa", "sal de la app", "cierra el programa", "cierra la app", "cierra la aplicacion", "cierra surge", "cierra todo", "cerrar el programa", "cerrar la app", "cerrar la aplicacion", "cerrar surge"}));
+    if (leaves && !c.question && cl_.size() <= 2) {
+        c.see(0, c.size());
+        if (ctx_.web) return c.done(), say("Esto se cierra con la pestaña del navegador. Guarda antes la canción."), r_.ask = Question{"", {{"Guardarla", "guarda la canción"}}}, true;
+        return simple("app.quit", "", "Cerrar el programa. Si hay algo sin guardar, te pregunta antes"), unsure(), true;
+    }
+    const std::vector<Hit> found = hits(c);
+    const bool noun = std::any_of(found.begin(), found.end(), [](const Hit& h) { return !h.all; });
+    // "cámbiale el nombre a la canción", "cámbiale el nombre por Verano"
+    if (!noun && !c.question && c.any({"el nombre", "el titulo", "un nombre", "un titulo", "otro nombre", "ponle nombre"}) && c.verb({Do::Change, Do::Add, Do::Want, Do::Make, Do::Name}) && !c.verb({Do::Save}) && !c.first(Kind::Title) && !c.first(Kind::Section, "partes") && !c.any({"de nombre", "se me ocurre"})) {
+        if (!needProject()) return true;
+        size_t from = c.size();
+        for (const char* k : {"el nombre a", "el nombre por", "el titulo a", "el titulo por", "nombre de"})
+            if (const size_t at = c.find(k); at < c.size() && from == c.size()) from = at + size_t(std::count(k, k + std::string(k).size(), ' ')) + 1;
+        if (const size_t by = c.find("por"); by > from && by + 1 < c.size() && from < c.size()) from = by + 1;   // "el nombre a la canción por Verano"
+        const bool this_ = from < c.size() && (c.t[from].w == "la" || c.t[from].w == "el" || c.t[from].w == "esta" || c.t[from].w == "este" || c.t[from].w == "mi" || c.t[from].w == "esto") && (from + 1 >= c.size() || c.t[from + 1].kind == Kind::All || c.t[from + 1].w == "proyecto");
+        if (from < c.size() && !this_) {
+            const std::string title = said(c.t[from].at, c.t.back().end);
+            c.see(0, c.size());
+            return simple("project.rename", title, "Cambiarle el nombre: ahora se llama " + inQuotes(title));
+        }
+        c.done();
+        if (!r_.ask) topic_ = "nombre";
+        return ask("El título lo pones tú, que sabes de qué va. Escríbelo aquí y se lo cambio."), true;
+    }
+    // ---- Abrir otra
+    size_t v = 0;
+    while (v < c.size() && !(c.t[v].verb == Do::Open || c.t[v].verb == Do::Import || c.t[v].verb == Do::Back || c.t[v].verb == Do::Change)) ++v;
+    const bool list = !c.question && c.size() <= 4 && c.any({"mis canciones", "mis temas", "mis proyectos", "lista de canciones", "las canciones guardadas"}) && !c.verb({Do::Remove, Do::Export, Do::Save});
+    if (list && c.t[0].w != "donde") return simple("project.open", "", "Abrir la lista de tus canciones");
+    if (v == c.size() || c.question || c.t[v].w == "ensename" || c.t[v].w == "muestrame") return false;
+    const Do does = c.t[v].verb;
+    static const Set songish = {"cancion", "canciones", "tema", "temas", "proyecto", "proyectos", "rola", "temita", "temazo", "temazos", "sesion"};
+    const bool thing = std::any_of(c.t.begin() + long(v), c.t.end(), [](const Token& x) { return songish.count(x.w) > 0; }), other = c.any({"otra", "otro"});
+    if (does == Do::Change && !(c.any({"de cancion", "de tema", "de proyecto"}) && c.size() <= 4)) return false;
+    if (does == Do::Back && !(thing && c.any({"a la otra", "al otro", "a la cancion", "al tema", "a la anterior", "a mi otra"}))) return false;
+    if (c.any({"nueva", "nuevo", "desde la letra", "con letra"}) || c.first(Kind::Format) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.w == "archivo" || x.w == "audio" || x.w == "enlace" || x.w == "enlaces"; })) return false;
+    if (does == Do::Back) return simple("project.open", "ultimo", "Volver a la canción de antes");
+    // Por su nombre: el de una de las últimas, entero o en parte.
+    static const Set small = {"la", "el", "mi", "de", "del", "que", "se", "llama", "llamada", "una", "un", "esa", "ese", "cancion", "tema", "proyecto", "temazo", "rola", "por", "favor", "porfa", "otra", "otro", "ultima", "ultimo", "y", "a", "los", "las", "mis", "guardada", "guardado", "tengo", "ya", "ahora", "me", "ayer", "eso", "esto", "lo"};
+    const std::string asked = said(c.t[v].end, c.t.back().end), plain = producerNormalize(asked);
+    Strs words = splitWords(plain), match;
+    std::string whole;
+    std::erase_if(words, [&](const std::string& x) { return small.count(x) > 0; });
+    for (const std::string& r : ctx_.recent) {
+        const Strs its = splitWords(producerNormalize(r));
+        if ((" " + plain + " ").find(" " + producerNormalize(r) + " ") != std::string::npos) {   // la que más coincide: «Verano triste» antes que «Verano»
+            if (whole.empty() || r.size() > whole.size()) whole = r;
+            continue;
+        }
+        if (!words.empty() && std::all_of(words.begin(), words.end(), [&](const std::string& x) { return std::find(its.begin(), its.end(), x) != its.end(); })) match.push_back(r);
+    }
+    if (!whole.empty()) match = {whole};
+    if (c.verb({Do::Share, Do::Down, Do::Close}) || (match.empty() && c.verb({Do::Up}) && !thing)) return false;
+    if (match.size() == 1) return simple("project.open_recent", match[0], "Abrir " + inQuotes(match[0]));
+    if (match.size() > 1) {
+        std::vector<Option> o;
+        for (const std::string& r : match)
+            if (o.size() < 6) o.push_back({r, "abre la canción " + r});
+        return c.done(), ask("¿Cuál de estas?", o), true;
+    }
+    if (does == Do::Change || (does == Do::Import && thing && !c.any({"una cancion", "un tema"}))) return simple("project.open", "", "Abrir la lista de tus canciones");
+    if (does != Do::Open || c.any({"ultimo", "ultima", "ayer", "anoche", "lo que"})) return false;
+    for (const Window& x : windowList())
+        for (const char* p : x.words)
+            if (c.find(p) < c.size()) return false;
+    if (std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.noun() || x.kind == Kind::Fx || x.kind == Kind::AnyFx || x.kind == Kind::Section || x.kind == Kind::Tone || x.w == "pista" || x.w == "carpeta" || x.w == "ventana" || x.w == "ajustes" || x.w == "filtro" || x.w == "puerta"; }) || c.any({"a los lados", "un poco", "mas"})) return false;
+    const bool named = !words.empty() && !(other && words.size() == 1 && words[0] == "vez");
+    if (!thing && !other && !(named && c.t[v].order)) return false;
+    if (named && !thing && !other && !c.any({"la de", "el de"}) && words.size() > 4) return false;
+    if (named && (foreign(c) && !thing)) return false;   // "abre la nevera"
+    if (named) say("No veo ninguna que se llame " + inQuotes(asked) + " entre las últimas. Te abro la lista.");
+    return simple("project.open", "", "Abrir la lista de tus canciones");
+}
+
+// El metrónomo y el bucle, encendidos o apagados: lo que se pide, y no al revés de como esté.
+bool Reader::switches(Clause& c) {
+    if (c.question || c.first(Kind::Number) || c.size() > 9) return false;
+    const bool off = c.verb({Do::Remove, Do::Off, Do::Mute, Do::Stop}) || c.any({"sin"}) || (c.has("no") && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.wish && (x.verb == Do::Sound || x.verb == Do::Hear || x.verb == Do::Repeat); })) || c.any({"deja de repetir", "dejes de repetir", "para de repetir"});
+    const bool on = !off && (c.verb({Do::Add, Do::On, Do::Want, Do::Record}) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.wish && x.verb == Do::Sound; }));
+    const auto put = [&](const char* command, const std::string& text) {
+        if (!needProject()) return true;
+        c.done();
+        step(command, off ? "off" : on ? "on" : "", (off ? "Apagar " : on ? "Encender " : "Encender o apagar ") + text);
+        return act(Act::Kind::Other), true;
+    };
+    const std::vector<Hit> found = hits(c);
+    const bool noun = std::any_of(found.begin(), found.end(), [](const Hit& h) { return !h.all; });
+    const bool beep = c.any({"pitido", "pitidito", "pitido ese", "clic", "click", "bip", "golpecito", "golpecitos", "sonidito", "ruidito", "tictac", "conteo"}), pace = c.any({"perder el ritmo", "perder el tiempo", "perder el compas", "seguir el ritmo", "seguir el compas", "ir a tiempo", "llevar el ritmo", "llevar el tiempo", "no perderme", "irme de tiempo", "marque el ritmo", "marque el tiempo", "marca el ritmo", "marque el compas", "marque el tempo"});
+    const bool busy = c.any({"mientras grabo", "cuando grabo", "al grabar", "mientras canto", "cuando canto"});
+    if ((beep && pace && !off) || (off && busy && c.any({"pitido", "pitidito", "clic", "click", "bip", "golpecito", "golpecitos", "sonidito", "tictac"}))) return put("record.metronome", "el metrónomo");   // "pon el pitido ese para no perder el ritmo"
+    if (c.any({"metronomo", "claqueta"}) || (c.any({"el clic", "el click"}) && !noun && (on || c.has("no") || ctx_.metronome))) {
+        if (!off && !on && c.size() > 2) return false;
+        return put("record.metronome", "el metrónomo");
+    }
+    if (on && c.size() <= 4 && !noun && !c.first(Kind::Section) && c.any({"en bucle", "en loop"}) && c.t[0].verb == Do::Add && !c.t[0].clitic.empty()) return put("transport.loop", "el bucle");   // "ponlo en bucle"
+    const bool repeats = c.any({"deja de repetir", "dejes de repetir", "para de repetir", "que no se repita mas"});
+    if (repeats || (c.any({"el bucle", "el loop", "bucle", "loop", "la repeticion"}) && !noun && !c.first(Kind::Section) && c.size() <= 5 && !c.any({"un bucle", "un loop", "en bucle", "en loop"}) && (off || c.verb({Do::On}) || c.any({"el bucle", "el loop"})))) return put("transport.loop", "el bucle");
+    return false;
 }
 
 // ------------------------------------------------------------------------------------------------------- Tempo y tonalidad
@@ -239,7 +501,7 @@ bool Reader::project(Clause& c) {
     const auto speed = [&](double to) {
         to = std::round(std::clamp(to, 40.0, 300.0));
         step("project.speed", number(to), std::string("Que la canción vaya más ") + (to >= ctx_.bpm ? "rápida" : "lenta") + ": de " + number(ctx_.bpm) + " a " + number(to) + " BPM");
-        act(Act::Kind::Tempo, {}, to);
+        act(Act::Kind::Tempo, {}, to), acts_.back().how = number(ctx_.bpm);
         return true;
     };
     // subida o bajada de velocidad con su tono, como en las redes: "acelérala estilo TikTok, con la voz de ardilla"
@@ -255,9 +517,10 @@ bool Reader::project(Clause& c) {
     }
     if (c.first(Kind::Compose) || c.first(Kind::Fx) || c.has("clip")) return false;
     const bool deeper = c.verb({Do::Down, Do::Transpose}) && c.first(Kind::Number);   // "bájame la pista medio tono, que no llego a los agudos": ya dice cuánto
-    if (c.any({"no llego a los agudos", "no llego a las altas", "no llego a las notas altas", "no llego tan alto", "no llego a esas notas"}) && !deeper) {   // "no llego a los agudos, bájame la música un tono y medio"
+    if (c.any({"no llego al estribillo", "no llego en el estribillo", "no alcanzo el estribillo", "no llego al coro", "no llego a la nota", "no alcanzo la nota", "no llego a esa nota", "no llego a los agudos", "no llego a las notas agudas", "no llego a las agudas", "no llego arriba", "no llego tan arriba", "no llego a las altas", "no llego a las notas altas", "no llego tan alto", "no llego a esas notas", "alta para mi voz", "alto para mi voz", "alta para mi", "alto para mi", "agudo para mi", "aguda para mi", "me queda alta", "me queda alto", "me queda muy alta", "me queda muy alto", "tono mas comodo", "tono comodo"}) && !deeper) {   // "no llego a los agudos, bájame la música un tono y medio"
         c.done();
         if (next() && next()->verb({Do::Down, Do::Transpose})) return true;
+        if (ctx_.song) return ask("Entonces le bajo el tono a la canción entera, y se vuelve a cantar. ¿Cuánto?", {{"Medio tono", "bájala medio tono"}, {"Un tono", "bájala un tono"}, {"Dos tonos", "bájala dos tonos"}}), true;
         return ask("Entonces conviene bajar el tono y volver a grabar la voz. ¿Cuánto bajo la música?", {{"Medio tono", "baja la música 1 semitono"}, {"Un tono", "baja la música 2 semitonos"}, {"Tono y medio", "baja la música 3 semitonos"}}), true;
     }
     const Token* n = c.first(Kind::Number);
@@ -281,26 +544,38 @@ bool Reader::project(Clause& c) {
             else if (w.rfind("tono", 0) == 0 && counted) v = 2 * k;
             else if (w.rfind("octava", 0) == 0) v = 12 * k;
         }
-        const bool down = c.verb({Do::Down}) || (lower && !c.verb({Do::Up})), music = ((c.any({"la musica", "la base", "la instrumental", "el instrumental"}) && noun) || (!noun && about_.empty() && c.any({"la pista"}) && !lead().empty())) && (!noun || !vocal(found[0].ids.empty() ? std::string() : found[0].ids[0])), copy = !noun && !about_.empty() && about_[0][0] == '@' && about_[0] != "@master";
+        const bool spared = c.first(Kind::All) && c.any({"menos la voz", "menos mi voz", "menos las voces", "menos la mia", "excepto la voz", "excepto mi voz", "salvo la voz", "pero no la voz", "sin tocar la voz", "sin mover la voz"});   // "sube todo un tono menos la voz"
+        const bool down = c.verb({Do::Down}) || (lower && !c.verb({Do::Up})), music = spared || (((c.any({"la musica", "la base", "la instrumental", "el instrumental", "el beat", "el ritmo", "la pista", "las bases"}) && noun && std::all_of(found.begin(), found.end(), [](const Hit& h) { return h.all || h.noun == "beat"; })) || (!noun && about_.empty() && c.any({"la pista"}) && !lead().empty())) && (!noun || !vocal(found[0].ids.empty() ? std::string() : found[0].ids[0]))), copy = !noun && !about_.empty() && about_[0][0] == '@' && about_[0] != "@master";
         v = std::round(v) * (down ? -1 : 1);
         c.done();
         const std::string much = number(std::fabs(v)) + (std::fabs(v) == 1 ? " semitono" : " semitonos");
         if (!needProject()) return true;
         if (v == 0 || std::fabs(v) > 12) return ask("Puedo mover el tono hasta 12 semitonos. ¿Cuánto?", {{"Un tono arriba", "sube la canción un tono"}, {"Un tono abajo", "baja la canción un tono"}}), true;
         if (music && std::fabs(v) <= 12) {   // "bájame la música tono y medio": toda la que no es voz ni batería, y la tonalidad con ella
+            if (spared) c.see(0, c.size());
+            if (!ctx_.beat.empty() && !ctx_.song) {   // una instrumental hecha aquí se mueve entera, con su receta, y quien la mueve pregunta por la voz
+                const Saved was = save();
+                if (askMusic((v > 0 ? "súbela " : "bájala ") + much)) return true;
+                load(was);
+            }
             Strs all;
             for (const ProducerTrack& t : tracks_)
                 if (!isVocalRole(t.role) && t.role != TrackRole::Drums) all.push_back(t.id);
             pitch(all, v, "clip.pitch");
             acts_.back().how = "key";
             shiftKey(int(v));
-            return note("La voz se queda en su tono: vuelve a grabarla encima."), true;
+            return note(spared ? "La voz la dejo en su tono." : "La voz se queda en su tono: vuelve a grabarla encima."), true;
         }
         if (noun || copy) {   // "duplica la voz y bájala una octava": la copia
             Strs ids;
             if (copy) ids = about_;
             else if (!targets(c, ids, Aim::Any, false)) return true;
             return pitch(ids, v, "clip.pitch"), true;
+        }
+        if (ctx_.song && c.any({"sin cambiar", "sin tocar", "sin que cambie", "sin mover", "pero no", "sin acelerar"})) {   // "sube toda la canción dos semitonos sin cambiar la velocidad"
+            c.see(0, c.size());
+            step("song.change", (v > 0 ? "súbela " : "bájala ") + much, (v > 0 ? "Subir la canción " : "Bajar la canción ") + much);
+            return act(Act::Kind::Pitch, {}, v, "song.change"), true;
         }
         if (ctx_.song) return song((v > 0 ? "Subir la canción " : "Bajar la canción ") + much), acts_.back().kind = Act::Kind::Pitch, acts_.back().value = v, true;
         return pitch({}, v, "project.transpose"), true;
@@ -311,6 +586,7 @@ bool Reader::project(Clause& c) {
         if (noun && !targets(c, ids, Aim::Any, false)) return true;
         const std::string who = ids.empty() ? "la canción" : track(ids[0])->name;
         c.done();
+        if (!r_.ask) topic_ = "tono";
         return ask("¿Cuánto le cambio el tono" + (ids.empty() ? std::string() : " a " + inQuotes(who)) + "?", {{"Un semitono arriba", "sube " + who + " 1 semitono"}, {"Un semitono abajo", "baja " + who + " 1 semitono"}, {"Un tono arriba", "sube " + who + " 2 semitonos"}, {"Un tono abajo", "baja " + who + " 2 semitonos"}}), true;
     }
     if (n && noun && n->num >= 50 && n->num <= 220 && !n->sign && !c.any({"db", "dbs", "decibelios", "tempo", "bpm"}) && c.has("a") && std::all_of(found.begin(), found.end(), [](const Hit& h) { return h.all || h.noun == "beat"; })) {   // "el beat está a 90"
@@ -320,7 +596,7 @@ bool Reader::project(Clause& c) {
         act(Act::Kind::Tempo, {}, n->num);
         return true;
     }
-    if (const bool twice = c.verb({Do::Double}) || c.any({"el doble"}), half = c.any({"la mitad", "mitad"}); (twice || half) && c.has("tempo")) {
+    if (const bool twice = c.verb({Do::Double}) || c.any({"el doble"}), half = c.any({"la mitad", "mitad"}); (twice || half) && c.any({"tempo", "velocidad"})) {
         if (!needProject()) return true;
         const double v = std::clamp(std::round(twice ? ctx_.bpm * 2 : ctx_.bpm / 2), 40.0, 300.0);
         step("project.set_tempo", number(v), "Tempo de " + number(ctx_.bpm) + " a " + number(v) + " BPM");
@@ -342,16 +618,37 @@ bool Reader::project(Clause& c) {
         if (ctx_.song) return song("Poner la canción a " + number(n->num) + " BPM");
         if (!ctx_.beat.empty()) return beat("a " + number(n->num) + " bpm", "Poner la instrumental a " + number(n->num) + " BPM");
         if (c.verb({Do::Up, Do::Down, Do::Faster, Do::Slower})) return speed(n->num);
+        // "ponla a 100", "pásamela a 98": que suene así de verdad. "Pon el tempo a 100" y "el beat va a 100" dicen a cuánto va
+        const bool sounds = std::any_of(tracks_.begin(), tracks_.end(), [](const ProducerTrack& t) { return t.hasClips; });
+        if (!tempo && sounds && std::fabs(n->num - ctx_.bpm) > 0.5 && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.order && !tellsOnly(x.verb) && (x.clitic.ends_with("la") || x.clitic.ends_with("lo")); })) return c.done(), speed(n->num);
         c.verb({Do::Change});
-        step("project.set_tempo", number(n->num), "Tempo a " + number(n->num) + " BPM");
+        step("project.set_tempo", number(n->num), "Tempo a " + number(n->num) + " BPM" + (sounds ? ". Lo grabado sigue a su velocidad" : ""));
         act(Act::Kind::Tempo, {}, n->num);
-        if (c.any({"metronomo", "claqueta", "clic"})) step("record.metronome", "", "Encender o apagar el metrónomo"), closed_ = r_.plan.steps.size();   // "pon un metrónomo a 90"
+        if (c.any({"metronomo", "claqueta", "clic"})) step("record.metronome", "on", "Encender el metrónomo"), closed_ = r_.plan.steps.size();   // "pon un metrónomo a 90"
         return true;
     }
     if (tempo && n && !c.question) return ask("El tempo va de 40 a 300 BPM. ¿A cuánto lo pongo?", {{"90", "pon el tempo a 90"}, {"120", "pon el tempo a 120"}, {"140", "pon el tempo a 140"}}), true;
     const bool slow = c.any({"lento", "lenta", "despacio", "despacito"}) || c.verb({Do::Slower}), fast = c.any({"rapido", "rapida", "deprisa", "rapidito", "rapidita"}) || c.verb({Do::Faster});
-    if ((slow || fast) && (c.any({"muy", "demasiado", "tan", "va"}) || c.any({"no me da tiempo", "no llego"})) && !c.any({"mas", "menos"}) && !c.verb({Do::Want, Do::Add, Do::Make})) {   // "va muy lenta": más rápida. "Va muy rápido, no me da tiempo": más lenta
+    // "va muy lento, dale vidilla": lo primero se queja, aunque después pida algo. "Ponlo muy lento", no
+    const bool drags = [&] {
+        for (size_t i = 0; i < c.size(); ++i)
+            if (const std::string& x = c.t[i].w; x == "lento" || x == "lenta" || x == "rapido" || x == "rapida" || x == "despacio" || x == "deprisa") {
+                bool grade = false, state = false;
+                for (size_t k = i; k-- > 0;) {
+                    if (c.t[k].order && !tellsOnly(c.t[k].verb)) return false;
+                    grade = grade || c.t[k].w == "muy" || c.t[k].w == "demasiado" || c.t[k].w == "tan" || c.t[k].w == "super";
+                    state = state || c.t[k].w == "va" || c.t[k].w == "van" || c.t[k].w == "esta" || c.t[k].w == "es" || c.t[k].w == "quedo" || c.t[k].verb == Do::Sound;
+                    if (c.t[k].w == "mas" || c.t[k].w == "menos") return false;
+                }
+                return grade || state;
+            }
+        return false;
+    }();
+    if (c.any({"maqueta rapida", "mezcla rapida", "pasada rapida", "repaso rapido", "arreglo rapido", "vistazo rapido"})) return false;   // lo rápido es hacerlo
+    if ((slow || fast) && (drags || ((c.any({"muy", "demasiado", "tan", "va"}) || c.any({"no me da tiempo", "no llego"})) && !c.any({"mas", "menos"}) && !c.verb({Do::Want, Do::Add, Do::Make})))) {   // "va muy lenta": más rápida. "Va muy rápido, no me da tiempo": más lenta
         c.any({"no me da tiempo", "no llego", "respirar", "no tan"}), c.verb({Do::Breathe});
+        while (next() && next()->size() <= 5 && hits(*next()).empty() && next()->verb({Do::Add, Do::Make, Do::Fix, Do::Faster, Do::Slower, Do::Up, Do::Down}) && !next()->first(Kind::Number) && !next()->first(Kind::Fx) && (next()->first(Kind::Tone) || next()->any({"ritmo", "sabor", "flow", "velocidad", "tempo", "gas", "rapido", "rapida", "lento", "lenta"}) || (next()->size() == 1 && !next()->t[0].clitic.empty()))) ++i_, cl_[i_].done();   // "..., dale vidilla", "..., súbele la velocidad"
+        c.done();
         if (!needProject()) return true;
         if (!ctx_.beat.empty() || ctx_.song) {
             step(ctx_.song ? "song.change" : "beat.create", slow ? "más rápida" : "más lenta", slow ? "Hacerla más rápida" : "Hacerla más lenta");
@@ -417,6 +714,12 @@ bool Reader::moment(const Clause& c, double& s) const {
 }
 
 bool Reader::record(Clause& c) {
+    if (c.any({"deja de grabar", "deja ya de grabar", "dejar de grabar", "para de grabar", "ya no grabes", "no grabes mas"}) && !c.question && c.size() <= 6) {
+        if (!needProject()) return true;
+        c.done();
+        step("transport.stop", "", "Dejar de grabar");
+        return act(Act::Kind::Other), true;
+    }
     // "esa toma es una mierda, bórrala y otra vez", "borra la última toma"
     if (c.any({"toma"}) && !ctx_.song && c.verb({Do::Remove, Do::Undo})) {
         if (!needProject()) return true;
@@ -432,7 +735,7 @@ bool Reader::record(Clause& c) {
         return true;
     }
     // "borra lo que acabo de grabar"
-    if (!ctx_.song && c.verb({Do::Remove, Do::Undo}) && c.any({"lo que acabo de grabar", "lo ultimo que grabe", "lo que grabe", "la ultima grabacion", "lo ultimo grabado"})) {
+    if (!ctx_.song && c.verb({Do::Remove, Do::Undo}) && c.any({"lo que acabo de grabar", "eso que acabo de grabar", "eso ultimo que grabe", "eso que grabe", "esto que grabe", "lo ultimo que grabe", "lo que grabe", "la ultima grabacion", "lo ultimo grabado"})) {
         if (!needProject()) return true;
         const std::string id = vocal(ctx_.selectedTrack) ? ctx_.selectedTrack : lead();
         if (id.empty()) return false;
@@ -440,6 +743,31 @@ bool Reader::record(Clause& c) {
         select(id);
         step("take.delete", "", "Borrar la última toma de " + name(id));
         return act(Act::Kind::Other, {id}), true;
+    }
+    // "me grabo y sale saturado", "me grabo muy bajito", "hay retraso cuando grabo": lo cuenta, no pide grabar
+    if (const bool tells_ = std::any_of(c.t.begin(), c.t.end(), [&](const Token& x) { return x.verb == Do::Record && (x.w == "grabo" || x.w == "grabando" || (x.w == "grabe" && c.has("me grabe"))); }) || c.has("al grabar"); tells_ && !c.question && !c.verb({Do::Want, Do::Up, Do::Down, Do::Add, Do::Mute})) {
+        const bool tale = next() && next()->size() <= 7 && std::none_of(next()->t.begin(), next()->t.end(), [](const Token& x) { return x.order || x.wish; });
+        const auto has = [&](std::initializer_list<const char*> l) { return c.any(l) || (tale && next()->any(l)); };
+        const std::string id = lead(), n = id.empty() ? std::string() : track(id)->name;
+        const bool hot = has({"saturado", "saturada", "satura", "distorsionado", "distorsionada", "distorsiona", "roto", "rota", "muy fuerte", "muy alto", "muy alta"}), low = has({"muy bajito", "muy bajita", "muy bajo", "muy baja", "bajito", "bajita", "flojo", "flojito", "no se oye", "casi no se oye", "poco"}), late = has({"retraso", "retardo", "delay", "doble", "latencia", "tarde", "atrasado", "atrasada", "desfasado"}), noisy = has({"ruido", "ruidos", "zumbido", "siseo", "soplido"});
+        if (hot || low || late || noisy) {
+            if (tale && next()->any({"saturado", "saturada", "satura", "distorsionado", "distorsionada", "distorsiona", "roto", "rota", "muy fuerte", "muy alto", "muy bajito", "muy bajita", "muy bajo", "bajito", "bajita", "flojo", "no se oye", "poco", "retraso", "doble", "latencia", "tarde", "ruido", "zumbido", "siseo", "sale"})) ++i_, cl_[i_].done();
+            c.done();
+            if (late) {
+                say("Ese retraso se quita con un búfer más pequeño y midiendo la latencia, en esta ventana.");
+                step("audio.devices", "", "Abrir «Audio y dispositivos»: ahí se mide y se corrige el retraso");
+                return act(Act::Kind::Other), true;
+            }
+            std::vector<Option> o;
+            if (!n.empty() && track(id)->hasClips) o.push_back(hot ? Option{"Bajar " + inQuotes(n), "baja " + n} : low ? Option{"Subir " + inQuotes(n), "sube " + n} : Option{"Quitar el ruido de " + inQuotes(n), "quita el ruido de " + n});
+            o.push_back({"Abrir «Audio y dispositivos»", "abre los ajustes de audio"}), o.push_back({"Grabar otra toma", "otra toma"});
+            return ask(hot ? "Es la entrada del micro, que va muy alta: bájala, o apártate un palmo, y grábalo otra vez." : low ? "Es la entrada del micro, que va muy baja: súbela, o acércate un poco. Lo que ya está grabado lo puedo subir yo." : "Lo mejor es grabar en un sitio callado y cerca del micro. Lo que ya está grabado lo puedo limpiar yo.", o), true;
+        }
+    }
+    // "junta las tomas", "mezcla las tomas"
+    if (!ctx_.song && c.any({"las tomas", "varias tomas", "las 2 tomas"}) && c.verb({Do::Join, Do::Mix, Do::Make}) && !c.verb({Do::Record})) {
+        c.done();
+        return say("De cada toma te quedas con el trozo que quieras: están debajo de la pista, una por fila. Arrastra por encima del trozo bueno de cada una y se juntan solas."), true;
     }
     // "elige la mejor toma", "quédate con la segunda toma": se elige oyéndolas
     if (!ctx_.song && c.any({"toma", "tomas"}) && (c.verb({Do::Select}) || c.any({"la mejor", "quedate con", "me quedo con", "la segunda toma", "la primera toma"})) && !c.verb({Do::Record, Do::Repeat, Do::Remove})) {
@@ -458,11 +786,32 @@ bool Reader::record(Clause& c) {
         step("record.toggle", "", "Empezar a grabar (otra vez, para parar)");
         return act(Act::Kind::Other, {id.empty() ? "@ultima" : id}), true;
     }
+    // "quiero repetir la voz", "repite la grabación", "vuelvo a grabar la voz": otra toma. "Repite la voz del 0:10 al 0:20" es para oírla
+    if (!(ctx_.song && !c.any({"la grabacion", "grabacion", "lo que grabe"})) && !c.question && c.size() <= 6 && !c.first(Kind::Number) && !c.first(Kind::Time) && !c.first(Kind::Section) && !loops(c) &&
+        ((c.verb({Do::Repeat}) && (c.any({"la grabacion", "grabacion", "lo que grabe"}) || (c.any({"quiero", "voy a", "tengo que", "hay que", "necesito"}) && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Track && (x.val == "voz" || x.val == "voces"); })))) || (c.verb({Do::Back}) && c.verb({Do::Record})))) {
+        startProject();
+        std::string id = vocal(ctx_.selectedTrack) ? ctx_.selectedTrack : lead();
+        for (const Hit& h : hits(c))
+            if (!h.all && !h.missing() && vocal(h.ids[0])) id = h.ids[0];
+        c.done();
+        if (id.empty()) step("track.create_vocal", "Voz", "Crear una pista de voz"), sel_ = "@ultima";
+        else select(id);
+        step("record.arm", "", id.empty() ? "Prepararla para grabar" : "Preparar " + name(id) + " para grabar");
+        step("record.toggle", "", "Grabar otra toma (otra vez, para parar). La de antes se queda debajo");
+        return act(Act::Kind::Other, {id.empty() ? "@ultima" : id}), true;
+    }
     if (!c.verb({Do::Record}) || c.question || c.t[0].verb == Do::Stop) return false;
+    if (i_ > 0 && r_.ask && r_.plan.steps.empty() && c.size() <= 4) return c.done(), true;   // "hazme un beat y luego grábame": primero, lo que se ha preguntado
     const bool from = c.first(Kind::Section) && c.any({"desde", "en", "el", "la"}), loop = c.any({"varias tomas", "muchas tomas", "tomas seguidas", "en bucle", "en loop", "una y otra vez", "varias veces"}) || (c.has("tomas") && !c.any({"las tomas"}));
     double at = 0;
-    const bool moment_ = !from && moment(c, at);
-    if (!from && !loop && !moment_) return false;
+    // "volver a grabar solo del 0:45 al 1:05": empieza un poco antes y para solo
+    double a = 0, b = -1;
+    std::string unit;
+    const std::vector<char> was = c.seen();
+    const bool span = !from && !loop && range(c, a, b, unit) && unit == "s" && b > a;
+    if (!span) c.restore(was);
+    const bool moment_ = !from && !span && moment(c, at);
+    if (!from && !loop && !moment_ && !span) return false;
     startProject();
     Strs ids;
     std::string fresh;   // "graba los adlibs", y no hay pista de adlibs
@@ -478,7 +827,7 @@ bool Reader::record(Clause& c) {
         else step("section.go", one, "Ir a " + one);
     } else if (loop) {
         ctx_.seconds > 0 ? step("time.loop", "0 fin", "Repetir la canción en bucle: cada vuelta es una toma") : step("time.loop", "0 16 compases", "Repetir 16 compases en bucle: cada vuelta es una toma");
-    } else {
+    } else if (!span) {
         step("transport.seek", number(at), "Ir al " + clock(at));
     }
     if (loop) {
@@ -488,6 +837,7 @@ bool Reader::record(Clause& c) {
     c.done();
     if (ids.empty()) step("track.create_vocal", fresh.empty() ? "Voz" : fresh, "Crear una pista de voz" + (fresh.empty() ? std::string() : ": " + inQuotes(fresh))), sel_ = "@ultima", ids = {"@ultima"};
     else select(ids[0]);
+    if (span) return step("record.span", number(a) + " " + number(b), "Grabar " + (ids[0] == "@ultima" ? std::string("la voz") : name(ids[0])) + " solo de " + clock(a) + " a " + clock(b) + ": empieza un poco antes y para solo. Lo de antes no se pierde"), act(Act::Kind::Other, ids), true;
     step("record.arm", "", ids[0] == "@ultima" ? "Prepararla para grabar" : "Preparar " + name(ids[0]) + " para grabar");
     step("record.toggle", "", "Empezar a grabar (otra vez, para parar)");
     act(Act::Kind::Other, ids);
@@ -501,6 +851,7 @@ bool Reader::transport(Clause& c) {
         return true;
     };
     const bool play = c.any({"play", "al play"}) || c.verb({Do::Play});
+    if (c.any({"calle", "la calle"}) && c.verb({Do::Hear, Do::Sound})) return false;
     if (const size_t k = c.find("compas"); k + 1 < c.size() && c.t[k + 1].kind == Kind::Number && c.t[k + 1].num >= 1 && (c.verb({Do::Go, Do::Play, Do::Hear, Do::Back, Do::Add, Do::Repeat}) || c.size() <= 3)) {   // "llévame al compás 9"
         if (!needProject()) return true;
         const std::string n = number(std::round(c.t[k + 1].num));
@@ -509,12 +860,24 @@ bool Reader::transport(Clause& c) {
         if (play || c.verb({Do::Hear, Do::Repeat}) || c.has("desde")) step("transport.play", "", "Reproducir");
         return act(Act::Kind::Other), true;
     }
+    if (c.verb({Do::Go}) && c.any({"a la mitad", "al medio", "al centro"}) && songOnly(c) && !c.first(Kind::Section) && ctx_.seconds > 1) {   // "ve a la mitad"
+        const double half = std::round(ctx_.seconds / 2);
+        c.done();
+        step("transport.seek", number(half), "Ir a la mitad, al " + clock(half));
+        if (play || c.verb({Do::Hear})) step("transport.play", "", "Reproducir");
+        return act(Act::Kind::Other), true;
+    }
     if (double s = 0; moment(c, s)) {
         if (!needProject()) return true;
         if (c.has("no") && c.verb({Do::Like})) {   // "no me gusta lo del minuto dos"
             c.done();
             step("transport.seek", number(s), "Ir al " + clock(s)), step("transport.play", "", "Reproducir"), act(Act::Kind::Other);
             return say("Dime de dónde a dónde y qué le hago: «baja la voz del " + clock(s) + " al " + clock(s + 10) + "»."), true;
+        }
+        if (const Token* const x = c.verb({Do::Add, Do::Make, Do::Want}) && !c.verb({Do::Go, Do::Play, Do::Hear}) ? stranger(c) : nullptr; x) {   // "mete un zascandil en el 1:10"
+            const std::string what = said(x->at, x->end);
+            c.done();
+            return ask("No sé qué es " + inQuotes(what) + ". Si es un sonido, impórtalo y va en su propia pista, donde quieras.", {{"Importar un sonido", "importa un audio"}, {"Ir a " + clock(s), "ve al " + clock(s)}}), true;
         }
         c.verb({Do::Go, Do::Add, Do::Play, Do::Hear}), c.any({"otra vez", "de nuevo", "una vez mas"});
         step("transport.seek", number(s), "Ir al " + clock(s));
@@ -525,14 +888,20 @@ bool Reader::transport(Clause& c) {
     if (c.any({"principio", "inicio", "comienzo"}) && (c.verb({Do::Add, Do::Back, Do::Go, Do::Play, Do::Hear, Do::Begin}) || c.any({"desde", "al"}))) {
         if (!needProject()) return true;
         c.any({"desde", "el", "al", "cancion"});
+        c.any({"otra vez", "de nuevo"});
         step("transport.seek", "0", "Ir al principio");
         if (play || c.verb({Do::Add, Do::Hear}) || c.has("desde")) step("transport.play", "", "Reproducir");
         act(Act::Kind::Other);
         return true;
     }
-    if (c.any({"metronomo", "claqueta", "el clic", "el click"})) return c.has("para no"), c.verb({Do::Add, Do::Remove, Do::On, Do::Off, Do::Want, Do::Record}), go("record.metronome", "", "Encender o apagar el metrónomo");
     if (cl_.size() == 1 && c.size() == 1 && (c.t[0].w == "sigue" || c.t[0].w == "continua" || c.t[0].w == "seguimos")) return needProject() ? c.see(0, 1), go("transport.play", "", "Reproducir") : true;
-    if (c.t[0].verb == Do::Stop && c.verb({Do::Record})) return c.done(), go("transport.stop", "", "Dejar de grabar");
+    if ((c.t[0].verb == Do::Stop || c.any({"deja de grabar", "dejar de grabar", "deja ya de grabar"})) && c.verb({Do::Record})) return c.done(), go("transport.stop", "", "Dejar de grabar");
+    if (!c.question && !c.has("no") && c.any({"tengo", "tenia", "tenemos"}) && c.any({"grabada", "grabado", "grabadas", "grabados"})) {   // "ya la tengo grabada": hay que traerla
+        startProject();
+        c.done();
+        step("clip.import", "", "Traer tu grabación (te pedirá el archivo)");
+        return act(Act::Kind::Other), true;
+    }
     if (c.verb({Do::Record}) || (c.verb({Do::Sing}) && c.any({"encima", "por encima", "sobre"}) && c.verb({Do::Want}))) {   // "quiero rapear encima de esto"
         startProject();
         Strs ids;
@@ -553,9 +922,8 @@ bool Reader::transport(Clause& c) {
         act(Act::Kind::Other, ids);
         return true;
     }
-    if (c.verb({Do::Sing}) && c.verb({Do::Want}) && c.size() <= 3) return ask("¿Grabamos tu voz, o te hago antes una base?", {{"Grabar mi voz", "quiero grabar mi voz"}, {"Hacer una base", "hazme una instrumental"}}), true;   // "quiero rapear"
-    if (c.any({"deja de repetir", "dejes de repetir", "para de repetir"})) return go("transport.loop", "", "Encender o apagar el bucle");
-    if (c.any({"bucle", "loop"}) && c.size() <= 5) return c.verb({Do::Add, Do::Remove, Do::On, Do::Off}), go("transport.loop", "", "Encender o apagar el bucle");
+    if (c.verb({Do::Sing}) && c.verb({Do::Want}) && c.size() <= 3 && !ctx_.song) return ask("¿Grabamos tu voz, o te hago antes una base?", {{"Grabar mi voz", "quiero grabar mi voz"}, {"Hacer una base", "hazme una instrumental"}}), true;   // "quiero rapear"
+    if (c.any({"bucle", "loop"}) && c.size() <= 5) return c.verb({Do::Add, Do::Remove, Do::On, Do::Off}), go("transport.loop", c.any({"en bucle", "en loop"}) ? "on" : "", c.any({"en bucle", "en loop"}) ? "Repetir la canción en bucle" : "Encender o apagar el bucle");
     if (play || (c.size() <= 3 && (c.verb({Do::Hear}) || (c.verb({Do::Add}) && (c.first(Kind::All) || c.size() == 1 || c.has("musica"))))) || (c.verb({Do::Hear}) && c.first(Kind::All) && c.size() <= 4)) {
         const std::vector<Hit> found = hits(c);
         c.first(Kind::All);
@@ -568,12 +936,16 @@ bool Reader::transport(Clause& c) {
 // ----------------------------------------------------------------------------------------------------------------- Pistas
 
 bool Reader::tracks(Clause& c) {
-    const bool pista = c.any({"pista", "pistas", "canal", "track", "tracks"});
+    const bool pista = c.any({"pista", "pistas", "canal", "track", "tracks"}) && !c.any({"sin voz", "sin la voz", "sin mi voz", "sin voces", "sin las voces"});
     const std::vector<Hit> found = hits(c);
     // Crear
     const bool into = c.any({"en la pista", "en la mezcla"}) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Add && (x.clitic == "la" || x.clitic == "lo" || x.clitic == "las" || x.clitic == "los"); });   // "métela más en la pista"
     const bool apart = c.any({"sueltas", "separadas", "por separado", "cada pista", "todas las pistas"});                                            // "dame todas las pistas sueltas": exportarlas
     const bool opens = c.verb({Do::Open}) && c.any({"otra pista", "una pista", "nueva pista", "pista nueva"});
+    if (pista && c.any({"pista para cantar", "pista para rapear", "pista para cantarlo", "pista para cantarla", "pista para cantarle"}) && !group("beat").empty() && c.verb({Do::Make, Do::Add, Do::Want})) {   // ya hay música: ¿otra base, o dónde grabarse?
+        c.done();
+        return ask("¿Una base nueva para cantar encima, o una pista para grabarte?", {{"Una pista para grabarme", "crea una pista de voz"}, {"Una base nueva", "hazme una instrumental"}}), true;
+    }
     const bool backing = c.any({"pista para rapear", "pista para cantar", "pistas para rapear", "pista para mi letra"}) && group("beat").empty();   // una base: la hace newMusic()
     if (pista && !into && !apart && !backing && (c.verb({Do::Make, Do::Add, Do::Want}) || opens || c.t[0].w == "otra" || c.any({"una pista nueva", "pista nueva"})) && !c.first(Kind::Style) && !c.first(Kind::Fx) && !c.first(Kind::Chain) && !c.verb({Do::Up, Do::Down})) {
         startProject();
@@ -606,7 +978,7 @@ bool Reader::tracks(Clause& c) {
         return true;
     }
     // Llamarla de otra manera
-    if ((c.verb({Do::Name}) || c.any({"el nombre", "de nombre", "nombre"})) && !found.empty() && !found[0].all && !c.verb({Do::Make})) {
+    if ((c.verb({Do::Name}) || (c.any({"el nombre", "de nombre", "nombre"}) && !c.any({"mi nombre", "tu nombre", "su nombre"}))) && !found.empty() && !found[0].all && !c.verb({Do::Make})) {
         size_t from = c.size();
         std::string id;
         if (!found[0].ids.empty()) id = found[0].ids[0], from = found[0].to;
@@ -635,8 +1007,17 @@ bool Reader::tracks(Clause& c) {
         act(Act::Kind::Other, {id});
         return true;
     }
+    // "¿cómo borro una pista?": ¿cuál?
+    if (c.verb({Do::Remove}) && c.any({"una pista", "alguna pista", "unas pistas"}) && c.size() <= 4 && std::none_of(found.begin(), found.end(), [](const Hit& h) { return !h.all && !h.missing() && h.noun != "pista"; }) && !tracks_.empty()) {
+        std::vector<Option> o;
+        for (const ProducerTrack& t : tracks_)
+            if (o.size() < 12) o.push_back({t.name, "borra la pista " + t.name});
+        c.done();
+        blank_ = "borra la pista \x01";
+        return ask("¿Cuál borro? Se puede deshacer.", o), true;
+    }
     if (found.empty() || found[0].all) return false;
-    if ((c.verb({Do::Duplicate}) || c.has("copia de")) && !c.first(Kind::Section) && !c.first(Kind::AnyFx)) {
+    if ((c.verb({Do::Duplicate}) || c.has("copia de")) && !c.first(Kind::Section) && !c.first(Kind::AnyFx) && !c.any({"el sonido", "los ajustes", "la cadena", "lo que lleva", "lo que tiene"})) {
         if (found[0].missing()) return missing(c, found[0].noun);
         c.any({"otra pista", "en otra pista", "otra"});
         for (const std::string& id : found[0].ids) select(id), step("track.duplicate", "", "Duplicar la pista " + name(id));
@@ -698,7 +1079,7 @@ bool Reader::clips(Clause& c) {
     } else if ((c.any({"al doble de velocidad", "el doble de rapido", "a la mitad de velocidad", "la mitad de rapido", "el doble de lento"}) || c.verb({Do::Stretch, Do::Faster, Do::Slower})) && (noun || clip)) {
         const bool slow = c.any({"a la mitad de velocidad", "la mitad de rapido", "el doble de lento", "mas largo", "mas lento"}) || c.verb({Do::Slower});
         const double pct = n ? (slow ? 100 - std::min(75.0, n->num) : 100 + n->num) : c.any({"doble", "mitad"}) ? (slow ? 50 : 200) : slow || c.verb({Do::Stretch}) ? 90 : 110;
-        c.any({"%", "por ciento"});
+        c.any({"porciento"});
         is("clip.stretch", number(pct), "Que {} vaya al " + number(pct) + " % de velocidad, sin cambiar el tono");
     } else if (c.verb({Do::Join}) && clip) {
         is("clip.consolidate", "", "Unir los clips de {} en uno");
@@ -742,16 +1123,21 @@ bool Reader::clips(Clause& c) {
     } else if (noun && n && n->num >= 1 && c.any({"al compas", "en el compas"}) && c.verb({Do::Move, Do::Go, Do::Add, Do::Begin, Do::Leave})) {
         c.any({"que", "pista"});
         is("clip.move", "a " + number(n->num - 1) + " compases", "Que {} empiece en el compás " + number(n->num));
-    } else if ((noun || clip) && (c.verb({Do::Move, Do::Go}) || ((c.any({"mas tarde", "mas pronto"}) || (c.has("antes") && !c.any({"antes de", "antes del", "antes que"}))) && (c.verb({Do::Begin, Do::Sound, Do::Want, Do::Add}) || c.has("entre")))) && !c.any({"izquierda", "derecha", "centro", "lados"})) {   // "retrasa los coros 20 ms"
+    } else if ((noun || clip) && (c.verb({Do::Move, Do::Go}) || ((c.any({"mas tarde", "mas pronto"}) || (c.has("antes") && !c.any({"antes de", "antes del", "antes que"}))) && (c.verb({Do::Begin, Do::Sound, Do::Want, Do::Add}) || c.has("entre")))) && !c.any({"izquierda", "derecha", "centro", "lados"}) && !ahead(c)) {   // "retrasa los coros 20 ms"
         const bool later = std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.w.rfind("retras", 0) == 0 || x.w.rfind("atras", 0) == 0; }) || c.any({"mas tarde", "adelante", "despues"});
         const bool sooner = std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.w.rfind("adelant", 0) == 0 && x.w != "adelante"; }) || c.any({"antes", "atras", "mas pronto"});
-        const char* unit = c.any({"ms", "milisegundo", "milisegundos"}) ? "ms" : c.any({"compas", "compases"}) ? "compases" : c.any({"tiempo", "tiempos", "golpe", "golpes"}) ? "tiempos" : c.any({"segundo", "segundos"}) ? "s" : "";
-        const bool there = c.verb({Do::Move}) && (c.any({"para adelante", "hacia adelante", "para atras", "hacia atras"}));
+        const char* unit = c.any({"ms", "milisegundo", "milisegundos"}) ? "ms" : c.any({"compas", "compases"}) ? "compases" : c.any({"tiempo", "tiempos", "golpe", "golpes"}) && !c.any({"en el tiempo", "a tiempo"}) ? "tiempos" : c.any({"segundo", "segundos"}) ? "s" : "";
+        if (c.any({"se repita", "se repitan", "se repite", "se repiten"}) && c.first(Kind::Track) && !c.first(Kind::Section) && !c.first(Kind::Number) && !c.any({"veces", "clip"})) return false;   // "que se repita la voz": un eco
+        if (c.any({"me adelanto", "me adelante", "me atraso", "me retraso", "me atrase", "me retrase"})) return false;   // "me adelanto al beat": se queja de cómo canta
+        const bool there = c.verb({Do::Move}) && (c.any({"para adelante", "hacia adelante", "para atras", "hacia atras", "adelante", "alante", "hacia delante", "para delante"}));
         if (!later && !sooner && !*unit && !there) return false;
-        const double much = n ? std::fabs(n->num) : *unit == 'c' || *unit == 't' ? 1 : *unit == 's' ? (c.has("medio") ? 0.5 : 1) : 30;
+        double beats = 0;
+        std::string called;
+        const bool note = !*unit && noteValue(c, beats, called);   // "adelanta la voz una semicorchea"
+        const double much = note ? beats : n ? std::fabs(n->num) : *unit ? (c.has("medio") ? 0.5 : 1) : 30;
         c.any({"un", "una", "medio", "un poco", "poco", "mas"});
-        const std::string u = *unit ? unit : "ms", shown = spoken(much) + " " + (u == "s" ? "segundos" : much == 1 && u == "compases" ? "compás" : much == 1 && u == "tiempos" ? "tiempo" : u);
-        is("clip.move", number(sooner ? -much : much) + " " + u, std::string(sooner ? "Adelantar" : "Retrasar") + " {} " + shown);
+        const std::string u = note ? "tiempos" : *unit ? unit : "ms", by = note ? exactly(much) : number(much), shown = note ? called : *unit && !n && much == 0.5 ? std::string("medio ") + (u == "s" ? "segundo" : u == "compases" ? "compás" : "tiempo") : spoken(much) + " " + (u == "s" ? "segundos" : much == 1 && u == "compases" ? "compás" : much == 1 && u == "tiempos" ? "tiempo" : u);
+        is("clip.move", (sooner ? "-" : "") + by + " " + u, std::string(sooner ? "Adelantar" : "Retrasar") + " {} " + shown);
     } else if (c.has("analiza") && clip && !noun) {
         step("audio.analyze", "", "Medir el clip elegido: volumen y picos");
         act(Act::Kind::Other);
@@ -806,9 +1192,23 @@ bool Reader::files(Clause& c) {
         if (!c.has("plantilla")) return simple("project.new", "", "Canción nueva");
         return ask("¿Qué plantilla?", {{"Voz sobre un beat", "plantilla de voz"}, {"Beat desde cero", "plantilla de beat desde cero"}, {"Mezclar pistas", "plantilla de stems"}, {"Podcast", "plantilla de podcast"}}), true;
     }
-    if (c.any({"de 0", "desde 0", "otra cancion", "cancion nueva"}) || (c.verb({Do::Remove}) && c.any({"todo", "la cancion", "el proyecto", "el tema"}) && !c.first(Kind::Fx) && !c.first(Kind::AnyFx) && c.size() <= 3)) {
+    if (c.any({"de 0", "desde 0", "otra cancion", "cancion nueva"}) || (c.verb({Do::Remove}) && c.any({"todo", "la cancion", "el proyecto", "el tema", "esta cancion", "este proyecto", "este tema", "esta rola"}) && !c.first(Kind::Fx) && !c.first(Kind::AnyFx) && c.size() <= 4)) {
+        const bool erase = c.verb({Do::Remove});
         c.done();
-        return ask("¿Empezamos otra canción? La de ahora se queda guardada si la guardas antes.", {{"Canción nueva", "proyecto nuevo"}, {"Guardar esta", "guarda la canción"}}), true;
+        std::vector<Option> o = {{"Canción nueva", "proyecto nuevo"}, {"Guardar esta", "guarda la canción"}};
+        if (erase && ctx_.mine > 0) o.push_back({"Deshacer lo que has hecho tú", "deshaz todo lo que has hecho"});
+        if (erase && !ctx_.web) o.push_back({"Abrir su carpeta", "abre la carpeta"});
+        return ask(std::string(!erase ? "" : ctx_.web ? "Las canciones guardadas no las borro yo: se borran en «Mis canciones», con la papelera de cada una. " : "Las canciones guardadas no las borro yo: cada una es una carpeta, y se borra desde ahí. ") + "¿Empezamos otra canción? La de ahora se queda guardada si la guardas antes.", o), true;
+    }
+    if (c.any({"empieza de nuevo", "empezar de nuevo", "empezamos de nuevo", "empieza otra vez", "vuelve a empezar", "volver a empezar"}) && hits(c).empty() && c.size() <= 5) {
+        c.done();
+        return ask("¿Cómo que de nuevo?", {{"Oírla desde el principio", "ponla desde el principio"}, {"Quitar toda la mezcla", "reinicia la mezcla"}, {"Una canción nueva", "proyecto nuevo"}}), true;
+    }
+    if (c.any({"carpeta", "la carpeta"}) && (c.verb({Do::Open, Do::See, Do::Tell}) || c.has("donde"))) {   // "abre la carpeta donde está"
+        if (!needProject()) return true;
+        c.done();
+        if (ctx_.web) return say("En el navegador no hay carpeta: la canción se guarda aquí dentro. Para tenerla fuera, te la bajo."), r_.ask = Question{"", {{"En un ZIP, con sus audios", "guárdala en un zip"}, {"En MP3", "exporta en mp3"}}}, true;
+        return simple("project.folder", "", "Abrir la carpeta de la canción");
     }
     if (c.verb({Do::Open}) && c.any({"ultimo", "ultima", "lo ultimo"}) && !c.any({"pista"})) return c.first(Kind::All), simple("project.open", "ultimo", "Abrir la última canción");
     if (project && c.verb({Do::Open})) return simple("project.open", "", "Abrir una canción");
@@ -823,18 +1223,36 @@ bool Reader::files(Clause& c) {
             c.see(0, c.size());
             return simple("project.save_as", title, "Guardarla con otro nombre: " + inQuotes(title));
         }
+    // "guárdame una copia que se llame Verano": la de ahora se queda como está
+    if (const Token* const t = c.first(Kind::Title); t && (c.verb({Do::Save, Do::Duplicate}) || c.any({"copia", "una copia"})) && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.noun(); })) {
+        if (!needProject()) return true;
+        const std::string title = t->val;
+        c.see(0, c.size());
+        return simple("project.save_as", title, "Guardarla con otro nombre: " + inQuotes(title) + ". La de ahora se queda como está");
+    }
     // "ponle de nombre noche fría", "que se llame noche fría"
-    if (hits(c).empty() && !c.question && c.t[0].w != "como") {
+    const std::vector<Hit> about = hits(c);
+    if (std::all_of(about.begin(), about.end(), [](const Hit& h) { return h.all; }) && !c.question && c.t[0].w != "como") {
         size_t from = c.size();
-        for (const char* k : {"de nombre", "de titulo", "por nombre", "que se llame", "se va a llamar", "llamala", "llamalo", "ponle nombre"})
-            if (const size_t at = c.find(k); at < c.size() && from == c.size()) from = at + size_t(std::count(k, k + std::string(k).size(), ' ')) + 1;
-        if (from < c.size() && c.size() - from <= 6 && !c.any({"ninguno", "un nombre", "algun nombre", "otro nombre", "a la cancion", "al tema"})) {
+        if (const Token* const t = c.first(Kind::Title); t && !about.empty() && c.any({"de nombre", "de titulo", "nombre"})) return needProject() ? simple("project.rename", t->val, "Cambiarle el nombre: ahora se llama " + inQuotes(t->val)) : true;   // "ponle de nombre Verano a la canción"
+        if (!about.empty()) from = 0;
+        for (const char* k : {"de nombre", "de titulo", "por nombre", "que se llame", "se va a llamar", "llamala", "llamalo", "llamale", "ponle nombre", "se llama"})
+            if (const size_t at = c.find(k); at < c.size() && (from == c.size() || (from == 0 && c.first(Kind::Title) && std::string(k) == "se llama"))) from = at + size_t(std::count(k, k + std::string(k).size(), ' ')) + 1;
+        if (from > 0 && from < c.size() && c.size() - from <= 6 && !c.any({"ninguno", "un nombre", "algun nombre", "otro nombre", "a la cancion", "al tema"})) {
             if (!needProject()) return true;
             if (c.t[from].w == "ponle" && from + 1 < c.size()) ++from;   // "de nombre ponle..."
             const std::string title = said(c.t[from].at, c.t.back().end);
             c.see(0, c.size());
-            return simple("project.save_as", title, "Guardarla con el nombre " + inQuotes(title));
+            return simple("project.rename", title, "Cambiarle el nombre: ahora se llama " + inQuotes(title));
         }
+    }
+    if (const std::vector<ProducerStep>& just = pending_ ? talk_.steps_ : talk_.did_; !just.empty() && just.back().command.rfind("project.save", 0) == 0 && cl_.size() == 1 && !ownVerb(c)) {
+        if (const size_t as = c.find("como"); as <= 2 && as + 1 < c.size() && c.size() <= 7 && !c.any({"como antes", "como estaba"})) {
+            const std::string title = said(c.t[as + 1].at, c.t.back().end);
+            c.see(0, c.size());
+            return simple("project.save_as", title, "Guardarla con otro nombre: " + inQuotes(title));
+        }
+        if (c.size() <= 4 && c.any({"con otro nombre", "otro nombre"})) return c.done(), ask("¿Con qué nombre? Dímelo así: «guárdala como Verano»."), true;
     }
     if (c.verb({Do::Save}) && c.any({"con otro nombre", "con un nombre nuevo"})) return c.done(), ask("¿Con qué nombre? Por ejemplo: «guárdala como Verano»."), true;
     if (const size_t as = c.find("como"); as + 1 < c.size() && c.verb({Do::Save}) && !c.any({"como esta", "como estaba", "como quedo", "como quede"})) {
@@ -843,16 +1261,26 @@ bool Reader::files(Clause& c) {
         c.see(0, c.size());
         return simple("project.save_as", title, "Guardarla con otro nombre: " + inQuotes(title));
     }
+    if (c.verb({Do::Close}) && c.size() == 1 && next() && next()->verb({Do::Open})) return c.done(), true;   // "ciérrala y abre Verano": al abrir la otra se cierra
+    if (c.verb({Do::Close}) && c.size() == 1 && i_ > 0 && !r_.plan.steps.empty() && r_.plan.steps.back().command.rfind("project.save", 0) == 0) return simple("project.close", "", "Y cerrar la canción");   // "guarda y cierra"
     if (c.verb({Do::Close}) && (c.size() == 1 || (c.size() == 2 && c.has("esto")))) return ask("¿Cierro la canción?", {{"Sí, ciérrala", "cierra el proyecto"}, {"No", "no"}}), true;
-    if (project && c.verb({Do::Close})) return simple("project.close", "", "Cerrar la canción");
+    if ((project || c.any({"la cancion", "esta cancion", "el tema", "este tema", "la rola"})) && c.verb({Do::Close})) {
+        while (next() && next()->size() <= 5 && next()->verb({Do::Open}) && (next()->any({"otra", "otro"}) || next()->first(Kind::All))) {   // "cierra la canción y abre otra": al abrir otra se cierra esta
+            ++i_, cl_[i_].done(), c.done();
+            return simple("project.open", "", "Abrir otra canción. Esta se cierra, y si tiene cambios te pregunta antes");
+        }
+        return simple("project.close", "", "Cerrar la canción");
+    }
     if (x && x->val == "midi") {
         if (!needProject()) return true;
         return c.verb({Do::Export, Do::Save, Do::Take}) ? simple("midi.export", "", "Guardar las notas en un archivo MIDI") : simple("midi.import", "", "Traer un archivo MIDI (te pedirá cuál)");
     }
     if (c.verb({Do::Open}) && c.any({"ayer", "anoche", "lo que hice", "lo que estaba haciendo", "donde lo deje", "la de antes", "lo del otro dia"}) && !c.first(Kind::Track)) return c.done(), simple("project.open", "ultimo", "Abrir la última canción");   // "ábreme lo que hice ayer"
     // "tengo un mp3 en descargas, ábrelo", "¿cómo meto un beat que me pasaron?", "arrastro el archivo y no hace nada"
-    const bool mine = c.any({"que me pasaron", "que me han pasado", "que me paso", "que me mandaron", "que me enviaron", "que me dieron", "que descargue", "que baje de", "que me baje", "que compre", "en descargas", "en el movil", "en el celular", "en el telefono", "en el ordenador", "por whatsapp"}) || c.any({"tengo un", "tengo una"});
-    if ((mine && (x || c.any({"grabada", "grabado", "una grabacion", "audio", "archivo", "un beat", "una base", "una instrumental", "una pista", "una cancion"})) && !std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return (t.verb == Do::Export || t.verb == Do::Save || t.verb == Do::Share || t.verb == Do::Up || t.verb == Do::Down || t.verb == Do::Make || t.verb == Do::Sound) && (t.order || t.infinitive); }) && !(c.verb({Do::Add}) && c.first(Kind::Fx))) || (c.any({"archivo", "archivos"}) && (c.any({"arrastro", "arrastre", "suelto", "no se abre", "no me deja"}) || (c.has("no") && c.verb({Do::Import, Do::Open, Do::Add}))))) {
+    const bool sends = std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.infinitive && (t.w.rfind("mand", 0) == 0 || t.w.rfind("envi", 0) == 0 || t.w.rfind("pasar", 0) == 0 || t.w.rfind("compart", 0) == 0 || t.w.rfind("llev", 0) == 0); });   // "...en mp3 para mandarla por whatsapp"
+    const bool given = c.any({"me mando", "me lo mando", "me la mando", "me paso", "me lo paso", "me la paso", "me envio", "me lo envio", "me la envio", "me mandaron", "me lo mandaron", "me la mandaron", "me pasaron", "me lo pasaron", "me la pasaron", "me enviaron", "me compartio", "me compartieron", "me dio", "me lo dio", "me dieron", "me lo dieron", "me vendio", "me vendieron", "me regalo", "me han mandado", "me han pasado", "me ha mandado", "me ha pasado", "me hizo un colega"});   // "el productor me mandó el beat"
+    const bool mine = !sends && (given || c.any({"que descargue", "que baje de", "que me baje", "que compre", "en descargas", "en el movil", "en mi movil", "del movil", "en el celular", "en mi celular", "del celular", "en el telefono", "en mi telefono", "del telefono", "en el ordenador", "por whatsapp", "en el whatsapp", "en whatsapp", "de whatsapp", "del whatsapp", "con el movil", "en la grabadora"}) || c.any({"tengo un", "tengo una"}));
+    if ((mine && (x || c.any({"grabada", "grabado", "una grabacion", "audio", "archivo", "un beat", "una base", "una instrumental", "una pista", "una cancion"}) || ((given || (c.any({"tengo el", "tengo la", "tengo los", "tengo las"}) && c.any({"en el movil", "en mi movil", "en el celular", "en mi celular", "en el telefono", "en mi telefono", "en el ordenador", "en descargas", "en el whatsapp", "en whatsapp"}))) && c.any({"el beat", "la base", "la instrumental", "la pista", "el audio", "la voz", "las pistas", "los stems", "la cancion", "la musica", "el mp3", "el wav"}))) && !std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return (t.verb == Do::Export || t.verb == Do::Save || t.verb == Do::Share || t.verb == Do::Up || t.verb == Do::Down || t.verb == Do::Make || t.verb == Do::Sound) && (t.order || t.infinitive); }) && !(c.verb({Do::Add}) && c.first(Kind::Fx))) || (c.any({"archivo", "archivos"}) && (c.any({"arrastro", "arrastre", "suelto", "no se abre", "no me deja"}) || (c.has("no") && c.verb({Do::Import, Do::Open, Do::Add}))))) {
         const bool stuck = c.any({"arrastro", "arrastre", "suelto", "no se abre", "no me deja"});
         startProject();
         while (next() && next()->size() <= 5 && (next()->any({"no hace nada", "no pasa nada", "no va", "no funciona"}) || (next()->verb({Do::Open, Do::Import, Do::Add}) && hits(*next()).empty() && !next()->first(Kind::Fx)))) ++i_, cl_[i_].done();
@@ -866,12 +1294,17 @@ bool Reader::files(Clause& c) {
     for (size_t i = 1; i < c.size(); ++i) strange = strange || ((c.t[i].kind == Kind::None || c.t[i].kind == Kind::Plain) && c.t[i].verb == Do::None && c.t[i - 1].kind == Kind::Filler);
     strange = strange || (c.any({"el movil", "el telefono", "el celular", "el ordenador"}) && !c.any({"en el", "del", "desde el", "de el"}));   // "cárgame el móvil"
     const bool named = std::any_of(c.t.begin(), c.t.end(), [&](const Token& x) { return x.w == "archivo" && said(x.at, x.end).find('.') != std::string::npos; });   // "abre voz_final.wav"
+    if (c.has("no") && c.verb({Do::Import, Do::Open}) && c.size() <= 4 && !c.first(Kind::Track) && std::none_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.wish; })) {   // "no carga", "no se abre"
+        c.done();
+        return ask("¿Qué es lo que no se abre?", {{"Una canción guardada", "abre un proyecto"}, {"Un audio o un vídeo", "importa un audio"}, {"No se oye nada", "no se oye nada"}}), true;
+    }
+    if (c.verb({Do::Import}) && c.any({"para adelante", "hacia adelante", "mas adelante", "adelante", "mas cerca", "al frente", "para atras", "mas atras", "mas para adelante"}) && c.first(Kind::Track)) return false;   // "tráeme la voz más para adelante"
     if ((c.verb({Do::Import}) && (sound || !strange)) || (named && c.verb({Do::Add, Do::Open, Do::Take})) || (c.verb({Do::Add, Do::Open}) && c.any({"un audio", "un archivo", "archivos", "un mp3", "un wav", "un sample"}))) {
         startProject();
         c.done();
         return simple("clip.import", "", "Traer audio (te pedirá los archivos)");
     }
-    if (((c.verb({Do::Split}) && !c.any({"izquierda", "derecha", "a los lados", "lados"})) || (c.has("karaoke") && c.verb({Do::Make, Do::Want, Do::Take, Do::Remove}) && lead().empty()) || (c.any({"acapella", "a capella"}) && c.verb({Do::Take, Do::Make, Do::Want, Do::Remove})) || (c.verb({Do::Take, Do::Remove}) && (group("voz").empty() || c.first(Kind::Track, "beat")) && c.any({"la voz del beat", "la voz de la cancion", "la voz a la cancion", "la voz al beat"}))) && !c.has("clip")) {
+    if (((c.verb({Do::Split}) && !c.any({"izquierda", "derecha", "a los lados", "lados"})) || (c.has("karaoke") && c.verb({Do::Make, Do::Want, Do::Take, Do::Remove}) && lead().empty()) || (c.any({"acapella", "a capella"}) && c.verb({Do::Take, Do::Make, Do::Want, Do::Remove}) && group("voces").empty()) || (c.verb({Do::Take, Do::Remove}) && (group("voz").empty() || c.first(Kind::Track, "beat")) && c.any({"la voz del beat", "la voz de la cancion", "la voz a la cancion", "la voz al beat"}))) && !c.has("clip")) {
         while (next() && next()->size() <= 3 && !ownVerb(*next()) && std::all_of(next()->t.begin(), next()->t.end(), [](const Token& y) { return y.kind == Kind::Filler || y.noun() || y.kind == Kind::Compose; })) ++i_, cl_[i_].done();   // "en batería, bajo y melodía"
         c.done();
         if (ctx_.web) return say("Separar una canción en pistas solo se puede en el programa de Windows."), true;
@@ -883,10 +1316,11 @@ bool Reader::files(Clause& c) {
         return simple("media.links", "", "Abrir «Audio desde enlaces»: pega ahí el enlace");
     }
     // Publicar y mandar: no se conecta a ningún sitio
+    c.any({"sin nada debajo", "sin nada", "sin musica", "sin nada mas"});   // "la voz sola en un archivo, sin nada debajo"
     const Token* p = c.first(Kind::Platform);
     const bool sent = c.verb({Do::Share}) && !x && !c.first(Kind::Section) && std::none_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.noun(); }) && !c.any({"izquierda", "derecha", "lado"}) &&
-                      std::any_of(c.t.begin(), c.t.end(), [&](const Token& t) { return t.verb == Do::Share && t.order && t.w.rfind("pas", 0) != 0 && (!t.clitic.empty() || c.first(Kind::All)); });   // "mándasela al Jonathan"
-    const bool publish = (c.verb({Do::Publish}) && !foreign(c)) || (p && p->val != "loud" && c.verb({Do::Up}) && std::none_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.noun(); }) && !c.verb({Do::Master})), share = sent || (c.verb({Do::Share}) && (c.any({"movil", "whatsapp", "correo", "telefono", "amigo", "gente"}) || (p && p->val != "loud")) && !x) || (c.verb({Do::Want}) && std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.verb == Do::Hear && t.infinitive; }) && c.any({"en el movil", "en mi movil", "en el celular", "en mi celular", "en el telefono", "en mi telefono", "en el carro", "en el coche"}) && !x);   // "quiero escucharla en el móvil"
+                      std::any_of(c.t.begin(), c.t.end(), [&](const Token& t) { return t.verb == Do::Share && ((t.order && t.w.rfind("pas", 0) != 0) || (t.infinitive && t.clitic.starts_with("se") && c.verb({Do::Want}))) && (!t.clitic.empty() || c.first(Kind::All)); });   // "mándasela al Jonathan"
+    const bool publish = (c.verb({Do::Publish}) && !foreign(c)) || (c.verb({Do::Take, Do::Export}) && c.any({"lista para subir", "lista para subirla", "lista para publicar", "lista para publicarla", "listo para subir", "listo para publicar", "para subirla ya", "lista para lanzar"})) || (p && p->val != "loud" && c.verb({Do::Up}) && std::none_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.noun(); }) && !c.verb({Do::Master})), share = sent || (c.verb({Do::Share}) && (c.any({"movil", "whatsapp", "correo", "telefono", "amigo", "gente"}) || (p && p->val != "loud")) && !x) || (c.verb({Do::Want}) && std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.verb == Do::Hear && t.infinitive; }) && c.any({"en el movil", "en mi movil", "en el celular", "en mi celular", "en el telefono", "en mi telefono", "en el carro", "en el coche"}) && !x);   // "quiero escucharla en el móvil"
     const bool file = c.any({"el archivo", "un archivo"}) && c.verb({Do::Want, Do::Add, Do::Make, Do::Take});   // "quiero el archivo para subirlo a DistroKid"
     if (publish || share || (file && p)) {
         if (!needProject()) return true;
@@ -894,6 +1328,7 @@ bool Reader::files(Clause& c) {
         for (size_t i = 1; i < c.size(); ++i)   // "al Jonathan", "a mi productor": a quién se la manda la persona
             if (c.t[i - 1].w == "al" || c.t[i - 1].w == "a" || c.t[i - 1].w == "mi") c.see(i, i + 1);
         say("SURGE no se conecta a ninguna plataforma: te dejo el archivo listo y lo subes o lo mandas tú.");
+        if (!publish && std::any_of(r_.plan.steps.begin(), r_.plan.steps.end(), [](const ProducerStep& s) { return s.command == "render.run"; })) return true;   // "expórtala en MP3 y mándamela": ya sale
         if (publish || file) goal(ctx_.masteringActive ? "master.auto" : "producer.auto", p ? p->val : "streaming");
         const bool best = publish || file;
         step("render.export", best ? "wav" : "mp3", std::string("Exportar en ") + (best ? "WAV" : "MP3"));
@@ -908,9 +1343,22 @@ bool Reader::files(Clause& c) {
         return ask("¿Te guardo la canción en un archivo, o le bajo el volumen?", {{"Guardarla en MP3", "exporta en mp3"}, {"Bajarle el volumen", "baja toda la mezcla 2 dB"}}), true;
     }
     // "sácamela sin voz", "sácame la instrumental", "dame las pistas por separado", "para hacer karaoke": el archivo
-    const bool gets = c.verb({Do::Take, Do::Add, Do::Want, Do::Share, Do::Export}) && c.any({"pistas sueltas", "pistas separadas", "pistas por separado", "cada pista"}) && !c.any({"crea", "importa"});
-    const bool bare = std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.verb == Do::Take && t.order && (t.clitic == "mela" || t.clitic == "melo" || t.clitic == "la" || t.clitic == "lo"); }) && c.any({"sin voz", "sin la voz", "sin voces", "sin las voces", "sin mi voz"});
+    const bool sides = c.any({"por un lado", "por una parte"}) && c.any({"por otro", "por el otro", "por otra", "por otro lado"}) && c.verb({Do::Take, Do::Export, Do::Want, Do::Share, Do::Save}) && !c.any({"izquierda", "derecha"});
+    if (sides) say("Sale cada pista en su archivo: las voces en unos y la música en otros.");
+    const bool gets = sides || (c.verb({Do::Take, Do::Add, Do::Want, Do::Share, Do::Export, Do::Save}) && c.any({"pistas sueltas", "pistas separadas", "pistas por separado", "cada pista", "cada cosa por separado", "todo por separado", "cada cosa suelta", "cada instrumento por separado", "cada instrumento suelto", "por separado"}) && (c.any({"ingeniero", "productor", "tecnico", "mezclar"}), true) && !c.any({"crea", "importa"}));
+    const bool dumb = c.any({"sin voz", "sin la voz", "sin voces", "sin las voces", "sin mi voz"}), stage = c.any({"directo", "en vivo", "cantar encima", "ensayar", "practicar", "karaoke", "tarima", "escenario", "concierto", "show", "bolo", "para cantarla", "para cantar"});
+    const bool bare = dumb && (std::any_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.verb == Do::Take && t.order && (t.clitic == "mela" || t.clitic == "melo" || t.clitic == "la" || t.clitic == "lo"); }) ||
+                               (c.any({"la base", "el beat", "la pista", "la instrumental", "la musica", "la cancion", "el tema"}) && (c.verb({Do::Take, Do::Export, Do::Share}) || c.any({"necesito", "dame", "pasame"}) || (stage && c.verb({Do::Want, Do::Add})))));   // "necesito la pista sin mi voz", "sácame la base sin mi voz para cantarla en directo"
     const bool music = c.verb({Do::Take}) && c.first(Kind::Track, "beat") && c.any({"la instrumental", "el instrumental", "la base", "solo la musica", "solo el beat"}) && !c.verb({Do::Mute}) && c.size() <= 5 && std::none_of(c.t.begin(), c.t.end(), [](const Token& t) { return t.verb == Do::Take && t.clitic.empty(); });
+    if (c.any({"acapella", "a capella"}) && c.verb({Do::Take, Do::Make, Do::Want, Do::Export, Do::Share}) && !group("voces").empty()) {   // la voz ya está en su pista: se guarda sola
+        if (!needProject()) return true;
+        c.done();
+        const Strs sung = group("voces");
+        for (const std::string& id : sung) select(id), step("track.solo", "on", "Que suene solo " + name(id));
+        step("render.export", x && x->val == "mp3" ? "mp3" : "wav", std::string("Exportar en ") + (x && x->val == "mp3" ? "MP3" : "WAV")), step("render.run", "", "Guardar el archivo y comprobarlo");
+        for (const std::string& id : sung) select(id), step("track.solo", "off", "Volver a oír las demás");
+        return act(Act::Kind::Other), true;
+    }
     const bool only = c.verb({Do::Take}) && c.any({"solo la voz", "solo las voces", "solo los coros", "solo la guitarra", "solo el bajo", "solo el piano"});   // "sácame solo la voz"
     const bool ex = c.verb({Do::Export}) || only || file || gets || bare || music || (c.has("stems") && c.verb({Do::Add, Do::Want, Do::Take, Do::Save, Do::Make})) || (x && x->val != "zip" && (c.verb({Do::Take, Do::Down, Do::Save, Do::Want, Do::Add, Do::Make, Do::Share, Do::Convert}) || !ownVerb(c)));
     const bool each = ex && !music && !bare && (gets || c.any({"cada pista", "las pistas", "por separado", "stems", "pistas separadas", "pistas sueltas"}));
@@ -923,7 +1371,7 @@ bool Reader::files(Clause& c) {
         step("section.loop", part, "Marcar " + part);
     }
     Strs alone, hushed;
-    const bool noVoice = c.any({"sin voz", "sin la voz", "sin voces", "sin las voces", "sin mi voz"}), single = c.any({"solo", "sola", "solos", "solas", "solamente"});
+    const bool noVoice = c.any({"sin voz", "sin la voz", "sin voces", "sin las voces", "sin mi voz"}), single = c.any({"solo", "sola", "solos", "solas", "solamente"}) || (c.verb({Do::Export}) && nouns && !noVoice && !c.first(Kind::All) && !c.any({"sin", "menos", "con", "todo"}));   // "exporta la voz"
     if (ex && !each && nouns && (noVoice || music || (single && c.first(Kind::Track, "beat")))) {   // "expórtala sin voz", "solo la instrumental": callan las voces mientras se guarda
         for (const std::string& id : group("voces"))
             if (!track(id)->mute) hushed.push_back(id), select(id), step("track.mute", "on", "Silenciar " + name(id));
@@ -934,6 +1382,7 @@ bool Reader::files(Clause& c) {
     }
     if (ex && (!nouns || x || each || noVoice || single || music)) {
         if (!needProject()) return true;
+        if (tracks_.empty()) return c.done(), ask("La canción está vacía: todavía no hay nada que exportar. ¿Por dónde empezamos?", starts()), true;
         std::string f = x ? x->val : "wav";
         static const std::map<std::string, const char*> text = {{"wav", "WAV"}, {"wav16", "WAV de 16 bits"}, {"wav32", "WAV de 32 bits"}, {"flac", "FLAC"}, {"flac16", "FLAC de 16 bits"}, {"mp3", "MP3"}, {"mp3192", "MP3 de 192 kb/s"}};
         for (const Token& t : c.t)
@@ -951,7 +1400,7 @@ bool Reader::files(Clause& c) {
         act(Act::Kind::Other);
         return true;
     }
-    if (c.verb({Do::Save}) || (c.any({"copia", "revision", "version"}) && c.verb({Do::Make, Do::Save, Do::Add}) && !nouns)) {
+    if (c.verb({Do::Save}) || (c.any({"copia", "revision", "version"}) && c.verb({Do::Make, Do::Save, Do::Add}) && !nouns && !(c.any({"otra version"}) && (!ctx_.beat.empty() || ctx_.song)) && !c.any({"spedup", "slowed", "lenta", "lento", "rapida", "rapido", "corta", "larga", "triste", "alegre", "oscura"}))) {
         if (!needProject()) return true;
         c.any({"todo", "proyecto", "por si acaso", "cambios"}), c.first(Kind::All);
         if (x && x->val == "zip") return simple("project.download", "", "Guardar la canción con sus audios en un ZIP");
@@ -964,6 +1413,12 @@ bool Reader::files(Clause& c) {
 // "abre el mezclador", "enséñame las letras", "¿dónde está el piano roll?"
 bool Reader::windows(Clause& c) {
     if (c.any({"que letra", "cual es la letra", "como es la letra"})) return needProject() ? c.done(), step("view.lyrics", "", "Abrir la letra"), act(Act::Kind::Other), true : true;
+    if (const Token* const f = c.first(Kind::Fx); f && c.any({"donde esta la opcion", "donde esta el boton", "donde se pone", "donde pongo", "donde le pongo", "donde lo pongo", "donde esta lo", "donde esta el"}) && !c.verb({Do::Hear, Do::Sound})) {   // "¿dónde está la opción de eco?"
+        if (!needProject()) return true;
+        const std::string what = fxName(f->val), n = lead().empty() ? "la voz" : track(lead())->name;
+        c.done();
+        return ask("Te lo pongo yo, sin buscarlo. ¿A " + inQuotes(n) + "?", {{"Poner " + what + " a " + inQuotes(n), "ponle " + what + " a " + n}, {"Abrir los efectos", "abre los efectos"}}), true;
+    }
     const bool open = c.verb({Do::Open, Do::See}) || c.has("ventana") || c.has("donde") || (c.verb({Do::Go, Do::Want, Do::Add}) && c.size() <= 6) || c.size() <= 3;
     if (!open || c.verb({Do::Up, Do::Down, Do::Remove, Do::Close})) return false;
     if (c.any({"letra", "letras"}) && c.verb({Do::Open, Do::See}) && c.any({"como va", "como queda", "como quedo"})) c.any({"como va", "como queda", "como quedo"});   // "enséñame cómo va la letra"
@@ -1008,11 +1463,57 @@ bool Reader::goals(Clause& c) {
         if (gives != want) note("A " + spoken(want) + " LUFS justos no la puedo dejar: lo más cercano que tengo es " + spoken(gives) + ".");
         return goal("master.auto", to), true;
     }
+    // "mezcla sin tocar la voz", "masteriza todo menos el bajo": con una pista fuera no se puede, y no se hace como si nada
+    if (c.verb({Do::Mix, Do::Master, Do::Produce}) || (c.any({"la mezcla", "una mezcla", "el master", "un master"}) && c.verb({Do::Make}))) {
+        const size_t out = std::min({c.find("sin tocar"), c.find("sin mover"), c.find("sin cambiar"), c.find("menos"), c.find("excepto"), c.find("salvo"), c.find("dejando"), c.find("pero no")});
+        for (size_t i = out; i < c.size(); ++i)
+            if (c.t[i].noun())
+                if (const Strs ids = c.t[i].kind == Kind::Name ? Strs{c.t[i].val} : group(c.t[i].val); !ids.empty()) {
+                    const bool master = c.verb({Do::Master}) && !c.verb({Do::Mix, Do::Produce});
+                    c.done();
+                    return keepOut(master ? "master.auto" : "producer.auto", ids[0]), true;
+                }
+    }
+    // "que suene como Bad Bunny": ni su voz ni sus canciones se copian; su estilo, sí
+    if (const size_t as = std::min({c.find("como"), c.find("tipo"), c.find("estilo"), c.find("al estilo de")}); as + 1 < c.size() && c.verb({Do::Sound}) && !c.question)
+        if (const std::string who = artistIn(said(c, as + 1, c.size())); !who.empty()) {
+            const std::vector<Hit> named = hits(c);
+            if (std::all_of(named.begin(), named.end(), [](const Hit& h) { return h.all; })) {
+                if (!needProject()) return true;
+                c.done();
+                std::vector<Option> o;
+                if (!lead().empty()) o.push_back({"Mi voz, con ese aire", "hazme sonar como " + who});
+                o.push_back({"Una base de ese estilo", "hazme una base tipo " + who}), o.push_back({"Mezclarla y masterizarla", "mezcla la canción"});
+                return ask("A " + who + " no lo copio: ni su voz ni sus canciones. A su estilo sí me acerco. ¿Por dónde empiezo?", o), true;
+            }
+        }
+    // "que suene a perreo", y la música es un audio: de estilo no cambia
+    if (ctx_.beat.empty() && !ctx_.song && !c.question && c.first(Kind::Style) && c.any({"que suene", "que suene mas"}) && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Sound || x.kind == Kind::Style || x.kind == Kind::Filler || x.kind == Kind::Degree; })) {
+        if (!needProject()) return true;
+        const Token* const y = c.first(Kind::Style);
+        const std::string style = said(c, size_t(y - c.t.data()), c.size());
+        c.done();
+        std::vector<Option> o = {{"Una base de " + style, "hazme una base de " + style}};
+        if (!lead().empty()) o.push_back({"La voz con ese sonido", "cadena de voz de " + style});
+        o.push_back({"Mezclarla y masterizarla", "mezcla la canción"});
+        return ask("Lo que ya está grabado no cambia de estilo. ¿Qué hacemos?", o), true;
+    }
+    // "ya está lista": lo dice, no lo pide
+    if (cl_.size() == 1 && c.size() <= 6 && !c.question && c.any({"lista", "listo", "terminada", "terminado", "acabada", "acabado", "hecha", "acabe", "termine"}) && c.any({"esta", "ya", "quedo", "tengo"})) {
+        static const Set small = {"ya", "esta", "lista", "listo", "terminada", "terminado", "acabada", "acabado", "hecha", "acabe", "termine", "la", "cancion", "el", "tema", "tengo", "y", "pues", "creo", "que", "quedo", "yo", "bueno", "rola"};
+        if (std::all_of(c.t.begin(), c.t.end(), [&](const Token& x) { return small.count(x.w) > 0; })) {
+            if (!needProject()) return true;
+            c.done();
+            say("¡Bien! ¿Qué hago con ella?");
+            r_.ask = Question{"", {{"Escucharla antes, por si acaso", "escucha la canción"}, {"Sacarla en MP3", "exporta en mp3"}, {"Dejarla lista para Spotify", "déjala lista para spotify"}}};
+            return true;
+        }
+    }
     const Token* p = c.first(Kind::Platform);
     if (p && p->val == "loud") {   // "el claxon de un carro" no es un sitio donde ponerla
         const size_t at = size_t(p - c.t.data());
         const std::string b = at > 0 ? c.t[at - 1].w : "", a = at > 1 ? c.t[at - 2].w : "";
-        if (!(b == "para" || a == "para" || a == "en" || b == "en" || c.verb({Do::Hit, Do::Boom, Do::Master, Do::Mix, Do::Produce}))) p = nullptr;
+        if (!(b == "para" || a == "para" || a == "en" || b == "en" || ((b == "a" || a == "a") && c.verb({Do::Sound})) || c.verb({Do::Hit, Do::Boom, Do::Master, Do::Mix, Do::Produce}))) p = nullptr;
     }
     if (foreign(c)) return false;   // "me explota el corazón", "mezcla la masa"
     std::string preset = p ? p->val : c.any({"la radio", "un disco", "a disco"}) ? "streaming" : "";
@@ -1045,7 +1546,7 @@ bool Reader::goals(Clause& c) {
         act(Act::Kind::Other);
         return true;
     }
-    if (c.verb({Do::Mix, Do::Produce}) || (c.has("la mezcla") && c.verb({Do::Make, Do::Fix}))) {
+    if (c.verb({Do::Mix, Do::Produce}) || (c.has("la mezcla") && c.verb({Do::Make, Do::Fix})) || (c.has("una mezcla") && c.verb({Do::Make, Do::Want, Do::Add}))) {
         if (named == 1 && !c.verb({Do::Produce}) && !c.first(Kind::All)) return false;
         const bool only = c.any({"sin master", "sin mastering", "solo mezcla", "solo la mezcla"});
         return run("producer.auto", only ? "none" : !preset.empty() ? preset : c.any({"duro", "cana"}) ? "loud" : "streaming");
@@ -1077,9 +1578,9 @@ bool Reader::goals(Clause& c) {
     if (named && !together) return false;
     const bool wanted = std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return (x.verb == Do::Hit || x.verb == Do::Boom || x.verb == Do::Sound) && x.wish; }) || c.verb({Do::Want, Do::Make, Do::Leave, Do::Add});
     if (c.verb({Do::Hit}) && !wanted && !p && !named && !c.has("no")) return c.any({"audio", "clip", "archivo", "aqui"}) ? false : (c.done(), cl_.size() == 1 ? say("Vamos a ello. Dime qué hacemos con la canción.") : void(), true);   // "esto lo peta", "vamos a romperla": no pide nada
-    const bool punch = c.verb({Do::Hit, Do::Boom}), hard = c.any({"duro", "dura"}) && (punch || !preset.empty() || c.verb({Do::Sound}));
+    const bool punch = c.verb({Do::Hit, Do::Boom}), hard = c.any({"duro", "dura", "bellaco", "bellaca", "bellakeo", "maleante", "bellaqueo"}) && (punch || !preset.empty() || c.verb({Do::Sound}));
     const bool tone = !hard && preset.empty() && !c.has("esto") && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Tone && x.val != "pegada="; });
-    const bool louder = c.any({"mas fuerte", "mas alto", "mas alta", "mas volumen", "mas potente"}), weak = c.first(Kind::Quiet) && !c.has("mas") && !c.verb({Do::Want, Do::Add}) && (about_.empty() || c.first(Kind::All));
+    const bool louder = c.any({"mas fuerte", "mas alto", "mas alta", "mas volumen", "mas potente"}), weak = c.first(Kind::Quiet) && !c.has("mas") && !c.any({"he perdido", "ha perdido", "han perdido", "me he"}) && !c.verb({Do::Want, Do::Add}) && (about_.empty() || c.first(Kind::All));
     c.verb({Do::Compare});
     const bool same = (c.any({"comparada con", "comparado con", "al lado de"}) && p) || c.any({"demas canciones", "otras canciones", "las demas", "igual de fuerte", "mismo volumen", "las canciones de", "al nivel", "nivel de"});
     if (!named && c.any({"dura", "duro"}) && c.first(Kind::All) && c.any({"esta", "quedo", "queda"}) && !c.any({"muy", "demasiado", "mas"})) return c.done(), (cl_.size() == 1 ? say("Me alegro. ¿Qué más hacemos?") : void()), true;   // "esta canción está dura": le gusta
@@ -1096,11 +1597,11 @@ bool Reader::goals(Clause& c) {
     }
     const bool ready = c.any({"lista", "listo", "preparada", "preparado", "terminada", "terminado", "acabada", "acabado"}) || c.verb({Do::Ready, Do::Finish});
     const bool nice = c.first(Kind::Nice) || c.any({"estudio", "de estudio", "fina", "fino", "de escandalo", "cara", "mejor", "bien", "limpia", "limpio", "como dios manda", "la polla", "de verdad", "industria", "moderna", "moderno", "que suene como", "suene como"});
-    const bool poor = (c.first(Kind::Poor) && !c.any({"mas", "menos"})) || c.any({"de casa", "sin vida", "vacia"});
+    const bool poor = (c.first(Kind::Poor) && !c.any({"mas", "menos"})) || c.any({"suena a casa", "suene a casa", "de casa", "sin vida", "vacia"});
     // "ahora suena mejor", "suena bien": es un elogio, no un encargo.
     const bool wish = c.verb({Do::Want, Do::Make, Do::Add, Do::Leave, Do::Fix, Do::Finish, Do::Ready, Do::Convert}) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.wish; }) || p;
     if (nice && !wish && !poor && !ready && !c.has("no") && (c.verb({Do::Sound, Do::Hear}) || c.any({"quedo", "queda", "salio", "esta"})) && !c.first(Kind::Quiet)) return c.done(), (cl_.size() == 1 ? say("Me alegro. ¿Qué más hacemos?") : void()), true;
-    const bool self = c.any({"hazlo todo", "tu todo", "hazlo tu", "encargate", "tu magia", "magia", "un repaso", "repaso", "retoque", "una pasada", "una vuelta", "lo que quieras", "lo que veas", "sorprendeme"}), dislike = c.verb({Do::Like}) && c.has("no");
+    const bool self = c.any({"hazlo todo", "tu todo", "hazlo tu", "dale tu", "encargate", "tu magia", "magia", "un repaso", "repaso", "retoque", "una pasada", "una vuelta", "lo que quieras", "lo que veas", "lo que tu veas", "lo que tu digas", "como veas", "como tu veas", "por mi", "tu mandas", "tu sabras", "lo que tengas que hacer", "lo que haga falta", "lo que haya que hacer", "sorprendeme"}), dislike = c.verb({Do::Like}) && c.has("no");
     // "no me gusta nada": ¿el qué?
     if (dislike && preset.empty() && c.size() <= 6 && !c.verb({Do::Sound, Do::Hear, Do::Make, Do::Leave}) && !c.any({"la mezcla", "como", "el master"})) {
         if (!needProject()) return true;
@@ -1108,6 +1609,7 @@ bool Reader::goals(Clause& c) {
         if (!ctx_.beat.empty() && !ctx_.song) return ask("¿Qué no te gusta?", {{"La melodía", "otra melodía"}, {"La batería", "otra batería"}, {"Nada: otro beat", "otro beat"}, {"Cómo suena", "mezcla la canción"}}), true;
         return ask("¿Qué no te gusta?", {{"No sé: escúchala tú", "escucha la canción"}, {"Lo último que se ha hecho", "deshaz"}, {"Cómo suena", "mezcla la canción"}}), true;
     }
+    if (poor && !wish && next() && next()->verb({Do::Lack}) && next()->size() <= 5) return c.done(), true;   // "está muy pelado, le falta sabor": lo de después dice qué
     const bool wants = c.verb({Do::Make, Do::Want, Do::Add, Do::Leave, Do::Sound, Do::Fix, Do::Finish, Do::Ready, Do::Convert}) || c.has("que") || p;
     if ((ready || !preset.empty() || nice || c.verb({Do::Fix}) || self || poor || dislike) && (wants || self || poor || dislike)) {
         if (c.verb({Do::Fix}) && c.any({"letra", "tempo", "tono"})) return false;
@@ -1128,20 +1630,50 @@ bool Reader::silent(Clause& c) {
         step("audio.devices", "", "Abrir «Audio y dispositivos» para elegir el micrófono");
         return act(Act::Kind::Other), true;
     }
-    if (c.any({"se traba", "se trabo", "va a tirones", "se entrecorta", "entrecortado", "entrecortada", "se atora", "se pega el audio", "va trabado", "va trabada"}) && !c.verb({Do::Sing, Do::Hit})) {
+    // "no me oigo en los cascos cuando canto": oírse al grabar es un ajuste
+    if (c.has("no") && c.any({"me oigo", "me escucho", "oirme", "escucharme", "me oigo yo"}) && (c.any({"cuando canto", "cuando grabo", "mientras canto", "mientras grabo", "al cantar", "al grabar", "cuando rapeo", "cantando", "grabando"}) || (c.any({"cascos", "auriculares", "audifonos", "monitores"}) && !c.any({"alto", "bajo", "poco", "bien", "mucho"})))) {
+        c.done();
+        say("Para oírte mientras grabas hay que activar «Monitorizar la entrada», en esta ventana (en el móvil se llama «Oírme mientras grabo»). Con cascos: con altavoces se acopla.");
+        step("audio.devices", "", "Abrir «Audio y dispositivos» para oírte al grabar");
+        return act(Act::Kind::Other), true;
+    }
+    if (c.any({"no me deja grabar", "no puedo grabar", "no graba", "no me graba", "no esta grabando", "no grabo nada"})) {
+        c.done();
+        say("Casi siempre es que no está elegido el micrófono, o que no tiene permiso. Se mira aquí.");
+        step("audio.devices", "", "Abrir «Audio y dispositivos» para elegir el micrófono");
+        return act(Act::Kind::Other), true;
+    }
+    if (c.any({"se corta", "se me corta", "se me corta el audio", "se corta el audio", "se corta el sonido", "se me corta el sonido"}) && c.size() <= 6 && hits(c).empty() && !c.any({"de golpe", "al final", "el final", "de repente", "en seco"})) {
+        c.done();
+        say("Cuando el sonido se corta es que el ordenador no llega. Se arregla con un búfer más grande y cerrando otros programas.");
+        step("audio.devices", "", "Abrir «Audio y dispositivos» para subir el búfer");
+        return act(Act::Kind::Other), true;
+    }
+    if (((c.any({"el programa", "la app", "la aplicacion", "el ordenador", "el pc", "la compu", "la computadora", "el portatil"}) && (c.any({"lento", "lenta", "pesado", "pesada", "despacio"}) || c.verb({Do::Slower}))) || c.any({"se traba", "se trabo", "va a tirones", "se entrecorta", "entrecortado", "entrecortada", "se atora", "se pega el audio", "va trabado", "va trabada"})) && !c.verb({Do::Sing, Do::Hit})) {
         c.done();
         say("Cuando suena a tirones es que el ordenador no llega. Se arregla con un búfer más grande y cerrando otros programas.");
         step("audio.devices", "", "Abrir «Audio y dispositivos» para subir el búfer");
         return act(Act::Kind::Other), true;
     }
-    if (c.any({"latencia"}) || ((c.any({"retraso", "retardo", "desfase", "tarde"}) || c.first(Kind::Fx, "delay")) && c.any({"cuando grabo", "al grabar", "cuando canto", "mientras grabo"}) && c.verb({Do::Hear, Do::Sound})) || (c.any({"retraso", "retardo", "desfase", "tarde"}) && (c.any({"cascos", "auriculares", "audifonos", "monitores"}) || c.any({"me oigo", "me escucho"})))) {
+    if (c.any({"latencia"}) || ((c.any({"retraso", "retardo", "desfase", "tarde"}) || c.first(Kind::Fx, "delay")) && c.any({"cuando grabo", "al grabar", "cuando canto", "mientras grabo"}) && c.verb({Do::Hear, Do::Sound})) || (c.any({"retraso", "retardo", "desfase", "tarde"}) && (c.any({"cascos", "auriculares", "audifonos", "monitores"}) || c.any({"me oigo", "me escucho"}))) || c.any({"me oigo doble", "me escucho doble", "me oigo 2 veces", "me oigo repetido", "me oigo repetida"})) {
+        while (next() && next()->size() <= 3 && next()->verb({Do::Record, Do::Sing})) ++i_, cl_[i_].done();   // "...al grabar"
         c.done();
         say("Eso es la latencia: lo que tarda tu voz en entrar y volver a los cascos. Se acorta con un búfer más pequeño y con cascos de cable, no de Bluetooth.");
         step("audio.devices", "", "Abrir «Audio y dispositivos» para bajar el búfer");
         return act(Act::Kind::Other), true;
     }
+    if (cl_.size() == 1 && c.size() <= 5 && c.has("nada") && c.has("no") && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.wish && x.verb == Do::Sound; })) {   // "que no suene nada"
+        if (!needProject()) return true;
+        c.done();
+        step("transport.stop", "", "Parar");
+        return act(Act::Kind::Other), true;
+    }
     if (std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.w.rfind("disting", 0) == 0 || x.w.rfind("aprec", 0) == 0 || x.w.rfind("not", 0) == 0; })) return false;   // "no se distingue nada": se oye, pero mal
-    if (!c.has("no") || (c.has("me") && !micro && !c.has("funciona")) || !(micro || c.any({"nada", "no suena", "no funciona", "no me funciona", "no hay sonido"})) || c.first(Kind::Track) || c.first(Kind::Fx) || !(c.verb({Do::Hear, Do::Sound}) || c.any({"funciona", "va", "sonido"}))) return false;
+    if (const size_t k = c.find("no suena"); k + 2 < c.size()) {   // "no suena como los temas de verdad", "no suena bien": suena, pero no como quiere
+        const Token& x = c.t[k + 2];
+        if (x.w == "como" || x.w == "a" || x.w == "igual" || x.w == "bien" || x.w == "tan" || x.w == "muy" || x.w == "mejor" || x.kind == Kind::Nice || x.kind == Kind::Poor || x.kind == Kind::Tone || x.kind == Kind::Loud || x.kind == Kind::Quiet || x.kind == Kind::Degree || x.kind == Kind::Common) return false;
+    }
+    if (!c.has("no") || (c.has("me") && !micro && !c.has("funciona")) || !(micro || c.any({"nada", "no suena", "no funciona", "no me funciona", "no hay sonido"}) || (c.size() <= 6 && c.any({"no se oye", "no se escucha"}) && c.any({"porque", "por que"}))) || c.first(Kind::Track) || c.first(Kind::Fx) || !(c.verb({Do::Hear, Do::Sound}) || c.any({"funciona", "va", "sonido"}))) return false;
     c.done();
     if (!micro && ctx_.hasProject) {
         for (const ProducerTrack& t : tracks_)
@@ -1155,11 +1687,13 @@ bool Reader::silent(Clause& c) {
 }
 
 bool Reader::facts(Clause& c) {
-    const bool how = c.any({"que es", "que son", "para que sirve", "para que vale", "que hace", "que significa", "como funciona"});
+    const bool how = c.any({"que es", "que son", "para que sirve", "para que vale", "que hace", "que significa", "que quiere decir", "como funciona"}) || (talk_.topic_ == "que es" && cl_.size() == 1 && c.size() <= 4 && !ownVerb(c) && (c.question || c.join == "y"));   // "¿qué es un compresor?" "¿y un limitador?"
     if (how)
         for (const Fact& f : factList())
             if (std::any_of(f.words.begin(), f.words.end(), [&](const char* w) { return c.has(w); })) {
                 c.done();
+                while (next() && next()->size() <= 5 && next()->any({"para que vale", "para que sirve", "para que es", "como funciona", "como se usa", "cuando se usa", "que hace", "de que va"})) ++i_, cl_[i_].done();   // "qué es el compresor y para qué vale"
+                topic_ = "que es";
                 if (f.act.label.empty()) say(f.text);
                 else say(f.text), r_.ask = Question{"", {f.act}};
                 return true;
@@ -1169,14 +1703,97 @@ bool Reader::facts(Clause& c) {
         say(t);
         return true;
     };
-    if (c.any({"has hecho", "has cambiado", "hiciste", "has tocado", "le has puesto", "has puesto"}) && (c.question || c.t[0].w == "que") && !c.verb({Do::Like, Do::Remove})) {
-        std::string id, list;
-        for (const Hit& h : hits(c))
-            if (!h.all && !h.ids.empty()) id = h.ids[0];
+    const auto done = [&](const std::string& id) {   // "· Subir «Voz» 2 dB", lo más nuevo abajo
+        std::string list;
         int n = 0;
-        for (auto it = talk_.story_.rbegin(); it != talk_.story_.rend() && n < 6; ++it)
-            if (id.empty() || it->first == id) list = "\n· " + it->second + list, ++n;
+        const std::vector<Talk::Deed> v = talk_.deeds(ctx_);
+        for (auto it = v.rbegin(); it != v.rend() && n < 8; ++it)
+            if (id.empty() || it->track == id) list = "\n· " + it->text + list, ++n;
+        return list;
+    };
+    const auto whose = [&]() -> std::string {
+        for (const Hit& h : hits(c))
+            if (!h.all && !h.ids.empty()) return h.ids[0];
+        return {};
+    };
+    if (c.any({"2 beats", "2 bases", "2 instrumentales", "otro beat encima", "otra base encima", "varios beats", "varias bases"}) && !c.verb({Do::Up, Do::Down, Do::Remove, Do::Mute})) {
+        if (!needProject()) return true;
+        c.done();
+        return ask("Sí: cada una va en su pista, las que quieras. ¿De dónde sale la otra?", {{"Traerla de un archivo", "importa un audio"}, {"Hacerla aquí", "hazme una instrumental"}}), true;
+    }
+    if (c.size() <= 3 && c.any({"te gusta", "te mola", "te late"}) && !c.has("no") && ctx_.hasProject) return c.done(), hear("todo", "", "todo"), true;   // "¿te gusta?"
+    // "que el beat pare cuando digo mi nombre": las palabras no las oye
+    if (!c.question && c.any({"cuando digo", "cuando dice", "donde digo", "donde dice", "cuando diga", "al decir"}) && (c.verb({Do::Mute, Do::Stop, Do::Remove, Do::Off, Do::Down, Do::Up}) || c.any({"pare", "se pare", "se calle", "calle"})) && !ctx_.song && !c.first(Kind::Fx)) {
+        std::string n = "el beat";
+        for (const Hit& h : hits(c))
+            if (!h.all && !h.missing()) n = track(h.ids[0])->name;
+        c.done();
+        return ask("Las palabras no sé oírlas. Dime el momento y lo hago, por ejemplo: «calla " + n + " del 0:40 al 0:42»."), true;
+    }
+    if (hits(c).empty() && !c.verb({Do::Make, Do::Remove}) && (c.any({"zoom", "las ondas mas grandes", "las onda mas grandes", "la onda mas grande", "ver mas de cerca", "ver mas cerca", "verlo mas grande", "verla mas grande", "acercar la vista", "alejar la vista"}))) return says(ctx_.web ? "Con dos dedos: pellizca para acercar o alejar, y desliza para moverte." : "Con Ctrl y la rueda del ratón, encima de las pistas, se acerca y se aleja.");
+    // "suena mejor así o como antes": eso se oye
+    if (c.question && c.verb({Do::Sound}) && c.has("mejor") && c.any({"o como antes", "o antes", "o como estaba", "o asi"})) {
+        c.done();
+        return ask("Eso lo decides tú, oyéndolo. Vuelvo a lo de antes para que compares; con «rehaz» regresa lo de ahora.", {{"Volver a lo de antes", "deshaz"}, {"Dejarlo así", "déjalo así"}}), true;
+    }
+    if (c.any({"es legal", "es ilegal", "me pueden denunciar", "me pueden demandar", "me denuncian", "me demandan", "me van a denunciar", "tiene derechos", "tiene copyright"})) return says("La música que hago no lleva grabaciones ni melodías de nadie: puedes publicarla. Un beat que traigas de fuera o la voz de otra persona necesitan su permiso.");
+    if (c.any({"sin internet", "sin conexion", "hace falta internet", "necesita internet", "sin wifi"}) && hits(c).empty()) return says(ctx_.web ? "Para abrir la página hace falta internet. Una vez abierta, tus canciones y tus voces se quedan en este aparato." : "Sí: todo se hace aquí, en tu ordenador, sin internet. Solo hace falta para bajar audio de un enlace.");
+    if ((c.any({"ve alguien", "las ve alguien", "la ve alguien", "lo ve alguien", "alguien ve", "alguien las ve", "alguien puede ver", "alguien puede oir", "se sube a internet", "se suben a internet", "sale de mi ordenador", "es privado", "es privada", "son privadas"}))) return says("No las ve nadie: tus canciones y tu voz se quedan en este aparato. Salen de aquí solo si las mandas tú.");
+    if (c.question && c.any({"cuanto vale", "cuanto cuesta", "que precio", "es gratis"}) && c.any({"programa", "app", "aplicacion", "esto"})) return says("De precios no sé. Lo mío es tu canción.");
+    if (c.any({"boton rojo", "el rojo", "boton del circulo", "boton redondo"}) && c.any({"para que", "que es", "que hace", "cual es", "donde"})) return says("Es el de grabar: el del círculo, arriba. Si no hay ninguna pista preparada, prepara tu voz y empieza."), r_.ask = Question{"", {{"Grabar mi voz", "graba mi voz"}}}, true;
+    if (c.any({"has hecho", "has cambiado", "hiciste", "cambiaste", "has tocado", "tocaste", "le has puesto", "has puesto", "le pusiste", "has arreglado", "arreglaste", "has quitado", "le quitaste", "me cambiaste", "ha cambiado"}) && (c.t[0].w == "que" || c.t[0].w == "dime" || c.t[0].w == "cuentame" || c.t[0].w == "explicame" || c.t[0].w == "y" || (c.question && c.any({"que has", "que le", "que me"}))) && !c.verb({Do::Like})) {
+        const std::string id = whose(), list = done(id);
         return says(list.empty() ? "Todavía no he tocado nada" + (id.empty() ? std::string() : " en " + name(id)) + "." : "Esto es lo último que he hecho" + (id.empty() ? std::string() : " en " + name(id)) + ":" + list);
+    }
+    // "antes de grabar cuéntame hasta cuatro"
+    if (c.any({"cuenta atras", "cuenta previa", "cuentame hasta", "cuente hasta", "cuenta hasta", "cuentame 4", "cuentame 3", "que me cuente", "que cuente", "cuentame antes", "cuenta antes"}) || (c.verb({Do::Tell}) && c.first(Kind::Number) && c.verb({Do::Record}))) {
+        says("Al grabar ya cuenta un compás antes de empezar: cuatro golpes y entras. Se cambia a dos compases, o a ninguno, en «Audio y dispositivos», en «Cuenta previa al grabar».");
+        r_.ask = Question{"", {{"Grabar mi voz", "graba mi voz"}, {"Abrir «Audio y dispositivos»", "abre los ajustes de audio"}}};
+        return true;
+    }
+    // "a cómo tengo la voz": a qué volumen. "¿Y el beat?", lo mismo de esa
+    if (const bool asks_ = c.any({"a que volumen", "que volumen tiene", "a cuanto esta", "a como esta", "a como tengo", "a cuanto tengo", "en cuanto esta", "en cuanto tengo", "a cuantos db", "que nivel tiene", "a que nivel", "que tan alta tengo", "que tan alto tengo", "cuanto volumen tiene", "que volumen lleva", "cuanto volumen lleva", "cuanto de volumen", "como tengo de volumen", "como esta de volumen"}) && !c.any({"tempo", "bpm", "la cancion", "el tema"}); ctx_.hasProject && (asks_ || (talk_.topic_ == "nivel" && c.size() <= 4 && !ownVerb(c) && !level(c)))) {
+        const std::vector<Hit> f = hits(c);
+        if (f.size() == 1 && !f[0].all && !f[0].missing()) {
+            std::string list;
+            for (const std::string& id : f[0].ids) list += (list.empty() ? "" : ", ") + name(id) + " está a " + decibels(double(track(id)->volumeDb)) + (track(id)->mute ? ", pero en silencio" : "");
+            topic_ = "nivel";
+            about_ = f[0].ids;
+            return says(list + ".");
+        }
+    }
+    if (c.any({"que calidad", "cuanta calidad", "a que calidad"}) && (c.first(Kind::Format) || c.verb({Do::Export, Do::Take, Do::Save}))) return says("El MP3 sale a 320 kb/s, lo máximo que da ese formato. El WAV no pierde nada: es el que piden las tiendas."), r_.ask = Question{"", {{"Sacarla en WAV", "exporta en wav"}, {"Sacarla en MP3", "exporta en mp3"}}}, true;
+    // "¿has subido la voz?", "¿ya la masterizaste?", "¿le has quitado el ruido?": se mira en lo que se ha hecho, y no se hace nada
+    if (c.question && c.size() <= 8) {
+        const auto it = std::find_if(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb != Do::None && !x.order && !x.infinitive && (x.w.ends_with("aste") || x.w.ends_with("iste") || x.w.ends_with("ado") || x.w.ends_with("ido") || x.w == "puesto" || x.w == "hecho"); });
+        const bool past = it != c.t.end() && (it->w.ends_with("ste") || c.any({"has", "ya has", "le has", "la has", "lo has"}));
+        if (past && !c.verb({Do::Save, Do::Export, Do::Hear, Do::Clear, Do::Record})) {
+            const std::string id = whose();
+            const Token *const f = c.first(Kind::Fx), *const q = c.first(Kind::Tone);
+            const bool noise = c.any({"ruido", "clics", "respiraciones", "silencios"});
+            std::string list;
+            for (const Talk::Deed& d : talk_.deeds(ctx_)) {
+                const std::vector<Token> t = readWords(d.text, ctx_);
+                const std::string text = producerNormalize(d.text);
+                if (!id.empty() && d.track != id && text.find(producerNormalize(track(id)->name)) == std::string::npos) continue;
+                const bool same = !t.empty() && (t[0].verb == it->verb || (it->verb == Do::Add && t[0].verb == Do::None) || (it->verb == Do::Master && text.find("masteri") != std::string::npos) || (it->verb == Do::Fix));
+                if (same && (!f || text.find(producerNormalize(fxName(f->val))) != std::string::npos) && (!q || text.find(producerNormalize(moves::qualityName(q->val.substr(0, q->val.find_first_of("+-="))))) != std::string::npos) && (!noise || text.find("ruido") != std::string::npos || text.find("clics") != std::string::npos || text.find("respiraciones") != std::string::npos || text.find("silencios") != std::string::npos)) list += "\n· " + d.text;
+            }
+            return says(list.empty() ? "No, eso no lo he hecho." : "Sí:" + list);
+        }
+    }
+    // "¿qué diferencia hay entre WAV y MP3?": las dos cosas, una detrás de otra
+    if (c.has("diferencia") || (c.has("es mejor") && c.has("o"))) {
+        std::string both;
+        for (const Fact& f : factList())
+            if (std::any_of(f.words.begin(), f.words.end(), [&](const char* w) { return c.has(w); })) both += (both.empty() ? "" : "\n") + std::string(f.text);
+        if (!both.empty()) return says(both);
+    }
+    if (c.question && ctx_.hasProject && c.any({"cuanto pesa", "cuanto ocupa", "cuantos megas"}) && ctx_.seconds > 0) return says("Más o menos " + number(std::max(1.0, std::round(ctx_.seconds * 0.288))) + " MB en WAV y " + number(std::max(1.0, std::round(ctx_.seconds * 0.04))) + " en MP3.");
+    if (c.size() <= 5 && c.any({"en que formato", "que formato"})) {
+        says("Para publicarla, en WAV. Para mandarla o llevarla en el móvil, en MP3.");
+        r_.ask = Question{"", {{"Sacarla en WAV", "exporta en wav"}, {"Sacarla en MP3", "exporta en mp3"}}};
+        return true;
     }
     // "¿cuánto rato me tengo que grabar para que aprenda mi voz?"
     if ((c.any({"cuanto", "cuanta", "cuantos", "cuantas"})) && (c.verb({Do::Train}) || c.any({"aprenda", "aprende", "aprender", "entrenar", "entrenamiento", "clonar"}))) {
@@ -1184,7 +1801,17 @@ bool Reader::facts(Clause& c) {
         r_.ask = Question{"", {{"Entrenar mi voz", "entrena mi voz"}}};
         return true;
     }
-    if (c.any({"donde"}) && (c.verb({Do::Save, Do::Export}) || c.any({"se guarda", "esta guardada", "esta guardado"})) && ctx_.hasProject) {   // "¿dónde me la has guardado?"
+    if (c.any({"donde"}) && (c.verb({Do::Save, Do::Export}) || c.any({"se guardan", "se guarda"}) || c.any({"se guarda", "esta guardada", "esta guardado", "el archivo", "el fichero", "los archivos", "lo que exporte"}) || c.first(Kind::Format)) && !c.verb({Do::Like, Do::Detune}) && ctx_.hasProject) {   // "¿dónde me la has guardado?", "¿y dónde está el mp3?"
+        c.done();
+        step("project.where", "", "Decirte dónde está guardada");
+        return act(Act::Kind::Heard, {}, 0, "donde"), true;
+    }
+    if (ctx_.hasProject && c.question && c.size() <= 6 && c.any({"se ha guardado", "se guardo", "esta guardada", "esta guardado", "has guardado", "guardaste", "quedo guardada", "quedo guardado", "ha quedado guardada", "se guarda sola", "se guarda solo"}) && !c.any({"donde", "como", "cuando", "que"})) {   // "¿se ha guardado?"
+        c.done();
+        step("project.where", "", "Decirte si está guardada, y dónde");
+        return act(Act::Kind::Heard, {}, 0, "donde"), true;
+    }
+    if (ctx_.hasProject && c.size() <= 4 && c.t[0].w == "donde" && c.any({"donde esta", "donde quedo", "donde la dejaste", "donde lo dejaste", "donde la has dejado"}) && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Filler || x.kind == Kind::All || x.verb == Do::Leave || x.verb == Do::Other; })) {   // "expórtala" "¿dónde está?"
         c.done();
         step("project.where", "", "Decirte dónde está guardada");
         return act(Act::Kind::Heard, {}, 0, "donde"), true;
@@ -1219,7 +1846,12 @@ bool Reader::facts(Clause& c) {
         for (const ProducerTrack& t : tracks_) list += (list.empty() ? "" : ", ") + t.name;
         return says(tracks_.empty() ? "La canción no tiene pistas todavía." : "Hay " + std::to_string(tracks_.size()) + (tracks_.size() == 1 ? " pista: " : " pistas: ") + list + ".");
     }
-    if ((c.any({"cuanto dura", "que dura", "cuanto dura la cancion", "duracion"})) && !c.first(Kind::Section) && ctx_.seconds > 0) return says("Dura " + clock(ctx_.seconds) + ".");
+    if ((c.any({"cuanto dura", "que dura", "cuanto dura la cancion", "duracion", "cuantos minutos dura", "cuantos minutos tiene", "cuantos minutos son", "cuanto mide", "cuanto tiempo dura"})) && !c.first(Kind::Section) && ctx_.seconds > 0) return says("Dura " + clock(ctx_.seconds) + ".");
+    if (const Token* const f = c.first(Kind::Fx); f && c.question && c.any({"tiene", "tienen", "lleva", "llevan"}) && !found.empty() && !found[0].all && !found[0].ids.empty()) {   // "¿tiene autotune la voz?"
+        const ProducerTrack* t = track(found[0].ids[0]);
+        if (!t->fx) return false;
+        return says(lacksFx(t->id, f->val) ? "No, " + name(t->id) + " no lleva " + fxName(f->val) + "." : "Sí, " + name(t->id) + " lleva " + fxName(f->val) + ".");
+    }
     if (c.any({"que efectos", "que tiene puesto", "que lleva"}) && !found.empty() && !found[0].all && !found[0].ids.empty()) {
         const ProducerTrack* t = track(found[0].ids[0]);
         if (!t->fx) return false;
@@ -1250,12 +1882,14 @@ bool Reader::tempoNow(Clause& c) {
 void Reader::hear(const std::string& topic, const std::string& id, const std::string& about) {
     static const std::map<std::string, const char*> text = {{"todo", "Escuchar la canción entera y decirte cómo está"}, {"tono", "Escuchar en qué tono está"}, {"tempo", "Escuchar a qué tempo va"}, {"recortes", "Mirar si algo satura"}, {"volumen", "Medir lo fuerte que suena"}, {"movil", "Escuchar cómo sonaría en un altavoz pequeño"}};
     if (!id.empty()) select(id);
+    if (tracks_.empty()) return void(ask("La canción está vacía: todavía no hay nada que escuchar. ¿Por dónde empezamos?", starts()));
     step("producer.listen", topic, topic == "pista" ? "Escuchar " + name(id) + " y decirte cómo está" : text.at(topic));
     act(Act::Kind::Heard, id.empty() ? Strs() : Strs{id}, 0, about);
 }
 
 // "¿qué le falta?", "¿se entiende la voz?", "¿en qué tono está?": se contestan escuchando, no adivinando.
 bool Reader::listen(Clause& c) {
+    if (!c.question && c.size() > 2 && c.t[0].w == "que" && (c.t[1].w == "me" || c.t[1].w == "le") && c.t[2].wish && c.verb({Do::Up, Do::Down, Do::Remove, Do::Add, Do::Mute, Do::Clean, Do::Cut})) return false;   // "que me baje los coros": lo pide
     if (c.verb({Do::Open, Do::See}) && c.any({"letra", "letras"})) return false;   // "enséñame cómo va la letra"
     if (c.any({"las de"}) && c.question && (c.first(Kind::Tone) || c.first(Kind::Loud) || c.verb({Do::Hit})) && c.any({"que la mia", "que el mio", "que esta", "que mi cancion", "que mi tema"})) {   // "¿por qué las de Karol G suenan más duro que la mía?"
         if (!needProject()) return true;
@@ -1284,8 +1918,16 @@ bool Reader::listen(Clause& c) {
     }
     if (offTopic(c)) return false;   // "¿qué me pongo esta noche?"
     // "suena mal", "esto es una mierda", "le falta algo": no dice qué. Se escucha y se dice, antes de tocar nada.
+    if (cl_.size() == 1 && c.size() <= 7 && c.verb({Do::Lack}) && c.any({"no se que", "que le falta", "que falta"}) && hits(c).empty()) {
+        if (!needProject()) return true;
+        return c.done(), hear("todo", "", "todo"), true;
+    }
     if (cl_.size() == 1 && c.size() <= 5 && about_.empty() && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.noun() || x.kind == Kind::Tone || x.kind == Kind::Fx || x.kind == Kind::Section || x.kind == Kind::Loud || x.kind == Kind::Quiet; }) && !ownVerb(c) && !c.verb({Do::Like, Do::Want}) && !c.any({"movil", "telefono", "altavoz", "altavoces", "tele", "portatil", "mono"}) &&
-        ((c.verb({Do::Lack}) && c.any({"algo", "algo mas"})) || (c.any({"mal", "fatal", "horrible", "mierda", "asco", "raro", "rara", "feo", "fea"}) && (c.verb({Do::Sound, Do::Hear}) || c.any({"es una", "es un"}))))) {
+        ((c.size() <= 3 && c.any({"que asco", "que mal", "que horror", "que feo", "que fea", "que horrible"})) || (c.verb({Do::Lack}) && c.any({"algo", "algo mas"})) || (c.any({"mal", "fatal", "horrible", "mierda", "asco", "raro", "rara", "feo", "fea"}) && (c.verb({Do::Sound, Do::Hear}) || c.any({"es una", "es un"}))))) {
+        if (!needProject()) return true;
+        return c.done(), hear("todo", "", "todo"), true;
+    }
+    if (c.question && (c.any({"se puede", "se podria", "podemos"}) || (c.any({"puedo"}) && c.any({"ya", "asi", "puedo sacar", "puedo subir", "puedo mandar"}))) && c.verb({Do::Take, Do::Publish, Do::Up, Do::Share}) && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.noun() || (x.order && x.verb != Do::None); })) {   // "¿se puede publicar ya?"
         if (!needProject()) return true;
         return c.done(), hear("todo", "", "todo"), true;
     }
@@ -1364,6 +2006,7 @@ bool Reader::cannot(Clause& c) {
     };
     if (const Token* x = c.first(Kind::NoFx); x && !c.any({"que es", "que hace", "para que sirve"})) {
         const std::string n = who(), what = x->w;
+        if (x->val == "tremolo") return no(std::string(what == "vibrato" ? "Vibrato" : "Trémolo, que es que el sonido tiemble,") + " todavía no tengo. Lo que más se le acerca es un eco corto y suave.", {{"Un eco suave en " + inQuotes(n), "ponle un poco de eco a " + n}});
         if (x->val == "vocoder") return no("No tengo vocoder. Lo más parecido es el autotune a tope.", {{"Voz de robot", "ponle voz de robot a " + (sings(n) ? n : std::string("la voz"))}});
         std::vector<Option> o = {{"Un poco de reverb", "ponle un poco de reverb a " + n}};
         o.insert(o.begin(), sings(n) ? Option{"Dobles a los lados", "ponle dobles a " + n} : Option{"Un eco muy suave", "ponle un poco de eco a " + n});
@@ -1387,14 +2030,38 @@ bool Reader::cannot(Clause& c) {
         const std::string n = who();
         return no("Un filtro que se abre poco a poco todavía no lo hago: los míos se quedan quietos.", {{"Dejarla como bajo el agua", "ponle efecto submarino a " + n}, {"Que la intro vaya subiendo", "que la intro empiece bajita y vaya subiendo"}});
     }
+    // "que parezca que hay mucha gente cantando", "como si fuéramos muchos": más voces
+    if (!lead().empty() && !c.question && (c.any({"mucha gente", "un monton de gente", "varias personas", "muchas personas", "multitud", "coro de iglesia", "coro de gente", "un coro de gente", "muchas voces", "como si fueramos", "como si fuesemos", "como si hubiera mucha", "varias voces", "mete gente", "ponle gente", "metele gente"})) && (c.verb({Do::Sing, Do::Sound, Do::Add, Do::Want, Do::Make, Do::Hear}) || c.any({"parezca", "haya"})) && !c.any({"en la fiesta"})) {
+        const std::string n = track(lead())->name;
+        c.done();
+        return ask("Para que parezca que canta más gente, copio " + inQuotes(n) + " con otras notas o un poco movida. ¿Cómo?", {{"Dobles y coros con mi voz", "hazme dobles y coros con mi voz"}, {"Solo coros", "hazme coros con mi voz"}, {"Solo dobles", "ponle dobles a " + n}}), true;
+    }
     // Sonidos sueltos: "métele sonido de lluvia", "un efecto de disparo", "pon una sirena antes del coro"
-    static const Set sounds = {"lluvia", "trueno", "truenos", "sirena", "sirenas", "disparo", "disparos", "balazo", "balazos", "aplauso", "aplausos", "explosion", "explosiones", "cristales", "helicoptero", "bocina", "corneta", "motor", "mar", "olas", "pajaros", "viento", "fuego", "pasos"};
+    static const Set sounds = {"lluvia", "trueno", "truenos", "sirena", "sirenas", "disparo", "disparos", "balazo", "balazos", "tiro", "tiros", "tiroteo", "pistola", "pistolas", "escopeta", "ametralladora", "bala", "balas", "laser", "aplauso", "aplausos", "explosion", "explosiones", "cristales", "helicoptero", "bocina", "corneta", "motor", "mar", "olas", "pajaros", "viento", "fuego", "pasos"};
     if (c.verb({Do::Add, Do::Want, Do::Make}) && !c.verb({Do::Remove}) && std::any_of(c.t.begin(), c.t.end(), [&](const Token& x) { return (x.kind == Kind::None || x.kind == Kind::Plain || x.kind == Kind::Common) && sounds.count(x.w) > 0; }) && !c.any({"como", "tipo"}))
         return no("Sonidos sueltos no tengo: ni lluvia, ni disparos, ni sirenas. Si tienes el archivo, impórtalo y va en su propia pista.", {{"Importar un sonido", "importa un audio"}});
     if (c.has("un solo de") && c.verb({Do::Add, Do::Want, Do::Make})) {   // "un solo de guitarra al final"
         const size_t k = c.find("un solo de") + 3;
         const std::string what = k < c.size() ? said(c, k, k + 1) : "";
         return no("Un solo no lo sé tocar: eso lo pones tú. Te preparo la pista y lo tocas o lo grabas ahí.", {{"Crear su pista", "crea una pista" + (what.empty() ? std::string() : " de " + what)}});
+    }
+    // "quiero un drop en el 1:30": que calle todo un momento y entre de golpe
+    if (double at = 0; c.first(Kind::Section, "drop") && ctx_.beat.empty() && !ctx_.song && c.verb({Do::Make, Do::Add, Do::Want}) && !c.verb({Do::Go, Do::Play, Do::Remove}) && std::none_of(ctx_.sections.begin(), ctx_.sections.end(), [](const ProducerSection& s) { return producerNormalize(s.name).rfind("drop", 0) == 0; })) {
+        const bool when = moment(c, at) && at > 1;
+        const Token* part = nullptr;
+        for (const Token& x : c.t)
+            if (x.kind == Kind::Section && x.val != "drop" && x.val != "partes") part = &x;
+        std::vector<Option> o;
+        if (when) o = {{"Callar todo un segundo antes de " + clock(at), "calla todo del " + clock(at - 1) + " al " + clock(at)}};
+        else if (part) o = {{"Un silencio justo antes", "pon un silencio antes " + std::string(part->val == "intro" || part->val == "verso" ? "de la " : "del ") + part->w}};
+        if (!o.empty()) return no("Un drop es eso: todo calla un momento y entra de golpe. Lo de callar lo hago yo; una subida con ruido, todavía no.", o);
+    }
+    // "que el coro lo cante Bad Bunny": la voz de otro
+    if (const size_t k = size_t(std::find_if(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::Sing; }) - c.t.begin()); k + 1 < c.size() && !artistIn(said(c, k + 1, c.size())).empty() && !c.any({"como", "tipo", "estilo"})) return no("Una voz solo se puede usar con permiso de su dueño. Con la tuya, o con la de alguien que te lo dé por escrito, sí.", {{"Entrenar mi voz", "entrena mi voz"}, {"Mis voces", "abre mis voces"}});
+    // "¿se le puede quitar la voz a una canción que no es mía?"
+    if ((c.any({"a una cancion", "de una cancion", "a un tema", "de un tema", "a otra cancion", "de otra cancion", "a una pista que no", "a cualquier cancion", "de cualquier cancion", "a una base", "a un beat"})) && c.any({"la voz", "las voces", "voz", "la instrumental", "la base"}) && (c.verb({Do::Remove, Do::Take, Do::Split}))) {
+        if (ctx_.web) return no("Sí se puede, pero solo en el programa de Windows: el navegador no llega.");
+        return no("Sí. Trae la canción aquí y la separo en voz, batería, bajo y lo demás. Para publicar con música de otro hace falta su permiso.", {{"Traer la canción", "importa un audio"}, {"Abrir «Separar pistas»", "separa las pistas"}});
     }
     // Otra base a mitad de la canción
     if (c.any({"cambio de ritmo", "cambio de beat", "cambio de base", "cambio de tempo", "beat switch", "switch"}) || (c.verb({Do::Change}) && c.any({"a la mitad", "a mitad", "en medio", "de golpe"}) && c.first(Kind::Track))) {
@@ -1420,6 +2087,8 @@ bool Reader::cannot(Clause& c) {
             return act(Act::Kind::Other, ids), note("En una sola pista todavía no las junto: siguen siendo " + std::to_string(ids.size()) + ", con un mando común en el mezclador."), true;
         }
     }
+    if (ctx_.beat.empty() && c.any({"que notas", "cuales notas", "las notas que", "que nota toca", "que notas hace"}) && !c.verb({Do::Sing, Do::Up, Do::Down, Do::Make, Do::Add}))
+        return no("Las notas de un audio todavía no sé sacarlas. El tono y el tempo, sí.", {{"¿En qué tono está?", "en qué tono está"}, {"¿A qué tempo va?", "a qué tempo va"}});
     if (c.first(Kind::Compose, "chords") && ctx_.beat.empty() && (c.question || c.t[0].w == "que" || c.t[0].w == "cuales" || c.verb({Do::Tell, Do::Take, Do::Mark})) && !c.verb({Do::Make, Do::Add, Do::Want, Do::Change}))
         return no("Los acordes de un audio todavía no sé sacarlos. El tono y el tempo, sí.", {{"¿En qué tono está?", "en qué tono está"}, {"¿A qué tempo va?", "a qué tempo va"}});
     if (c.verb({Do::Write}) && (c.first(Kind::Track, "voz") || c.verb({Do::Sing}) || c.any({"lo que digo", "lo que dice"})))
@@ -1460,7 +2129,8 @@ bool Reader::cannot(Clause& c) {
     const bool told = !c.verb({Do::Want}) && (c.any({"parece", "parezco", "esta", "quedo", "queda", "grabe", "grabado", "grabada"}) || std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return (x.verb == Do::Sound || x.verb == Do::Hear) && !x.wish && !x.infinitive; }));
     const bool asked = std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb != Do::None && (x.wish || (x.order && !tellsOnly(x.verb))); });
     const bool like = c.any({"en un", "en una", "como en", "en mi", "en el"});
-    if (!c.first(Kind::Section) && !c.first(Kind::Fx, "reverb") && ((room && !c.verb({Do::Want, Do::Add, Do::Make, Do::Record}) && (c.verb({Do::Hear, Do::Remove, Do::Sound}) || c.any({"tiene", "hay", "mucho", "mucha"})) && !like) || ((room || hall) && told && !asked && like))) {
+    const bool noisy = c.any({"ventilador", "aire acondicionado", "ruido", "ruidos", "zumbido", "perro", "perros", "nevera", "calle", "coches", "trafico", "motor", "vecino", "vecina", "vecinos", "madre", "padre", "gente", "tele", "television", "moto", "motos", "lluvia"});   // lo que se oye es eso, no el cuarto
+    if (!noisy && !c.first(Kind::Section) && !c.first(Kind::Fx, "reverb") && ((room && !c.verb({Do::Want, Do::Add, Do::Make, Do::Record}) && (c.verb({Do::Hear, Do::Remove, Do::Sound}) || c.any({"tiene", "hay", "mucho", "mucha"})) && !like) || ((room || hall) && told && !asked && like))) {
         const std::string n = who();
         while (next() && next()->size() <= 4 && hits(*next()).empty() && (next()->any({"rebota", "retumba", "hace eco", "se nota", "se oye"}) || next()->verb({Do::Boom}))) ++i_, cl_[i_].done();
         const ProducerTrack* const t = track(!group(producerNormalize(n)).empty() ? group(producerNormalize(n))[0] : lead());
@@ -1483,50 +2153,117 @@ bool Reader::cannot(Clause& c) {
     return false;
 }
 
+// "qué bonita ha quedado", "te quedó brutal", "me encanta cómo suena": está contento. "Que quede bonita" lo pide, y "ha quedado muy baja" se queja.
+static bool praises(const Clause& c) {
+    static const Set nice = {"bonita", "bonito", "bien", "genial", "brutal", "preciosa", "precioso", "guapa", "guapo", "chula", "chulo", "increible", "espectacular", "perfecta", "perfecto", "linda", "lindo", "chida", "chido", "bacana", "bacano", "hermosa", "hermoso", "buenisima", "buenisimo", "impresionante", "divina", "divino", "joya", "maravilla", "lujo", "rica", "rico", "guay", "mejor", "cabrona", "cabron", "chimba", "chevere", "durisima", "durisimo"};
+    static const Set light = {"que", "te", "ha", "han", "me", "la", "lo", "le", "se", "esta", "quedado", "quedo", "quedando", "va", "ya", "muy", "super", "re", "tan", "asi", "de", "una", "un", "todo", "cancion", "tema", "como", "suena", "oye", "encanta", "gusta", "ahora", "pero", "bro", "tio", "mano", "gracias", "ahi", "si", "eso", "oh", "ay", "wow"};
+    const bool result = c.any({"ha quedado", "te ha quedado", "quedo", "te quedo", "esta quedando", "va quedando", "como suena", "como ha quedado"});
+    return result && std::any_of(c.t.begin(), c.t.end(), [&](const Token& x) { return nice.count(x.w) > 0 || x.w == "encanta"; }) && std::all_of(c.t.begin(), c.t.end(), [&](const Token& x) { return nice.count(x.w) || light.count(x.w); });
+}
+
 bool Reader::smallTalk(Clause& c) {
+    // "no has hecho nada", "suena peor", y con la conversación recién empezada: lo que haya hecho, o que aún no ha tocado nada
+    if (const bool worse = c.any({"suena peor", "esta peor", "quedo peor", "ha quedado peor", "se oye peor", "peor que antes"}), nothing = c.any({"no has hecho nada", "no hiciste nada", "no hizo nada", "no ha hecho nada", "no funciono", "no ha funcionado", "no cambio nada", "no ha cambiado nada", "no sirvio", "no ha servido", "sigue igual"}); (worse || nothing) && cl_.size() == 1 && !c.question && c.size() <= 6 && hits(c).empty() && ctx_.hasProject) {
+        const std::vector<Talk::Deed> did = talk_.deeds(ctx_);
+        c.done();
+        const std::string last = did.empty() ? std::string("Yo todavía no he cambiado nada en esta canción.") : "Lo último que hice: " + did.back().text + ".";
+        if (worse) return ask(last + " ¿Deshago lo último?", {{"Sí, deshazlo", "deshaz"}, {"Elegirlo en el historial", "abre el historial"}, {"Escucharla y decirte qué falla", "escucha la canción"}}), true;
+        return ask(last + " ¿Qué hago?", {{"Escucharla y decirte qué falla", "escucha la canción"}, {"Mezclarla y masterizarla", "mezcla la canción"}, {"Deshacer lo último", "deshaz"}}), true;
+    }
     const auto says = [&](const std::string& t) {
         c.done();
         if (r_.plan.reply.empty()) say(t);
         return true;
     };
-    if ((c.verb({Do::Help}) && c.size() <= 2) || c.any({"ayuda", "que puedes hacer", "que sabes hacer", "que haces", "como funcionas", "que te puedo pedir", "que cosas haces"})) {
+    if ((c.verb({Do::Help}) && c.size() <= 2) || c.any({"ayuda", "que puedes hacer", "que sabes hacer", "como funcionas", "que te puedo pedir", "que cosas haces", "que puedo hacer", "que puedo pedirte", "que se puede hacer"})) {
         says(producerHelp());
         r_.ask = Question{"", {{"Mezcla la canción", "mezcla la canción"}, {"Hazme una instrumental", "hazme una instrumental"}, {"Canción desde mi letra", "abre canción desde la letra"}}};
         return true;
     }
-    if (c.any({"por donde empiezo", "como empiezo", "por donde empezamos", "no se que hacer", "no se por donde", "no entiendo nada", "no entiendo esto", "no se usar esto", "no se como va esto"})) {
+    if (cl_.size() == 1 && c.size() <= 5 && (c.any({"has terminado", "has acabado", "ya acabaste", "ya terminaste", "terminaste", "acabaste", "ya has terminado", "ya has acabado"}))) return says("Sí, ya está. ¿Qué más hacemos?");
+    if (cl_.size() == 1 && c.size() <= 4 && c.any({"cuanto falta", "cuanto queda", "cuanto tarda", "cuanto vas a tardar", "falta mucho", "queda mucho", "cuanto te queda"}) && hits(c).empty()) return says("Ahora mismo no estoy haciendo nada. Cuando trabajo en algo, aquí abajo sale cuánto lleva.");
+    if (c.any({"por donde empiezo", "me he perdido", "me perdi", "estoy perdido", "estoy perdida", "me he liado", "como empiezo", "por donde empezamos", "no se que hacer", "no se por donde", "no entiendo nada", "no me entero de nada", "no me entero", "no entiendo esto", "no se usar esto", "no se como va esto", "como funciona esto", "como va esto", "como se usa esto", "como se usa", "como uso esto", "como funciona el programa", "como va el programa", "que hago aqui", "que se hace aqui"}) && !c.first(Kind::Fx) && hits(c).empty()) {
         c.done();
         if (r_.ask) return true;
         return ask("Depende de lo que tengas:", {{"Tengo una letra", "abre canción desde la letra"}, {"Quiero una base", "hazme una instrumental"}, {"Tengo un beat o una voz", "importa un audio"}, {"Ya está grabada", "mezcla la canción"}}), true;
     }
-    if (c.any({"quien eres", "como te llamas", "eres una ia", "eres un robot"})) return says("Soy SURGE PRODUCER, el asistente de este programa. Entiendo lo que me pides y lo hago con sus propias herramientas, aquí en tu ordenador.");
-    static const Set hello = {"hola", "buenas", "hey", "ey", "buenos", "dias", "tardes", "noches", "que", "tal", "como", "estas", "bro", "tio"}, thanks = {"gracias", "muchas", "mil", "crack", "maquina", "grande", "eres", "un", "una", "el", "mejor", "genio", "muy", "bien", "te", "quiero"};
+    if (c.any({"quien eres", "como te llamas", "eres una ia", "eres un robot", "eres una persona", "eres persona", "eres humano", "eres humana", "eres real", "eres de verdad", "eres una maquina", "eres un bot", "eres un programa", "eres alguien", "hay alguien detras", "quien te hizo", "quien te creo", "para que sirves", "que eres"}) || (c.size() <= 4 && c.any({"que es esto"}) && talk_.said_.empty())) return says("Soy SURGE PRODUCER, el asistente de este programa. Entiendo lo que me pides y lo hago con sus propias herramientas, aquí en tu ordenador.");
+    static const Set hello = {"hola", "buenas", "hey", "ey", "klk", "epa", "saludos", "buenos", "dias", "tardes", "noches", "que", "tal", "como", "estas", "bro", "tio", "hay", "pasa", "hermano", "a", "todos"}, thanks = {"gracias", "muchas", "mil", "crack", "maquina", "grande", "eres", "un", "una", "el", "mejor", "genio", "muy", "bien", "te", "quiero"};
     const auto all = [&](const Set& s) { return std::all_of(c.t.begin(), c.t.end(), [&](const Token& x) { return s.count(x.w) > 0; }); };
-    if (cl_.size() == 1 && c.size() <= 5 && c.any({"como estas", "como te va", "como andas", "que tal estas", "que onda", "que hubo", "que mas pues"}) && hits(c).empty()) return says("¡Bien, con ganas! ¿Qué hacemos con la canción?");
-    if (cl_.size() == 1 && all(hello) && c.any({"hola", "buenas", "hey", "ey", "buenos dias", "buenos"})) return says("¡Hola! Dime qué hacemos con la canción.");
+    if (cl_.size() == 1 && c.size() <= 6 && c.any({"como estas", "como te va", "como andas", "como andamos", "como vas", "como te encuentras", "que tal estas", "que tal andas", "como tu esta", "como tu estas", "como esta usted", "todo bien", "que onda", "que hubo", "que mas pues", "que pasa tio", "que pasa bro", "que me cuentas", "que lo que", "klk que hay", "klk como", "hola como"}) && hits(c).empty()) return says("¡Bien, con ganas! ¿Qué hacemos con la canción?");
+    if (cl_.size() == 1 && c.size() <= 4 && c.any({"estas ahi", "sigues ahi", "me lees", "me oyes", "me escuchas", "me estas escuchando", "hay alguien"}) && hits(c).empty()) return says("Aquí estoy. Dime qué hacemos con la canción.");
+    if (cl_.size() == 1 && c.size() <= 5 && c.any({"esta fallando", "hay un error", "me sale un error", "me da error", "da error", "esto falla", "me falla", "esto no va", "no va", "no me deja", "no me va", "no tira", "algo falla"}) && !c.verb({Do::Record, Do::Open, Do::Save, Do::Export, Do::Import, Do::Hear, Do::Play, Do::Up, Do::Down, Do::Add}) && hits(c).empty() && !c.first(Kind::Fx) && !c.first(Kind::Tone)) {
+        if (!needProject()) return true;
+        c.done();
+        return ask("¿Qué es lo que falla?", {{"No se oye nada", "no se oye nada"}, {"No me graba", "no me deja grabar"}, {"Va a tirones", "va a tirones"}, {"La canción suena mal", "escucha la canción"}}), true;
+    }
+    if (cl_.size() == 1 && c.any({"el boton de grabar", "para grabar", "el boton rojo"}) && c.any({"donde", "cual es"})) {
+        if (!needProject()) return true;
+        c.done();
+        return ask("El de grabar es el del círculo, arriba, al lado de reproducir y parar. ¿Empiezo yo?", {{"Sí, graba", "graba mi voz"}, {"Elegir el micrófono", "abre los ajustes de audio"}}), true;
+    }
+    if (cl_.size() == 1 && c.size() <= 4 && (c.any({"que haces", "que andas haciendo"}) || (c.size() == 1 && c.t[0].w == "haces")) && hits(c).empty()) return says("Aquí, esperando a que me digas qué hacemos con la canción.");
+    if (cl_.size() == 1 && all(hello) && c.any({"hola", "buenas", "hey", "ey", "klk", "epa", "saludos", "buenos dias", "buenos", "que pasa", "que hay"})) return says("¡Hola! Dime qué hacemos con la canción.");
     if (c.size() <= 6 && c.any({"gracias", "crack", "maquina", "genio", "eres el mejor", "te quiero"}) && all(thanks)) return cl_.size() == 1 ? says("A ti. ¿Qué más hacemos?") : (c.done(), true);
     if (cl_.size() == 1 && c.size() <= 5 && !c.has("no") && !c.question && !c.verb({Do::Want}) && ((c.verb({Do::Like}) && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.noun() || x.verb == Do::Can || x.w == "mas" || x.w == "gustaria"; })) || c.any({"que guapo", "que bonito", "que rico", "que chulo", "que duro", "que brutal", "que bueno", "que fino", "que chimba", "que padre", "que chido"}))) return says("Me alegro. ¿Qué más hacemos?");   // "me encanta", "qué guapo quedó"
     // "quiero hacer una canción", y no hay ninguna
-    if (!ctx_.hasProject && cl_.size() == 1 && c.size() <= 6 && c.verb({Do::Make, Do::Want, Do::Begin}) && c.any({"una cancion", "un tema", "una rola", "un temazo", "mi cancion"}) && !c.first(Kind::Style) && !c.verb({Do::Record, Do::Open, Do::Import}) && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return (x.kind == Kind::None && x.verb == Do::None) || x.kind == Kind::Tone; })) {
+    if (cl_.size() == 1 && c.size() <= 4 && c.verb({Do::Make}) && c.any({"hacer musica", "hacer canciones", "hacer una musica"})) return c.done(), ask(ctx_.hasProject && tracks_.empty() ? "La canción está vacía. ¿Por dónde empezamos?" : "¿Por dónde empezamos?", starts()), true;
+    if (ctx_.hasProject && !tracks_.empty() && cl_.size() == 1 && c.size() <= 4 && c.t[0].verb == Do::Make && c.t[0].order && c.any({"una cancion", "un tema", "una rola", "un temazo"}) && !c.first(Kind::Style) && !c.first(Kind::Tone) && c.t.back().verb == Do::None && (c.t.back().kind == Kind::All || c.t.back().kind == Kind::Filler)) return c.done(), ask("¿Una nueva, o seguimos con la que está abierta?", {{"Una nueva", "proyecto nuevo"}, {"Hacer aquí una instrumental", "hazme una instrumental"}, {"Desde mi letra", "abre canción desde la letra"}}), true;
+    if (ctx_.hasProject && cl_.size() == 1 && c.size() <= 5 && c.verb({Do::Make}) && c.verb({Do::Want}) && c.any({"hacer una cancion", "hacer un tema", "hacer una rola", "hacer un temazo", "hacer mi cancion"})) return c.done(), ask("¿Una nueva, o seguimos con la que está abierta?", {{"Una nueva", "proyecto nuevo"}, {"Hacer aquí una instrumental", "hazme una instrumental"}, {"Desde mi letra", "abre canción desde la letra"}}), true;
+    if (cl_.size() == 1 && ((!ctx_.hasProject && c.size() <= 6) || ((!ctx_.hasProject || tracks_.empty()) && c.size() <= 9 && c.any({"con mi", "para mi", "con un", "con una", "con mis", "para mis"}))) && c.verb({Do::Make, Do::Want, Do::Begin}) && c.any({"una cancion", "un tema", "una rola", "un temazo", "mi cancion"}) && !c.first(Kind::Style) && !c.verb({Do::Record, Do::Open, Do::Import}) && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return (x.kind == Kind::None && x.verb == Do::None) || x.kind == Kind::Tone; })) {
         c.done();
         std::vector<Option> o = starts();
         return ask("¿Por dónde empezamos?", o), true;
     }
     if (cl_.size() == 1 && ((c.any({"cuanto me dan", "cuanto dan", "cuanto me pagan", "cuanto pagan", "cuanto paga", "cuanto gano", "cuanto se gana", "cuanto cobro", "cuanto me pagarian"})))) return says("De eso no sé: lo mío es tu canción.");
-    if (c.any({"donde estan mis canciones", "donde estan mis temas", "donde estan mis proyectos", "donde estan las canciones", "mis canciones guardadas"})) return c.done(), ask("Cada canción es una carpeta dentro de la de proyectos. Te la abro para elegir una.", {{"Abrir una canción", "abre un proyecto"}, {"Abrir la última", "abre la última canción"}}), true;
+    if (c.any({"donde estan mis canciones", "donde estan mis temas", "donde estan mis proyectos", "donde estan las canciones", "mis canciones guardadas", "no encuentro mi cancion", "no encuentro la cancion", "no encuentro mis canciones", "no encuentro mi tema", "no encuentro el proyecto", "no encuentro mi proyecto", "no aparece mi cancion"})) return c.done(), ask("Cada canción es una carpeta dentro de la de proyectos. Te la abro para elegir una.", {{"Abrir una canción", "abre un proyecto"}, {"Abrir la última", "abre la última canción"}}), true;
+    if (c.any({"he perdido la cancion", "he perdido todo", "perdi la cancion", "se me ha borrado", "se me borro", "se ha borrado", "se borro todo", "ha desaparecido", "se me perdio", "se me ha perdido"}) && hits(c).size() <= 1 && !c.first(Kind::Section)) {
+        c.done();
+        return ask("Tranquilo: nada se borra sin preguntarte. Si ha sido un cambio, se deshace; si es la canción entera, estará en la lista. Además, dentro de su carpeta hay copias, en «Backups».", {{"Deshacer lo último", "deshaz"}, {"Ver mis canciones", "abre un proyecto"}, {"Abrir el historial", "abre el historial"}}), true;
+    }
     if (c.any({"se cerro", "se me cerro", "se apago", "se cayo", "se colgo", "se me colgo"}) && hits(c).size() <= 1 && !c.first(Kind::Section)) return says("Vaya. Al abrir el programa te ofrece recuperar lo que tenías a medias. Además, dentro de la carpeta de cada canción hay copias, en «Backups».");
-    if (c.any({"como se llama", "que nombre tiene", "cual es el nombre"}) && c.any({"cancion", "tema", "proyecto", "esto"})) return says("El nombre está arriba, al lado del logo. Para cambiarlo: «guárdala como Verano».");
+    if (c.any({"como se llama", "como le puse", "que nombre tiene", "que nombre le puse", "cual es el nombre"}) && (c.any({"cancion", "tema", "proyecto", "esto", "esta"}) || c.size() <= 3) && ctx_.hasProject) {
+        says(ctx_.name.empty() ? "Todavía no tiene nombre." : "Se llama " + inQuotes(ctx_.name) + ".");
+        r_.ask = Question{"", {{"Cambiarle el nombre", "cámbiale el nombre a la canción"}}};
+        return true;
+    }
+    if (cl_.size() == 1 && c.size() <= 7 && c.any({"que nombre le pongo", "que nombre le pondrias", "como la llamo", "como lo llamo", "que titulo le pongo", "como la titulo", "como la llamarias", "un nombre para"}) && ctx_.hasProject) {
+        c.done();
+        topic_ = "nombre";
+        return ask("El título lo pones tú, que sabes de qué va. Escríbelo aquí y se lo cambio."), true;
+    }
     // El título lo pone la persona
     if ((c.verb({Do::Name}) || c.any({"nombre", "titulo"})) && c.any({"a la cancion", "al tema", "a esta cancion", "a mi cancion", "la cancion", "el tema"}) && !c.first(Kind::Title) && (c.verb({Do::Add, Do::Tell, Do::Make, Do::Want, Do::Name})) && (c.any({"no se me ocurre", "un nombre", "algun nombre", "ninguno", "un titulo", "tu"}) || c.size() <= 5)) {
         c.done();
         while (next() && next()->has("no")) ++i_, cl_[i_].done();
-        return ask("El título lo pones tú, que sabes de qué va. Dímelo y la guardo con ese nombre: «guárdala como Verano»."), true;
+        if (!r_.ask) topic_ = "nombre";
+        return ask("El título lo pones tú, que sabes de qué va. Escríbelo aquí y se lo cambio."), true;
     }
     if (cl_.size() == 1 && c.size() <= 4 && c.any({"adios", "chao", "chau", "bye", "hasta luego", "hasta manana", "nos vemos", "buenas noches"})) return says("Hasta luego. Guarda la canción antes de cerrar.");
+    if (cl_.size() == 1 && c.size() <= 4 && hits(c).empty() && (c.any({"espera", "esperame", "esperate", "aguanta", "aguantame", "bancame", "dame un momento", "dame un segundo", "dame un minuto", "espera un momento", "ahora vengo", "ahora vuelvo"})) && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind != Kind::Fx && x.kind != Kind::Tone && x.kind != Kind::Section; })) return says("Vale, aquí estoy.");
+    if (cl_.size() == 1 && c.size() <= 4 && !c.question && hits(c).empty() && !c.has("no") && (c.any({"esa si", "ese si", "esta si", "este si", "esa mola", "esa me gusta", "ese me gusta", "esta me gusta", "este me gusta", "esa es", "ese es"}) || (c.size() == 1 && (c.t[0].w == "ya" || c.t[0].w == "listo" || c.t[0].w == "lista")))) return says("Vale. ¿Qué más hacemos?");
     if (cl_.size() == 1 && c.size() <= 4 && c.any({"te amo", "te adoro", "te como", "te quiero"})) return says("A ti. ¿Qué más hacemos?");
     if (cl_.size() == 1 && c.any({"sabes de musica", "te gusta la musica", "sabes de esto"})) return says("De mezclar, afinar y hacer bases, sí. Dime qué hacemos con la canción.");
-    if (c.any({"no entiendes", "no me entiendes", "no te enteras", "eres malo", "eres muy malo", "eres tonto", "inutil", "no sirves", "no vales", "no tienes ni idea"})) return says("Perdona. Dime la pista y qué le pasa, con tus palabras, y lo intento otra vez.");
-    if (c.size() == 1 && c.t[0].verb == Do::Mute && c.t[0].clitic == "te") return says("Vale.");
+    if (cl_.size() == 1 && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.w.size() >= 4 && x.w.find_first_not_of("jaeihu") == std::string::npos && (x.w.find('j') != std::string::npos || x.w.find('h') != std::string::npos); })) return says("Ja, ja. ¿Qué hacemos con la canción?");
+    if (cl_.size() == 1 && c.size() <= 6 && c.any({"comemos", "cenamos", "que como hoy", "que ceno", "que hay de comer", "que hay para cenar", "que me pongo"})) return says("De eso no sé: lo mío es tu canción.");
+    if (cl_.size() == 1 && c.size() <= 6 && c.any({"vete a la mierda", "vete al carajo", "vete al diablo", "a la mierda", "que te den", "eres una mierda", "eres un inutil", "eres un desastre", "subnormal", "gilipollas", "imbecil", "idiota", "pendejo", "no vales para nada", "no sirves para nada"}) && hits(c).empty()) return says("Perdona. Dime la pista y qué le pasa, con tus palabras, y lo intento otra vez.");
+    if (c.any({"no entiendes", "no me entiendes", "no te enteras", "eres malo", "eres muy malo", "eres tonto", "inutil", "no sirves", "no vales", "no vale para nada", "no sirve para nada", "no tienes ni idea"})) return says("Perdona. Dime la pista y qué le pasa, con tus palabras, y lo intento otra vez.");
+    if (c.size() <= 3 && !c.question && ((c.t[0].verb == Do::Mute && c.t[0].clitic == "te") || c.t[0].w == "silencio" || c.t[0].w == "shh" || c.t[0].w == "chito" || c.t[0].w == "quieto") && std::all_of(c.t.begin() + 1, c.t.end(), [](const Token& x) { return x.kind == Kind::Filler || x.w == "silencio"; })) {   // con la canción sonando, es que se pare
+        if (!ctx_.playing) return says("Vale.");
+        c.done();
+        step("transport.stop", "", "Parar");
+        return act(Act::Kind::Other), true;
+    }
+    if (c.question && c.any({"puedo", "se puede"}) && c.any({"ya", "asi"}) && c.verb({Do::Publish, Do::Up, Do::Take, Do::Share})) return false;   // si está para sacarla: se escucha
+    if (!c.question && c.size() <= 6 && praises(c)) return cl_.size() == 1 || std::all_of(cl_.begin(), cl_.begin() + long(i_), [&](const Clause& x) { return x.any({"gracias"}); }) ? says("Me alegro. ¿Qué más hacemos?") : (c.done(), true);
+    if (c.size() <= 2 && !c.question && c.first(Kind::Nice) && std::all_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb == Do::None && (x.kind == Kind::Nice || x.kind == Kind::Filler || x.kind == Kind::Degree); }) && !c.any({"mas", "menos"})) return says("Me alegro. ¿Qué más hacemos?");   // "brutal"
+    if (c.any({"dame ideas", "alguna idea", "ideas para", "que mas puedo hacer", "que mas hago", "no se que mas hacer"}) || (c.size() <= 2 && c.t.back().w == "ideas") || (c.size() <= 3 && c.any({"ahora que", "que mas"}) && c.t.back().w != "da" && std::none_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.verb != Do::None; }))) {
+        c.done();
+        std::vector<Option> o;
+        for (const std::string& x : examples(ctx_))
+            if (o.size() < 6) o.push_back({x, x});
+        return ask("Prueba con una de estas:", o), true;
+    }
     if (c.any({"derechos", "copyright", "autoria", "vender", "venderla", "monetizar", "monetizarla", "ganar dinero"}) || (c.any({"puedo", "podria"}) && (c.verb({Do::Publish}) || c.has("publicarla"))))
         return says("La música que hago no lleva grabaciones ni melodías de nadie: puedes publicarla. Un beat que traigas de fuera o la voz de otra persona necesitan su permiso. Y si canta una voz hecha por ordenador, al publicarla hay que decirlo.");
     if ((cl_.size() == 1 && c.any({"cuanto cuesta", "es gratis", "que precio", "el precio", "chiste", "que tiempo hace", "el tiempo que hace", "que tiempo hara", "el tiempo de manana", "que hora es", "como se dice", "como se traduce", "futbol", "receta", "politica", "quiero ser", "que calor", "que frio", "hace calor", "hace frio", "la vida es"})) || (cl_.size() == 1 && c.size() <= 4 && c.verb({Do::Make}) && c.any({"famoso", "famosa", "rico", "rica", "millonario", "millonaria"}))) return says("De eso no sé: lo mío es tu canción.");

@@ -30,6 +30,14 @@ bool tuneToSong(const Project& p, Effect& e);
 Result copyFx(Project& p, const std::string& fromId, const std::string& toId);   // los mismos efectos, en lugar de los que tenga
 Result setFx(Project& p, const std::string& trackId, const std::string& fx, const std::string& param, float value);
 
+// ---- Instrumentos ----
+// 'words': como lo diga la persona ("guitarra", "808"). Si el nombre de la pista lo puso el programa, cambia con el instrumento.
+Result setInstrument(Project& p, const std::string& trackId, const std::string& words);
+// Cómo se tiene que llamar la pista ahora que suena con 'sound': igual, si el nombre lo escribió la persona.
+std::string nameWithSound(const std::string& name, const std::string& sound);
+// La música que no es de la voz acaba con ella: al compás siguiente y apagándose. Para una base que es un audio.
+Result endWith(Project& p, const std::vector<std::string>& voices, int64_t to);
+
 // ---- Color ----
 // 'quality': brillo, agudos, presencia, dureza, medios, caja, barro, cuerpo, graves, pegada; "telefono" y "agua" son filtros enteros, y "normal" los
 // quita. Usa la banda del ecualizador que ya trabaja en esa zona, una libre o un ecualizador nuevo. 'trackId' vacío: toda la mezcla.
@@ -43,6 +51,8 @@ struct Span {
 };
 // Sube o baja esos tramos en una pista, o en todas las que suenan ahí ('trackId' vacío). -40 o menos: silencio.
 Result gain(Project& p, const std::string& trackId, const std::vector<Span>& where, double db);
+// Lo que estaba callado en esos trozos (gain a -60, también si después se le ha subido algo) vuelve a sonar como sonaba el resto.
+Result restore(Project& p, const std::string& trackId, const std::vector<Span>& where);
 // Entra más bajo y va subiendo (o al revés).
 Result ramp(Project& p, const std::string& trackId, const Span& where, double fromDb, double toDb);
 Result fadeIn(Project& p, double seconds);

@@ -1,0 +1,152 @@
+# Lo que dos personas pidieron mientras hacían una canción entera en el ordenador y no salió a la primera, con otras maneras de decirlo.
+Mezclar y algo más	D	mezclala y masterizala, la voz bien al frente	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezclala y masterizala, la voz bien alante	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezclala con la voz delante	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezclala pero con la voz delante	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezclala con la voz bien presente	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	sube la voz y mezclala	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezcla la cancion y sube la voz 1 db	^-: producer\.auto none$ && ^-: track\.nudge_volume 1 d1$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezcla la cancion, la guitarra mas baja	^-: producer\.auto none$ && ^-: track\.nudge_volume -2 d6$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezclala y ponle eco a la voz	^-: producer\.auto none$ && ^Voz: fx\.add delay$ && ^-: master\.auto streaming$ && seguro	
+Mezclar y algo más	D	mezclala, sube la voz y exportala en mp3	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && ^-: render\.export mp3$ && ^-: render\.run $ && seguro	
+Mezclar y algo más	D	mezclala y exportala en mp3	^-: producer\.auto streaming$ && ^-: render\.export mp3$ && ^-: render\.run $ && seguro	
+Que se oiga por delante	D	la voz bien alante	^Voz: track\.set_volume 2$ && seguro	
+Que se oiga por delante	D	la voz bien adelante	^Voz: track\.set_volume 2$ && seguro	
+Que se oiga por delante	D	la voz alante	^Voz: track\.set_volume 2$ && seguro	
+Que se oiga por delante	D	pon la voz alante	^Voz: track\.set_volume 2$ && seguro	
+Que se oiga por delante	D	con la voz delante	^Voz: track\.set_volume 2$ && seguro	
+Que se oiga por delante	D	la voz por delante de todo	^Voz: track\.set_volume 2$ && seguro	
+Que se oiga por delante	D	que la voz quede delante	^Voz: track\.set_volume 2$ && seguro	
+Mover en notas	D	adelanta la voz una semicorchea	^Voz: clip\.move -0\.25 tiempos$ && seguro	
+Mover en notas	D	adelanta la voz 1/16	^Voz: clip\.move -0\.25 tiempos$ && seguro	
+Mover en notas	D	retrasa la voz una corchea	^Voz: clip\.move 0\.5 tiempos$ && seguro	
+Mover en notas	D	adelanta la voz medio tiempo	^Voz: clip\.move -0\.5 tiempos$ && seguro	
+Mover en notas	D	la voz entra una corchea tarde	^Voz: clip\.move -0\.5 tiempos$ && seguro	
+Mover en notas	D	adelanta la voz dos semicorcheas	^Voz: clip\.move -0\.5 tiempos$ && seguro	
+Mover en notas	D	adelanta la voz medio compas	^Voz: clip\.move -0\.5 compases$ && seguro	
+Mover en notas	D	adelanta la voz un tiempo	^Voz: clip\.move -1 tiempos$ && seguro	
+Mover en notas	D	la voz va una semicorchea adelantada	^Voz: clip\.move 0\.25 tiempos$ && seguro	
+Mover en notas	D	retrasa los coros dos corcheas	^Coros: clip\.move 1 tiempos$ && seguro	
+Quitar partes	S	quitale la intro	^-: song\.change sin intro$ && seguro	
+Quitar partes	S	sin intro	^-: song\.change sin intro$ && seguro	
+Quitar partes	S	quita la intro	^-: song\.change sin intro$ && seguro	
+Quitar partes	S	que no tenga intro	^-: song\.change sin intro$ && seguro	
+Quitar partes	S	sube un poco el bajo >> quitale la intro	^-: song\.change sin intro$ && seguro	
+Quitar partes	S	quitale el puente	^-: section\.delete Puente$ && confirmar	
+Quitar partes	S	sin puente	^-: section\.delete Puente$ && confirmar	
+Quitar partes	S	que no tenga puente	^-: section\.delete Puente$ && confirmar	
+Quitar partes	S	sube un poco el bajo >> quitale el puente	^-: section\.delete Puente$ && confirmar	
+Quitar partes	D	que no tenga intro	^-: section\.delete Intro$ && confirmar	
+Quitar partes	D	quita la intro	^-: section\.delete Intro$ && confirmar	
+Quitar partes	J	que no tenga intro	^-: section\.delete Intro$ && confirmar	
+Quitar partes	D	sin final	^-: section\.delete Final$ && confirmar	
+Quitar partes	D	que no tenga final	^-: section\.delete Final$ && confirmar	
+Quitar partes	S	sin final	^-: song\.change (sin|que no tenga) final$ && seguro	
+Quitar partes	S	que no tenga final	^-: song\.change (sin|que no tenga) final$ && seguro	
+No, la otra	S	duplica el primer estribillo >> no, el ultimo estribillo	^-: history\.undo $ && ^-: section\.repeat Estribillo 2$ && seguro	
+No, la otra	S	duplica el primer estribillo >> no, el estribillo 2	^-: history\.undo $ && ^-: section\.repeat Estribillo 2$ && seguro	
+No, la otra	D	duplica el primer estribillo >> no, el ultimo	^-: history\.undo $ && ^-: section\.repeat Estribillo 2$ && seguro	
+No, la otra	D	quita el primer estribillo >> no, el segundo	^-: history\.undo $ && ^-: section\.delete Estribillo 2$ && confirmar	
+No, la otra	D	baja el beat en el verso >> no, en el estribillo	^-: history\.undo $ && ^Beat: section\.gain -2 Estribillo\|Estribillo 2$ && seguro	
+No, la otra	S	repite el ultimo estribillo	? && =dos veces seguidas && [Que la cante otra vez] ^-: song\.again Estribillo$ && [Dos veces seguidas] ^-: section\.repeat Estribillo 2$	
+No, la otra	S	repite el estribillo 2	? && =dos veces seguidas && [Que la cante otra vez] ^-: song\.again Estribillo$ && [Dos veces seguidas] ^-: section\.repeat Estribillo 2$	
+No, la otra	S	repite el ultimo estribillo >> dos veces seguidas	^-: section\.repeat Estribillo 2$ && seguro	
+El motivo, detrás	S	quita la melodia, que me lia	^Melodía · Campana de cristal: track\.mute on$ && seguro	
+El motivo, detrás	D	para, que tardas mucho	^-: transport\.stop $ && seguro	
+El motivo, detrás	D	para, que me aburro	^-: transport\.stop $ && seguro	
+El motivo, detrás	D	para ya	^-: transport\.stop $ && seguro	
+El motivo, detrás	D	quita los coros, que me marean	^Coros: track\.mute on$ && seguro	
+El motivo, detrás	D	dejalo	* && =Dime qué hacemos	
+El motivo, detrás	D	dejalo ya	* && =Dime qué hacemos	
+Está contento	D	gracias, que bonita ha quedado	* && =(Me alegro|A ti)	
+Está contento	D	gracias que bonito quedo	* && =(Me alegro|A ti)	
+Está contento	D	que bien ha quedado	* && =(Me alegro|A ti)	
+Está contento	D	ha quedado preciosa	* && =(Me alegro|A ti)	
+Está contento	D	te ha quedado genial	* && =(Me alegro|A ti)	
+Está contento	D	que bonita	* && =(Me alegro|A ti)	
+El nombre	D	llamala Vuelve	^-: project\.rename Vuelve$ && seguro	
+El nombre	D	llamala vuelve ya	^-: project\.rename vuelve ya$ && seguro	
+El nombre	D	llamale vuelve ya	^-: project\.rename vuelve ya$ && seguro	
+El nombre	D	que se llame vuelve ya	^-: project\.rename vuelve ya$ && seguro	
+El nombre	D	ponle de nombre vuelve ya	^-: project\.rename vuelve ya$ && seguro	
+El nombre	D	la cancion se llama vuelve ya	^-: project\.rename vuelve ya$ && seguro	
+¿Está guardada?	D	se ha guardado?	^-: project\.where $ && seguro	
+¿Está guardada?	D	ya se guardo?	^-: project\.where $ && seguro	
+¿Está guardada?	D	esta guardada?	^-: project\.where $ && seguro	
+¿Está guardada?	D	has guardado la cancion?	^-: project\.where $ && seguro	
+¿Está guardada?	D	donde se ha guardado?	^-: project\.where $ && seguro	
+Más de lo que ya no suena	S	quita la bateria en los versos >> un poco mas	* && =está en silencio	
+Más de lo que ya no suena	D	silencia los coros >> un poco mas	* && =está en silencio	
+Más de lo que ya no suena	D	quita el beat en el verso >> un poco mas	* && =está en silencio	
+No llega a las notas	S	no llego a las notas agudas	? && =Cuánto && [Un tono] ^-: song\.change bájala un tono$	
+No llega a las notas	S	no llego a los agudos	? && =Cuánto && [Un tono] ^-: song\.change bájala un tono$	
+No llega a las notas	S	la cancion esta muy alta para mi voz	? && =Cuánto && [Un tono] ^-: song\.change bájala un tono$	
+No llega a las notas	D	no llego a las notas agudas	? && =Cuánto bajo la música	
+No llega a las notas	D	la cancion esta muy alta para mi voz	? && =Cuánto bajo la música	
+Una mezcla con algo	D	mezclala con la voz a -3	^-: producer\.auto none$ && ^Voz: track\.set_volume -3$ && ^-: master\.auto streaming$ && seguro	
+Una mezcla con algo	D	pon la voz a -3 y mezclala	^-: producer\.auto none$ && ^Voz: track\.set_volume -3$ && ^-: master\.auto streaming$ && seguro	
+Una mezcla con algo	D	dejala lista para spotify con la voz mas alta	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Una mezcla con algo	D	hazle una mezcla con mas voz	^-: producer\.auto none$ && ^-: track\.nudge_volume 2 d1$ && ^-: master\.auto streaming$ && seguro	
+Una mezcla con algo	D	masterizala con el bajo mas fuerte	^Bajo: track\.set_volume -2$ && ^-: master\.auto streaming$ && seguro	
+Una mezcla con algo	D	masterizala y sube el bajo	^Bajo: track\.set_volume -2$ && ^-: master\.auto streaming$ && seguro	
+Una mezcla con algo	D	hazle una mezcla	^-: producer\.auto streaming$ && seguro	
+Una mezcla con algo	D	haz una mezcla	^-: producer\.auto streaming$ && seguro	
+Una mezcla con algo	D	quiero una mezcla	^-: producer\.auto streaming$ && seguro	
+Una mezcla con algo	D	hazme la mezcla	^-: producer\.auto streaming$ && seguro	
+Que no suene	D	que no suene la guitarra	^Guitarra: track\.mute on$ && seguro	
+Que no suene	D	no quiero que suene la guitarra	^Guitarra: track\.mute on$ && seguro	
+Que no suene	D	no quiero oir la guitarra	^Guitarra: track\.mute on$ && seguro	
+Que no suene	D	que no se oiga la guitarra	^Guitarra: track\.mute on$ && seguro	
+Que no suene	D	que no suene tanto la guitarra	^Guitarra: track\.set_volume -7$ && seguro	
+Que no suene	D	no quiero que se oiga tanto la guitarra	^Guitarra: track\.set_volume -7$ && seguro	
+Que no suene	G	que no suene la guia	^Melodía de la voz: track\.mute on$ && seguro	
+Que no suene	G	no quiero oir la guia	^Melodía de la voz: track\.mute on$ && seguro	
+Bien alta, bien bajito	D	la voz bien alta	^Voz: track\.set_volume 2$ && seguro	
+Bien alta, bien bajito	D	la voz bien fuerte	^Voz: track\.set_volume 2$ && seguro	
+Bien alta, bien bajito	D	la voz bien arriba	^Voz: track\.set_volume 2$ && seguro	
+Bien alta, bien bajito	D	sube la voz, que no se oye	^Voz: track\.set_volume 2$ && seguro	
+Bien alta, bien bajito	D	la voz suena bien fuerte	^Voz: track\.set_volume -2$ && seguro	
+Bien alta, bien bajito	D	la voz muy alta	^Voz: track\.set_volume -2$ && seguro	
+Bien alta, bien bajito	D	el beat bien bajito	^Beat: track\.set_volume -5$ && seguro	
+Bien alta, bien bajito	D	con el beat bien bajito	^Beat: track\.set_volume -5$ && seguro	
+Bien alta, bien bajito	D	la voz llega un poco tarde	^Voz: clip\.move -30 ms$ && seguro	
+Bien alta, bien bajito	D	quita el puente, que no me gusta >> no, el final	^-: history\.undo $ && ^-: section\.delete Final$ && confirmar	
+La base, lo que dura la voz	B	haz que la base dure lo mismo que la voz	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	B	acorta la base a lo que dura la voz	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	A	que la musica acabe con la voz	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	A	la base es mas larga que la voz, cortala	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	A	que el beat dure lo que mi voz	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	J	que la instrumental dure lo mismo que mi voz	^-: beat\.fit_voice $ && seguro	
+La melodía de guía	G	quita la melodia esa que suena a la vez que mi voz	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	silencia la melodia de la voz	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	calla la melodia guia	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	quita la guia	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	quita el sinte ese que hace lo mismo que mi voz	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	no quiero que suene la melodia de guia	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	quita el pitido ese que me sigue cuando canto	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	quita la melodia que suena encima de mi voz	^Melodía de la voz: track\.mute on$ && seguro	
+La melodía de guía	G	quita la melodia	? && =Cuál de las dos && [La de guía] ^Melodía de la voz: track\.mute on$ && [La de la música] ^Melodía · Campana de cristal: track\.mute on$	
+La melodía de guía	G	quita la melodia, que me lia	? && =Cuál de las dos && [La de guía] ^Melodía de la voz: track\.mute on$ && [La de la música] ^Melodía · Campana de cristal: track\.mute on$	
+La melodía de guía	G	baja la melodia de la voz 3 db	^Melodía de la voz: track\.set_volume -12$ && seguro	
+La melodía de guía	G	quita la guia >> pon la guia otra vez	^Melodía de la voz: track\.mute off$ && seguro	
+La melodía de guía	G	sube la voz	^Voz principal: track\.set_volume 2$ && seguro	
+La melodía de guía	G	sube mi voz	^Voz principal: track\.set_volume 2$ && seguro	
+La melodía de guía	G	la voz no se oye	^Voz principal: track\.set_volume 2$ && seguro	
+La base, lo que dura la voz	A	la base dura mas que la voz	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	A	el beat sigue sonando cuando ya no canto	^-: beat\.fit_voice $ && seguro	
+La base, lo que dura la voz	A	el beat es mas largo que la voz, recortalo	^-: beat\.fit_voice $ && seguro	
+El ruido de una guitarra	B	la guitarra tiene mucho ruido	^Guitarra: track\.repair ruido$ && seguro	
+El ruido de una guitarra	B	quitale el ruido a la guitarra	^Guitarra: track\.repair ruido$ && seguro	
+El ruido de una guitarra	D	quita el ruido de la guitarra y de la voz	^Guitarra: track\.repair ruido$ && ^Voz: track\.repair ruido$ && seguro	
+El ruido de una guitarra	J	la guitarra tiene mucho ruido	? && =la toca el programa && [Quitar el ruido de Voz] ^Voz: track\.repair ruido$	
+La canto yo	S	quiero cantarla yo	? && =La grabas ahora && [Grabarla ahora] ^Voz principal: record\.arm $ + ^-: record\.toggle $ && [Ya la tengo: traerla] ^-: clip\.import $	
+La canto yo	S	que la cante yo	? && =La grabas ahora	
+La canto yo	G	la canto yo	? && =La grabas ahora	
+La canto yo	S	dejame cantarla a mi	? && =La grabas ahora	
+La canto yo	S	el segundo verso lo canto yo	? && [Grabar ahora Verso 2] ^-: section\.go Verso 2$ + ^Voz principal: record\.arm $ + ^-: record\.toggle $	
+La canto yo	S	cantamela a mi	^-: song\.sing $ && seguro	
+La canto yo	G	la canto yo >> ahora	^Voz principal: record\.arm $ && ^-: record\.toggle $ && seguro	
+La canto yo	G	la canto yo >> ya la tengo	^-: clip\.import $ && seguro	
+La canto yo	V	ya la tengo grabada	^-: clip\.import $ && seguro	
+La canto yo	J	ya tengo la voz grabada	^-: clip\.import $ && seguro	
+La canto yo	G	la tengo grabada en un wav	^-: clip\.import $ && seguro	

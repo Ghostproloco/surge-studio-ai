@@ -756,6 +756,37 @@ TEST(cancion_cambiar_la_musica) {
     CHECK(same.parts[0].lines == plain.parts[0].lines && same.beat == plain.beat);
 }
 
+// «Sin batería en los versos y con más violines»: la batería calla en los versos y suena en los estribillos. Antes se iba de toda la canción, y con ella los versos.
+TEST(cancion_callar_la_bateria_en_los_versos) {
+    using beat::Part, beat::SectionKind;
+    const std::set<Part> drums = {Part::Kick, Part::Snare, Part::Hats, Part::Perc};
+    for (const char* key : {"reggaeton", "trap", "pop"}) {
+        const Song s = song::compose(ask(letra(key), 5));
+        CHECK(s.ok);
+        const beat::BeatRequest music = musicOf(s);
+        for (const char* t : {"sin batería en los versos y con más violines", "quita la batería en las estrofas"}) {
+            const beat::ParsedRequest q = beat::parseRequest(t, &music, 5);
+            const Song b = recompose(withMusic(s, q.request), s);
+            CHECK(b.ok && q.notUnderstood.empty() && b.sections == s.sections && b.parts == s.parts && b.bpm == s.bpm && b.key == s.key);
+            const beat::BeatPlan was = beat::compose(s.beat), now = beat::compose(b.beat);
+            for (const beat::PartPlan& p : was.parts) {
+                if (!drums.count(p.part)) continue;
+                const beat::PartPlan* const x = now.find(p.part);
+                for (size_t i = 0; i < was.sections.size(); ++i) {
+                    if (was.sections[i].kind == SectionKind::Verse) CHECK(!x || x->notes[i].empty());
+                    else CHECK(x && x->notes[i] == p.notes[i]);
+                }
+            }
+            for (const Part x : beat::changedParts(s.beat, b.beat)) CHECK(drums.count(x) || std::string(t).find("violines") != std::string::npos);
+            // Se guarda con la canción, y el cambio de después no la devuelve.
+            const beat::BeatRequest again = musicOf(b);
+            CHECK(again.spots.size() == 1);
+            const Song c = recompose(withMusic(b, beat::parseRequest("más lenta", &again, 6).request), b);
+            CHECK(c.ok && c.beat.spots == b.beat.spots);
+        }
+    }
+}
+
 // Pedirla más lenta, más alta o para otra voz es pedir la misma canción: la melodía no cambia. Con otro ambiente cambian los
 // acordes, pero cada verso se sigue diciendo igual.
 TEST(cancion_la_misma_a_otro_tempo_altura_o_voz) {

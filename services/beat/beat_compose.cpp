@@ -1,9 +1,11 @@
 // De la peticion al plan: paleta de sonidos, partes, transiciones y el pulso de cada genero.
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #include "services/beat/beat_internal.h"
 
@@ -514,9 +516,8 @@ std::string titleOf(const BeatPlan& p, const Palette& palette) {
     return t;
 }
 
-}  // namespace
-
-BeatPlan compose(const BeatRequest& request) {
+// La instrumental entera, con el mismo carácter para todos. 'same': la misma canción (partes, tempo, tono y acordes), que solo va a cambiar de carácter.
+BeatPlan composeWhole(const BeatRequest& request, const BeatPlan* same) {
     BeatPlan p;
     p.request = request;
     const GenreDef& g = genreDef(request.genre);
@@ -539,9 +540,15 @@ BeatPlan compose(const BeatRequest& request) {
     if (pal.arp) pal.arpStyle = styleFor(pal.arp, picked.arpStyle, Part::Arp, g);
     Ctx c{p, g, pal, request, p.barTicks(), kTicksPerBeat / 4, 16, 0xFFF, {}, 72};
     c.steps = c.bar / c.step;
-    p.sections = planForm(request, g, p.bpm);
-    pickHarmony(c);
-    planMoves(c);
+    if (same) {
+        p.sections = same->sections, p.scale = same->scale, p.key = same->key, p.chords = same->chords, p.chordTicks = same->chordTicks;
+        c.mask = pitch::scaleMask(p.scale, p.key);
+        c.voicings = compose::voiceLead(p.chords, 4, 52, 74);
+    } else {
+        p.sections = planForm(request, g, p.bpm);
+        pickHarmony(c);
+        planMoves(c);
+    }
     addParts(c, slots);
     placeLead(c);
     composeDrums(c);
@@ -563,6 +570,124 @@ BeatPlan compose(const BeatRequest& request) {
     p.request.mode = p.scale == pitch::Scale::Major ? 1 : 2;
     p.request.palette = int(&picked - g.palettes.data());
     p.title = titleOf(p, picked);
+    return p;
+}
+
+// Más fuerza o menos en una sola parte: lo flojo sube más que lo fuerte, y al revés; la pista entera, un poco; y la batería y el bajo, con más pegada.
+void press(PartPlan& x, int energy) {
+    if (energy == 0) return;
+    const InstrumentInfo& info = instrumentInfo(x.type);
+    for (int i = 0; i < info.numParams; ++i)
+        if (std::strcmp(info.params[i].key, "punch") == 0 || std::strcmp(info.params[i].key, "drive") == 0)
+            x.params[size_t(i)] = std::clamp(x.params[size_t(i)] + (energy > 0 ? 14.0f : 8.0f) * float(energy), info.params[i].min, info.params[i].max);
+    const float k = energy > 0 ? 1 - 0.32f * float(energy) : 1 + 0.17f * float(energy);
+    for (std::vector<Note>& v : x.notes)
+        for (Note& n : v) n.velocity = std::clamp(int(std::lround(energy > 0 ? 127 - float(127 - n.velocity) * k : float(n.velocity) * k)), 1, 127);
+    x.targetLufs += 1.2f * float(energy);
+}
+
+size_t notesIn(const PartPlan& x) {
+    size_t n = 0;
+    for (const std::vector<Note>& v : x.notes) n += v.size();
+    return n;
+}
+// «Con menos notas», y al escribirla otra vez salen las mismas: se van las que caen entre tiempo y tiempo, una sí y otra no.
+void thin(PartPlan& x) {
+    for (std::vector<Note>& v : x.notes) {
+        int last = -1;
+        bool out = false;
+        std::erase_if(v, [&](const Note& n) {
+            const int inside = n.start % kTicksPerBeat;
+            if (inside < 70 || inside > kTicksPerBeat - 70) return false;
+            if (n.start != last) out = !out, last = n.start;   // un acorde se va entero
+            return out;
+        });
+    }
+}
+
+}  // namespace
+
+bool spotHere(const BeatSpot& r, const std::vector<SectionPlan>& all, size_t section) {
+    const SectionPlan& s = all[section];
+    if (s.kind != r.where) return false;
+    if (r.nth < 0) return std::none_of(all.begin() + long(section) + 1, all.end(), [&](const SectionPlan& x) { return x.kind == s.kind; });
+    return r.nth == 0 || s.nth == r.nth - 1;
+}
+bool spotNames(const BeatSpot& r, const PartPlan& x) {
+    return std::find(r.parts.begin(), r.parts.end(), x.part) != r.parts.end() || std::any_of(r.sounds.begin(), r.sounds.end(), [&](Sound s) {
+        if (soundDef(s).presets[0]) return sameFamily(s, soundOfPreset(x.preset.c_str()));
+        const bool piece = s >= Sound::Congas && s <= Sound::OpenHats;   // congas, palmas... van en la pista de otros: esa no calla entera
+        return x.part == soundDef(s).parts[0] && (!piece || r.who != BeatSpot::Quiet);
+    });
+}
+
+BeatPlan compose(const BeatRequest& request) {
+    if (request.touches.empty() && request.spots.empty()) return composeWhole(request, nullptr);
+    BeatRequest bare = request;
+    bare.touches.clear();
+    bare.spots.clear();
+    BeatPlan p = composeWhole(bare, nullptr);
+    const BeatPlan base = p;
+    const auto partIn = [](BeatPlan& q, Part part) -> PartPlan* {
+        const auto it = std::find_if(q.parts.begin(), q.parts.end(), [&](const PartPlan& x) { return x.part == part; });
+        return it == q.parts.end() ? nullptr : &*it;
+    };
+    // La que tiene su propio carácter se escribe otra vez con él, sobre la misma canción. Las demás ni se enteran.
+    std::vector<char> done(request.touches.size(), 0);
+    for (size_t i = 0; i < request.touches.size(); ++i) {
+        if (done[i]) continue;
+        const BeatTouch t = request.touches[i];
+        BeatRequest own = base.request;
+        if (t.mood != Mood::None) own.mood = t.mood, own.mood2 = Mood::None;
+        const auto more = [](int& v, int by) { v = std::clamp(v + by, -2, 2); };
+        more(own.energy, t.energy), more(own.density, t.density), more(own.bass, t.bass), more(own.bright, t.bright);
+        if (t.seed) own.seeds.harmony = mixSeed(t.seed, 1), own.seeds.melody = mixSeed(t.seed, 2), own.seeds.drums = mixSeed(t.seed, 3), own.seeds.bass = mixSeed(t.seed, 4);
+        BeatPlan with = composeWhole(own, &base);
+        for (size_t k = i; k < request.touches.size(); ++k) {
+            BeatTouch u = request.touches[k];
+            u.part = t.part;
+            if (!(u == t)) continue;
+            done[k] = 1;
+            PartPlan *mine = partIn(p, request.touches[k].part), *next = partIn(with, request.touches[k].part);
+            if (!mine || !next) continue;
+            const size_t was = notesIn(*mine);
+            *mine = std::move(*next);
+            if (t.density < 0 && t.mood == Mood::None && notesIn(*mine) * 10 > was * 9) thin(*mine);
+            press(*mine, t.energy);
+        }
+    }
+    // Quién suena en cada sitio. Al que tiene que sonar donde descansaba se le escribe lo suyo.
+    const BeatPlan loud = p;
+    std::unique_ptr<BeatPlan> awake;
+    for (const BeatSpot& r : request.spots) {
+        if (r.who == BeatSpot::Only && std::none_of(p.parts.begin(), p.parts.end(), [&](const PartPlan& x) { return spotNames(r, x); })) continue;   // no hay quien se quede
+        for (size_t i = 0; i < p.sections.size(); ++i) {
+            if (!spotHere(r, p.sections, i)) continue;
+            for (PartPlan& x : p.parts) {
+                const bool named = spotNames(r, x);
+                if (r.who == BeatSpot::Quiet) {
+                    if (named) x.notes[i].clear();
+                    else if (x.inDrumBus) std::erase_if(x.notes[i], [&](const Note& n) { return std::find(r.sounds.begin(), r.sounds.end(), pieceSound(n.pitch)) != r.sounds.end(); });
+                    continue;
+                }
+                if (!named) {
+                    if (r.who == BeatSpot::Only) x.notes[i].clear();
+                    continue;
+                }
+                x.notes[i] = loud.find(x.part)->notes[i];
+                if (std::any_of(x.notes[i].begin(), x.notes[i].end(), [&](const Note& n) { return n.start < p.barTicks(); })) continue;
+                if (!awake) {
+                    BeatRequest q = base.request;
+                    q.spots = request.spots;
+                    awake = std::make_unique<BeatPlan>(composeWhole(q, &base));
+                }
+                if (const PartPlan* y = partIn(*awake, x.part)) x.notes[i] = y->notes[i];
+            }
+        }
+    }
+    std::erase_if(p.parts, [](const PartPlan& x) { return std::all_of(x.notes.begin(), x.notes.end(), [](const auto& v) { return v.empty(); }); });
+    p.request.touches = request.touches;
+    p.request.spots = request.spots;
     return p;
 }
 

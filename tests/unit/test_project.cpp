@@ -19,6 +19,8 @@ static Project sampleProject(MediaPool& pool, const fs::path& audioFile) {
     p.name = "Da otra vuelta (prueba sintética)";
     p.bpm = 90.15;
     p.key = "C#m";
+    p.heardKey = "C#m";
+    p.heardBpm = 90.15;
     p.sampleRate = 48000;
     auto buf = sine(2, 48000, 48000, 220, 0.5f);
     std::string err;
@@ -63,6 +65,7 @@ TEST(proyecto_guardar_y_abrir_conserva_todo) {
     CHECK(q.name == p.name);
     CHECK(q.bpm == p.bpm);
     CHECK(q.key == "C#m");
+    CHECK(q.heardKey == "C#m" && q.heardBpm == 90.15);   // sigue sin haberlos elegido nadie
     CHECK(q.tracks.size() == 2);
     CHECK(q.tracks[0].name == "Voz principal ñ");
     CHECK(q.tracks[0].role == TrackRole::LeadVocal);

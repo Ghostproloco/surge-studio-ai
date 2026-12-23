@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <utility>
 
 #include "dsp/pitch/pitch.h"
 #include "dsp/pitch/psola.h"
@@ -279,6 +281,7 @@ public:
 protected:
     void onReset() override {
         hp_.clear();
+        keyHp_.clear();
         shelf_.clear();
         det_ = 0;
         gs_ = 0;
@@ -290,6 +293,9 @@ protected:
         std::memcpy(nb.z1, hp_.z1, sizeof nb.z1);
         std::memcpy(nb.z2, hp_.z2, sizeof nb.z2);
         hp_ = nb;
+        std::memcpy(nb.z1, keyHp_.z1, sizeof nb.z1);
+        std::memcpy(nb.z2, keyHp_.z2, sizeof nb.z2);
+        keyHp_ = nb;
         if (freq_ != v[DsFreq]) {
             freq_ = v[DsFreq];
             if (shelfDb_ != 0.0f) designShelf(shelfDb_);
@@ -320,7 +326,8 @@ protected:
         float minG = 0.0f;
         for (int i = 0; i < n; ++i) {
             const float hl = hp_.tick(L[i], 0), hr = hp_.tick(R[i], 1);
-            det_ = std::max(std::max(std::fabs(hl), std::fabs(hr)), det_ * detRel_);
+            const float kl = scL_ ? keyHp_.tick(scL_[i], 0) : hl, kr = scL_ ? keyHp_.tick(scR_[i], 1) : hr;
+            det_ = std::max(std::max(std::fabs(kl), std::fabs(kr)), det_ * detRel_);
             const float over = linDb(det_) - thr_;
             const float target = over > 0.0f ? -std::min(range_, over) : 0.0f;
             gs_ = target < gs_ ? atk_ * gs_ + (1.0f - atk_) * target : rel_ * gs_ + (1.0f - rel_) * target;
@@ -346,7 +353,7 @@ protected:
     }
 
 private:
-    Biquad hp_, shelf_;
+    Biquad hp_, keyHp_, shelf_;
     float shelfDb_ = 0, freq_ = 0;
     float det_ = 0, gs_ = 0, detRel_ = 0, atk_ = 0, rel_ = 0;
     float thr_ = -30, range_ = 8;
@@ -728,6 +735,7 @@ protected:
             mid_[c] = 0.0f;
             x1_[c] = y1_[c] = 0.0f;
         }
+        whole_.reset();
         count_ = 0;
         w2_ = 0;
     }
@@ -761,6 +769,11 @@ protected:
             default: return std::tanh(x);                // suave
         }
     }
+    // La muestra 'x' es una parte de 'k': lleva la ganancia que la curva le da a la entera.
+    inline float share(float x, float k) const {
+        if (std::fabs(k) > 1e-4f) return x * (shape(k) / k);
+        return x * (curve_ == 2 ? 1.0f - std::tanh(0.2f) * std::tanh(0.2f) : 1.0f);  // la pendiente en el centro
+    }
     // Una muestra de un canal por el camino del modo actual; sale con kSatLatency de retraso.
     inline float wet(int c, float x) {
         x *= drive_;
@@ -788,12 +801,47 @@ protected:
         }
         return dn1_[c].push(o[0], o[1]);
     }
+    // Lo mismo para una parte suelta, con la senal entera al lado. Solo al exportar: ahi se puede reservar memoria.
+    struct Whole {
+        HalfbandUp<79> up1[2] = {{kHb1}, {kHb1}};
+        HalfbandUp<27> up2[2] = {{kHb2}, {kHb2}};
+        float mid[2] = {0, 0};
+        std::vector<float> in[2];
+    };
+    float wetShare(int c, float x, float k) {
+        Whole& w = *whole_;
+        if (os_ == 0) {
+            const int64_t idx = count_ - kSatLatency;
+            return idx >= 0 ? share(in_[c][size_t(idx & dMask_)] * drive_, w.in[c][size_t(idx & dMask_)] * drive_) : 0.0f;
+        }
+        float u[2], v[2];
+        up1_[c].push(x * drive_, u[0], u[1]);
+        w.up1[c].push(k * drive_, v[0], v[1]);
+        if (os_ == 1) {
+            wet2_[c][size_t(w2_)] = dn1_[c].push(share(u[0], v[0]), share(u[1], v[1]));
+            return wet2_[c][size_t((w2_ + 64 - 7) & 63)];
+        }
+        float o[2];
+        for (int j = 0; j < 2; ++j) {
+            const float u2 = std::exchange(mid_[c], u[j]), v2 = std::exchange(w.mid[c], v[j]);
+            float p, q, kp, kq;
+            up2_[c].push(u2, p, q);
+            w.up2[c].push(v2, kp, kq);
+            o[j] = dn2_[c].push(share(p, kp), share(q, kq));
+        }
+        return dn1_[c].push(o[0], o[1]);
+    }
     void run(float* L, float* R, int n) override {
+        if (scL_ && !whole_) {
+            whole_ = std::make_unique<Whole>();
+            for (auto& r : whole_->in) r.assign(size_t(dMask_) + 1, 0.0f);
+        }
         for (int i = 0; i < n; ++i) {
             const size_t w = size_t(count_ & dMask_);
             in_[0][w] = L[i];
             in_[1][w] = R[i];
-            float wl = wet(0, L[i]), wr = wet(1, R[i]);
+            if (scL_) whole_->in[0][w] = scL_[i], whole_->in[1][w] = scR_[i];
+            float wl = scL_ ? wetShare(0, L[i], scL_[i]) : wet(0, L[i]), wr = scL_ ? wetShare(1, R[i], scR_[i]) : wet(1, R[i]);
             if (curve_ == 2) {  // valvula: bloqueo de continua (10 Hz) a la frecuencia base
                 const float ol = wl - x1_[0] + dcR_ * y1_[0];
                 x1_[0] = wl;
@@ -825,6 +873,7 @@ private:
     HalfbandDown<79> dn1_[2];
     HalfbandUp<27> up2_[2];
     HalfbandDown<27> dn2_[2];
+    std::unique_ptr<Whole> whole_;
 };
 
 // ---------------------------------------------------------------------------
@@ -846,13 +895,13 @@ protected:
         float minG = 1.0f;
         for (int i = 0; i < n; ++i) {
             const float l = L[i] * in_, r = R[i] * in_;
-            const float a = std::max(std::fabs(l), std::fabs(r));
+            const float a = scL_ ? std::max(std::fabs(scL_[i]), std::fabs(scR_[i])) * in_ : std::max(std::fabs(l), std::fabs(r));
             g_ = 1.0f - (1.0f - g_) * rel_;  // recuperacion
             if (a * g_ > ceil_) g_ = ceil_ / a;
             minG = std::min(minG, g_);
-            // El recorte final solo absorbe el redondeo de coma flotante.
-            L[i] = std::clamp(l * g_, -ceil_, ceil_);
-            R[i] = std::clamp(r * g_, -ceil_, ceil_);
+            // El recorte final solo absorbe el redondeo de coma flotante. Una parte suelta puede pasarse: la que no se pasa es la suma.
+            L[i] = scL_ ? l * g_ : std::clamp(l * g_, -ceil_, ceil_);
+            R[i] = scL_ ? r * g_ : std::clamp(r * g_, -ceil_, ceil_);
         }
         reportGr(linDb(minG));
     }

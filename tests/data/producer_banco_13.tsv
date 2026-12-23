@@ -1,0 +1,931 @@
+# Otras maneras de decir lo mismo que en el banco 12, para que no valga solo tal como lo escribió quien lo probó: más faltas, a medias, seguidas unas de otras, y la jerga de cada sitio.
+Otras	V	hazme un beat >> trap	^-: beat\.create hazme una base de trap$ && seguro	
+Otras	V	hazme un beat >> regueton	^-: beat\.create hazme una base de regueton$ && seguro	
+Otras	V	hazme un beat >> trap oscuro a 140 con campanas	^-: beat\.create hazme una base de trap oscuro a 140 con campanas$ && seguro	
+Otras	J	cambiale el tono >> dos semitonos	^-: project\.transpose 2$ && seguro	
+Otras	J	quiero que tenga mas bajos el beat	^Bajo · 808 limpio: track\.set_volume -8$ && seguro	
+Otras	J	dale mas bajos	^Bajo · 808 limpio: track\.set_volume -8$ && seguro	
+Otras	J	metele mas bajo	^Bajo · 808 limpio: track\.set_volume -8$ && seguro	
+Otras	J	que el beat parta	^Bombo: tone\.shape pegada 2$ && ^Bajo · 808 limpio: tone\.shape pegada 2$ && ^Caja y palmas: tone\.shape pegada 2$ && ^Charles: tone\.shape pegada 2$ && seguro	
+Otras	J	deja solo la voz >> vuelve a poner la musica	^Voz: track\.solo off$ && seguro	
+Otras	J	deja solo la voz >> vuelve a poner todo	^Voz: track\.solo off$ && seguro	
+Otras	J	deja solo la voz >> pon todo	^Voz: track\.solo off$ && seguro	
+Otras	J	deja solo la voz >> ahora que suene todo	^Voz: track\.solo off$ && seguro	
+Otras	J	deja solo la voz >> ahora vuelve a poner lo demas	^Voz: track\.solo off$ && seguro	
+Otras	D	hazme un beat de regueton que pegue con la voz	^-: beat\.create hazme un beat de regueton$ && seguro	
+Otras	D	ya tengo la voz ahora hazme el beat de trap	^-: beat\.create hazme el beat de trap$ && seguro	
+Otras	J	metele un bajo mas gordo	^Bajo · 808 limpio: tone\.shape cuerpo 2$ && seguro	
+Otras	I	metele un bajo mas gordo	^-: beat\.create con 808 y mas bajo$ && seguro	
+Otras	J	quitale el piano y ponle guitarra	^-: beat\.create sin piano con guitarra$ && seguro	
+Otras	J	quita la campana y ponle guitarra	^-: beat\.create sin campana con guitarra$ && seguro	
+Otras	J	quita el metronomo	^-: record\.metronome off$ && seguro	
+Otras	J	quita el bucle	^-: transport\.loop off$ && seguro	
+Otras	J	quita el loop	^-: transport\.loop off$ && seguro	
+Otras	J	satura	^-: mixer\.master_volume -3$ && seguro	
+Otras	D	satura	^-: mixer\.master_volume -3$ && seguro	
+Otras	D	suena bien	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	se puede subir a spotify asi	^-: producer\.listen todo$ && seguro	
+Otras	D	abreme mi temazo	^-: project\.open\s*$ && seguro	
+Otras	D	abre otra cancion	^-: project\.open\s*$ && seguro	
+Otras	D	exportala en mp3 >> y donde esta el archivo	^-: project\.where\s*$ && seguro	
+Otras	D	exportala en mp3 >> donde esta el mp3	^-: project\.where\s*$ && seguro	
+Otras	D	sube la voz >> baja el beat >> dejala como estaba al principio	^-: producer\.undo_all\s*$ && confirmar	
+Otras	D	sube la voz >> quita todos los cambios	^-: producer\.undo_all\s*$ && confirmar	
+Otras	D	quita todos los cambios	? && =Yo no he cambiado nada en esta canción, así && [Sí, deshazlo] ^-: history\.undo\s*$ && [Elegirlo en el historial] ^-: view\.history\s*$	
+Otras	D	quita lo de la voz	? && =Qué quito de «Voz»\? && [Los efectos] ^Voz: fx\.remove todos$ && [Que no suene] ^Voz: track\.mute on$ && [Lo último que se ha hecho] ^-: history\.undo\s*$	
+Otras	D	sube la voz >> quita lo de la voz	^-: history\.undo\s*$ && seguro	
+Otras	D	sube el beat >> quita lo de la voz	? && =Qué quito de «Voz»\? && [Los efectos] ^Voz: fx\.remove todos$ && [Que no suene] ^Voz: track\.mute on$ && [Lo último que se ha hecho] ^-: history\.undo\s*$	
+Otras	D	dale play >> callate	^-: transport\.stop\s*$ && seguro	
+Otras	D	cierra la cancion	^-: project\.close\s*$ && confirmar	
+Otras	D	has subido la voz?	* && =No, eso no lo he hecho\.	
+Otras	D	sube la voz >> has subido la voz?	* && =Sí:	
+Otras	D	sube la voz >> la subiste?	* && =Sí:	
+Otras	D	sube la voz >> has bajado la voz?	* && =No, eso no lo he hecho\.	
+Otras	D	masteriza la cancion >> ya la masterizaste?	* && =Sí:	
+Otras	D	ya la masterizaste?	* && =No, eso no lo he hecho\.	
+Otras	D	quita el ruido de la voz >> le has quitado el ruido?	* && =Sí:	
+Otras	D	le has quitado el ruido?	* && =No, eso no lo he hecho\.	
+Otras	D	cuanto subo la voz	^-: producer\.listen pista$ && seguro	
+Otras	D	cuanto le subo a la voz?	^-: producer\.listen pista$ && seguro	
+Otras	D	sube la voz >> que has cambiado	* && =Esto es lo último que he hecho:	
+Otras	D	sube la voz >> deshaz >> que has cambiado	* && =Todavía no he tocado nada\.	
+Otras	D	sube la voz >> baja el beat >> que le has hecho a la voz	* && =Esto es lo último que he hecho en «Voz»:	
+Otras	D	baja el beat y no toques la voz	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	sube el beat pero no toques la voz	^Beat: track\.set_volume -1$ && seguro	
+Otras	D	dale brillo a la guitarra y a la voz no le hagas nada	^Guitarra: tone\.shape brillo 2$ && seguro	
+Otras	D	vuelve a escuchar la cancion	^-: producer\.listen todo$ && seguro	
+Otras	D	escucha la cancion >> escuchala otra vez	^-: producer\.listen todo$ && seguro	
+Otras	D	escucha la cancion >> escucha la cancion otra vez	^-: producer\.listen todo$ && seguro	
+Otras	D	baja el volumen general 2,5 dB y exportala en mp3	^-: mixer\.master_volume -2\.5$ && ^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	masteriza la cancion y exportala en mp3	^-: master\.auto streaming$ && ^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	abre voz inteligente	^-: view\.vocal\s*$ && seguro	
+Otras	D	el coro va mas alto que la estrofa	^-: section\.gain_all -1\.5 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	la estrofa mas baja que el estribillo	^-: section\.gain_all -1\.5 Verso\|Verso 2$ && seguro	
+Otras	D	que rompa la discoteca	^-: producer\.auto loud$ && seguro	
+Otras	D	mezcla sin tocar la voz	? && =La mezcla automática coloca todas las pistas && [Mezclarla entera] ^-: producer\.auto streaming$ && [Solo masterizar] ^-: master\.auto streaming$ && [Dime qué falla] ^-: producer\.listen todo$	
+Otras	D	masteriza sin tocar el bajo	? && =El mastering se hace sobre la canción entera && [Masterizarla] ^-: master\.auto streaming$	
+Otras	D	que hace un compresor	* && =El compresor baja lo que suena más fuerte, && [Ponérselo a la voz] ^Voz: fx\.add compressor$	
+Otras	D	que es un bus	* && =Un bus junta varias pistas para subirlas, && [Crear uno de reverb] ^-: bus\.create reverb$	
+Otras	D	que es el autotune	* && =El autotune lleva cada nota a la más cercana && [Afinar la voz] ^Voz: fx\.add tune$	
+Otras	D	la voz no esta baja	* && =Vale, eso se queda como está\.	
+Otras	D	no hay ruido	* && =Vale, eso se queda como está\.	
+Otras	D	el beat no tapa la voz	* && =Vale, eso se queda como está\.	
+Otras	D	que no haya ruido	^Voz: track\.repair ruido$ && seguro	
+Otras	D	que el beat no tape la voz	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	la voz no pega con el beat	^-: producer\.auto streaming$ && seguro	
+Otras	D	suena apagado	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	mas brillante	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	ponle piano	? && =Ya hay una pista «Piano»\. ¿La subo, o pongo && [Subirla] ^Piano: track\.set_volume -4$ && [Otra pista de piano] ^-: track\.create_instrument piano$ && [Oír la que hay] ^Piano: track\.solo on$	
+Otras	D	echale mas bajos	^Bajo: track\.set_volume -2$ && seguro	
+Otras	D	metele mas bajos al beat	^Beat: tone\.shape graves 2$ && seguro	
+Otras	D	quiero que el beat tenga mas bajo	^Beat: tone\.shape graves 2$ && seguro	
+Otras	D	le faltan bajos al beat	^Beat: tone\.shape graves 2$ && seguro	
+Otras	D	que tenga mas bajos la cancion	^-: tone\.master graves 2$ && seguro	
+Otras	D	necesita mas bajos	^Bajo: track\.set_volume -2$ && seguro	
+Otras	D	tiene muchos bajos	^-: tone\.master graves -2$ && seguro	
+Otras	D	tiene demasiados bajos	^-: tone\.master graves -2$ && seguro	
+Otras	D	quitale bajos	^-: tone\.master graves -2$ && seguro	
+Otras	D	menos bajos	^Bajo: track\.set_volume -6$ && seguro	
+Otras	D	bajale los bajos a la voz	^Voz: tone\.shape graves -2$ && seguro	
+Otras	D	los dobles mas bajos	^Dobles: track\.set_volume -10$ && seguro	
+Otras	D	pon los coros mas bajos	^Coros: track\.set_volume -8$ && seguro	
+Otras	D	quiero los coros mas bajos	^Coros: track\.set_volume -8$ && seguro	
+Otras	D	los coros estan muy bajos	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	suenan muy bajos los coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	ponlos mas bajos	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	ponla mas baja	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	la voz mas bajo	^Voz: track\.set_volume -2$ && seguro	
+Otras	D	pon el beat mas bajo	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	que suene mas bajo el beat	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	dale mas bajo al beat	^Beat: tone\.shape graves 2$ && seguro	
+Otras	D	con mas bajo	^Bajo: track\.set_volume -2$ && seguro	
+Otras	D	no te pillo	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	no me entero de nada	? && =Depende de lo que tengas: && [Tengo una letra] ^-: song\.open\s*$ && [Tengo un beat o una voz] ^-: clip\.import\s*$ && [Ya está grabada] ^-: producer\.auto streaming$	
+Otras	D	no entendi	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	no he entendido lo que has dicho	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	explicamelo mejor	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	que quieres decir con eso	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	a que te refieres	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	sube la voz >> no entiendo	* && =Lo último que he hecho en la canción es esto: && [Deshacerlo] ^-: history\.undo\s*$ && [Escuchar cómo está] ^-: producer\.listen todo$	
+Otras	D	hazme un beat >> no entiendo	? && =Te preguntaba esto: ¿De qué estilo la && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+Otras	D	masteriza la cancion >> que es eso	* && =El mastering es el último paso: iguala el && [Masterizar] ^-: master\.auto streaming$	
+Otras	D	ponle un compresor a la voz >> y eso que es	* && =El compresor baja lo que suena más fuerte, && [Ponérselo a la voz] ^Voz: fx\.add compressor$	
+Otras	D	que el bajo parta	^Bajo: tone\.shape pegada 2$ && seguro	
+Otras	D	que parta la pista	^-: producer\.auto loud$ && seguro	
+Otras	D	que lo parta todo	^-: producer\.auto loud$ && seguro	
+Otras	D	parte el beat por golpes	^Beat: edit\.split_transients\s*$ && seguro	
+Otras	D	mezcla todo menos la voz	? && =La mezcla automática coloca todas las pistas && [Mezclarla entera] ^-: producer\.auto streaming$ && [Solo masterizar] ^-: master\.auto streaming$ && [Dime qué falla] ^-: producer\.listen todo$	
+Otras	D	mezclala sin tocar los coros	? && =La mezcla automática coloca todas las pistas && [Mezclarla entera] ^-: producer\.auto streaming$ && [Solo masterizar] ^-: master\.auto streaming$ && [Dime qué falla] ^-: producer\.listen todo$	
+Otras	D	haz la mezcla pero no toques la voz	? && =La mezcla automática coloca todas las pistas && [Mezclarla entera] ^-: producer\.auto streaming$ && [Solo masterizar] ^-: master\.auto streaming$ && [Dime qué falla] ^-: producer\.listen todo$	
+Otras	D	masteriza pero sin tocar la voz	? && =El mastering se hace sobre la canción entera && [Masterizarla] ^-: master\.auto streaming$	
+Otras	D	el beat no tapa nada	* && =Vale, eso se queda como está\.	
+Otras	D	los coros no se comen la voz	* && =Vale, eso se queda como está\.	
+Otras	D	la voz no suena mal	* && =Vale, eso se queda como está\.	
+Otras	D	la voz no esta apagada	* && =Vale, eso se queda como está\.	
+Otras	D	no se oye ruido	* && =Vale, eso se queda como está\.	
+Otras	D	la voz no esta muy alta	* && =Vale, eso se queda como está\.	
+Otras	D	la voz no esta alta	? && =La subo, o así está bien\? && [Subir «Voz»] ^Voz: track\.set_volume 2$	
+Otras	D	la voz no se oye	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	no se entiende la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	baja el piano pero la voz no la toques	^Piano: track\.set_volume -8$ && seguro	
+Otras	D	sube todo pero no toques la voz	^-: track\.nudge_volume 2 d2\|d3\|d4\|d5\|d6\|d7$ && seguro	
+Otras	D	sube la guitarra y deja la voz como esta	^Guitarra: track\.set_volume -3$ && seguro	
+Otras	D	ponle eco a los coros pero no a la voz	^Coros: fx\.add delay$ && seguro	
+Otras	D	hazme un dembow para mi voz	^-: beat\.create hazme un dembow$ && seguro	
+Otras	D	quiero una base de trap para esta voz	^-: beat\.create quiero una base de trap$ && seguro	
+Otras	D	hazme musica para esta voz	? && =De qué estilo\? La hago al tempo y al tono de && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+Otras	D	necesito una instrumental que vaya con mi voz	? && =De qué estilo\? La hago al tempo y al tono de && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+Otras	D	ya grabe la voz ahora hazme un beat de drill	^-: beat\.create hazme un beat de drill$ && seguro	
+Otras	D	ponle un trap a mi voz	^-: beat\.create ponle un trap$ && seguro	
+Otras	D	ya se puede sacar	^-: producer\.listen todo$ && seguro	
+Otras	D	la puedo publicar asi	^-: producer\.listen todo$ && seguro	
+Otras	D	se puede subir a tiktok ya	^-: producer\.listen todo$ && seguro	
+Otras	D	ya esta para publicar?	^-: producer\.listen todo$ && seguro	
+Otras	D	esta lista para publicar?	^-: producer\.listen todo$ && seguro	
+Otras	D	esta terminada	* && =¡Bien! ¿Qué hago con ella\? && [Escucharla antes, por si acaso] ^-: producer\.listen todo$ && [Sacarla en MP3] ^-: render\.export mp3$ + ^-: render\.run\s*$ && [Dejarla lista para Spotify] ^-: producer\.auto streaming$	
+Otras	D	ya la tengo lista	* && =¡Bien! ¿Qué hago con ella\? && [Escucharla antes, por si acaso] ^-: producer\.listen todo$ && [Sacarla en MP3] ^-: render\.export mp3$ + ^-: render\.run\s*$ && [Dejarla lista para Spotify] ^-: producer\.auto streaming$	
+Otras	D	que dure dos minutos y medio	^-: song\.cut 150 fin$ && seguro	
+Otras	D	dejala en 2 minutos	^-: song\.cut 120 fin$ && seguro	
+Otras	D	corta la cancion a los 2 minutos	^-: song\.cut 120 fin$ && seguro	
+Otras	D	quiero grabar otra vez la voz	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	D	vuelvo a grabar la voz	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	D	repetir la toma	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	D	apaga el metronomo	^-: record\.metronome off$ && seguro	
+Otras	D	quita el clic del metronomo	^-: record\.metronome off$ && seguro	
+Otras	D	deja solo la voz >> que vuelva todo	^Voz: track\.solo off$ && seguro	
+Otras	D	deja solo la voz >> vuelve a sonar todo	^Voz: track\.solo off$ && seguro	
+Otras	D	deja solo la voz >> ahora ponlo con todo	^Voz: track\.solo off$ && seguro	
+Otras	D	deja solo la voz >> pon lo demas	^Voz: track\.solo off$ && seguro	
+Otras	D	deja solo la voz >> ya esta	^Voz: track\.solo off$ && seguro	
+Otras	D	deja solo la voz >> ahora con el piano tambien	^Piano: track\.solo on$ && seguro	
+Otras	D	quita la voz >> ponla otra vez	^Voz: track\.mute off$ && seguro	
+Otras	D	quita la voz >> ahora todo	^Voz: track\.mute off$ && seguro	
+Otras	D	calla los coros >> ahora con los coros	^Coros: track\.mute off$ && seguro	
+Otras	D	silencia todo >> pon todo	^Voz: track\.mute off$ && ^Dobles: track\.mute off$ && ^Coros: track\.mute off$ && ^Beat: track\.mute off$ && ^Bajo: track\.mute off$ && ^Guitarra: track\.mute off$ && ^Piano: track\.mute off$ && seguro	
+Otras	D	que se oiga todo	* && =Ya suena todo: no hay ninguna pista en solo && [Reproducir] ^-: transport\.play\s*$	
+Otras	D	sube la voz >> escuchala de nuevo	^-: producer\.listen todo$ && seguro	
+Otras	D	sube la voz >> a ver como queda	^-: producer\.listen todo$ && seguro	
+Otras	D	sube la voz >> oyela y dime	^-: producer\.listen todo$ && seguro	
+Otras	D	escucha el beat	? && =Te digo cómo está «Beat», o la dejo sola && [Dime cómo está] ^-: producer\.listen pista$ && [Dejarla sola] ^Beat: track\.solo on$	
+Otras	D	escucha la guitarra a ver	? && =Te digo cómo está «Guitarra», o la dejo sola && [Dime cómo está] ^-: producer\.listen pista$ && [Dejarla sola] ^Guitarra: track\.solo on$	
+Otras	D	quiero escucharla	^-: transport\.play\s*$ && seguro	
+Otras	D	quiero escuchar la voz	^Voz: track\.solo on$ && seguro	
+Otras	D	ponmela otra vez	^-: transport\.seek 0$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	sube la voz >> como estaba	^-: history\.undo\s*$ && seguro	
+Otras	D	sube la voz >> devuelvelo	^-: history\.undo\s*$ && seguro	
+Otras	D	sube la voz >> quita lo que has hecho	^-: history\.undo\s*$ && seguro	
+Otras	D	sube la voz >> baja el beat >> dejala como al principio	^-: producer\.undo_all\s*$ && confirmar	
+Otras	D	sube la voz >> baja el beat >> quita todo lo que has hecho	^-: producer\.undo_all\s*$ && confirmar	
+Otras	D	sube la voz >> baja el beat >> deshazlo todo	^-: producer\.undo_all\s*$ && confirmar	
+Otras	D	sube la voz >> baja el beat >> como estaba al principio	^-: producer\.undo_all\s*$ && confirmar	
+Otras	D	quita la mezcla	^-: mixer\.reset\s*$ && confirmar	
+Otras	D	resetea la mezcla	^-: mixer\.reset\s*$ && confirmar	
+Otras	D	volver a empezar la mezcla	^-: mixer\.reset\s*$ && confirmar	
+Otras	D	quitale todos los efectos a la voz	^Voz: fx\.remove todos$ && seguro	
+Otras	D	hazme un beat >> uno de drill	^-: beat\.create una base de drill$ && seguro	
+Otras	D	hazme un beat >> de perreo	^-: beat\.create hazme una base de perreo$ && seguro	
+Otras	D	hazme un beat >> bachata	^-: beat\.create hazme una base de bachata$ && confirmar	
+Otras	D	hazme un beat >> que sea trap	^-: beat\.create hazme una base de trap$ && seguro	
+Otras	D	hazme un beat >> pues un reggaeton romantico	^-: beat\.create hazme una base de reggaeton romantico$ && seguro	
+Otras	D	hazme un beat >> algo triste	^-: beat\.create hazme una base triste$ && confirmar	
+Otras	D	hazme un beat >> lo que quieras	^-: beat\.create hazme una base de trap$ && seguro	
+Otras	D	hazme un beat >> el segundo	^-: beat\.create hazme una base de reggaetón$ && seguro	
+Otras	D	hazme un beat >> no	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	hazme un beat >> sube la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	hazme un beat >> con guitarra	^-: beat\.create hazme una base con guitarra$ && confirmar	
+Otras	D	hazme un beat >> tipo bad bunny	^-: beat\.create hazme una base tipo bad bunny$ && confirmar	
+Otras	D	sube la voz >> hazme un beat >> no	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	cambiale el tono >> un poco mas grave	^-: project\.transpose -1$ && seguro	
+Otras	D	cambiale el tono >> bajalo dos	^-: project\.transpose -2$ && seguro	
+Otras	D	cambiale el tono >> 3 semitonos abajo	^-: project\.transpose -3$ && seguro	
+Otras	D	cambiale el tono >> medio tono arriba	^-: project\.transpose 1$ && seguro	
+Otras	D	cambiale el tono >> un tono	^-: project\.transpose 2$ && seguro	
+Otras	D	cambia el tono de la voz >> dos	^Voz: clip\.pitch 2$ && seguro	
+Otras	D	cambia el tempo >> 100	^-: project\.set_tempo 100$ && seguro	
+Otras	D	cambia el tempo >> a 95	^-: project\.set_tempo 95$ && seguro	
+Otras	D	hazla mas corta >> en minuto y medio	^-: song\.cut 90 fin$ && seguro	
+Otras	D	hazla mas corta >> quita la estrofa	^-: section\.delete Verso$ && confirmar	
+Otras	D	hazla mas corta >> el silencio	^-: song\.trim_end\s*$ && seguro	
+Otras	D	ponle nombre a la cancion >> bailame lento	^-: project\.rename bailame lento$ && seguro	
+Otras	D	cambiale el nombre >> Noche de Reyes	^-: project\.rename Noche de Reyes$ && seguro	
+Otras	D	cambiale el nombre >> guardala	^-: project\.save\s*$ && seguro	
+Otras	D	cambiale el nombre a la cancion por verano 2	^-: project\.rename verano 2$ && seguro	
+Otras	D	cambiale el nombre a noches sin ti	^-: project\.rename noches sin ti$ && seguro	
+Otras	D	que se llame noches sin ti	^-: project\.rename noches sin ti$ && seguro	
+Otras	D	abre verano	^-: project\.open_recent Verano$ && seguro	
+Otras	D	abre verano triste	^-: project\.open_recent Verano triste$ && seguro	
+Otras	D	abre la cancion de mi barrio	^-: project\.open_recent Mi barrio$ && seguro	
+Otras	D	abreme mi barrio porfa	^-: project\.open_recent Mi barrio$ && seguro	
+Otras	D	quiero abrir otra	^-: project\.open\s*$ && seguro	
+Otras	D	enseñame mis canciones	^-: project\.open\s*$ && seguro	
+Otras	D	cierra esta cancion y abreme otra	^-: project\.open\s*$ && seguro	
+Otras	D	cierrala y abre subo subo	^-: project\.open_recent Subo subo$ && seguro	
+Otras	D	quiero salir del programa	^-: app\.quit\s*$ && confirmar	
+Otras	D	cierra la aplicacion	^-: app\.quit\s*$ && confirmar	
+Otras	D	borra el proyecto	? && =Las canciones guardadas no las borro yo: cada && [Canción nueva] ^-: project\.new\s*$ && [Guardar esta] ^-: project\.save\s*$ && [Abrir su carpeta] ^-: project\.folder\s*$	
+Otras	D	donde esta el wav	^-: project\.where\s*$ && seguro	
+Otras	D	y donde esta el archivo	^-: project\.where\s*$ && seguro	
+Otras	D	abreme la carpeta	^-: project\.folder\s*$ && seguro	
+Otras	D	dame un trozo de 20 segundos para tiktok	? && =De qué parte saco los 20 segundos\? También && [Del estribillo] ^-: time\.loop 60 80$ + ^-: render\.export wav bucle$ + ^-: render\.run\s*$ && [De la estrofa] ^-: time\.loop 20 40$ + ^-: render\.export wav bucle$ + ^-: render\.run\s*$ && [Del puente] ^-: time\.loop 180 200$ + ^-: render\.export wav bucle$ + ^-: render\.run\s*$ && [Desde el principio] ^-: time\.loop 0 20$ + ^-: render\.export wav bucle$ + ^-: render\.run\s*$	
+Otras	D	sacame 15 segundos del estribillo pa una historia	^-: time\.loop 60 75$ && ^-: render\.export wav bucle$ && ^-: render\.run\s*$ && seguro	
+Otras	D	exporta del 1:00 al 1:30 en mp3	^-: time\.loop 60 90$ && ^-: render\.export mp3 bucle$ && ^-: render\.run\s*$ && seguro	
+Otras	D	dale al estribillo	^-: section\.go Estribillo$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	pon el estribillo	^-: section\.go Estribillo$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	pon el coro mas alto	? && =El estribillo, o la pista «Coros»\? && [El estribillo entero] ^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$ && [La pista «Coros»] ^Coros: track\.set_volume -4$	
+Otras	D	baja el coro	? && =El estribillo, o la pista «Coros»\? && [El estribillo entero] ^-: section\.gain_all -1\.5 Estribillo\|Estribillo 2$ && [La pista «Coros»] ^Coros: track\.set_volume -8$	
+Otras	D	el coro mas bajo	? && =El estribillo, o la pista «Coros»\? && [El estribillo entero] ^-: section\.gain_all -1\.5 Estribillo\|Estribillo 2$ && [La pista «Coros»] ^Coros: track\.set_volume -8$	
+Otras	D	el coro esta muy flojo	? && =El estribillo, o la pista «Coros»\? && [El estribillo entero] ^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$ && [La pista «Coros»] ^Coros: track\.set_volume -4$	
+Otras	D	que arranque con el estribillo	^-: section\.open 0 Estribillo$ && seguro	
+Otras	D	alarga la cancion	? && =Para alargarla repito una parte\. ¿Cuál\? && [El estribillo, al final] ^-: section\.copy Estribillo$ && [La primera estrofa] ^-: section\.repeat Verso$ && [El puente] ^-: section\.repeat Puente$	
+Otras	D	quiero que dure mas	? && =Para alargarla repito una parte\. ¿Cuál\? && [El estribillo, al final] ^-: section\.copy Estribillo$ && [La primera estrofa] ^-: section\.repeat Verso$ && [El puente] ^-: section\.repeat Puente$	
+Otras	D	que se apague poco a poco	^-: song\.fade_out 6$ && seguro	
+Otras	D	que se vaya desvaneciendo	^-: song\.fade_out 6$ && seguro	
+Otras	D	fuera la melodia	? && =La melodía va dentro de «Beat»: sola no se && [Bajar los medios de «Beat»] ^Beat: tone\.shape medios -3$ && [Separar «Beat» en pistas] ^-: view\.stems\s*$	
+Otras	D	que suene a perreo	? && =Lo que ya está grabado no cambia de estilo\. && [Una base de perreo] ^-: beat\.create hazme una base de perreo$ && [La voz con ese sonido] ^Voz: vocal\.chain urbano$ && [Mezclarla y masterizarla] ^-: producer\.auto streaming$	
+Otras	D	que suene maleante	^-: producer\.auto loud$ && seguro	
+Otras	D	dale duro	^-: tone\.master pegada 2$ && seguro	
+Otras	D	esta petado	^-: mixer\.master_volume -3$ && seguro	
+Otras	D	se me va la nota	^Voz: fx\.add tune$ && seguro	
+Otras	D	subelavoz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	bajaelbeat	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	quitaelruidodelavoz	^Voz: track\.repair ruido$ && seguro	
+Otras	D	lavozestamuybaja	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	hazmeunbeatdetrap	^-: beat\.create hazme un beat de trap$ && seguro	
+Otras	D	ponle reverbala voz	^Voz: track\.send_reverb -14$ && seguro	
+Otras	D	la voz masalta	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	el beatmasbajo	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	que es una puerta de ruido	* && =La puerta de ruido calla la pista cuando && [Ponérsela a la voz] ^Voz: fx\.add gate$	
+Otras	D	que es el sidechain	* && =El sidechain baja una pista un momento cuando	
+Otras	D	para que sirve el limitador	* && =El limitador pone un techo: nada pasa de ahí, && [Masterizar] ^-: master\.auto streaming$	
+Otras	D	que son los adlibs	* && =Los ad-libs son los gritos y palabras sueltas && [Crear su pista] ^-: track\.create_vocal Adlibs$	
+Otras	D	que es un loop	* && =Un bucle es un trozo que se repite sin parar\. && [Repetir el estribillo en bucle] ^-: section\.loop Estribillo$	
+Otras	D	que hago	^-: producer\.listen todo$ && seguro	
+Otras	D	cambiale algo	? && =Qué cambio\?	
+Otras	D	hazla bonita	^-: producer\.auto streaming$ && seguro	
+Otras	D	no me convence	? && =Qué no te gusta\? && [No sé] ^-: producer\.listen todo$ && [Lo último que se ha hecho] ^-: history\.undo\s*$ && [Cómo suena] ^-: producer\.auto streaming$	
+Otras	D	esto no me gusta	? && =Qué no te gusta\? && [No sé] ^-: producer\.listen todo$ && [Lo último que se ha hecho] ^-: history\.undo\s*$ && [Cómo suena] ^-: producer\.auto streaming$	
+Otras	D	dame ideas	? && =Prueba con una de estas: && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$ && [Quita las respiraciones] ^Voz: edit\.breaths quitar$ && [¿Qué tal suena?] ^-: producer\.listen todo$	
+Otras	D	que me recomiendas	^-: producer\.listen todo$ && seguro	
+Otras	D	mas ritmo	? && =No hay una pista de batería: suena dentro de && [Más pegada en «Beat»] ^Beat: tone\.shape pegada 2$ && [Separar «Beat» en pistas] ^-: view\.stems\s*$	
+Otras	D	pon musica	^-: transport\.play\s*$ && seguro	
+Otras	D	para la musica	^-: transport\.stop\s*$ && seguro	
+Otras	D	haz algo	? && =Qué te hago\? && [Coros con tu voz] ^Voz: vocal\.parts terceras$ && [Una canción con tu letra] ^-: song\.open\s*$	
+Otras	D	ponle algo a la voz	? && =Qué le pongo a «Voz»\? && [Autotune] ^Voz: fx\.add tune$ && [Eco] ^Voz: fx\.add delay$ && [Reverb] ^Voz: track\.send_reverb -14$ && [Más volumen] ^Voz: track\.set_volume 2$	
+Otras	J	ponle mas bajos	^Bajo · 808 limpio: track\.set_volume -8$ && seguro	
+Otras	J	que tenga mas bajos	^Bajo · 808 limpio: track\.set_volume -8$ && seguro	
+Otras	J	quitale el bajo	^Bajo · 808 limpio: track\.mute on$ && seguro	
+Otras	J	hazla mas corta	^-: beat\.create hazla mas corta$ && seguro	
+Otras	J	que dure 2 minutos	^-: beat\.create que dure 2 minutos$ && seguro	
+Otras	J	hazme otra mas alegre	^-: beat\.create hazme otra mas alegre$ && seguro	
+Otras	J	no me gusta hazme otro	^-: beat\.create hazme otro$ && seguro	
+Otras	J	cambiala	? && =Qué le cambio\? && [Todo] ^-: beat\.create otra parecida$ && [La melodía] ^-: beat\.create otra melodía$ && [La batería] ^-: beat\.create otra batería$ && [Más rápida] ^-: beat\.create más rápida$	
+Otras	J	quita el piano y mete una flauta	^-: beat\.create sin piano con flauta$ && seguro	
+Otras	J	quitale la campana y ponle piano	^-: beat\.create sin campana con piano$ && seguro	
+Otras	J	que no canse tanto	^-: beat\.create mas movimiento y con energia$ && seguro	
+Otras	J	drill	? && =Ya hay una instrumental\. ¿La paso a ese && [Pasar esta a drill] ^-: beat\.create que suene a drill$ && [Otra desde cero] ^-: beat\.create hazme una base de drill$	
+Otras	J	reinicia la mezcla	^-: mixer\.reset\s*$ && confirmar	
+Otras	J	deja sola la voz >> ahora todo	^Voz: track\.solo off$ && seguro	
+Otras	J	quita la musica al final	^Bombo: section\.gain -60 Final$ && ^Bajo · 808 limpio: section\.gain -60 Final$ && ^Caja y palmas: section\.gain -60 Final$ && ^Charles: section\.gain -60 Final$ && ^Acordes · Guitarra de nailon: section\.gain -60 Final$ && ^Colchón · Pad cálido: section\.gain -60 Final$ && ^Melodía · Campana de cristal: section\.gain -60 Final$ && seguro	
+Otras	J	el coro mas fuerte	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$ && seguro	
+Otras	S	hazla mas larga	^-: song\.change hazla mas larga$ && seguro	
+Otras	S	que no se repita tanto	^-: song\.change mas movimiento y con energia$ && seguro	
+Otras	S	quitale la melodia	^Melodía · Campana de cristal: track\.mute on$ && seguro	
+Otras	S	repite la grabacion	^Voz principal: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	S	que se vaya apagando	^-: song\.fade_out 6$ && seguro	
+Otras	S	ponme el coro	^-: section\.go Estribillo$ && ^-: transport\.play\s*$ && seguro	
+Otras	N	hola	* && =¡Hola! Dime qué hacemos con la canción\.	
+Otras	N	no entiendo	? && =No hay ninguna canción abierta\. ¿Por dónde && [Importar audio] ^-: project\.untitled\s*$ + ^-: clip\.import\s*$ && [Grabar mi voz] ^-: project\.untitled\s*$ + ^-: track\.create_vocal Voz$ + ^-: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Canción desde mi letra] ^-: song\.open\s*$ && [Abrir una que ya tengo] ^-: project\.open\s*$	
+Otras	N	abre subo subo	^-: project\.open_recent Subo subo$ && seguro	
+Otras	N	mis canciones	^-: project\.open\s*$ && seguro	
+Otras	N	abre otra cancion	^-: project\.open\s*$ && seguro	
+Otras	N	hazme un trap	^-: beat\.create hazme un trap$ && seguro	
+Otras	N	trap	^-: beat\.create trap$ && seguro	
+Otras	N	sube la voz	? && =No hay ninguna canción abierta\. ¿Por dónde && [Importar audio] ^-: project\.untitled\s*$ + ^-: clip\.import\s*$ && [Grabar mi voz] ^-: project\.untitled\s*$ + ^-: track\.create_vocal Voz$ + ^-: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Canción desde mi letra] ^-: song\.open\s*$ && [Abrir una que ya tengo] ^-: project\.open\s*$	
+Otras	N	ponle	? && =No hay ninguna canción abierta\. ¿Por dónde && [Importar audio] ^-: project\.untitled\s*$ + ^-: clip\.import\s*$ && [Grabar mi voz] ^-: project\.untitled\s*$ + ^-: track\.create_vocal Voz$ + ^-: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Canción desde mi letra] ^-: song\.open\s*$ && [Abrir una que ya tengo] ^-: project\.open\s*$	
+Otras	N	quiero hacer musica	? && =Por dónde empezamos\? && [Importar audio] ^-: project\.untitled\s*$ + ^-: clip\.import\s*$ && [Grabar mi voz] ^-: project\.untitled\s*$ + ^-: track\.create_vocal Voz$ + ^-: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Canción desde mi letra] ^-: song\.open\s*$	
+Otras	V	hazme un beat >> cualquiera	^-: beat\.create hazme una base de trap$ && seguro	
+Otras	V	ahora todo	? && =La canción está vacía\. ¿Por dónde empezamos\? && [Importar audio] ^-: clip\.import\s*$ && [Grabar mi voz] ^-: track\.create_vocal Voz$ + ^-: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Canción desde mi letra] ^-: song\.open\s*$	
+Otras	V	sube la voz	? && =La canción está vacía\. ¿Por dónde empezamos\? && [Importar audio] ^-: clip\.import\s*$ && [Grabar mi voz] ^-: track\.create_vocal Voz$ + ^-: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Canción desde mi letra] ^-: song\.open\s*$	
+Otras	V	hazla mas larga	? && =Para alargarla hay que repetir una parte, y && [Aquí empieza el estribillo] ^-: section\.create Estribillo$ && [Repetir los primeros 16 compases] ^-: time\.loop 0 16 compases$ + ^-: transport\.play\s*$	
+Otras	D	dobla el volumen de Coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	dobla el volumen del estribillo	^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	que me has hecho	* && =Todavía no he tocado nada\.	
+Otras	D	por que has bajado el beat	* && =No, eso no lo he hecho\.	
+Otras	D	sube la voz >> por que	* && =Lo último que he hecho en la canción es esto: && [Deshacerlo] ^-: history\.undo\s*$ && [Escuchar cómo está] ^-: producer\.listen todo$	
+Otras	D	sube la voz >> y eso para que	* && =Lo último que he hecho en la canción es esto: && [Deshacerlo] ^-: history\.undo\s*$ && [Escuchar cómo está] ^-: producer\.listen todo$	
+Otras	D	ponle reverb a la voz >> que es eso	* && =La reverb es el eco de una sala: aleja la voz && [Ponerle un poco a la voz] ^Voz: track\.send_reverb -18$	
+Otras	D	ya esta bien asi	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	esta perfecta	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	me encanta	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	guardala y sacamela en mp3	^-: project\.save\s*$ && ^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	cuando acabes exportala	^-: render\.export wav$ && ^-: render\.run\s*$ && seguro	
+Otras	D	la voz un poco mas alta y el beat un poco mas bajo	^Voz: track\.set_volume 1$ && ^Beat: track\.set_volume -4$ && seguro	
+Otras	D	quiero que se escuche como en la radio	^-: producer\.auto streaming$ && seguro	
+Otras	D	quitale el autotune	^Voz: fx\.remove tune$ && seguro	
+Otras	D	ponle mas autotune	^Voz: fx\.add tune$ && seguro	
+Otras	D	hazla en mp3	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	quiero el mp3	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	pasamela por whatsapp	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	que no se oiga mi respiracion	^Voz: edit\.breaths -10$ && seguro	
+Otras	D	quita los gallos	^Voz: fx\.add tune$ && seguro	
+Otras	D	afiname	^Voz: fx\.add tune$ && seguro	
+Otras	D	la voz esta muy pegada a los oidos	^Voz: track\.set_volume -2$ && seguro	
+Otras	D	la voz me la pones mas alante	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	bajale tantito al beat	^Beat: track\.set_volume -4$ && seguro	
+Otras	D	subele tantito a la voz	^Voz: track\.set_volume 1$ && seguro	
+Otras	D	nomas la voz	^Voz: track\.solo on$ && seguro	
+Otras	D	solo la voz	^Voz: track\.solo on$ && seguro	
+Otras	D	todo menos la voz	^Voz: track\.mute on$ && seguro	
+Otras	D	quita todo menos la voz	^Dobles: track\.mute on$ && ^Coros: track\.mute on$ && ^Beat: track\.mute on$ && ^Bajo: track\.mute on$ && ^Guitarra: track\.mute on$ && ^Piano: track\.mute on$ && seguro	
+Otras	D	pon todo menos la voz	^Voz: track\.mute on$ && seguro	
+Otras	D	calla todo menos el beat	^Voz: track\.mute on$ && ^Dobles: track\.mute on$ && ^Coros: track\.mute on$ && ^Bajo: track\.mute on$ && ^Guitarra: track\.mute on$ && ^Piano: track\.mute on$ && seguro	
+Otras	D	deja solo la voz >> pon tambien los coros	^Coros: track\.solo on$ && seguro	
+Otras	D	deja solo la voz >> quitalo	^-: history\.undo\s*$ && seguro	
+Otras	D	deja solo la voz >> como estaba	^-: history\.undo\s*$ && seguro	
+Otras	D	deja solo la voz >> ahora sin la voz	^Voz: track\.solo off$ && ^Voz: track\.mute on$ && ^Dobles: track\.mute on$ && ^Coros: track\.mute on$ && seguro	
+Otras	D	que se pare	^-: transport\.stop\s*$ && seguro	
+Otras	D	paralo ya	^-: transport\.stop\s*$ && seguro	
+Otras	D	stop	^-: transport\.stop\s*$ && seguro	
+Otras	D	play	^-: transport\.play\s*$ && seguro	
+Otras	D	dale	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	ponla	^-: transport\.play\s*$ && seguro	
+Otras	D	reproducela	^-: transport\.play\s*$ && seguro	
+Otras	D	vuelve a ponerla	^-: transport\.seek 0$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	desde el principio	^-: transport\.seek 0$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	otra vez desde el principio	^-: transport\.seek 0$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	que retumbe el bajo	^Bajo: tone\.shape graves 3$ && seguro	
+Otras	D	que pegue el bombo	? && =No hay una pista de bombo: suena dentro de && [Subir los graves de «Beat»] ^Beat: tone\.shape graves 2$ && [Separar «Beat» en pistas] ^-: view\.stems\s*$	
+Otras	D	mas pegada	^-: tone\.master pegada 2$ && seguro	
+Otras	D	hazlo mas duro	^-: tone\.master pegada 2$ && seguro	
+Otras	D	metele fuerza	^-: tone\.master pegada 2$ && seguro	
+Otras	D	metele candela	^-: tone\.master pegada 2$ && seguro	
+Otras	D	el beat esta aburrido	^Beat: tone\.shape pegada 2$ && seguro	
+Otras	D	esta muy larga	? && =Qué le quito\? También puedes decirme cuánto: && [Quitar Verso 2] ^-: section\.delete Verso 2$ && [Quitar Verso] ^-: section\.delete Verso$ && [Quitar el silencio del final] ^-: song\.trim_end\s*$	
+Otras	D	es muy larga	? && =Qué le quito\? También puedes decirme cuánto: && [Quitar Verso 2] ^-: section\.delete Verso 2$ && [Quitar Verso] ^-: section\.delete Verso$ && [Quitar el silencio del final] ^-: song\.trim_end\s*$	
+Otras	D	es muy corta	? && =Para alargarla repito una parte\. ¿Cuál\? && [El estribillo, al final] ^-: section\.copy Estribillo$ && [La primera estrofa] ^-: section\.repeat Verso$ && [El puente] ^-: section\.repeat Puente$	
+Otras	D	se hace larga	? && =Qué le quito\? También puedes decirme cuánto: && [Quitar Verso 2] ^-: section\.delete Verso 2$ && [Quitar Verso] ^-: section\.delete Verso$ && [Quitar el silencio del final] ^-: song\.trim_end\s*$	
+Otras	D	cortala	? && =Qué le quito\? También puedes decirme cuánto: && [Quitar Verso 2] ^-: section\.delete Verso 2$ && [Quitar Verso] ^-: section\.delete Verso$ && [Quitar el silencio del final] ^-: song\.trim_end\s*$	
+Otras	D	cortale el principio	? && =Qué le hago al principio\? && [Quitarle el silencio] ^-: song\.trim_start\s*$ && [Que entre poco a poco] ^-: song\.fade_in 3$ && [Quitar 10 segundos] ^-: song\.cut 0 10$	
+Otras	D	quitale el final	? && =Qué le hago al final\? && [Quitarle el silencio] ^-: song\.trim_end\s*$ && [Que se vaya apagando] ^-: song\.fade_out 6$ && [Quitar 10 segundos] ^-: song\.cut 230 fin$	
+Otras	D	la intro es muy larga	? && =Qué hago con la intro\? && [Quitarle la mitad] ^-: section\.halve Intro$ && [Quitarla entera] ^-: section\.delete Intro$	
+Otras	D	me gusta	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	no me gusta como suena la voz	^-: producer\.listen pista$ && seguro	
+Otras	D	suena a lata	^Voz: tone\.shape caja -2$ && seguro	
+Otras	D	suena lejos	^-: producer\.auto streaming$ && seguro	
+Otras	D	suena bajito	^-: producer\.auto streaming$ && seguro	
+Otras	D	suena raro	^-: producer\.listen todo$ && seguro	
+Otras	D	esto suena fatal	^-: producer\.listen todo$ && seguro	
+Otras	D	esta desafinado	^Voz: fx\.add tune$ && seguro	
+Otras	D	no afina	^Voz: fx\.add tune$ && seguro	
+Otras	D	me he perdido	? && =Depende de lo que tengas: && [Tengo una letra] ^-: song\.open\s*$ && [Tengo un beat o una voz] ^-: clip\.import\s*$ && [Ya está grabada] ^-: producer\.auto streaming$	
+Otras	D	no se que hacer	? && =Depende de lo que tengas: && [Tengo una letra] ^-: song\.open\s*$ && [Tengo un beat o una voz] ^-: clip\.import\s*$ && [Ya está grabada] ^-: producer\.auto streaming$	
+Otras	D	ayuda	* && =Pídemelo como te salga, con faltas y todo: && [Mezcla la canción] ^-: producer\.auto streaming$ && [Canción desde mi letra] ^-: song\.open\s*$	
+Otras	D	que es esto	* && =Soy SURGE PRODUCER, el asistente de este	
+Otras	D	para que sirves	* && =Soy SURGE PRODUCER, el asistente de este	
+Otras	D	hazlo ya	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	cuanto falta	* && =Ahora mismo no estoy haciendo nada\. Cuando	
+Otras	D	cuanto tarda	* && =Ahora mismo no estoy haciendo nada\. Cuando	
+Otras	D	has terminado	* && =Sí, ya está\. ¿Qué más hacemos\?	
+Otras	D	ya acabaste	* && =Sí, ya está\. ¿Qué más hacemos\?	
+Otras	D	ya esta?	^-: producer\.listen todo$ && seguro	
+Otras	D	esta bien?	^-: producer\.listen todo$ && seguro	
+Otras	D	como va	^-: producer\.listen todo$ && seguro	
+Otras	D	como quedo	^-: producer\.listen todo$ && seguro	
+Otras	D	se oye bien?	^-: producer\.listen todo$ && seguro	
+Otras	D	se me oye?	^-: producer\.listen todo$ && seguro	
+Otras	D	se entiende?	^-: producer\.listen pista$ && seguro	
+Otras	D	esta muy alta la voz?	^-: producer\.listen pista$ && seguro	
+Otras	D	sube la voz >> gracias >> un poco mas	^Voz: track\.set_volume 3$ && seguro	
+Otras	D	sube la voz >> cuanto dura >> un poco mas	^Voz: track\.set_volume 3$ && seguro	
+Otras	D	sube la voz >> y los coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	sube la voz >> y a los coros eco	^Coros: fx\.add delay$ && seguro	
+Otras	D	ponle eco a la voz >> y a los coros	^Coros: fx\.add delay$ && seguro	
+Otras	D	ponle eco a la voz >> no a los coros	^-: history\.undo\s*$ && ^Coros: fx\.add delay$ && seguro	
+Otras	D	ponle eco >> a los coros	^Coros: fx\.add delay$ && seguro	
+Otras	D	baja la guitarra >> mejor quitala	^Guitarra: track\.mute on$ && seguro	
+Otras	D	baja la guitarra >> no quitala	^Guitarra: track\.mute on$ && seguro	
+Otras	D	borra la guitarra >> si	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	borra la guitarra >> no	? && =Deshago lo último\? && [Sí, deshazlo] ^-: history\.undo\s*$	
+Otras	D	hazme un beat de trap >> mas oscuro	^-: beat\.create mas oscuro$ && seguro	
+Otras	D	hazme un beat de trap >> otro	^-: beat\.create otro$ && seguro	
+Otras	D	hazme un beat de trap >> mas rapido	^-: beat\.create mas rapido$ && seguro	
+Otras	D	hazme un beat de trap >> no me gusta	^-: history\.undo\s*$ && seguro	
+Otras	D	mezcla la cancion >> deshazlo	^-: history\.undo\s*$ && seguro	
+Otras	D	exportala	^-: render\.export wav$ && ^-: render\.run\s*$ && seguro	
+Otras	D	exportala >> en mp3	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	exportala >> donde esta	^-: project\.where\s*$ && seguro	
+Otras	D	no me molesta la guitarra	* && =Vale, eso se queda como está\.	
+Otras	D	oye tio subele a la voz porfa gracias	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	como hago para que se oiga mas la voz	^Voz: track\.set_volume 2$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	como subo la voz	^Voz: track\.set_volume 2$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	hazme el favor de subir la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	me puedes subir la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	se puede subir la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	puedo subir la voz?	^-: producer\.listen pista$ && seguro	
+Otras	D	donde esta la voz	^-: producer\.listen pista$ && seguro	
+Otras	D	donde esta el coro	* && =Estribillo: de 1:00 a 1:40 \(40 segundos\)\.	
+Otras	D	cuando entra la voz	^-: producer\.listen pista$ && seguro	
+Otras	D	la voz entra tarde	^Voz: clip\.move -30 ms$ && seguro	
+Otras	D	que el coro suene mas grande	? && =Cómo de grande\? && [Abierta a los dos lados, con dobles] ^Coros: vocal\.parts dobles$ && [Con más sala, con reverb] ^Coros: track\.send_reverb -14$ && [Más cuerpo] ^Coros: tone\.shape cuerpo 2$	
+Otras	D	pon coros en el estribillo	^Coros: section\.gain 2 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	quita los coros del estribillo	^Coros: section\.gain -60 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	quitame los coros	^Coros: track\.mute on$ && seguro	
+Otras	D	mas coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	menos coros	^Coros: track\.set_volume -8$ && seguro	
+Otras	D	la voz con eco	^Voz: fx\.add delay$ && seguro	
+Otras	D	la voz sin eco	^Voz: fx\.remove delay$ && seguro	
+Otras	D	voz mas clara	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	que mi voz suene como la de un profesional	^Voz: vocal\.chain pop$ && seguro	
+Otras	D	que suene a estudio	^-: producer\.auto streaming$ && seguro	
+Otras	D	que no suene a casa	^-: producer\.auto streaming$ && seguro	
+Otras	D	suena a casa	^-: producer\.auto streaming$ && seguro	
+Otras	D	esto suena a maqueta	^-: producer\.auto streaming$ && seguro	
+Otras	D	quiero que suene caro	^-: producer\.auto streaming$ && seguro	
+Otras	D	masteriza	^-: master\.auto streaming$ && seguro	
+Otras	D	mastering	^-: master\.auto streaming$ && seguro	
+Otras	D	mezcla	^-: producer\.auto streaming$ && seguro	
+Otras	D	mezcla y masteriza	^-: producer\.auto streaming$ && seguro	
+Otras	D	ponla lista	^-: producer\.auto streaming$ && seguro	
+Otras	D	prepara la cancion	^-: producer\.auto streaming$ && seguro	
+Otras	D	acaba la cancion	^-: producer\.auto streaming$ && seguro	
+Otras	D	terminala	^-: producer\.auto streaming$ && confirmar	
+Otras	D	acabala tu	^-: producer\.auto streaming$ && seguro	
+Otras	D	falta algo	^-: producer\.listen todo$ && seguro	
+Otras	D	le falta algo	^-: producer\.listen todo$ && seguro	
+Otras	D	nada	* && =Vale\. Dime qué hacemos\.	
+Otras	D	olvidalo	* && =Vale\. Dime qué hacemos\.	
+Otras	D	espera	* && =Vale\. Dime qué hacemos\.	
+Otras	D	para	^-: transport\.stop\s*$ && seguro	
+Otras	D	quieto	* && =Vale\.	
+Otras	D	cambiale la voz	? && =Otra voz\? Puedo cambiarla por una voz && [Cambiarla por una voz entrenada] ^-: view\.voice_lab\s*$ && [Grabar otra voz] ^-: track\.create_vocal Voz$	
+Otras	D	ponme otra voz	? && =Otra voz\? Puedo cambiarla por una voz && [Cambiarla por una voz entrenada] ^-: view\.voice_lab\s*$ && [Grabar otra voz] ^-: track\.create_vocal Voz$	
+Otras	D	quiero otra voz	? && =Otra voz\? Puedo cambiarla por una voz && [Cambiarla por una voz entrenada] ^-: view\.voice_lab\s*$ && [Grabar otra voz] ^-: track\.create_vocal Voz$	
+Otras	D	no me gusta mi voz	? && =Qué hacemos con «Voz»\? && [Que suene mejor] ^Voz: vocal\.chain pop$ && [Grabar otra toma] ^Voz: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Cambiarla por otra voz] ^-: view\.voice_lab\s*$	
+Otras	D	odio mi voz	? && =Qué hacemos con «Voz»\? && [Que suene mejor] ^Voz: vocal\.chain pop$ && [Grabar otra toma] ^Voz: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Cambiarla por otra voz] ^-: view\.voice_lab\s*$	
+Otras	D	mi voz suena rara	^Voz: vocal\.chain pop$ && seguro	
+Otras	D	parezco un robot	^Voz: fx\.add tune$ && ^Voz: fx\.set tune speed 0$ && seguro	
+Otras	D	parezco una ardilla	^Voz: clip\.pitch 7$ && seguro	
+Otras	D	suena muy robot	^Voz: fx\.nudge tune -1$ && seguro	
+Otras	D	menos robot	^Voz: fx\.nudge tune -1$ && seguro	
+Otras	D	que se note el autotune	^Voz: fx\.add tune$ && ^Voz: fx\.set tune speed 0$ && seguro	
+Otras	D	autotune a tope	^Voz: fx\.add tune$ && ^Voz: fx\.set tune speed 0$ && seguro	
+Otras	D	ponle autotune	^Voz: fx\.add tune$ && seguro	
+Otras	D	ponle tune	^Voz: fx\.add tune$ && seguro	
+Otras	D	afina	^Voz: fx\.add tune$ && seguro	
+Otras	D	afinala	^Voz: fx\.add tune$ && seguro	
+Otras	D	afinala un poco	^Voz: fx\.add tune$ && ^Voz: fx\.set tune speed 60$ && seguro	
+Otras	D	esta afinada?	^Voz: vocal\.analyze\s*$ && seguro	
+Otras	D	estoy desafinado?	^Voz: vocal\.analyze\s*$ && seguro	
+Otras	D	hazme un remix	? && =Te hago otra base al tempo de lo que tienes, && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+Otras	D	hazme una version lenta	^-: project\.speed 85$ && confirmar	
+Otras	D	haz una version acustica	? && =Lo que ya está grabado no lo puedo volver && [Guitarra y piano] ^-: beat\.create hazme una balada con guitarra y piano$	
+Otras	D	pon la musica a la mitad	^Beat: track\.set_volume -9$ && seguro	
+Otras	D	baja la musica a la mitad	^Beat: track\.set_volume -9$ && seguro	
+Otras	D	sube la voz el doble	^Voz: track\.set_volume 6$ && seguro	
+Otras	D	sube la voz 3	^Voz: track\.set_volume 3$ && seguro	
+Otras	D	sube la voz 3 db	^Voz: track\.set_volume 3$ && seguro	
+Otras	D	baja 3 db la voz	^Voz: track\.set_volume -3$ && seguro	
+Otras	D	pon la voz a cero	^Voz: track\.set_volume 0$ && seguro	
+Otras	D	pon la voz a 0	^Voz: track\.set_volume 0$ && seguro	
+Otras	D	deja la voz como estaba	^-: history\.undo\s*$ && seguro	
+Otras	D	la voz como antes	^-: history\.undo\s*$ && seguro	
+Otras	D	y ahora que	? && =Prueba con una de estas: && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$ && [Quita las respiraciones] ^Voz: edit\.breaths quitar$ && [¿Qué tal suena?] ^-: producer\.listen todo$	
+Otras	D	que mas	? && =Prueba con una de estas: && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$ && [Quita las respiraciones] ^Voz: edit\.breaths quitar$ && [¿Qué tal suena?] ^-: producer\.listen todo$	
+Otras	D	que mas puedo hacer	? && =Prueba con una de estas: && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$ && [Quita las respiraciones] ^Voz: edit\.breaths quitar$ && [¿Qué tal suena?] ^-: producer\.listen todo$	
+Otras	D	que me falta	^-: producer\.listen todo$ && seguro	
+Otras	D	ya acabe	* && =¡Bien! ¿Qué hago con ella\? && [Escucharla antes, por si acaso] ^-: producer\.listen todo$ && [Sacarla en MP3] ^-: render\.export mp3$ + ^-: render\.run\s*$ && [Dejarla lista para Spotify] ^-: producer\.auto streaming$	
+Otras	D	ya termine	* && =¡Bien! ¿Qué hago con ella\? && [Escucharla antes, por si acaso] ^-: producer\.listen todo$ && [Sacarla en MP3] ^-: render\.export mp3$ + ^-: render\.run\s*$ && [Dejarla lista para Spotify] ^-: producer\.auto streaming$	
+Otras	D	listo	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	perfecto	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	asi si	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	asi esta bien	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	eso es	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	eso	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	uf que mal	^-: producer\.listen todo$ && seguro	
+Otras	D	que asco	^-: producer\.listen todo$ && seguro	
+Otras	D	que bien suena	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	que guapo	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	brutal	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	gracias	* && =A ti\. ¿Qué más hacemos\?	
+Otras	D	adios	* && =Hasta luego\. Guarda la canción antes de	
+Otras	D	quiero cantar	? && =Grabamos tu voz, o te hago antes una base\? && [Grabar mi voz] ^Voz: record\.arm\s*$ + ^-: record\.toggle\s*$	
+Otras	D	quiero grabar	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	D	graba	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	D	grabame	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && seguro	
+Otras	D	para de grabar	^-: transport\.stop\s*$ && seguro	
+Otras	D	deja de grabar	^-: transport\.stop\s*$ && seguro	
+Otras	D	borra eso	? && =Deshago lo último\? && [Sí, deshazlo] ^-: history\.undo\s*$	
+Otras	D	borra la voz	^Voz: track\.delete\s*$ && confirmar	
+Otras	D	mueve la voz	? && =Hacia dónde muevo «Voz»\? && [Un pelín antes] ^Voz: clip\.move -30 ms$ && [Un pelín después] ^Voz: clip\.move 30 ms$ && [A la izquierda] ^Voz: track\.set_pan -35$ && [A la derecha] ^Voz: track\.set_pan 35$	
+Otras	D	mueve la voz un poco	? && =Hacia dónde muevo «Voz»\? && [Un pelín antes] ^Voz: clip\.move -30 ms$ && [Un pelín después] ^Voz: clip\.move 30 ms$ && [A la izquierda] ^Voz: track\.set_pan -35$ && [A la derecha] ^Voz: track\.set_pan 35$	
+Otras	D	corta aqui	^-: clip\.split\s*$ && seguro	
+Otras	D	copia la voz	^Voz: track\.duplicate\s*$ && seguro	
+Otras	D	abre las letras	^-: view\.lyrics\s*$ && seguro	
+Otras	D	abre el mezclador	^-: view\.mixer\s*$ && seguro	
+Otras	D	ensename la voz	? && =Qué le hago a la pista «Voz»\? && [Subirla] ^Voz: track\.set_volume 2$ && [Bajarla] ^Voz: track\.set_volume -2$ && [Que suene mejor] ^Voz: vocal\.chain pop$ && [Oírla sola] ^Voz: track\.solo on$ && [Silenciarla] ^Voz: track\.mute on$	
+Otras	D	donde esta la opcion de eco	? && =Te lo pongo yo, sin buscarlo\. ¿A «Voz»\? && [Poner eco a «Voz»] ^Voz: fx\.add delay$ && [Abrir los efectos] ^-: view\.fx_editor\s*$	
+Otras	D	como se pone el eco	^Beat: fx\.add delay$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	como le pongo eco a la voz	^Voz: fx\.add delay$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	por que no se oye	^-: audio\.devices\s*$ && seguro	
+Otras	D	no se oye nada	^-: audio\.devices\s*$ && seguro	
+Otras	D	no suena	^-: audio\.devices\s*$ && seguro	
+Otras	D	no me deja grabar	^-: audio\.devices\s*$ && seguro && =Casi siempre es que no está elegido el	
+Otras	D	se corta	^-: audio\.devices\s*$ && seguro && =Cuando el sonido se corta es que el ordenador	
+Otras	D	va a tirones	^-: audio\.devices\s*$ && seguro && =Cuando suena a tirones es que el ordenador no	
+Otras	D	se me ha borrado todo	? && =Tranquilo: nada se borra sin preguntarte\. Si && [Deshacer lo último] ^-: history\.undo\s*$ && [Ver mis canciones] ^-: project\.open\s*$ && [Abrir el historial] ^-: view\.history\s*$	
+Otras	D	recupera lo de antes	^-: history\.undo\s*$ && seguro	
+Otras	D	he perdido la cancion	? && =Tranquilo: nada se borra sin preguntarte\. Si && [Deshacer lo último] ^-: history\.undo\s*$ && [Ver mis canciones] ^-: project\.open\s*$ && [Abrir el historial] ^-: view\.history\s*$	
+Otras	D	donde esta mi cancion	^-: project\.where\s*$ && seguro	
+Otras	D	mandasela a mi primo	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	subela a youtube	^-: producer\.auto streaming$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	pon la cancion en spotify	^-: producer\.auto streaming$ && seguro	
+Otras	D	quiero publicarla	^-: producer\.auto streaming$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	cuanto pesa	* && =Más o menos 69 MB en WAV y 10 en MP3\.	
+Otras	D	en que formato	* && =Para publicarla, en WAV\. Para mandarla o && [Sacarla en WAV] ^-: render\.export wav$ + ^-: render\.run\s*$ && [Sacarla en MP3] ^-: render\.export mp3$ + ^-: render\.run\s*$	
+Otras	D	que es wav	* && =WAV es el audio entero, sin comprimir: el que && [Sacarla en WAV] ^-: render\.export wav$ + ^-: render\.run\s*$	
+Otras	D	diferencia entre wav y mp3	* && =WAV es el audio entero, sin comprimir: el que	
+Otras	D	hazme una portada	? && =Solo trabajo con el sonido: ni vídeos ni && [Mezclar y masterizar] ^-: producer\.auto streaming$	
+Otras	D	hazme un videoclip	? && =Solo trabajo con el sonido: ni vídeos ni && [Mezclar y masterizar] ^-: producer\.auto streaming$	
+Otras	D	busca un beat en youtube	? && =No busco nada en internet\. Si tienes el	
+Otras	D	bajame una pista de youtube	^-: media\.links\s*$ && seguro	
+Otras	D	ponme musica	^-: transport\.play\s*$ && seguro	
+Otras	D	pon una cancion	^-: transport\.play\s*$ && seguro	
+Otras	D	ponme una de bad bunny	^-: beat\.create ponme una de bad bunny$ && confirmar	
+Otras	D	canta tu	? && =Con qué letra\? Pégamela aquí \(«hazme una && [Abrir «Canción desde la letra»] ^-: song\.open\s*$	
+Otras	D	cantame algo	? && =Con qué letra\? Pégamela aquí \(«hazme una && [Abrir «Canción desde la letra»] ^-: song\.open\s*$	
+Otras	D	cuentame un chiste	* && =De eso no sé: lo mío es tu canción\.	
+Otras	D	que hora es	* && =De eso no sé: lo mío es tu canción\.	
+Otras	D	te quiero	* && =A ti\. ¿Qué más hacemos\?	
+Otras	D	la voz se oye lejos	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz se oye como metida en una caja	^Voz: tone\.shape caja -2$ && seguro	
+Otras	D	suena como metida en un baño	? && =Ese eco está grabado con la voz y no se puede && [Callarlo entre frases] ^Voz: fx\.add gate$	
+Otras	D	la voz esta muy metida en el beat	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	saca la voz para afuera	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	saca la voz pa fuera	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	que resalte la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz no destaca	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	se come la voz el beat	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	el beat se come mi voz	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	me tapa el beat	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	la guitarra molesta a la voz	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	la voz molesta	^Voz: track\.set_volume -2$ && seguro	
+Otras	D	el piano no pega	? && =Qué le pasa a «Piano» para que no pegue\? && [Le falta volumen] ^Piano: track\.set_volume -4$ && [Se oye demasiado] ^Piano: track\.set_volume -8$ && [Sobra, silenciarla] ^Piano: track\.mute on$	
+Otras	D	el piano sobra	^Piano: track\.mute on$ && seguro	
+Otras	D	sobra el piano	^Piano: track\.mute on$ && seguro	
+Otras	D	quita el piano solo en el verso	^Piano: section\.gain -60 Verso\|Verso 2$ && seguro	
+Otras	D	que el piano entre en el coro	^Piano: section\.gain -60 Intro\|Verso$ && seguro	
+Otras	D	que el bajo entre en el segundo verso	^Bajo: section\.gain -60 Intro\|Verso\|Estribillo$ && seguro	
+Otras	D	mete una pausa antes del coro	^-: section\.drop_all Estribillo\|Estribillo 2$ && seguro	
+Otras	D	para la musica antes del coro	^-: section\.drop_all Estribillo\|Estribillo 2$ && seguro	
+Otras	D	sube el volumen de todo	^-: mixer\.master_volume 2$ && seguro	
+Otras	D	que suene mas fuerte todo	^-: producer\.auto streaming$ && seguro	
+Otras	D	suena bajito en el coche	^-: producer\.auto loud$ && seguro	
+Otras	D	en el coche suena mal	^-: producer\.listen todo$ && seguro	
+Otras	D	en los auriculares se oye bien pero en el movil no	^-: producer\.listen movil$ && seguro	
+Otras	D	en el movil no se oye el bajo	? && =Un altavoz tan pequeño no llega a esos && [Saturación en «Bajo»] ^Bajo: fx\.add saturation -1$ && [Más medios en «Bajo»] ^Bajo: tone\.shape medios 2$ && [Escuchar cómo sonaría] ^-: producer\.listen movil$	
+Otras	D	no retumba	^-: tone\.master graves 3$ && seguro	
+Otras	D	que retumbe	^-: producer\.auto loud$ && seguro || ^-: tone\.master graves 3$	
+Otras	D	el bajo no se siente	^Bajo: track\.set_volume -2$ && seguro	
+Otras	D	que se sienta el bajo	^Bajo: track\.set_volume -2$ && seguro	
+Otras	D	mas grave la voz	? && =Con más graves, o que suene más abajo de && [Más graves] ^Voz: tone\.shape graves 2$ && [Un tono más abajo] ^Voz: clip\.pitch -2$	
+Otras	D	mas graves en la voz	^Voz: tone\.shape graves 2$ && seguro	
+Otras	D	voz mas grave	? && =Con más graves, o que suene más abajo de && [Más graves] ^Voz: tone\.shape graves 2$ && [Un tono más abajo] ^Voz: clip\.pitch -2$	
+Otras	D	ponme voz de hombre	? && =Puedo moverle el tono, que suena algo && [Bajarla 4 semitonos] ^Voz: clip\.pitch -4$ && [Cambiarla por otra voz] ^-: view\.voice_lab\s*$	
+Otras	D	voz de ardilla	^Voz: clip\.pitch 7$ && seguro	
+Otras	D	voz de demonio	^Voz: clip\.pitch -6$ && seguro	
+Otras	D	voz de telefono	^Voz: tone\.shape telefono$ && seguro	
+Otras	D	como si cantara por telefono	^Voz: tone\.shape telefono$ && seguro	
+Otras	D	que suene como en una llamada	^Voz: tone\.shape telefono$ && seguro || ^Voz: tone\.shape telefono$	
+Otras	D	efecto radio	^Voz: tone\.shape telefono$ && seguro	
+Otras	D	que haga eco la ultima palabra	? && =El efecto va en la pista entera: solo en unas && [Un poco de eco en toda «Voz»] ^Voz: fx\.add delay -1$	
+Otras	D	repite la ultima palabra	? && =El efecto va en la pista entera: solo en unas && [Un poco de eco en toda «Voz»] ^Voz: fx\.add delay -1$	
+Otras	D	repite la ultima frase	? && =El efecto va en la pista entera: solo en unas && [Un poco de eco en toda «Voz»] ^Voz: fx\.add delay -1$	
+Otras	D	que se repita la ultima palabra	? && =El efecto va en la pista entera: solo en unas && [Un poco de eco en toda «Voz»] ^Voz: fx\.add delay -1$	
+Otras	D	ponle eco al final de las frases	? && =El efecto va en la pista entera: solo en unas && [Un poco de eco en toda «Voz»] ^Voz: fx\.add delay -1$	
+Otras	D	eco nada mas en el final	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Beat: fx\.add delay$	
+Otras	D	ponle eco pero poquito	^Beat: fx\.add delay -1$ && seguro	
+Otras	D	un poco de eco	^Beat: fx\.add delay -1$ && seguro	
+Otras	D	quita un poco de eco	^Voz: fx\.nudge delay -0\.5$ && seguro	
+Otras	D	menos eco	^Voz: fx\.nudge delay -1$ && seguro	
+Otras	D	sin eco	^Voz: fx\.remove delay$ && seguro	
+Otras	D	quitale el eco	^Voz: fx\.remove delay$ && seguro	
+Otras	D	tiene mucho eco	^Voz: fx\.nudge delay -2$ && seguro	
+Otras	D	la voz tiene eco del cuarto	? && =Ese eco está grabado con la voz y no se puede && [Callarlo entre frases] ^Voz: fx\.add gate$	
+Otras	D	se oye el cuarto	? && =Ese eco está grabado con la voz y no se puede && [Callarlo entre frases] ^Voz: fx\.add gate$	
+Otras	D	se oye ruido de fondo	^Voz: track\.repair ruido$ && seguro	
+Otras	D	quita el ruido	^Voz: track\.repair ruido$ && seguro	
+Otras	D	quita el ruido de fondo de la voz	^Voz: track\.repair ruido$ && seguro	
+Otras	D	se me oye respirar	^Voz: edit\.breaths -10$ && seguro	
+Otras	D	se oye mucho la s	^Voz: fx\.add deesser$ && seguro	
+Otras	D	las eses molestan	^Voz: fx\.add deesser$ && seguro	
+Otras	D	silba mucho	^Voz: tone\.shape dureza -4$ && seguro || ^Voz: fx\.add deesser$	
+Otras	D	esta saturada la voz	^Voz: track\.set_volume -3$ && seguro	
+Otras	D	suena quemada la voz	^Voz: track\.set_volume -3$ && seguro	
+Otras	D	suena roto	^-: mixer\.master_volume -3$ && seguro || ^-: producer\.listen (todo|recortes)$	
+Otras	D	que reviente el bajo	^Bajo: tone\.shape pegada 2$ && seguro	
+Otras	D	dale caña	^-: producer\.auto loud$ && seguro	
+Otras	D	dale caña al bajo	^Bajo: tone\.shape pegada 2$ && seguro	
+Otras	D	metele caña	^-: producer\.auto loud$ && seguro	
+Otras	D	mas caña	^-: producer\.auto loud$ && seguro	
+Otras	D	mas vida	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	esta apagada	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	suena opaco	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	suena sucio	^Voz: tone\.shape barro -2$ && seguro	
+Otras	D	suena limpio	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	que suene limpio	^-: producer\.auto streaming$ && seguro	
+Otras	D	que suene mas limpia la voz	^Voz: vocal\.chain pop$ && seguro	
+Otras	D	limpia la voz	^Voz: vocal\.chain pop$ && seguro	
+Otras	D	limpiala	? && =Qué limpio\? && [El ruido de la voz] ^Voz: track\.repair ruido$ && [La voz, que se entienda mejor] ^Voz: vocal\.chain pop$ && [La canción entera] ^-: producer\.auto streaming$	
+Otras	D	que quede profesional	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazlo profesional	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazmelo profesional	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazlo todo tu	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazlo tu todo	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazlo por mi	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazlo como tu veas	^-: producer\.auto streaming$ && seguro	
+Otras	D	como tu veas	^-: producer\.auto streaming$ && seguro	
+Otras	D	lo que tu digas	^-: producer\.auto streaming$ && seguro	
+Otras	D	tu mandas	^-: producer\.auto streaming$ && seguro	
+Otras	D	tu sabras	^-: producer\.auto streaming$ && seguro	
+Otras	D	haz lo que tengas que hacer	^-: producer\.auto streaming$ && seguro	
+Otras	D	la guitarra choca con la voz	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	la guitarra pisa la voz	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	la guitarra le quita espacio a la voz	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	la guitarra se pelea con la voz	^Guitarra: tone\.shape presencia -3$ && seguro	
+Otras	D	a la voz la molesta la guitarra	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	a la voz le molesta la guitarra	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	me molesta la guitarra	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	los coros molestan a la voz	^Coros: track\.set_volume -8$ && seguro	
+Otras	D	los coros tapan a la voz	^Coros: track\.set_volume -8$ && seguro	
+Otras	D	el bajo molesta	^Bajo: track\.set_volume -6$ && seguro	
+Otras	D	entre la guitarra y la voz se pelean	^Guitarra: tone\.shape presencia -3$ && seguro	
+Otras	D	la voz y la guitarra chocan	^Guitarra: tone\.shape presencia -3$ && seguro	
+Otras	D	la voz se pierde con la guitarra	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz se pierde entre tanto instrumento	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	hay mucha cosa sonando	? && =Qué callo\? Se puede volver a poner\. && [Callar «Dobles»] ^Dobles: track\.mute on$ && [Callar «Coros»] ^Coros: track\.mute on$ && [Callar «Beat»] ^Beat: track\.mute on$ && [Callar «Bajo»] ^Bajo: track\.mute on$ && [Callar «Guitarra»] ^Guitarra: track\.mute on$ && [Callar «Piano»] ^Piano: track\.mute on$	
+Otras	D	los coros se oyen mas que la voz	^Coros: track\.set_volume -8$ && seguro	
+Otras	D	la voz se oye menos que los coros	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	el piano suena mas fuerte que la guitarra	^Piano: track\.set_volume -8$ && seguro	
+Otras	D	que el piano suene mas que la guitarra	^Piano: track\.set_volume -4$ && seguro	
+Otras	D	que la guitarra no suene mas que la voz	^Guitarra: track\.set_volume -7$ && seguro	
+Otras	D	el beat va por encima de la voz	^Beat: track\.set_volume -5$ && seguro	
+Otras	D	la voz va por debajo del beat	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz esta por debajo del beat	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz esta debajo del beat	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz esta detras del beat	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la voz queda detras	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	la guitarra no pega	? && =Qué le pasa a «Guitarra» para que no pegue\? && [Le falta volumen] ^Guitarra: track\.set_volume -3$ && [Se oye demasiado] ^Guitarra: track\.set_volume -7$ && [Sobra, silenciarla] ^Guitarra: track\.mute on$	
+Otras	D	el piano no pega con la voz	? && =No pegan porque una tapa a la otra, o porque && [Mezclarlas] ^-: producer\.auto streaming$ && [Afinar «Voz»] ^Voz: fx\.add tune$ && [Escuchar en qué tono está] ^-: producer\.listen tono$ || ? && [Le falta volumen] ^Piano: track\.set_volume -4$	
+Otras	D	el bajo no pega	^Bajo: tone\.shape pegada 2$ && seguro	
+Otras	D	el beat no pega	^Beat: tone\.shape pegada 2$ && seguro	
+Otras	D	el beat no pega con la voz	^-: producer\.auto streaming$ && seguro	
+Otras	D	los coros no pegan	? && =Qué le pasa a «Coros» para que no pegue\? && [Le falta volumen] ^Coros: track\.set_volume -4$ && [Se oye demasiado] ^Coros: track\.set_volume -8$ && [Desafina, afinarla] ^Coros: fx\.add tune$ && [Va fuera de tiempo] ^Coros: edit\.align Voz$	
+Otras	D	mi voz no pega con el beat	^-: producer\.auto streaming$ && seguro	
+Otras	D	no cuadra la voz	? && =Qué le pasa a «Voz»\? && [Entra tarde] ^Voz: clip\.move -30 ms$ && [Entra pronto] ^Voz: clip\.move 30 ms$ && [Va a otro tempo] ^Voz: clip\.fit_tempo\s*$	
+Otras	D	no va con el beat	? && =Qué le pasa a «Voz»\? && [Entra tarde] ^Voz: clip\.move -30 ms$ && [Entra pronto] ^Voz: clip\.move 30 ms$ && [Va a otro tempo] ^Voz: clip\.fit_tempo\s*$	
+Otras	D	va fuera del beat	? && =Qué le pasa a «Voz»\? && [Entra tarde] ^Voz: clip\.move -30 ms$ && [Entra pronto] ^Voz: clip\.move 30 ms$ && [Va a otro tempo] ^Voz: clip\.fit_tempo\s*$	
+Otras	D	la voz va atrasada	^Voz: clip\.move -30 ms$ && seguro	
+Otras	D	me adelanto	^Voz: clip\.move 30 ms$ && seguro	
+Otras	D	llego tarde	* && =De eso no sé: lo mío es tu canción\.	
+Otras	D	quita la bateria antes del estribillo	? && =No hay una pista de batería: suena dentro de && [Un silencio justo antes] ^-: section\.drop_all Estribillo\|Estribillo 2$ && [Separar «Beat» en pistas] ^-: view\.stems\s*$	
+Otras	B	quita la bateria antes del estribillo	^Bombo: section\.drop Estribillo\|Estribillo 2$ && ^Caja: section\.drop Estribillo\|Estribillo 2$ && ^Charles: section\.drop Estribillo\|Estribillo 2$ && seguro	
+Otras	B	quita el bombo antes del estribillo	^Bombo: section\.drop Estribillo\|Estribillo 2$ && seguro	
+Otras	D	ponle eco al final	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Beat: fx\.add delay$	
+Otras	D	eco al final	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Beat: fx\.add delay$	
+Otras	D	eco solo al final	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Beat: fx\.add delay$	
+Otras	D	reverb al final	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Beat: track\.send_reverb -14$	
+Otras	D	que haga eco al final	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Beat: fx\.add delay$	
+Otras	D	eco en el coro	^Coros: fx\.add delay$ && seguro	
+Otras	D	ponle eco en el coro	^Coros: fx\.add delay$ && seguro	
+Otras	D	en el coro ponle eco	^Coros: fx\.add delay$ && seguro	
+Otras	D	que la voz haga eco en el coro	? && =Los efectos van en la pista entera; por && [Ponerlo en toda la pista] ^Voz: fx\.add delay$	
+Otras	D	dale mas volumen a la voz en el coro	^Voz: section\.gain 2 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	la voz en el coro mas alta	^Voz: section\.gain 2 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	en el coro la voz mas alta	^Voz: section\.gain 2 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	en el coro no se oye la voz	^Voz: section\.gain 2 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	en el coro se me oye poco	^Voz: section\.gain 2 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	en el verso baja el beat	^Beat: section\.gain -2 Verso\|Verso 2$ && seguro	
+Otras	D	en la intro quita el bajo	^Bajo: section\.gain -60 Intro$ && seguro	
+Otras	D	quita el bajo en la intro	^Bajo: section\.gain -60 Intro$ && seguro	
+Otras	D	el bajo que entre en el coro	^Bajo: section\.gain -60 Intro\|Verso$ && seguro	
+Otras	D	que en la intro solo suene el piano	^-: section\.solo d7 Intro$ && seguro	
+Otras	D	solo el piano en la intro	^-: section\.solo d7 Intro$ && seguro	
+Otras	D	la intro solo con piano	^-: section\.solo d7 Intro$ && seguro	
+Otras	D	quita la voz del coro	^Voz: section\.gain -60 Estribillo\|Estribillo 2$ && seguro	
+Otras	D	quita el coro	^Coros: track\.mute on$ && seguro	
+Otras	D	quita los coros	^Coros: track\.mute on$ && seguro	
+Otras	D	quitale el coro	^Coros: track\.mute on$ && seguro	
+Otras	D	el coro no se entiende	? && =El estribillo, o la pista «Coros»\? && [El estribillo entero] ^-: section\.gain_all 1\.5 Estribillo\|Estribillo 2$ && [La pista «Coros»] ^Coros: track\.set_volume -4$	
+Otras	D	repite el coro	^-: section\.repeat Estribillo$ && seguro	
+Otras	D	pon el coro al principio	^-: section\.open 0 Estribillo$ && seguro	
+Otras	D	el coro mas largo	^-: section\.repeat Estribillo$ && seguro	
+Otras	D	alarga el coro	^-: section\.repeat Estribillo$ && seguro	
+Otras	D	acorta la intro	^-: section\.halve Intro$ && seguro	
+Otras	D	la intro dura mucho	? && =Qué hago con la intro\? && [Quitarle la mitad] ^-: section\.halve Intro$ && [Quitarla entera] ^-: section\.delete Intro$	
+Otras	D	quita la intro	^-: section\.delete Intro$ && confirmar	
+Otras	D	sin intro	^-: section\.delete Intro$ && confirmar	
+Otras	D	ponle final	? && =Cómo quieres que acabe\? && [Que se vaya apagando] ^-: song\.fade_out 6$ && [Que acabe en seco] ^Voz: track\.send_reverb -20$ && [Repetir el estribillo] ^-: section\.copy Estribillo$	
+Otras	D	ponle un final	? && =Cómo quieres que acabe\? && [Que se vaya apagando] ^-: song\.fade_out 6$ && [Que acabe en seco] ^Voz: track\.send_reverb -20$ && [Repetir el estribillo] ^-: section\.copy Estribillo$	
+Otras	D	que acabe con el coro	^-: section\.copy Estribillo$ && seguro	
+Otras	D	que termine con el coro	^-: section\.copy Estribillo$ && seguro	
+Otras	D	que acabe de golpe	^-: song\.trim_end\s*$ && seguro	
+Otras	D	que no acabe de golpe	^-: song\.fade_out 4$ && seguro	
+Otras	D	acaba de golpe	^-: song\.fade_out 4$ && seguro	
+Otras	D	se corta de golpe	^-: song\.fade_out 4$ && seguro	
+Otras	D	se acaba muy de golpe	^-: song\.fade_out 4$ && seguro	
+Otras	D	el final es muy brusco	^-: song\.fade_out 4$ && seguro	
+Otras	D	quiero que la voz suene como en un estadio	^Voz: track\.send_reverb -9$ && seguro	
+Otras	D	como en un concierto	^Voz: track\.send_reverb -9$ && seguro	
+Otras	D	que parezca que hay mucha gente cantando	? && =Para que parezca que canta más gente, copio && [Dobles y coros con mi voz] ^Voz: vocal\.parts dobles$ && [Solo coros] ^Voz: vocal\.parts terceras$ && [Solo dobles] ^Voz: vocal\.parts dobles$	
+Otras	D	que suene como un coro de iglesia	? && =Para que parezca que canta más gente, copio && [Dobles y coros con mi voz] ^Voz: vocal\.parts dobles$ && [Solo coros] ^Voz: vocal\.parts terceras$ && [Solo dobles] ^Voz: vocal\.parts dobles$	
+Otras	D	que suene como si fueramos muchos	? && =Para que parezca que canta más gente, copio && [Dobles y coros con mi voz] ^Voz: vocal\.parts dobles$ && [Solo coros] ^Voz: vocal\.parts terceras$ && [Solo dobles] ^Voz: vocal\.parts dobles$	
+Otras	D	mete gente	? && =Para que parezca que canta más gente, copio && [Dobles y coros con mi voz] ^Voz: vocal\.parts dobles$ && [Solo coros] ^Voz: vocal\.parts terceras$ && [Solo dobles] ^Voz: vocal\.parts dobles$	
+Otras	D	ponle publico	? && =Sonidos sueltos no tengo: ni lluvia, ni && [Importar un sonido] ^-: clip\.import\s*$	
+Otras	D	ponle aplausos	? && =Sonidos sueltos no tengo: ni lluvia, ni && [Importar un sonido] ^-: clip\.import\s*$	
+Otras	D	pon un sonido de sirena	? && =Sonidos sueltos no tengo: ni lluvia, ni && [Importar un sonido] ^-: clip\.import\s*$	
+Otras	D	ponle una sirena	? && =Sonidos sueltos no tengo: ni lluvia, ni && [Importar un sonido] ^-: clip\.import\s*$	
+Otras	D	mete un disparo	? && =Sonidos sueltos no tengo: ni lluvia, ni && [Importar un sonido] ^-: clip\.import\s*$	
+Otras	D	ponle un efecto de sonido	? && =Qué efecto le pongo a «Voz»\? && [Eco] ^Voz: fx\.add delay$ && [Reverb, como en una sala] ^Voz: track\.send_reverb -14$ && [Autotune] ^Voz: fx\.add tune$ && [Como por teléfono] ^Voz: tone\.shape telefono$ && [Los que le vengan bien] ^Voz: vocal\.chain pop$	
+Otras	D	ponle efectos	? && =Qué efecto le pongo a «Voz»\? && [Eco] ^Voz: fx\.add delay$ && [Reverb, como en una sala] ^Voz: track\.send_reverb -14$ && [Autotune] ^Voz: fx\.add tune$ && [Como por teléfono] ^Voz: tone\.shape telefono$ && [Los que le vengan bien] ^Voz: vocal\.chain pop$	
+Otras	D	que la voz vaya de un lado a otro	? && =Que «Voz» vaya de un oído a otro sola todavía && [Abrirla a los dos lados] ^Voz: vocal\.parts dobles$ && [A la izquierda] ^Voz: track\.set_pan -35$ && [A la derecha] ^Voz: track\.set_pan 35$	
+Otras	D	que la voz de vueltas	? && =Que «Voz» vaya de un oído a otro sola todavía && [Abrirla a los dos lados] ^Voz: vocal\.parts dobles$ && [A la izquierda] ^Voz: track\.set_pan -35$ && [A la derecha] ^Voz: track\.set_pan 35$	
+Otras	D	voz en 8d	? && =Que «Voz» vaya de un oído a otro sola todavía && [Abrirla a los dos lados] ^Voz: vocal\.parts dobles$ && [A la izquierda] ^Voz: track\.set_pan -35$ && [A la derecha] ^Voz: track\.set_pan 35$	
+Otras	D	8d	? && =Que «Voz» vaya de un oído a otro sola todavía && [Abrirla a los dos lados] ^Voz: vocal\.parts dobles$ && [A la izquierda] ^Voz: track\.set_pan -35$ && [A la derecha] ^Voz: track\.set_pan 35$	
+Otras	D	quita la voz a la cancion	^Voz: track\.mute on$ && ^Dobles: track\.mute on$ && ^Coros: track\.mute on$ && seguro	
+Otras	D	hazme la instrumental de esta cancion	? && =De qué estilo la quieres\? También puedes && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$ && [Con mi letra] ^-: song\.open\s*$	
+Otras	D	dame solo el beat	^Beat: track\.solo on$ && seguro	
+Otras	D	exporta el beat	^Voz: track\.mute on$ && ^Dobles: track\.mute on$ && ^Coros: track\.mute on$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && ^Voz: track\.mute off$ && ^Dobles: track\.mute off$ && ^Coros: track\.mute off$ && seguro	
+Otras	D	exporta la voz	^Voz: track\.solo on$ && ^-: render\.export wav$ && ^-: render\.run\s*$ && ^Voz: track\.solo off$ && seguro	
+Otras	D	exporta todo por separado	^-: render\.export wav pistas$ && ^-: render\.run\s*$ && seguro	
+Otras	D	quiero los stems	^-: render\.export wav pistas$ && ^-: render\.run\s*$ && seguro	
+Otras	D	dame las pistas sueltas	^-: render\.export wav pistas$ && ^-: render\.run\s*$ && seguro	
+Otras	D	exporta en mp3 y mandamela	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	pasala a mp3	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	mandala por whatsapp	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	comparte la cancion	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	del 1 al 10 que tal	^-: producer\.listen todo$ && seguro	
+Otras	D	esta mejor que antes	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	esta peor que antes	? && =Yo todavía no he cambiado nada en esta && [Sí, deshazlo] ^-: history\.undo\s*$ && [Elegirlo en el historial] ^-: view\.history\s*$ && [Escucharla y decirte qué falla] ^-: producer\.listen todo$	
+Otras	D	antes sonaba mejor	^-: history\.undo\s*$ && seguro	
+Otras	D	antes estaba mejor	^-: history\.undo\s*$ && seguro	
+Otras	D	me gustaba mas antes	^-: history\.undo\s*$ && seguro	
+Otras	D	no has hecho nada	? && =Yo todavía no he cambiado nada en esta && [Escucharla y decirte qué falla] ^-: producer\.listen todo$ && [Mezclarla y masterizarla] ^-: producer\.auto streaming$ && [Deshacer lo último] ^-: history\.undo\s*$	
+Otras	D	no hiciste nada	? && =Yo todavía no he cambiado nada en esta && [Escucharla y decirte qué falla] ^-: producer\.listen todo$ && [Mezclarla y masterizarla] ^-: producer\.auto streaming$ && [Deshacer lo último] ^-: history\.undo\s*$	
+Otras	D	no funciono	? && =Yo todavía no he cambiado nada en esta && [Escucharla y decirte qué falla] ^-: producer\.listen todo$ && [Mezclarla y masterizarla] ^-: producer\.auto streaming$ && [Deshacer lo último] ^-: history\.undo\s*$	
+Otras	D	no ha funcionado	? && =Yo todavía no he cambiado nada en esta && [Escucharla y decirte qué falla] ^-: producer\.listen todo$ && [Mezclarla y masterizarla] ^-: producer\.auto streaming$ && [Deshacer lo último] ^-: history\.undo\s*$	
+Otras	D	sigue igual	? && =Yo todavía no he cambiado nada en esta && [Escucharla y decirte qué falla] ^-: producer\.listen todo$ && [Mezclarla y masterizarla] ^-: producer\.auto streaming$ && [Deshacer lo último] ^-: history\.undo\s*$	
+Otras	D	sigue sonando mal	^-: producer\.listen todo$ && seguro	
+Otras	D	sigue muy alta	^Voz: track\.set_volume -2$ && seguro	
+Otras	D	sube la voz >> no se nota	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz >> sigue sin oirse	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz >> sigue muy baja	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz >> no hizo nada	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz >> ahora se oye demasiado	^Voz: track\.set_volume 1$ && seguro	
+Otras	D	sube la voz >> ahora si	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	sube la voz >> asi mejor	* && =Me alegro\. ¿Qué más hacemos\?	
+Otras	D	sube la voz >> uy no	? && =Deshago lo último\? && [Sí, deshazlo] ^-: history\.undo\s*$	
+Otras	D	sube la voz >> no gracias	* && =Vale\. Aquí estoy si me necesitas\.	
+Otras	D	sube la voz >> uy te pasaste	^Voz: track\.set_volume 1$ && seguro	
+Otras	D	sube la voz >> poquito menos	^Voz: track\.set_volume 1$ && seguro	
+Otras	D	sube la voz >> un pelin mas	^Voz: track\.set_volume 3$ && seguro	
+Otras	D	sube la voz >> mas aun	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz >> hazlo otra vez	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz >> igual con los coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	sube la voz >> haz lo mismo con los coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	sube la voz >> y los coros tambien	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	sube la voz >> y a los coros	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	sube la voz >> los coros igual	^Coros: track\.set_volume -4$ && seguro	
+Otras	D	sube la voz >> pero los coros no	* && =Vale, «Coros» se queda como está\.	
+Otras	D	sube la voz >> baja el beat >> deshaz las 2 cosas	x2 ^-: history\.undo\s*$ && seguro	
+Otras	D	sube la voz >> baja el beat >> quita lo del beat	^-: history\.undo\s*$ && seguro	
+Otras	D	ponle eco a la voz >> quitale el eco	^Voz: fx\.remove delay$ && seguro	
+Otras	D	ponle eco a la voz >> mejor reverb	^Voz: track\.send_reverb -14$ && seguro	
+Otras	D	ponle eco a la voz >> mas corto	^Voz: fx\.nudge delay -1$ && seguro	
+Otras	D	ponle eco a la voz >> que se oiga menos	^Voz: fx\.nudge delay -1$ && seguro	
+Otras	D	ponle eco a la voz >> solo al final	? && =El efecto va en la pista entera: solo en unas && [Que se note menos] ^Voz: fx\.nudge delay -0\.5$ && [Quítalo] ^-: history\.undo\s*$	
+Otras	D	ponle autotune >> mas fuerte	^Voz: fx\.nudge tune 1$ && seguro	
+Otras	D	ponle autotune >> que se note mas	^Voz: fx\.nudge tune 1$ && seguro	
+Otras	D	ponle autotune >> que no se note tanto	^Voz: fx\.nudge tune -1$ && seguro	
+Otras	D	ponle autotune >> quitalo	^-: history\.undo\s*$ && seguro	
+Otras	D	escucha la cancion >> que mas	? && =Prueba con una de estas: && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$ && [Quita las respiraciones] ^Voz: edit\.breaths quitar$ && [¿Qué tal suena?] ^-: producer\.listen todo$	
+Otras	D	escucha la cancion >> arreglalo todo	^-: producer\.auto streaming$ && seguro	
+Otras	D	escucha la cancion >> no entiendo	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	mezcla la cancion >> suena peor	^-: history\.undo\s*$ && seguro	
+Otras	D	mezcla la cancion >> no me gusta	^-: history\.undo\s*$ && seguro	
+Otras	D	mezcla la cancion >> la voz muy alta	^Voz: track\.set_volume -2$ && seguro	
+Otras	D	mezcla la cancion >> mas alta la voz	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	mezcla la cancion >> que has hecho	* && =Esto es lo último que he hecho:	
+Otras	D	mezcla la cancion >> dejala como antes	^-: history\.undo\s*$ && seguro	
+Otras	D	donde cambio el nombre	? && =El título lo pones tú, que sabes de qué va\.	
+Otras	D	como exporto	^-: render\.export wav$ && ^-: render\.run\s*$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	como grabo	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	como borro una pista	? && =Cuál borro\? Se puede deshacer\. && [Voz] ^Voz: track\.delete\s*$ && [Dobles] ^Dobles: track\.delete\s*$ && [Coros] ^Coros: track\.delete\s*$ && [Beat] ^Beat: track\.delete\s*$ && [Bajo] ^Bajo: track\.delete\s*$ && [Guitarra] ^Guitarra: track\.delete\s*$ && [Piano] ^Piano: track\.delete\s*$	
+Otras	D	como se borra una pista	? && =Cuál borro\? Se puede deshacer\. && [Voz] ^Voz: track\.delete\s*$ && [Dobles] ^Dobles: track\.delete\s*$ && [Coros] ^Coros: track\.delete\s*$ && [Beat] ^Beat: track\.delete\s*$ && [Bajo] ^Bajo: track\.delete\s*$ && [Guitarra] ^Guitarra: track\.delete\s*$ && [Piano] ^Piano: track\.delete\s*$	
+Otras	D	como hago un beat	? && =De qué estilo la quieres\? También puedes && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+Otras	D	como hago para grabar	^Voz: record\.arm\s*$ && ^-: record\.toggle\s*$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	como guardo	^-: project\.save\s*$ && confirmar && =Puedo hacerlo yo:	
+Otras	D	como comparto la cancion	^-: render\.export mp3$ && ^-: render\.run\s*$ && confirmar && =SURGE no se conecta a ninguna plataforma: te	
+Otras	D	kiero q la bos se escuche mas klara	^Voz: tone\.shape brillo 2$ && seguro	
+Otras	D	sube la vos k no se escucha	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	ponle ala voz un poco de eko	^Voz: fx\.add delay -1$ && seguro	
+Otras	D	la boz suena muy baja kn el beat	^Voz: track\.set_volume 2$ && seguro	
+Otras	D	haslo sonar mejor	^-: producer\.auto streaming$ && seguro	
+Otras	D	kitale el ruido ala voz	^Voz: track\.repair ruido$ && seguro	
+Otras	D	ponle autotun	^Voz: fx\.add tune$ && seguro	
+Otras	D	auto tune a la voz	^Voz: fx\.add tune$ && seguro	
+Otras	D	auto tiun	^Voz: fx\.add tune$ && seguro	
+Otras	D	masterisala	^-: master\.auto streaming$ && seguro	
+Otras	D	mescla la cancion	^-: producer\.auto streaming$ && seguro	
+Otras	D	mesclala	^-: producer\.auto streaming$ && seguro	
+Otras	D	exportala en eme pe tres	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	eme pe 3	^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro	
+Otras	D	guardala como noche fria 2	^-: project\.save_as noche fria 2$ && seguro	
+Otras	D	guardala con otro nombre	? && =Con qué nombre	
+Otras	D	asme un vit de trap	^-: beat\.create hazme un beat de trap$ && seguro	
+Otras	D	hazme un bit	? && =De qué estilo la quieres\? También puedes && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+Otras	D	un bit de drill	^-: beat\.create un beat de drill$ && seguro	
+Otras	D	un beat asi como de bad bunny	^-: beat\.create un beat asi como de bad bunny$ && confirmar	
+Otras	D	un perreo	^-: beat\.create un perreo$ && seguro	
+Otras	D	un perreo intenso	^-: beat\.create un perreo intenso$ && seguro	
+Otras	D	quiero algo pa la discoteca	^-: producer\.auto loud$ && seguro	
+Otras	D	hazme algo chido	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazme algo guapo	^-: producer\.auto streaming$ && seguro	
+Otras	D	hazme algo	? && =Qué te hago\? && [Coros con tu voz] ^Voz: vocal\.parts terceras$ && [Una canción con tu letra] ^-: song\.open\s*$	
+Otras	D	sorprendeme	^-: producer\.auto streaming$ && seguro	
+Otras	D	dale tu	^-: producer\.auto streaming$ && seguro	
+Otras	D	si	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	vale	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	ok	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	oki	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	va	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	venga	* && =Vale\. ¿Qué más hacemos\?	
+Otras	D	que	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	que?	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	como	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	como?	? && =Dímelo como se lo dirías a alguien que está && [Mezcla la canción] ^-: producer\.auto streaming$ && [Sube un poco la voz] ^Voz: track\.set_volume 1$ && [El beat tapa la voz] ^Beat: track\.set_volume -5$ && [Ponle eco a la voz] ^Voz: fx\.add delay$	
+Otras	D	hola?	* && =¡Hola! Dime qué hacemos con la canción\.	
+Otras	D	estas ahi	* && =Aquí estoy\. Dime qué hacemos con la canción\.	
+Otras	D	me oyes	* && =Aquí estoy\. Dime qué hacemos con la canción\.	
+Otras	D	me escuchas	* && =Aquí estoy\. Dime qué hacemos con la canción\.	
+Otras	D	holi	* && =¡Hola! Dime qué hacemos con la canción\.	
+Otras	D	buenas noches	* && =¡Hola! Dime qué hacemos con la canción\.	
+Otras	D	esto no va	? && =Qué es lo que falla\? && [No se oye nada] ^-: audio\.devices\s*$ && [No me graba] ^-: audio\.devices\s*$ && [Va a tirones] ^-: audio\.devices\s*$ && [La canción suena mal] ^-: producer\.listen todo$	
+Otras	D	no va	? && =Qué es lo que falla\? && [No se oye nada] ^-: audio\.devices\s*$ && [No me graba] ^-: audio\.devices\s*$ && [Va a tirones] ^-: audio\.devices\s*$ && [La canción suena mal] ^-: producer\.listen todo$	
+Otras	D	no funciona	^-: audio\.devices\s*$ && seguro	
+Otras	D	se ha quedado pillado	^-: audio\.devices\s*$ && seguro && =Cuando suena a tirones es que el ordenador no	
+Otras	D	va muy lento el programa	^-: audio\.devices\s*$ && seguro && =Cuando suena a tirones es que el ordenador no	
+Otras	D	se cuelga	^-: audio\.devices\s*$ && seguro && =Cuando suena a tirones es que el ordenador no	
+Otras	D	no carga	? && =Qué es lo que no se abre\? && [Una canción guardada] ^-: project\.open\s*$ && [Un audio o un vídeo] ^-: clip\.import\s*$ && [No se oye nada] ^-: audio\.devices\s*$	
+Otras	D	no me deja	? && =Qué es lo que falla\? && [No se oye nada] ^-: audio\.devices\s*$ && [No me graba] ^-: audio\.devices\s*$ && [Va a tirones] ^-: audio\.devices\s*$ && [La canción suena mal] ^-: producer\.listen todo$	
+Otras	D	esta fallando	? && =Qué es lo que falla\? && [No se oye nada] ^-: audio\.devices\s*$ && [No me graba] ^-: audio\.devices\s*$ && [Va a tirones] ^-: audio\.devices\s*$ && [La canción suena mal] ^-: producer\.listen todo$	
+Otras	D	hay un error	? && =Qué es lo que falla\? && [No se oye nada] ^-: audio\.devices\s*$ && [No me graba] ^-: audio\.devices\s*$ && [Va a tirones] ^-: audio\.devices\s*$ && [La canción suena mal] ^-: producer\.listen todo$	
+Otras	D	me sale un error	? && =Qué es lo que falla\? && [No se oye nada] ^-: audio\.devices\s*$ && [No me graba] ^-: audio\.devices\s*$ && [Va a tirones] ^-: audio\.devices\s*$ && [La canción suena mal] ^-: producer\.listen todo$	
+Otras	D	donde esta el boton de grabar	? && =El de grabar es el del círculo, arriba, al && [Sí, graba] ^Voz: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Elegir el micrófono] ^-: audio\.devices\s*$	
+Otras	D	donde le doy para grabar	? && =El de grabar es el del círculo, arriba, al && [Sí, graba] ^Voz: record\.arm\s*$ + ^-: record\.toggle\s*$ && [Elegir el micrófono] ^-: audio\.devices\s*$	
+Otras	D	donde le doy al play	^-: transport\.play\s*$ && confirmar	
+Otras	D	dale al play	^-: transport\.play\s*$ && seguro	
+Otras	D	pause	^-: transport\.stop\s*$ && seguro	
+Otras	D	pausala	^-: transport\.stop\s*$ && seguro	
+Otras	D	para la cancion	^-: transport\.stop\s*$ && seguro	
+Otras	D	que no suene nada	^-: transport\.stop\s*$ && seguro	
+Otras	D	ve al principio	^-: transport\.seek 0$ && seguro	
+Otras	D	al principio	^-: transport\.seek 0$ && seguro	
+Otras	D	desde el coro	^-: section\.go Estribillo$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	vete al coro	^-: section\.go Estribillo$ && seguro	
+Otras	D	ponla desde el coro	^-: section\.go Estribillo$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	ponla desde el minuto 1	^-: transport\.seek 60$ && ^-: transport\.play\s*$ && seguro	
+Otras	D	al minuto 1	^-: transport\.seek 60$ && seguro	
+Otras	D	repite esta parte	? && =Qué parte repito\? && [Intro] ^-: section\.repeat Intro$ && [Verso] ^-: section\.repeat Verso$ && [Estribillo] ^-: section\.repeat Estribillo$ && [Verso 2] ^-: section\.repeat Verso 2$ && [Estribillo 2] ^-: section\.repeat Estribillo 2$ && [Puente] ^-: section\.repeat Puente$	
+Otras	D	repite esa parte	? && =Qué parte repito\? && [Intro] ^-: section\.repeat Intro$ && [Verso] ^-: section\.repeat Verso$ && [Estribillo] ^-: section\.repeat Estribillo$ && [Verso 2] ^-: section\.repeat Verso 2$ && [Estribillo 2] ^-: section\.repeat Estribillo 2$ && [Puente] ^-: section\.repeat Puente$	
+Otras	D	en bucle	^-: transport\.loop on$ && seguro	
+Otras	D	ponlo en bucle	^-: transport\.loop on$ && seguro	
+Otras	D	quita esta parte	? && =Qué parte quito\? && [Intro] ^-: section\.delete Intro$ && [Verso] ^-: section\.delete Verso$ && [Estribillo] ^-: section\.delete Estribillo$ && [Verso 2] ^-: section\.delete Verso 2$ && [Estribillo 2] ^-: section\.delete Estribillo 2$ && [Puente] ^-: section\.delete Puente$	
+Otras	D	quita esa parte	? && =Qué parte quito\? && [Intro] ^-: section\.delete Intro$ && [Verso] ^-: section\.delete Verso$ && [Estribillo] ^-: section\.delete Estribillo$ && [Verso 2] ^-: section\.delete Verso 2$ && [Estribillo 2] ^-: section\.delete Estribillo 2$ && [Puente] ^-: section\.delete Puente$	
+Otras	D	corta esto	? && =Qué corto\? && [Partir el clip donde está el cursor] ^-: clip\.split\s*$ && [El silencio del final] ^-: song\.trim_end\s*$	
+Otras	D	borra esto	? && =Qué quito\? && [Lo último que se ha hecho] ^-: history\.undo\s*$ && [La pista «Beat»] ^Beat: track\.delete\s*$	
+Otras	D	borra esta pista	^Beat: track\.delete\s*$ && confirmar	
+Otras	D	borra la pista del piano	^Piano: track\.delete\s*$ && confirmar	
+Otras	D	elimina el piano	^Piano: track\.delete\s*$ && confirmar	
+Otras	D	duplica la voz	^Voz: track\.duplicate\s*$ && seguro	
+Otras	D	cambiale el nombre a la pista de voz	? && =Cómo la llamo	
+Otras	D	pon el volumen de la voz al maximo	^Voz: track\.set_volume 6$ && seguro	
+Otras	D	voz al 50%	^Voz: track\.set_volume -6$ && seguro	
+Otras	D	sube la voz un 10%	^Voz: track\.set_volume 0\.8$ && seguro	
+Otras	D	sube la voz 10	^Voz: track\.set_volume 6$ && confirmar && =Voz	
+Otras	D	sube la voz a 10	^Voz: track\.set_volume 6$ && confirmar && =Voz	
+Otras	D	sube la voz un monton	^Voz: track\.set_volume 4$ && seguro	
+Otras	D	sube la voz una pizca	^Voz: track\.set_volume 0\.5$ && seguro	
+Otras	D	sube la voz nada mas un poquito	^Voz: track\.set_volume 1$ && seguro	
+Otras	D	baja el beat un 50%	^Beat: track\.set_volume -9$ && seguro	
+Otras	D	sube la voz un 20 por ciento	^Voz: track\.set_volume 1\.6$ && seguro	
+Otras	V	componme algo	? && =De qué estilo\? También puedes decirme cómo: && [Trap] ^-: beat\.create hazme una base de trap$ && [Reggaetón] ^-: beat\.create hazme una base de reggaetón$ && [Boom bap] ^-: beat\.create hazme una base de boombap$ && [Pop] ^-: beat\.create hazme una base de pop$ && [Balada] ^-: beat\.create hazme una base de balada$	
+# Sabiendo qué efectos lleva cada pista, que es como llega de la aplicación.
+Efectos	De	quitale el eco a la voz	* && =no tiene eco	
+Efectos	De	quitale todo a la voz	* && =no tiene ningún efecto	
+Efectos	De	la voz suena muy robotica	* && =no lleva autotune	
+Efectos	De	ponle eco a la voz >> mas largo	^Voz: fx\.nudge delay 1$ && seguro	
+Efectos	De	ponle eco a la voz >> menos	^Voz: fx\.nudge delay -1$ && seguro	
+Efectos	De	ponle eco a la voz >> quitale el eco	^Voz: fx\.remove delay$ && seguro	
+Efectos	De	ponle autotune a la voz >> que no se note tanto	^Voz: fx\.nudge tune -1$ && seguro	
+Efectos	De	ponle autotune a la voz >> la voz suena muy robotica	^Voz: fx\.nudge tune -1$ && seguro	
+Efectos	De	ponle eco a la voz >> ponle eco a la voz	^Voz: fx\.nudge delay 1$ && =ya tiene eco	

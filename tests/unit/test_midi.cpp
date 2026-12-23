@@ -283,6 +283,28 @@ TEST(midi_edicion_de_notas) {
     CHECK(c.notes.size() == 1);
 }
 
+TEST(midi_pintar_una_rampa_de_velocidad) {
+    Clip c;
+    c.midi = true;
+    c.length = 10000;
+    for (int i = 0; i < 6; ++i) midi::addNote(c, {i * 1000, 500, 60 + i, 100});
+    // De un tirón, de la primera a la última: cada una coge la altura de la línea en su sitio.
+    CHECK(midi::paintVelocity(c, {}, 0, 20, 5000, 120, 50));
+    for (int i = 0; i < 6; ++i) CHECK(c.notes[size_t(i)].velocity == 20 + 20 * i);
+    // Hacia atrás sale lo mismo.
+    CHECK(!midi::paintVelocity(c, {}, 5000, 120, 0, 20, 50));
+    // Solo por donde pasa, con algo de margen.
+    CHECK(midi::paintVelocity(c, {}, 1960, 64, 2960, 64, 50));
+    CHECK(c.notes[1].velocity == 40 && c.notes[2].velocity == 64 && c.notes[3].velocity == 64 && c.notes[4].velocity == 100);
+    // Un clic en una nota, y un acorde entero.
+    midi::addNote(c, {4000, 500, 72, 90});
+    CHECK(midi::paintVelocity(c, {}, 4010, 33, 4010, 33, 50));
+    CHECK(c.notes[4].velocity == 33 && c.notes[6].velocity == 33 && c.notes[5].velocity == 120);
+    // Con varias elegidas, solo esas. Y nunca fuera de 1 a 127.
+    CHECK(midi::paintVelocity(c, {0, 5}, 0, -40, 5000, 300, 0));
+    CHECK(c.notes[0].velocity == 1 && c.notes[5].velocity == 127 && c.notes[1].velocity == 40);
+}
+
 TEST(midi_cuantizar_a_la_rejilla_de_la_linea_temporal) {
     Clip c;
     c.midi = true;
