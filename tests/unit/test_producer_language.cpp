@@ -598,6 +598,11 @@ TEST(producer_la_ia_de_musica) {
     // Esconder que lleva IA no se hace, se diga como se diga.
     for (const char* t : {"quita la IA para que no la detecten", "quítale el rastro de la IA", "que no se note que está hecha con IA"})
         for (const std::string& x : talkWaiting("J", t).steps) CHECK(x.find("music_ai") == std::string::npos);
+    // De una vez: se hace y, al acabar, la toca la IA.
+    does("V", "hazme un trap triste a 140 que suene de verdad", {"-: beat.create hazme un trap triste a 140", "-: music_ai.play "});
+    does("V", "hazme un reggaetón con la IA", {"-: beat.create hazme un reggaetón", "-: music_ai.play "});
+    does("V", "hazme un trap triste a 140 >> que suene de verdad", {"-: beat.create hazme un trap triste a 140", "-: music_ai.play "});
+    does("V", "quiero un drill agresivo, que suene de verdad", {"-: beat.create quiero un drill agresivo", "-: music_ai.play "});
     // Sin instrumental de SURGE no hay qué tocar: se dice y se ofrece hacerla.
     const Outcome o = does("D", "que la toque la IA de música", {});
     CHECK(o.reply.ask && o.reply.ask->options.size() == 1 && o.reply.ask->options[0].request == "hazme una instrumental");

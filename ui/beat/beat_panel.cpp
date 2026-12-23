@@ -805,7 +805,8 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     const unsigned c = kGenres[int(d.request.genre)].color;
     fx::gradientV(dl, a, b, mix(kPanelHi, c, playing ? 0.22f : 0.08f), mix(kPanel, c, playing ? 0.10f : 0.02f), r);
     if (playing || d.state == State::Making) fx::rgbBorder(dl, a, b, r, 1.5f * s, 4 * s, 8 * s, playing ? 1.0f : 0.65f);
-    const bool used = inSong(app, d);
+    const auto& song = app.bt_->ai;
+    const bool mine = inSong(app, d), ai = mine && beat::hasAi(app.project_), used = mine && (d.take < 0 ? !ai : ai && song.songTake == d.take && song.songTakes.size() == d.takes.size());
     if (!playing && d.state != State::Making) dl->AddRect(a, b, col(used ? kGreen : kBorder, used ? 0.7f : 1.0f), r);
 
     // Oír, o cómo va.
@@ -840,7 +841,7 @@ Act ideaCard(App& app, BeatIdea& d, float w) {
     if (can) {
         ImGui::SetCursorScreenPos(ImVec2(right - use, by));
         // Aquí mismo estaba la ✕ de cancelar: quien iba a pulsarla justo al acabar no quiere esto.
-        if (primaryButton(used && d.take < 0 ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
+        if (primaryButton(used ? "Puesta" : "Usar esta", ImVec2(use, bh)) && ImGui::GetTime() - d.readyAt > 0.7) act = Act::Use;
         ImGui::SetItemTooltip("%s", app.hasProject_ && !app.project_.beat.empty() ? "La mete en la canción en lugar de la instrumental que hay. Se puede deshacer."
                                                                                 : "La mete en la canción con cada instrumento en su pista.");
         ImGui::SameLine(0, 0);
@@ -1238,6 +1239,16 @@ void parts(App& app) {
         dl->AddText(ImVec2(a.x + 12 * s, a.y + 3 * s), col(t->mute ? kTextOff : kText), fitText(t->name.c_str(), w - 20 * s).c_str());
         const float x0 = a.x + 12 * s, x1 = b.x - 8 * s, y0 = a.y + 22 * s, y1 = b.y - 5 * s;
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), col(kText, 0.05f), 2 * s);
+        if (beat::isAiPart(key)) {   // es audio: su onda, si es de las que se acaban de hacer
+            const auto& made = bt.ai;
+            const bool known = made.songTake >= 0 && made.songTake < int(made.songTakes.size()) && made.songTakes[size_t(made.songTake)].pieces.size() == 1;
+            const std::vector<float>* const wave = known ? &made.songTakes[size_t(made.songTake)].wave : nullptr;
+            const int n = wave ? int(wave->size()) : 1;
+            for (int i = 0; i < n; ++i) {
+                const float v = wave ? std::max(0.08f, (*wave)[size_t(i)]) : 0.6f, mid = (y0 + y1) * 0.5f, half = (y1 - y0) * 0.5f * v, w1 = (x1 - x0) / float(n);
+                dl->AddRectFilled(ImVec2(x0 + w1 * float(i), mid - half), ImVec2(x0 + w1 * float(i + 1) - (n > 1 ? 0.8f : 0.0f), mid + half), col(t->color, t->mute ? 0.35f : 0.85f));
+            }
+        }
         for (size_t i = 0; x && i < x->notes.size() && i < bt.plan.sections.size(); ++i) {
             float last = -9;
             for (const Note& n : x->notes[i]) {
@@ -1299,7 +1310,9 @@ void ideas(App& app) {
     if (again) another(app, again);
     std::erase_if(bt.ideas, [](const BeatIdea& d) { return d.id < 0 || (d.state == State::Failed && d.cancel->load()); });
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kTextOff));
-    ImGui::TextWrapped("Sonidos y melodías calculados por SURGE: ni muestras ni bucles de nadie. Elegir, cambiar y grabar encima es lo que la hace tuya: guarda el proyecto como prueba de tu trabajo.");
+    const bool ai = std::any_of(bt.ideas.begin(), bt.ideas.end(), [](const BeatIdea& d) { return !d.takes.empty(); });
+    ImGui::TextWrapped("%s", ai ? "Las compone SURGE y, en las «IA», las toca la red en tu equipo. Al publicarlas hay que decir que llevan IA. Guarda el proyecto como prueba de tu trabajo."
+                               : "Sonidos y melodías calculados por SURGE: ni muestras ni bucles de nadie. Elegir, cambiar y grabar encima es lo que la hace tuya: guarda el proyecto como prueba de tu trabajo.");
     ImGui::PopStyleColor();
 }
 

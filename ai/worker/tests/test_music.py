@@ -309,11 +309,19 @@ class WholeTest(unittest.TestCase):
         self.assertGreater(np.abs(score - far).mean(), 1e-6)
 
     def test_only_a_part(self):
-        _, (x,) = self.make(base={"path": self.base}, part={"from": 0.8, "to": 1.6})
+        _, (x,) = self.make(part={"path": self.base, "from": 0.8, "to": 1.6})
         old = self.sound[:115200]
         self.assertTrue(np.array_equal(x[:33600], old[:33600]))  # hasta 0,7 s
         self.assertTrue(np.array_equal(x[81600:], old[81600:]))  # y desde 1,7
         self.assertGreater(np.abs(x[48000:67200] - old[48000:67200]).mean(), 0.05)
+        # Con la base de SURGE delante, el trozo nuevo la sigue; lo de fuera tampoco se toca.
+        from surge_voice.audio_io import write_wav_float
+
+        low = os.path.join(self.dir, "grave.wav")
+        write_wav_float(low, (self.sound * 0.1).astype(np.float32), 48000)
+        _, (y,) = self.make(base={"path": low, "strength": 0.5, "follow": True}, part={"path": self.base, "from": 0.8, "to": 1.6})
+        self.assertTrue(np.array_equal(y[:33600], old[:33600]) and np.array_equal(y[81600:], old[81600:]))
+        self.assertGreater(np.abs(y[48000:67200] - x[48000:67200]).mean(), 1e-4)
         with self.assertRaisesRegex(ValueError, "hace falta el audio"):
             self.make(part={"from": 0.8, "to": 1.6})
 

@@ -341,6 +341,13 @@ bool Reader::fitVoice(Clause& c) {
     return true;
 }
 
+std::pair<size_t, size_t> Reader::aiWords(const Clause& c) {
+    for (const char* p : {"y que suene de verdad", "que suene de verdad", "que suene real", "que suene muy real", "que suene mas real", "que suene como suno", "que la toque la ia", "que lo toque la ia", "tocada por la ia", "tocado por la ia", "tocada con la ia",
+                          "tocado con la ia", "con la ia de musica", "con la ia", "con ia", "con inteligencia artificial", "estilo suno", "tipo suno", "como suno", "a lo suno", "como los de suno", "como las de suno"})
+        if (const size_t i = c.find(p); i < c.size()) return {i, i + 1 + size_t(std::count(p, p + std::strlen(p), ' '))};
+    return {c.size(), c.size()};
+}
+
 // La instrumental, tocada por la IA de música; y la vuelta a los instrumentos de SURGE.
 bool Reader::aiMusic(Clause& c) {
     if (c.question || c.first(Kind::Fx) || c.verb({Do::Export, Do::Save, Do::Open, Do::Record, Do::Master, Do::Mix})) return false;
@@ -355,7 +362,8 @@ bool Reader::aiMusic(Clause& c) {
                                         "suena", "oir", "escuchar", "vuelve", "sin la ia", "sin ia"}) && !c.verb({Do::Remove, Do::Mute, Do::Make, Do::Want, Do::Add, Do::Hear})) return false;
     const bool out = c.verb({Do::Remove, Do::Mute}) || c.any({"sin la ia", "sin ia"});
     // "que la voz suene de verdad" ya se ha quedado fuera; aquí hace falta una instrumental, o que se esté hablando de ella.
-    if (ctx_.beat.empty()) {
+    const bool coming = std::any_of(r_.plan.steps.begin(), r_.plan.steps.end(), [](const ProducerStep& s) { return s.command == "beat.create"; });   // "hazme un trap, que suene de verdad"
+    if (ctx_.beat.empty() && !coming) {
         if (!ai && !(real && c.any({"beat", "base", "instrumental"}))) return false;
         if (!needProject()) return true;
         c.see(0, c.size());
@@ -428,11 +436,13 @@ bool Reader::another(Clause& c) {
 bool Reader::newMusic(Clause& c) {
     // "métele más bajos al beat", "quiero que el beat tenga más bajo": al que ya suena
     if (!group("beat").empty() && !c.verb({Do::Make}) && std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Tone; }) && c.any({"mas", "menos"}) && c.any({"al beat", "a la base", "a la instrumental", "a la musica", "el beat", "la base", "la instrumental", "la musica", "del beat"})) return false;
-    if (aiMusic(c)) return true;
+    // "hazme un reggaetón con la IA" pide las dos cosas: primero hay que hacerlo.
+    const bool byAi = aiWords(c).first < c.size(), both = byAi && c.first(Kind::Style) && (c.verb({Do::Make, Do::Want, Do::Add}) || c.any({"un", "una", "otro", "otra"}));
+    if (!both && aiMusic(c)) return true;
     if (styleAlone(c)) return true;
     if (forVoice(c)) return true;
     if (another(c)) return true;
-    if (c.first(Kind::Fx) || c.first(Kind::Chain) || (c.first(Kind::AnyFx) && !c.first(Kind::Style)) || c.any({"que suene", "que esto suene"}) || c.verb({Do::Up, Do::Down, Do::Remove, Do::Mute, Do::Master, Do::Mix, Do::Produce, Do::Export, Do::Save, Do::Open, Do::Fix, Do::Change, Do::Share, Do::Publish})) return false;
+    if (c.first(Kind::Fx) || c.first(Kind::Chain) || (c.first(Kind::AnyFx) && !c.first(Kind::Style)) || (!both && c.any({"que suene", "que esto suene"})) || c.verb({Do::Up, Do::Down, Do::Remove, Do::Mute, Do::Master, Do::Mix, Do::Produce, Do::Export, Do::Save, Do::Open, Do::Fix, Do::Change, Do::Share, Do::Publish})) return false;
     if (c.verb({Do::Sound}) && c.any({"hazme sonar", "me haces sonar", "sonar como", "suene como"}) && !lead().empty() && !artistIn(said(c, 0, c.size())).empty()) return false;   // "hazme sonar como Anuel": es la voz
     if (c.size() > 2 && c.t[0].verb == Do::Make && c.t[1].w == "que") return false;   // "haz que el beat se vaya apagando": el que ya hay
     if (c.question || c.any({"pon la cancion", "ponme la cancion", "pon el tema", "ponme el tema"})) return false;
@@ -489,7 +499,9 @@ bool Reader::newMusic(Clause& c) {
         break;
     }
     if (!wants || (c.first(Kind::Section) && !c.verb({Do::Make, Do::Want}))) return false;
-    std::string text = one ? "una base " + beatWords(said(c, 1, c.size())) : beatWords(said(c, 0, c.size()));
+    const auto [from, to] = aiWords(c);   // lo que va de la IA no es de cómo es la instrumental
+    const auto upTo = [&](size_t start) { return from >= c.size() ? said(c, start, c.size()) : said(c, std::min(start, from), from) + " " + said(c, std::max(start, to), c.size()); };
+    std::string text = one ? "una base " + beatWords(upTo(1)) : beatWords(upTo(0));
     const bool song = c.any({"cancion", "tema", "temazo"});
     if (song && (c.any({"con letra", "la letra", "una letra", "cantada", "cantado", "con voz", "sobre", "que hable", "que trate"}) || c.verb({Do::Sing, Do::Write}))) {
         ask("La letra la pones tú: SURGE no las escribe. Pégamela aquí («hazme una canción con esta letra: …») o ábrela en su ventana, y le hago la música, la melodía y la voz.", {{"Abrir «Canción desde la letra»", "abre canción desde la letra"}, {"Solo la música", "hazme una instrumental"}});
@@ -502,7 +514,7 @@ bool Reader::newMusic(Clause& c) {
     const bool tune = c.size() <= 4 && c.verb({Do::Make}) && c.any({"la musica", "una musica", "musica"}) && c.t.back().w == "musica";   // "hazme la música"
     if (tune) return c.done(), askStyle("¿De qué estilo la quieres? También puedes decirme cómo: «trap oscuro a 140 con campanas».", kStyles);
     if (!beat::isForBeat(text) && !some) {
-        std::string rest = beatWords(said(c, after, c.size()), false);
+        std::string rest = beatWords(upTo(after), false);
         if (const size_t algo = c.find("algo"); algo < c.size() && !beat::isForBeat(rest)) {   // "hazme algo así como de playa": una base
             size_t from = algo + 1;
             while (from < c.size() && (c.t[from].w == "asi" || c.t[from].w == "como" || c.t[from].w == "tipo")) ++from;
@@ -522,6 +534,7 @@ bool Reader::newMusic(Clause& c) {
     // "..., a 140 | y en fa menor | y que tenga guitarra": sigue hablando de ella.
     size_t last = i_;
     while (const Clause* n = last + 1 < cl_.size() ? &cl_[last + 1] : nullptr) {
+        if (aiWords(*n).first < n->size()) break;   // "..., que suene de verdad" no es de cómo es: lo hace la IA después
         if (n->verb({Do::Up, Do::Down, Do::Remove, Do::Mute, Do::Master, Do::Mix, Do::Produce, Do::Export, Do::Save, Do::Play, Do::Fix, Do::Record}) || n->first(Kind::Fx) || (n->first(Kind::Track) && ownVerb(*n) && !n->verb({Do::Add}))) break;
         std::string more = beatWords(said(*n, 0, n->size()));
         if (n->first(Kind::Track, "bajo") && (n->verb({Do::Boom, Do::Hit}) || n->first(Kind::Loud) || n->first(Kind::Tone))) more = n->t[0].w == "808" || n->any({"808"}) ? "con 808 y mas bajo" : "con mas bajo";   // "y el 808 que retumbe"
@@ -545,6 +558,7 @@ bool Reader::newMusic(Clause& c) {
     for (const std::string& w : q.warnings) note(w);
     if (q.count > 1) note("Aquí la hago de una en una. Para oír varias y elegir, abre «Crear una instrumental».");
     if (song) say("Hago la música entera. Si tienes la letra, pégamela y hago la canción cantada.");
+    if (from < c.size()) step("music_ai.play", "", "Y que la toque la IA de música");
     act(Act::Kind::Music, {}, 0, "beat.create");
     acts_.back().said = text;
     return true;

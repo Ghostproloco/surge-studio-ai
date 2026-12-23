@@ -238,6 +238,7 @@ private:
     bool styleAlone(Clause& c);                                  // "trap", sin que se haya preguntado
     bool fitVoice(Clause& c);                                    // "que la base dure lo mismo que la voz"
     bool aiMusic(Clause& c);                                     // "que suene de verdad", "tócala con la IA", "vuelve a la de SURGE"
+    static std::pair<size_t, size_t> aiWords(const Clause& c);   // dónde lo dice dentro de otra petición: "un trap triste que suene de verdad"
     bool forVoice(Clause& c);                                    // "hazme una base para esta voz"
     bool another(Clause& c);                                     // "hazme otro", y no se ha hecho ninguno
     bool arrange(Clause& c);                                     // "que el beat entre después", "que no se repita tanto", "está muy vacío"

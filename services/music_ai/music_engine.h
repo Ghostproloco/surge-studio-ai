@@ -63,7 +63,8 @@ struct Order {
     std::string base;                // la instrumental de SURGE a 48 kHz (WAV); vacio: desde cero
     double strength = 0.8;           // cuanto se aleja de ella (ver Freedom)
     bool follow = false;             // ademas, siguiendo su partitura
-    double from = -1, to = -1;       // solo ese trozo, en segundos (hace falta 'base')
+    std::string old;                 // la version que hay (WAV a 48 kHz), para rehacer solo un trozo
+    double from = -1, to = -1;       // y ese trozo, en segundos
     bool write = false;              // desde cero, escribiendola antes con el planificador
 };
 Order orderFor(const beat::BeatPlan& plan, Stem stem = Stem::All);

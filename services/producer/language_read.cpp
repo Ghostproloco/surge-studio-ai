@@ -2592,6 +2592,17 @@ bool Reader::follow(Clause& c) {
     if (pending_ && !c.question && !noun && !fx && c.size() <= 7 && (same0 || little || (still && level(c)))) return c.done(), say("Es que todavía no lo he hecho. Dime «sí», o toca «Hacerlo»."), true;
     if (pending_ && a.kind == Act::Kind::Music && !c.question && c.size() <= 7 && c.verb({Do::Like}) && c.has("no") && (c.first(Kind::Compose) || noun)) return c.done(), say("Todavía no la he hecho. Dime «sí», o toca «Hacerlo», y luego cambio lo que no te guste."), true;   // "hazme un trap" "no me gusta la batería"
     // "hazme un beat de trap" "más oscuro", "a 140", "con guitarra": aún no está hecho, y así sale ya como se quiere
+    if (pending_ && a.kind == Act::Kind::Music && a.what == "beat.create" && !a.said.empty() && !c.question && aiWords(c).first == 0 && aiWords(c).second == c.size()) {   // "que suene de verdad"
+        const std::string text = a.said;
+        c.done();
+        return redo([&] {
+            std::string list;
+            for (const std::string& u : beat::parseRequest(text).understood) list += (list.empty() ? "" : " · ") + u;
+            step("beat.create", text, "Crear una instrumental. " + list);
+            step("music_ai.play", "", "Y que la toque la IA de música");
+            act(Act::Kind::Music, {}, 0, "beat.create"), acts_.back().said = text;
+        });
+    }
     if (pending_ && a.kind == Act::Kind::Music && a.what == "beat.create" && !a.said.empty() && !c.question && c.size() <= 8 && !c.first(Kind::Section) && !fx && (!ownVerb(c) || c.verb({Do::Make, Do::Add, Do::Want, Do::Change, Do::Remove, Do::Faster, Do::Slower}))) {
         const std::string both = a.said + ", " + beatWords(said(c, 0, c.size()), false);
         const beat::ParsedRequest was = beat::parseRequest(a.said), now = beat::parseRequest(both);

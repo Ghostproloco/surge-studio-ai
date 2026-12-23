@@ -1042,6 +1042,7 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
         edit::removeTrack(p, id);
         ++out.removed;
     }
+    std::stable_partition(info.tracks.begin(), info.tracks.end(), [](const auto& x) { return isAiPart(x.first); });   // delante, donde están sus pistas
     where = std::min(where, p.tracks.size());
     if (!old.empty() && !partial) {
         // Todas juntas y en orden, en el sitio de la primera.

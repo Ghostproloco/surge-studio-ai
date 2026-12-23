@@ -951,14 +951,14 @@ void App::producerCommands() {
     commands_.push_back({"music_ai.play", "Que suene de verdad: la IA de música toca la instrumental, en tu PC", "fiel, equilibrada o libre; opcional", [=, this](const std::string& a, std::string& r) {
         if (platform::kIsWeb) return r = "La IA de música va en la app de PC, no en el navegador", false;
         beat::BeatRequest now;
-        if (!needProject(r)) return false;
-        if (!beat::currentRequest(project_, now)) return r = "Primero hace falta una instrumental de SURGE: pídele una, y luego que suene de verdad", false;
+        if (!bt_->changing && !needProject(r)) return false;
+        if (!bt_->changing && !beat::currentRequest(project_, now)) return r = "Primero hace falta una instrumental de SURGE: pídele una, y luego que suene de verdad", false;
         int how = -1;
         for (size_t k = 0; k < musicai::freedoms().size(); ++k)
             if (a == musicai::freedoms()[k].key) how = int(k);
-        const bool ready = beatui::ai::ready(*this);
-        beatui::ai::play(*this, 0, how);
-        r = ready ? "La IA la está tocando. Te aviso cuando esté; mientras, puedes seguir" : "Falta instalar la IA de música: en esa ventana dice qué se baja y si tu equipo va a ir bien. Al terminar, la toca sola";
+        const bool ready = beatui::ai::ready(*this), later = bt_->changing;
+        beatui::ai::play(*this, 0, how, 0, producer_.stepping);
+        r = later ? "En cuanto esté la instrumental, la toca la IA" : ready ? "La IA la está tocando. Te aviso cuando esté; mientras, puedes seguir" : "Falta instalar la IA de música: en esa ventana dice qué se baja y si tu equipo va a ir bien. Al terminar, la toca sola";
         return true;
     }});
     commands_.push_back({"music_ai.switch", "Elegir quién suena: la IA o los instrumentos de SURGE", "ia | surge", [=, this](const std::string& a, std::string& r) {

@@ -222,10 +222,10 @@ class Engine:
         self.free()
         return out
 
-    def compose(self, text, words, length, seeds, start=None, strength=1.0, part=None, like=None, scores=(), told=None):
+    def compose(self, text, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), told=None):
         """Los pasos de ruido a musica. Devuelve una pieza por semilla.
-        start: el audio de partida; part: (desde, hasta) en pasos, si solo se rehace un trozo; like: un audio al que parecerse en el timbre;
-        scores: la partitura que tiene que seguir (de 'score'): una para todas o una por semilla."""
+        start: el audio de partida; like: un audio al que parecerse en el timbre; scores: la partitura que tiene que seguir (de 'score'), una para
+        todas o una por semilla; part: (desde, hasta) en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar."""
         torch, dev, dt = self.torch, self.device, self.dtype
         quiet, net = self._silence(), self._words_net()
         timbre = (like if like is not None else quiet)[:, :750].to(dev, dt)
@@ -238,15 +238,16 @@ class Engine:
         ground = quiet.repeat(1, length // quiet.shape[1] + 1, 1)[:, :length].clone()
         make = torch.ones(1, length, 1)
         if part:
-            a, b = part
             make[:] = 0
-            make[:, a:b] = 1
-            ground = torch.where(make > 0.5, ground, start[:, :length])
-        net, grid, out = self._music_net(), steps_from(1.0 if part or start is None else strength), []
+            make[:, part[0]:part[1]] = 1
+            start = start if start is None else torch.where(make > 0.5, start[:, :length], old[:, :length])
+        net, grid, out = self._music_net(), steps_from(1.0 if start is None else strength), []
         for n, seed in enumerate(seeds):
             if scores:
                 follow = scores[min(n, len(scores) - 1)][:, :length]
                 ground[:, :follow.shape[1]] = follow
+            if part:
+                ground = torch.where(make > 0.5, ground, old[:, :length])
             context = torch.cat([ground, make.expand(-1, -1, 64)], -1).to(dev, dt)
             noise = torch.randn((1, length, 64), generator=torch.Generator().manual_seed(int(seed)))
             x = noise if grid[0] >= 1 else grid[0] * noise + (1 - grid[0]) * start[:, :length]

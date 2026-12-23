@@ -180,7 +180,7 @@ json makeRequest(const voice::Paths& p, const Order& o, const fs::path& outDir, 
     for (const uint32_t s : o.seeds) j["seeds"].push_back(s & 0x7FFFFFFFu);
     if (o.seeds.empty()) j["seeds"].push_back(1);
     if (!o.base.empty()) j["base"] = {{"path", o.base}, {"strength", std::clamp(o.strength, 0.3, 1.0)}, {"follow", o.follow}};
-    if (!o.base.empty() && o.from >= 0 && o.to > o.from) j["part"] = {{"from", o.from}, {"to", o.to}};
+    if (!o.old.empty() && o.from >= 0 && o.to > o.from) j["part"] = {{"path", o.old}, {"from", o.from}, {"to", o.to}};
     if (o.write && o.base.empty()) j["write"] = true;
     return j;
 }

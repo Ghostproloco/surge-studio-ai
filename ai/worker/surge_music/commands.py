@@ -91,13 +91,14 @@ def _wav(path, seconds, start=0.0):
 def make(worker, req):
     """Hace la musica pedida, una version por semilla.
     base: {"path", "from", "strength", "follow"}: la instrumental de SURGE; cuanto se aleja de ella y si ademas se le da su partitura.
-    part: {"from", "to"}: solo ese trozo. like: un audio al que parecerse en el timbre. write: que la escriba el planificador."""
+    part: {"path", "from", "to"}: rehace solo ese trozo de ese audio, que es la version que ya hay. Sin 'base', se guia por lo de alrededor.
+    like: un audio al que parecerse en el timbre. write: que la escriba el planificador."""
     from surge_voice.audio_io import write_wav_float
 
     from . import engine as e
 
     folder, name = req["folder"], req.get("model", "normal")
-    base, part, plan = req.get("base"), req.get("part"), bool(req.get("write")) and not req.get("base")
+    base, part, plan = req.get("base"), req.get("part"), bool(req.get("write")) and not req.get("base") and not req.get("part")
     for n in [name] + (["planner"] if plan else []):
         if gone := weights.missing(folder, n):
             raise ValueError("Falta bajar la IA de música (%d archivos)." % len(gone))
@@ -121,9 +122,10 @@ def make(worker, req):
         if threads := int(req.get("threads", 0)):
             torch.set_num_threads(max(1, threads))
         box, length = e.Engine(folder, name, device), e.frames_of(seconds)
+        span = None
         if part:
-            part = (max(0, int(part["from"] * e.RATE / e.HOP)), min(length, int(np.ceil(part["to"] * e.RATE / e.HOP))))
-            if not base or part[1] - part[0] < 12:
+            span = (max(0, int(part["from"] * e.RATE / e.HOP)), min(length, int(np.ceil(part["to"] * e.RATE / e.HOP))))
+            if not part.get("path") or span[1] - span[0] < 12:
                 raise ValueError("Para rehacer un trozo hace falta el audio y un trozo de medio segundo o más.")
         facts = (req.get("bpm", 0), req.get("key", ""), str(req.get("meter", "")))
         lap("start")
@@ -137,18 +139,20 @@ def make(worker, req):
                 scores.append(box.score(codes=codes))
             lap("write")
         _say(worker, "Leyendo lo que pides", 0.33 if plan else 0.02)
-        follow = plan or bool(base and base.get("follow") and not part)
+        follow = plan or bool(base and base.get("follow"))
         text, words = box.read(e.asked(e.ORDER["part" if part else "score" if follow else "make"], req["caption"], seconds, *facts), req.get("tags", ""))
         lap("read")
-        start = like = None
+        start = like = old = None
         if base:
-            start = box.listen(_wav(base["path"], seconds, float(base.get("from", 0))), lambda v: _say(worker, "Escuchando la base", 0.05 + 0.15 * v))
+            start = box.listen(_wav(base["path"], seconds, float(base.get("from", 0))), lambda v: _say(worker, "Escuchando la base", 0.05 + (0.07 if part else 0.15) * v))
             scores = [box.score(start)] if follow else []
+        if part:
+            old = box.listen(_wav(part["path"], seconds), lambda v: _say(worker, "Escuchando la que hay", 0.12 + 0.08 * v))
         if req.get("like"):
             like = box.listen(_wav(req["like"], 30))
         lap("listen")
         what, lo = "Tocando" if len(seeds) == 1 else "Tocando %d versiones" % len(seeds), 0.35 if plan else 0.2
-        pieces = box.compose(text, words, length, seeds, start, float(base.get("strength", 0.8)) if base else 1.0, part, like, scores,
+        pieces = box.compose(text, words, length, seeds, start, float(base.get("strength", 0.8)) if base else 1.0, span, old, like, scores,
                              lambda v: _say(worker, what, lo + (0.7 - lo) * v))
         lap("play")
         audios = box.play(pieces, lambda v: _say(worker, "Pasándolo a sonido", 0.7 + 0.29 * v))
@@ -158,9 +162,9 @@ def make(worker, req):
     for seed, x in zip(seeds, audios):
         x = x[:, :n]
         if part:  # fuera del trozo, el audio de antes tal cual: la red lo ha oido, pero no lo devuelve identico
-            x = _patch(_wav(base["path"], seconds, float(base.get("from", 0)))[:, :n], x, part[0] * e.HOP, part[1] * e.HOP)
+            x = _patch(_wav(part["path"], seconds)[:, :n], x, span[0] * e.HOP, span[1] * e.HOP)
         peak = float(np.abs(x).max()) if x.size else 0.0
-        if peak > 0.98:
+        if peak > 0.98 and not part:  # bajarlo entero moveria tambien lo que no se ha rehecho
             x = x * (0.98 / peak)
         path = os.path.join(req["out"], "%s-%d.wav" % (req.get("name", "musica"), seed))
         write_wav_float(path, x.T, e.RATE)

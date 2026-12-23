@@ -196,6 +196,8 @@ TEST(ia_musica_la_peticion_al_motor) {
     CHECK(!j.contains("part"));
     CHECK_NEAR(j["seconds"].get<double>(), p.seconds(), 1e-9);
     o.from = 3, o.to = 9;
+    CHECK(!musicai::makeRequest(paths, o, dir / "sale", "salida").contains("part"));   // sin la que hay no hay trozo que rehacer
+    o.old = "/x/ia.wav";
     j = musicai::makeRequest(paths, o, dir / "sale", "salida");
     CHECK(j["part"]["to"] == 9.0);
     std::vector<musicai::Made> made;
@@ -340,7 +342,7 @@ Placed placed(const std::string& phrase) {
 beat::AiAudio audioFor(Placed& x, const std::string& part = "ia") {
     const auto m = mediaFrom(sine(2, int64_t(x.build.plan.seconds() * 48000) + 48000, 48000, 220, 0.3f), "ia.wav");
     x.pool.add(m);
-    return {m->id, "Instrumental · IA", part, m->buffer->frames};
+    return {m->id, "IA · Instrumental", part, m->buffer->frames};
 }
 int sounding(const Project& p, bool ai) {
     int n = 0;
@@ -365,7 +367,7 @@ TEST(ia_musica_convive_con_las_pistas) {
     CHECK(beat::hasAi(x.p) && beat::aiSounds(x.p) && !beat::aiOld(x.p));
     CHECK(sounding(x.p, false) == 0 && sounding(x.p, true) == 1);
     const Track& t = x.p.tracks[0];   // delante de las suyas
-    CHECK(t.name == "Instrumental · IA" && t.clips.size() == 1 && t.clips[0].start == x.p.beat.start);
+    CHECK(t.name == "IA · Instrumental" && t.clips.size() == 1 && t.clips[0].start == x.p.beat.start);
     CHECK_NEAR(double(t.clips[0].length), x.build.plan.bars() * x.p.samplesPerBar(), 1.0);   // ni un pelo más que la instrumental
     // Volver a las de SURGE: suenan todas menos la que estaba callada.
     beat::soundAi(x.p, false);
@@ -421,6 +423,7 @@ TEST(ia_musica_un_cambio_la_deja_de_antes) {
     CHECK(beat::apply(x.p, quick(next), o, r, error));
     CHECK(beat::hasAi(x.p) && !beat::aiSounds(x.p) && beat::aiOld(x.p));
     CHECK(sounding(x.p, false) == int(x.build.plan.parts.size()));
+    CHECK(beat::isAiPart(x.p.beat.tracks[0].first));
     // Otra instrumental entera: la de la IA se va, y ninguna pista se queda callada.
     CHECK(beat::putAi(x.p, {audioFor(x)}, error));
     CHECK(beat::apply(x.p, quick(beat::parseRequest("reggaetón a 95", nullptr, 4).request), {}, r, error));

@@ -34,6 +34,7 @@ struct AiTake {
 // Lo que se le ha pedido y como va.
 struct AiState {
     bool asked = false, making = false;
+    double since = 0;                    // cuando empezo, para decir lo que queda
     std::string stage, error;
     std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
@@ -87,9 +88,11 @@ struct MusicAiUi {
         bool stems = false;
         double from = -1, to = -1;       // solo ese trozo de la version que hay
         std::string part;                // como se llama ese trozo
+        bool tell = false;               // lo ha pedido el asistente: se le contesta alli
     };
     std::vector<Ask> queue;              // de una en una
     std::vector<Ask> waiting;            // lo que se pidio antes de tenerla instalada
+    std::vector<Ask> after;              // y lo que espera a que SURGE acabe de hacer o de cambiar la instrumental
     int busy = -1;                       // la idea que esta tocando (-1: ninguna)
     // ---- La que hay en la cancion ----
     AiState song;
@@ -179,7 +182,7 @@ bool look(App& app);
 bool ready(App& app);
 bool busy(const App& app);
 // «Que suene de verdad»: la toca la IA. Sin instalar, abre la ventana que lo explica y lo hace al terminar. id 0: la que hay en la cancion.
-void play(App& app, int id, int freedom = -1, int count = 0);
+void play(App& app, int id, int freedom = -1, int count = 0, bool tell = false);
 void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)
 float rowHeight(App& app, const BeatIdea& d);                             // lo que ocupa bajo una idea
 void row(App& app, BeatIdea& d, float width);                             // versiones y boton
