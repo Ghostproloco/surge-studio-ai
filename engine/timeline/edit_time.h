@@ -56,8 +56,9 @@ std::vector<std::string> duplicateTime(Project& p, int64_t from, int64_t to, int
 bool moveTime(Project& p, int64_t from, int64_t to, int64_t dest);
 
 // Cambia el tempo y mueve con el todo lo que esta en la linea de tiempo: inicio de los clips de audio (su duracion no
-// cambia), clips MIDI con sus notas, automatizacion, marcadores, letra, loop y pinchazo. Cada posicion se calcula desde
-// la que tenia, redondeada una sola vez. false si el tempo no cambia o no es valido.
+// cambia), clips MIDI con sus notas, automatizacion, marcadores, letra, loop, pinchazo y donde empiezan la instrumental y
+// la cancion hechas en SURGE. Cada posicion se calcula desde la que tenia, redondeada una sola vez. false si el tempo no
+// cambia o no es valido.
 bool scaleTempo(Project& p, double newBpm);
 
 }  // namespace surge::edit

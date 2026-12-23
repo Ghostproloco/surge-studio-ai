@@ -176,6 +176,8 @@ struct Parser {
     bool moodSeen = false, soundSeen = false, tempoSeen = false;
     double tempoFactor = 1.0;
     int shift = 0;
+    std::string genreSaid;            // con que palabras se ha dicho el genero
+    std::vector<Sound> gone, come;    // los instrumentos que se quitan y los que se ponen, en orden
     std::vector<SectionKind> listed;  // las partes que se nombran, en orden
     std::vector<PhrasePart> marks;    // de que habla cada trozo, para los botones de la ventana
 
@@ -235,6 +237,8 @@ struct Parser {
     size_t era(size_t i);
     size_t artist(size_t i);
     size_t genre(size_t i);
+    size_t swap(size_t i);
+    size_t fatter(size_t i);
     size_t mood(size_t i, int how);
     size_t sound(size_t i, int polarity);
     size_t section(size_t i, int polarity);
@@ -244,6 +248,9 @@ struct Parser {
     size_t howMany(size_t i);
     size_t filler(size_t i) const;
     void run();
+    void takeOver();
+    template <class F>
+    void leaveSeats(F which);
     void finish(uint32_t seed);
 };
 
@@ -528,10 +535,31 @@ size_t Parser::era(size_t i) {
 }
 
 // ---- Generos ----
+// En la calle son uno solo: el perreo es un reguetón, el drill un trap, el dembow el ritmo del reguetón, y casi todo eso es rap. De dos así manda el que
+// dice más, y no hay nada que avisar. Genre::Count: son dos de verdad.
+Genre oneOfTwo(Genre a, const std::string& saidA, Genre b, const std::string& saidB) {
+    using enum Genre;
+    const auto broad = [](const std::string& s) { return s == "rap" || s == "rapero" || s == "hip hop" || s == "hiphop"; };
+    const auto rapped = [](Genre g) { return g == Trap || g == Drill || g == LoFi; };
+    const auto island = [](const std::string& s) { return s == "dembow dominicano" || s == "teteo"; };
+    const auto both = [&](Genre x, Genre y) { return (a == x && b == y) || (a == y && b == x); };
+    if (broad(saidA) && rapped(b)) return b;
+    if (broad(saidB) && rapped(a)) return a;
+    if (saidB == "perrear" && a != Reggaeton) return a;   // «un dembow para perrear» dice para qué, no de qué
+    if (both(Reggaeton, Perreo)) return Perreo;
+    if (both(Trap, Drill)) return Drill;
+    if (both(Trap, RnB)) return RnB;
+    if (both(Trap, Corrido)) return Corrido;
+    if (both(Pop, Ballad)) return Ballad;
+    if (both(Reggaeton, Pop)) return Reggaeton;
+    if (both(Perreo, Pop)) return Perreo;
+    if (both(Reggaeton, Dembow) || both(Perreo, Dembow)) return island(saidA) || island(saidB) ? Dembow : both(Reggaeton, Dembow) ? Reggaeton : a;
+    return Count;
+}
 size_t Parser::genre(size_t i) {
     using enum Genre;
     static const std::vector<Phrase> table = {
-        {"trap", int(Trap)}, {"trap latino", int(Trap)}, {"trapero", int(Trap)}, {"trapera", int(Trap)}, {"trapeo", int(Trap)}, {"plugg", int(Trap)}, {"pluggnb", int(Trap)}, {"rage", int(Trap)},
+        {"trap", int(Trap)}, {"trap latino", int(Trap)}, {"trapero", int(Trap)}, {"trapera", int(Trap)}, {"trapeo", int(Trap)}, {"latin trap", int(Trap)}, {"plugg", int(Trap)}, {"pluggnb", int(Trap)}, {"rage", int(Trap)},
         {"reggaeton", int(Reggaeton)}, {"regueton", int(Reggaeton)}, {"reggeton", int(Reggaeton)}, {"regaeton", int(Reggaeton)}, {"reguetton", int(Reggaeton)},
         {"regeton", int(Reggaeton)}, {"reggaton", int(Reggaeton)}, {"regeaton", int(Reggaeton)}, {"reguaeton", int(Reggaeton)}, {"regaton", int(Reggaeton)}, {"reggetton", int(Reggaeton)},
         {"reggaetton", int(Reggaeton)}, {"reguetonero", int(Reggaeton)}, {"reggaetonero", int(Reggaeton)}, {"reggaeton clasico", int(Reggaeton)}, {"reggaeton viejo", int(Reggaeton)},
@@ -541,23 +569,31 @@ size_t Parser::genre(size_t i) {
         {"dembow", int(Dembow)}, {"dembow dominicano", int(Dembow)}, {"denbow", int(Dembow)}, {"dembo", int(Dembow)}, {"denbo", int(Dembow)}, {"teteo", int(Dembow)},
         {"drill", int(Drill)}, {"dril", int(Drill)}, {"uk drill", int(Drill)}, {"ny drill", int(Drill)}, {"drill latino", int(Drill)}, {"drill uk", int(Drill)},
         {"boom bap", int(BoomBap)}, {"boombap", int(BoomBap)}, {"boom", int(BoomBap)}, {"bum bap", int(BoomBap)}, {"hip hop", int(BoomBap)}, {"hiphop", int(BoomBap)}, {"rap", int(BoomBap)}, {"rapero", int(BoomBap)},
-        {"r&b", int(RnB)}, {"rnb", int(RnB)}, {"r and b", int(RnB)}, {"r n b", int(RnB)}, {"r y b", int(RnB)}, {"rhythm and blues", int(RnB)}, {"rb", int(RnB)}, {"neo soul", int(RnB)}, {"neosoul", int(RnB)}, {"soul", int(RnB)},
+        {"r&b", int(RnB)}, {"rnb", int(RnB)}, {"r and b", int(RnB)}, {"r n b", int(RnB)}, {"r y b", int(RnB)}, {"rhythm and blues", int(RnB)}, {"rb", int(RnB)}, {"neo soul", int(RnB)}, {"neosoul", int(RnB)}, {"soul", int(RnB)}, {"trapsoul", int(RnB)}, {"trap soul", int(RnB)},
         {"afrobeat", int(Afrobeat)}, {"afrobeats", int(Afrobeat)}, {"afro beat", int(Afrobeat)}, {"afro beats", int(Afrobeat)}, {"afro", int(Afrobeat)}, {"afropop", int(Afrobeat)},
         {"corrido", int(Corrido)}, {"corridos", int(Corrido)}, {"corridos tumbados", int(Corrido)}, {"corrido tumbado", int(Corrido)}, {"tumbado", int(Corrido)}, {"tumbados", int(Corrido)},
         {"corrido belico", int(Corrido)}, {"corridos belicos", int(Corrido)}, {"belico", int(Corrido)}, {"belicos", int(Corrido)}, {"sierreno", int(Corrido)}, {"regional mexicano", int(Corrido)}, {"norteno", int(Corrido)},
-        {"house", int(House)}, {"deep house", int(House)}, {"tech house", int(House)}, {"musica house", int(House)},
-        {"pop", int(Pop)}, {"synthpop", int(Pop)}, {"synth pop", int(Pop)}, {"pop latino", int(Pop)}, {"popero", int(Pop)},
+        {"house", int(House)}, {"afro house", int(House)}, {"deep house", int(House)}, {"tech house", int(House)}, {"musica house", int(House)},
+        {"pop", int(Pop)}, {"synthpop", int(Pop)}, {"synth pop", int(Pop)}, {"pop latino", int(Pop)}, {"dance pop", int(Pop)}, {"popero", int(Pop)},
         {"lofi", int(LoFi)}, {"lo fi", int(LoFi)}, {"low fi", int(LoFi)}, {"lofi hip hop", int(LoFi)}, {"lo fi hip hop", int(LoFi)}, {"chillhop", int(LoFi)},
         {"balada", int(Ballad)}, {"baladas", int(Ballad)}, {"baladon", int(Ballad)}, {"power ballad", int(Ballad)}, {"balada pop", int(Ballad)}};
     int g = 0;
     size_t n = matchTable(t, i, table, g);
     if (n) {
+        std::string said;
+        for (size_t k = i; k < i + n; ++k) said += (k > i ? " " : "") + t[k].n;
         if (genreSeen && r.genre != Genre(g)) {
+            if (const Genre one = oneOfTwo(r.genre, genreSaid, Genre(g), said); one != Genre::Count) {
+                if (said == "perrear" && r.mood == Mood::None && one != Perreo) r.mood = Mood::Party;
+                if (one != r.genre) r.genre = one, genreSaid = said;
+                return mark(i, n, Facet::Genre, g);
+            }
             // Dos generos en la misma frase ("reggaeton con toque de trap"): manda el primero.
             warn(std::string("Has pedido dos géneros. Se hace en ") + genreName(r.genre) + "; mezclar dos todavía no se puede.");
             return mark(i, n, Facet::Genre, g);
         }
         r.genre = Genre(g);
+        genreSaid = said;
         genreSeen = true;
         if (n >= 2 && (is(i + n - 1, "clasico") || is(i + n - 1, "viejo"))) r.year = 2001;
         if (is(i, "plugg") || is(i, "pluggnb")) r.mood = Mood::Dreamy;
@@ -666,7 +702,7 @@ size_t Parser::mood(size_t i, int how) {
     using enum Mood;
     static const std::vector<Phrase> table = {
         {"oscuro", int(Dark)}, {"oscura", int(Dark)}, {"oscuros", int(Dark)}, {"siniestro", int(Dark)}, {"siniestra", int(Dark)}, {"tenebroso", int(Dark)}, {"tenebrosa", int(Dark)}, {"misterioso", int(Dark)}, {"misteriosa", int(Dark)},
-        {"malote", int(Dark)}, {"callejero", int(Dark)}, {"callejera", int(Dark)}, {"de calle", int(Dark)}, {"de la calle", int(Dark)}, {"de barrio", int(Dark)}, {"maleante", int(Dark)}, {"maleanteo", int(Dark)}, {"nocturno", int(Dark)}, {"nocturna", int(Dark)}, {"tenso", int(Dark)}, {"tensa", int(Dark)}, {"de miedo", int(Dark)}, {"frio", int(Dark)}, {"fria", int(Dark)},
+        {"malote", int(Dark)}, {"callejero", int(Dark)}, {"callejera", int(Dark)}, {"de calle", int(Dark)}, {"de la calle", int(Dark)}, {"de barrio", int(Dark)}, {"maleante", int(Dark)}, {"maleanteo", int(Dark)}, {"nocturno", int(Dark)}, {"nocturna", int(Dark)}, {"tenso", int(Dark)}, {"tensa", int(Dark)}, {"de miedo", int(Dark)}, {"frio", int(Dark)}, {"fria", int(Dark)}, {"sucio", int(Dark)}, {"sucia", int(Dark)},
         {"triste", int(Sad)}, {"tristes", int(Sad)}, {"tristona", int(Sad)}, {"tristeza", int(Sad)}, {"melancolico", int(Sad)}, {"melancolica", int(Sad)}, {"depre", int(Sad)}, {"depresivo", int(Sad)}, {"depresiva", int(Sad)}, {"nostalgico", int(Sad)}, {"nostalgica", int(Sad)},
         {"de desamor", int(Sad)}, {"desamor", int(Sad)}, {"dolido", int(Sad)}, {"para llorar", int(Sad)}, {"sentimental", int(Sad)}, {"emotivo", int(Sad)}, {"emotiva", int(Sad)}, {"emocional", int(Sad)}, {"sad", int(Sad)},
         {"romantico", int(Romantic)}, {"romantica", int(Romantic)}, {"romanticon", int(Romantic)}, {"romanticona", int(Romantic)}, {"de amor", int(Romantic)}, {"amor", int(Romantic)}, {"enamorado", int(Romantic)}, {"sensual", int(Romantic)}, {"sexy", int(Romantic)}, {"bonito", int(Romantic)}, {"bonita", int(Romantic)}, {"dulce", int(Romantic)},
@@ -704,7 +740,7 @@ size_t Parser::mood(size_t i, int how) {
 }
 
 // ---- Instrumentos ----
-size_t Parser::sound(size_t i, int polarity) {
+const std::vector<Phrase>& soundWords() {
     using enum Sound;
     static const std::vector<Phrase> table = {
         {"campana", int(Bell)}, {"campanas", int(Bell)}, {"campanita", int(Bell)}, {"campanitas", int(Bell)}, {"bells", int(Bell)}, {"bell", int(Bell)}, {"caja de musica", int(MusicBox)}, {"cajita de musica", int(MusicBox)}, {"celesta", int(Celesta)},
@@ -722,8 +758,12 @@ size_t Parser::sound(size_t i, int polarity) {
         {"guira", int(Guira)}, {"guiro", int(Guira)}, {"shaker", int(Shaker)}, {"shakers", int(Shaker)}, {"maracas", int(Shaker)}, {"pandereta", int(Tambourine)}, {"panderetas", int(Tambourine)}, {"cencerro", int(Cowbell)}, {"cencerros", int(Cowbell)}, {"cowbell", int(Cowbell)}, {"cowbells", int(Cowbell)}, {"palmas", int(Claps)}, {"claps", int(Claps)}, {"clap", int(Claps)},
         {"chasquidos", int(Snaps)}, {"chasquido", int(Snaps)}, {"snaps", int(Snaps)}, {"aro", int(Rim)}, {"rim", int(Rim)}, {"rimshot", int(Rim)}, {"toms", int(Toms)}, {"tom", int(Toms)}, {"charles abierto", int(OpenHats)}, {"hi hat abierto", int(OpenHats)}, {"open hat", int(OpenHats)}, {"open hats", int(OpenHats)},
         {"bocina", int(AirHorn)}, {"bocinas", int(AirHorn)}, {"airhorn", int(AirHorn)}, {"sirena", int(Siren)}, {"sirenas", int(Siren)}, {"vinilo", int(Vinyl)}, {"ruido de vinilo", int(Vinyl)}, {"lluvia", int(Rain)}, {"sonido de lluvia", int(Rain)}, {"subidas", int(Risers)}, {"risers", int(Risers)}, {"efectos", int(Risers)}, {"transiciones", int(Risers)}};
+    return table;
+}
+size_t Parser::sound(size_t i, int polarity) {
+    using enum Sound;
     int s = 0;
-    const size_t n = matchTable(t, i, table, s);
+    const size_t n = matchTable(t, i, soundWords(), s);
     if (!n) {
         // Instrumentos que se piden a menudo y no hay: se dice cual falta y que se pone en su lugar.
         static const std::vector<Phrase> none = {{"saxofon", 0}, {"saxo", 0}, {"saxofones", 0}, {"saxos", 0}, {"clarinete", 1}, {"ukelele", 2}, {"banjo", 3}, {"armonica", 4}, {"gaita", 5}, {"sitar", 6}, {"bandoneon", 7}, {"cajon", 8}, {"tabla", 9}, {"guitarra distorsionada", 10}, {"guitarras distorsionadas", 10}, {"cuatro", 11}, {"bandurria", 12}, {"theremin", 13}};
@@ -741,15 +781,129 @@ size_t Parser::sound(size_t i, int polarity) {
     if (polarity < 0) {
         add(r.avoid, x);
         erase(r.want, x);
+        gone.push_back(x);
         say(std::string("Sin ") + soundName(x));
     } else {
         add(r.want, x);
         erase(r.avoid, x);
+        come.push_back(x);
         if (is(i, "metales") || is(i, "vientos")) add(r.want, Trombone);
         say(std::string("Con ") + soundName(x));
     }
     soundSeen = anyChange = true;
     return mark(i, n, Facet::Sound, s, polarity >= 0);
+}
+
+// ---- "Cambia el piano por una guitarra", "guitarra en vez de piano" ----
+size_t Parser::swap(size_t i) {
+    int from = 0, to = 0;
+    size_t a = 0, b = 0, k = i;
+    const auto skip = [&] { while (any(k, {"el", "la", "los", "las", "un", "una", "unos", "unas", "ese", "esa", "pon", "ponle", "mete", "metele", "con"})) ++k; };
+    const auto look = [&](int& s) {
+        skip();
+        const size_t at = k;
+        k += matchTable(t, k, soundWords(), s);
+        return k > at ? at : size_t(-1);
+    };
+    const auto instead = [&](size_t q) { return any(q, {"en"}) && any(q + 1, {"vez", "lugar"}) && any(q + 2, {"de", "del"}) ? size_t(3) : size_t(0); };
+    const auto done = [&] {
+        sound(a, -1);
+        sound(b, 1);
+        return k - i;
+    };
+    if (any(i, {"cambia", "cambiame", "cambiale", "sustituye", "reemplaza", "quita", "quitale"})) {
+        ++k;
+        if ((a = look(from)) == size_t(-1) || !is(k, "por")) return 0;
+        ++k;
+        return (b = look(to)) == size_t(-1) ? 0 : done();
+    }
+    if (const size_t n = instead(i)) {
+        k = i + n;
+        return (a = look(from)) == size_t(-1) || (b = look(to)) == size_t(-1) ? 0 : done();
+    }
+    if ((b = look(to)) == size_t(-1) || !instead(k)) return 0;
+    k += instead(k);
+    return (a = look(from)) == size_t(-1) ? 0 : done();
+}
+
+// ---- "Con un bajo mas gordo", "que el 808 pegue mas", "mas pegada en los bajos": el que hay, con mas cuerpo ----
+size_t Parser::fatter(size_t i) {
+    const auto article = [&](size_t k) { return any(k, {"el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "su", "ese", "este", "al", "del"}) ? size_t(1) : size_t(0); };
+    const auto noun = [&](size_t k) -> size_t {
+        if (any(k, {"bajo", "bajos"}) && any(k + 1, {"sexto", "quinto"})) return 0;   // es una guitarra
+        if (any(k, {"bajo", "bajos"}) && any(k + 1, {"electrico", "electricos", "sintetico", "sinteticos"})) return 2;
+        if (is(k, "linea") && is(k + 1, "de") && is(k + 2, "bajo")) return 3;
+        return any(k, {"bajo", "bajos", "808", "808s", "grave", "graves", "sub", "subs", "subgrave", "subgraves", "subbajo"}) ? 1 : 0;
+    };
+    const auto fat = [&](size_t k) { return any(k, {"gordo", "gorda", "gordos", "gordas", "gordito", "gordote", "grueso", "gruesos", "pesado", "pesados", "profundo", "profundos", "hondo", "hondos", "contundente", "contundentes", "potente", "potentes", "fuerte", "fuertes"}); };
+    const auto big = [&](size_t k) { return fat(k) || any(k, {"duro", "duros", "grande", "grandes", "alto", "altos", "presente", "presentes", "marcado", "marcados", "lleno", "llenos", "sucio", "sucios", "roto", "rotos", "saturado", "saturados", "bestia", "cuerpo", "peso", "pegada", "fuerza", "potencia", "presencia", "grosor", "volumen", "golpe", "punch"}); };
+    const auto thin = [&](size_t k) { return any(k, {"suave", "suaves", "fino", "finos", "flojo", "flojos", "discreto", "discretos", "bajito", "bajitos", "flaco", "delgado"}); };
+    const auto force = [&](size_t k) { return any(k, {"cuerpo", "peso", "pegada", "fuerza", "potencia", "presencia", "grosor", "volumen", "golpe", "punch"}); };
+    const auto acts = [&](size_t k) {
+        return any(k, {"pegue", "peguen", "pega", "pegan", "suene", "suenen", "retumbe", "retumben", "golpee", "golpeen", "empuje", "empujen", "vibre", "vibren", "tiemble", "tiemblen", "truene", "truenen", "oiga", "oigan", "note", "noten", "escuche", "escuchen", "tenga", "tengan", "sea", "sean", "vaya", "vayan", "este", "esten"});
+    };
+    int sign = 0, step = 1;
+    const auto degree = [&](size_t k) {   // "mucho mas", "un poco mas", "mas"
+        size_t n = 0;
+        int much = 1;
+        if (any(k, {"mucho", "bastante"})) n = 1, much = 2;
+        else if (is(k, "un") && any(k + 1, {"poco", "poquito", "pelin"})) n = 2;
+        else if (is(k, "algo")) n = 1;
+        if (!any(k + n, {"mas", "menos"})) return size_t(0);
+        sign = is(k + n, "mas") ? 1 : -1, step = much;
+        return n + 1;
+    };
+    size_t k = i, name = 0;
+    bool found = false;
+    if (any(k, {"engorda", "engordale", "engordame", "refuerza", "potencia", "aumenta", "resalta", "destaca", "infla"})) {
+        ++k, k += article(k);
+        if (!noun(k)) return 0;
+        name = k, k += noun(k), sign = 1, found = true;
+    } else if (const size_t d = degree(k); d && force(k + d)) {   // "mas pegada en el 808"
+        k += d + 1;
+        if (any(k, {"a", "en", "de", "para"})) ++k;
+        k += article(k);
+        if (!noun(k)) return 0;
+        name = k, k += noun(k), found = true;
+    } else {
+        if (is(k, "que")) ++k;
+        if (is(k, "se")) ++k;
+        if (acts(k) && degree(k + 1)) {   // "que pegue mas el bajo", "que se oiga mas fuerte el 808"
+            k += 1 + degree(k + 1);
+            if (big(k)) ++k;
+            k += article(k);
+            if (!noun(k)) return 0;
+            name = k, k += noun(k), found = true;
+        } else {
+            k += article(k);
+            if (!noun(k)) return 0;
+            name = k, k += noun(k);
+            if (t[k - 1].stop) return 0;
+            if (any(k, {"que", "con"})) ++k;
+            if (is(k, "se")) ++k;
+            if (acts(k)) {   // "que el 808 pegue mas", "el bajo que retumbe"
+                const bool shakes = any(k, {"retumbe", "retumben", "tiemble", "tiemblen", "truene", "truenen", "empuje", "empujen"});
+                ++k;
+                if (const size_t n = degree(k)) k += n, found = true;
+                else sign = 1, found = shakes;
+                if (found && (big(k) || thin(k))) sign = thin(k) ? -sign : sign, ++k;
+            } else if (const size_t n = degree(k); n && (big(k + n) || thin(k + n))) {   // "808 mas gordo"
+                k += n;
+                sign = thin(k) ? -sign : sign, ++k, found = true;
+            } else if (any(k, {"bien", "muy", "super"}) && fat(k + 1)) {
+                k += 2, sign = 1, found = true;
+            } else if (fat(k)) {   // "con un bajo gordo"
+                ++k, sign = 1, found = true;
+            }
+        }
+    }
+    if (!found) return 0;
+    if (!prev && any(name, {"808", "808s"})) sound(name, 1);   // en una nueva se elige; en la que hay, «el 808» es su bajo
+    r.bass = std::clamp(r.bass + sign * step, -2, 2);
+    if (sign > 0) r.noBass = false;
+    anyChange = true;
+    say(sign > 0 ? "Bajo más gordo" : "Bajo más suave");
+    return k - i;
 }
 
 // ---- Partes de la cancion ----
@@ -1004,7 +1158,7 @@ size_t Parser::filler(size_t i) const {
         "instrumental", "instrumentales", "la", "las", "le", "lleve", "lleven", "lo", "los", "me", "mi", "mis", "mola", "mole", "molona", "monta", "montame", "muy", "necesito", "ni", "o", "oye", "para", "pero", "pista", "plan", "pon", "ponla", "ponle", "ponlo", "ponme", "por", "porfa", "porfavor", "pues", "puedes", "podrias",
         "que", "quiero", "quisiera", "quede", "quedar", "sale", "salga", "se", "sea", "sean", "siempre", "suena", "suene", "su", "tal", "tambien", "te", "tema", "temazo", "tenga", "tengan", "tenias", "todo", "toque", "toques", "tu", "tus", "un", "una", "unas", "unos", "va", "vale", "vamos", "venga", "voz",
         "anuncio", "video", "videos", "youtube", "tiktok", "instagram", "reel", "reels", "podcast", "juego", "videojuego", "corto", "album", "maqueta", "directo", "concierto", "freestyle", "novia", "novio",
-        "espanol", "espanola", "latino", "latina", "mexicano", "mexicana", "dominicano", "dominicana", "boricua", "puertorriqueno",
+        "urbano", "urbana", "argentino", "argentina", "colombiano", "colombiana", "chileno", "chilena", "espanol", "espanola", "latino", "latina", "mexicano", "mexicana", "dominicano", "dominicana", "boricua", "puertorriqueno",
         "y", "ya", "super", "mucho", "mucha", "poco", "tio", "bro", "hermano", "produccion", "profesional", "musica", "ambiente", "aire", "vibes", "sonido", "gusta", "gustaria", "pega", "pegue", "pegadizo", "pegadiza", "mezcla", "rica", "rico", "brutal", "top", "hit", "original", "propia", "propio", "nuestro", "nuestra"};
     return i < t.size() && std::find(words.begin(), words.end(), t[i].n) != words.end() ? 1 : 0;
 }
@@ -1027,7 +1181,7 @@ void Parser::run() {
             spend(n);
             continue;
         }
-        if ((n = change(i))) {
+        if ((n = fatter(i)) || (n = swap(i)) || (n = change(i))) {
             spend(n);
             polarity = 0;
             continue;
@@ -1039,6 +1193,11 @@ void Parser::run() {
             continue;
         }
         // Otra, conversiones y formas de pedir.
+        if (polarity > 0 && is(i, "otra") && is(i + 1, "vez")) {   // "ponle otra vez el piano" no es otra canción
+            spend(2);
+            while (i < t.size() && any(i, {"la", "el", "los", "las", "un", "una"})) use(i++, 1);
+            continue;
+        }
         if (any(i, {"otra", "otro", "otras"})) {
             another = true;
             n = 1;
@@ -1110,9 +1269,10 @@ void Parser::run() {
             item = i;
             continue;
         }
-        if (any(i, {"con", "mete", "metele", "ponle", "anade", "anadele", "agrega", "agregale", "suma", "lleve", "tenga"})) {
+        const bool back = is(i, "vuelve") && is(i + 1, "a") && any(i + 2, {"poner", "ponerle", "meter", "meterle", "traer", "anadir"});
+        if (back || any(i, {"con", "mete", "metele", "ponle", "anade", "anadele", "agrega", "agregale", "suma", "lleve", "tenga", "recupera", "recuperame", "devuelve", "devuelveme"})) {
             polarity = 1;
-            spend(1);
+            spend(back ? 3 : 1);
             while (i < t.size() && any(i, {"la", "el", "los", "las", "un", "una", "unos", "unas"})) use(i++, 1);
             item = i;
             continue;
@@ -1202,7 +1362,7 @@ void Parser::run() {
             polarity = 0;
             continue;
         }
-        if (any(i, {"energia", "energica", "energico", "potente", "potencia", "fuerte"})) {
+        if (any(i, {"energia", "energica", "energico", "potente", "potencia", "fuerte", "intenso", "intensa"})) {
             r.energy = std::clamp(r.energy + (polarity < 0 ? -1 : 1), -2, 2);
             anyChange = true;
             say(polarity < 0 ? "Con poca energía" : "Con energía");
@@ -1246,10 +1406,56 @@ void Parser::run() {
     }
 }
 
+template <class V, class T>
+bool has(const V& v, const T& x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+template <class T>
+void put(std::vector<T>& v, const T& x, bool in) {
+    if (!in) std::erase(v, x);
+    else if (!has(v, x)) v.push_back(x);
+}
+
+// Esos dejan su sitio: lo que decían pasa a ser «sin esto, con lo otro».
+template <class F>
+void Parser::leaveSeats(F which) {
+    std::erase_if(r.seats, [&](const BeatSeat& x) {
+        if (!which(x)) return false;
+        const Sound was = soundOfPreset(x.as.c_str());
+        if (!has(come, was)) put(r.avoid, was, true), put(r.want, was, false);
+        if (!has(gone, x.sound)) put(r.want, x.sound, true), put(r.avoid, x.sound, false);
+        return true;
+    });
+}
+
+// «Sin piano, con guitarra» en una sola frase: la guitarra se sienta donde estaba el piano, y nadie más se mueve.
+void Parser::takeOver() {
+    const auto tune = [](Sound x) { return soundDef(x).presets[0] && soundDef(x).parts[0] != Part::Bass; };
+    std::vector<BeatSeat> fresh;
+    for (size_t k = 0; k < std::min(gone.size(), come.size()); ++k) {
+        if (!tune(gone[k]) || !tune(come[k])) continue;
+        bool there = false;
+        for (const PartPlan& x : compose(*prev).parts) {
+            if (x.part == Part::Bass || !sameFamily(gone[k], soundOfPreset(x.preset.c_str()))) continue;
+            const auto old = std::find_if(prev->seats.begin(), prev->seats.end(), [&](const BeatSeat& s) { return s.part == x.part; });
+            fresh.push_back({x.part, come[k], old == prev->seats.end() ? x.preset : old->as});
+            there = true;
+        }
+        if (!there) continue;   // en la canción no había: el que entra va a su sitio de siempre
+        for (Sound x : {gone[k], come[k]}) {
+            put(r.avoid, x, has(prev->avoid, x));
+            put(r.want, x, false);
+            if (const auto at = std::find(prev->want.begin(), prev->want.end(), x); at != prev->want.end()) r.want.insert(r.want.begin() + std::min<long>(at - prev->want.begin(), long(r.want.size())), x);
+        }
+    }
+    std::erase_if(r.seats, [&](const BeatSeat& x) { return std::any_of(fresh.begin(), fresh.end(), [&](const BeatSeat& y) { return y.part == x.part; }); });
+    leaveSeats([&](const BeatSeat& x) { return has(gone, x.sound) || has(come, soundOfPreset(x.as.c_str())); });
+    r.seats.insert(r.seats.end(), fresh.begin(), fresh.end());
+}
+
 // El tempo de una petición, también si lo dejó al género.
 double tempoOf(const BeatRequest& r) { return r.bpm > 0 ? r.bpm : compose(r).bpm; }
 
 void Parser::finish(uint32_t seed) {
+    out.tempo = tempoSeen || tempoFactor != 1.0;
     for (const Tok& x : t)
         if (!x.used) out.notUnderstood.push_back(x.raw);
     // Una lista de partes ("intro, verso, estribillo y final") es la forma entera; una suelta no.
@@ -1318,6 +1524,7 @@ void Parser::finish(uint32_t seed) {
             r.palette = prev->palette;
         } else {
             r.palette = -1;
+            leaveSeats([](const BeatSeat&) { return true; });
             const BeatPlan before = compose(*prev);
             for (uint32_t k = 0; k < 24; ++k) {
                 r.seeds = BeatSeeds::from(mixSeed(seed, k));
@@ -1329,6 +1536,10 @@ void Parser::finish(uint32_t seed) {
     } else {
         out.kind = RequestKind::Change;
         const uint32_t s = seed;
+        const auto said = [&](Facet f) { return std::any_of(marks.begin(), marks.end(), [&](const PhrasePart& m) { return m.facet == f && m.on; }); };
+        if (changeMelody || said(Facet::Melody)) out.named.push_back(Part::Lead);
+        if (changeBass || said(Facet::Bass)) out.named.push_back(Part::Bass);
+        if (changeDrums || said(Facet::Drums)) out.named.insert(out.named.end(), {Part::Kick, Part::Snare, Part::Hats, Part::Perc});
         if (genreSeen && convert && r.genre != prev->genre) {
             r.palette = -1;
             if (!r.fixedBpm || r.bpm == prev->bpm) r.bpm = 0;
@@ -1358,6 +1569,8 @@ void Parser::finish(uint32_t seed) {
             if (r.progression == prev->progression) r.progression.clear();
         }
         if (changeForm) r.seeds.form = mixSeed(prev->seeds.form, s ^ 0x61u);
+        if (!gone.empty() || !come.empty()) takeOver();
+        if (changeSound || r.genre != prev->genre) leaveSeats([](const BeatSeat&) { return true; });
         if (changeSound) {
             r.seeds.sound = mixSeed(prev->seeds.sound, s ^ 0x71u);
             const int n = int(genreDef(r.genre).palettes.size());
@@ -1384,6 +1597,9 @@ void Parser::finish(uint32_t seed) {
             }
         }
     }
+    if (out.kind == RequestKind::Change && !come.empty())
+        for (const PartPlan& x : compose(r).parts)
+            if (std::any_of(come.begin(), come.end(), [&](Sound s) { return soundDef(s).presets[0] ? sameFamily(s, soundOfPreset(x.preset.c_str())) : has(soundDef(s).parts, x.part); })) out.named.push_back(x.part);
     // Pedir el glide sin 808 no tiene sentido: se pone uno.
     if (r.glide && !r.noBass && std::none_of(r.want.begin(), r.want.end(), [](Sound x) { return x == Sound::Bass808 || x == Sound::LogDrum; }) && r.genre != Genre::Trap && r.genre != Genre::Drill)
         r.want.push_back(Sound::Bass808);

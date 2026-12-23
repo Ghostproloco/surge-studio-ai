@@ -48,9 +48,12 @@ void chainOf(Ctx& c, PartPlan& p) {
             break;
         case Part::Bass: {
             const bool guitar = isBassGuitar(p);
-            p.chain = {fx(FxType::Eq, {{EqHpf, guitar ? 34.0f : 26.0f}, {EqP1F, 260}, {EqP1G, guitar ? -1.0f : -1.5f}, {EqP1Q, 0.9f}, {EqP2F, 900}, {EqP2G, guitar ? 1.5f : 0.0f}})};
+            // Más gordo no es solo más alto: es más cuerpo sobre los 110 Hz y más armónicos, que son lo que se oye de él en un móvil.
+            const float fat = float(std::max(0, c.r.bass));
+            p.chain = {fx(FxType::Eq, {{EqHpf, guitar ? 34.0f : 26.0f}, {EqP1F, 260}, {EqP1G, guitar ? -1.0f : -1.5f}, {EqP1Q, 0.9f}, {EqP2F, 900}, {EqP2G, guitar ? 1.5f : 0.0f}, {EqP3F, 110}, {EqP3G, 2.0f * fat}, {EqP3Q, 0.7f}})};
             // Un sub limpio no existe en el altavoz de un móvil. Con saturación en paralelo le salen armónicos que sí, y sigue igual de hondo.
-            if (p.preset == "sub_redondo" || p.preset == "808_limpio") p.chain.push_back(fx(FxType::Saturation, {{SatDrive, 24}, {SatOut, -12}, {SatMix, 45}}));
+            const bool clean = p.preset == "sub_redondo" || p.preset == "808_limpio";
+            if (clean || fat > 0) p.chain.push_back(fx(FxType::Saturation, {{SatDrive, clean ? 24.0f : 18.0f}, {SatOut, clean ? -12.0f : -9.0f}, {SatMix, (clean ? 45.0f : 0.0f) + 20.0f * fat}}));
             if (guitar || p.type == InstrumentType::Lead)
                 p.chain.push_back(fx(FxType::Compressor, {{CompThr, -24}, {CompRatio, 3.0f}, {CompAtk, 18}, {CompRel, 140}, {CompMakeup, 3.0f}}));
             if (g.mix.duck > 0 && hasPart(c.plan, Part::Kick)) p.chain.push_back(duck(g.mix.duck, std::clamp(beatMs * 0.22f, 70.0f, 170.0f)));

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <map>
 #include <sstream>
+#include <tuple>
 
 #include "dsp/effects/fx_params.h"
 
@@ -133,6 +134,31 @@ double autoMixTargetLufs(TrackRole r) {
 }
 
 namespace {
+const std::string kBeat = "@instrumental", kSung = "@voces";
+const std::string kZones[] = {"1k:", "4k:"};   // donde van las palabras: las vocales y las consonantes
+
+template <class T>
+bool holds(const std::vector<T>& v, const T& x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+
+std::vector<std::string> together(const Project& p, const std::string& what) {
+    std::vector<std::string> ids;
+    if (what == kBeat) {
+        for (const auto& [part, id] : p.beat.tracks)
+            if (p.findTrack(id)) ids.push_back(id);
+        if (const Track* t = p.findTrack(p.song.melodyId); t && t->isInstrument() && !ids.empty()) ids.push_back(t->id);   // la melodía de guía, hasta que alguien la cante
+    } else if (what == kSung) {
+        for (const auto& [part, id] : p.song.tracks)
+            if (p.findTrack(id)) ids.push_back(id);
+    } else {
+        ids.push_back(what);
+    }
+    return ids;
+}
+
+bool sounds(const Track& t) {
+    return !t.mute && std::any_of(t.clips.begin(), t.clips.end(), [](const Clip& c) { return !c.muted; });
+}
+
 float sendLevelFor(TrackRole r) {
     switch (r) {
         case TrackRole::LeadVocal: return -16.0f;
@@ -163,21 +189,23 @@ AutoMixPrep prepareAutoMix(const Project& p) {
         t.role = g;
         prep.notes.push_back("«" + t.name + "»: por su nombre, es de " + trackRoleName(g) + ".");
     }
+    const std::vector<std::string> beat = together(P, kBeat), sung = together(P, kSung);
     // 1) Cadena de voz en las voces de audio sin ningún efecto (si ya tienen, se respeta lo que hay).
     int chains = 0;
     for (Track& t : P.tracks) {
         if (t.clips.empty() || t.isInstrument() || !isVocalRole(t.role)) continue;
         if (!t.inserts.empty()) {
-            prep.notes.push_back("«" + t.name + "» ya tenía efectos: los dejo como están.");
+            if (!holds(sung, t.id)) prep.notes.push_back("«" + t.name + "» ya tenía efectos: los dejo como están.");
             continue;
         }
         if (edit::addVocalChain(t.inserts)) ++chains;
     }
+    prep.dressed = chains > 0;
     if (chains) prep.notes.push_back("Cadena de voz en " + std::to_string(chains) + (chains == 1 ? " pista" : " pistas") + ": sin graves de más, eses suaves, compresor y algo de brillo.");
     // 2) Bus de reverb: se reutiliza uno con una reverb dentro; si no, se crea.
     std::vector<Track*> needSend;
     for (Track& t : P.tracks)
-        if (!t.clips.empty() && isVocalRole(t.role) && t.sends.empty()) needSend.push_back(&t);
+        if (!t.clips.empty() && isVocalRole(t.role) && !t.isInstrument() && t.sends.empty()) needSend.push_back(&t);
     if (!needSend.empty()) {
         std::string busId;
         for (const Bus& b : P.buses)
@@ -212,26 +240,67 @@ AutoMixPrep prepareAutoMix(const Project& p) {
         for (size_t i = 0; i < same.size(); ++i) same[i]->pan = (i % 2 == 0 ? -width : width);
         prep.notes.push_back(std::string(trackRoleName(role)) + ", a izquierda y derecha.");
     }
+    // 4) Lo que hay que medir. Los grupos, enteros; lo demás, pista a pista.
+    const auto unit = [&](const std::string& key, TrackRole role, bool voice, std::vector<std::string> tracks) {
+        if (std::any_of(tracks.begin(), tracks.end(), [&](const std::string& id) { return sounds(*P.findTrack(id)); })) prep.units.push_back({key, role, voice, std::move(tracks)});
+    };
+    unit(kBeat, TrackRole::Instrumental, false, beat);
+    unit(kSung, TrackRole::LeadVocal, true, sung);
     for (const Track& t : P.tracks)
-        if (!t.clips.empty() && !t.mute) prep.measure.push_back(t.id);
+        if (!holds(beat, t.id) && !holds(sung, t.id)) unit(t.id, t.role, isVocalRole(t.role) && !t.isInstrument(), {t.id});
+    const auto some = [&](bool voice) { return std::any_of(prep.units.begin(), prep.units.end(), [&](const AutoMixUnit& u) { return u.voice == voice; }); };
+    for (const AutoMixUnit& u : prep.units) {
+        prep.measure.push_back(u.key);
+        if (some(true) && some(false))
+            for (const std::string& z : kZones) prep.measure.push_back(z + u.key);
+    }
     prep.ok = true;
     return prep;
 }
 
-Project autoMixSoloProject(const Project& planned, const std::string& trackId) {
+Project autoMixSoloProject(const Project& planned, const std::string& what) {
+    const bool vowels = what.rfind(kZones[0], 0) == 0, consonants = what.rfind(kZones[1], 0) == 0;
+    const std::string key = vowels || consonants ? what.substr(kZones[0].size()) : what;
+    const std::vector<std::string> ids = together(planned, key);
+    const bool group = key == kBeat || key == kSung;
     Project s = planned;
     s.masterInserts.clear();
     s.masterVolumeDb = 0.0f;
     s.mastering = MasteringInfo{};
     for (Track& t : s.tracks) {
+        const bool in = holds(ids, t.id);
         t.solo = false;
-        t.mute = t.id != trackId;
-        if (t.id == trackId) {
-            t.volumeDb = 0.0f;
-            t.volumeAuto.clear();
-            t.sends.clear();
-            t.outputBus.clear();
-        }
+        t.mute = !in || (group && t.mute);
+        if (group && in) continue;
+        t.volumeDb = in ? 0.0f : t.volumeDb;
+        if (in) t.volumeAuto.clear();
+        t.sends.clear();
+        t.outputBus.clear();
+    }
+    // Lo que no suena también cuesta calcularlo: se quita, salvo lo que mueve un compresor de lo que sí suena.
+    std::vector<std::string> buses, keep = ids;
+    for (size_t i = 0; i < keep.size(); ++i) {
+        const Track* t = s.findTrack(keep[i]);
+        if (!t) continue;
+        std::vector<const std::vector<Effect>*> chains{&t->inserts};
+        std::vector<std::string> out{t->outputBus};
+        for (const Send& x : t->sends) out.push_back(x.busId);
+        for (size_t k = 0; k < out.size(); ++k)
+            if (const Bus* b = s.findBus(out[k]); b && !holds(buses, b->id)) buses.push_back(b->id), chains.push_back(&b->inserts), out.push_back(b->outputBus);
+        for (const auto* chain : chains)
+            for (const Effect& e : *chain)
+                if (!e.sidechain.empty() && !holds(keep, e.sidechain)) keep.push_back(e.sidechain);
+    }
+    for (Track& t : s.tracks)
+        if (!holds(keep, t.id)) t.clips.clear(), t.inserts.clear();
+    std::erase_if(s.buses, [&](const Bus& b) { return !holds(buses, b.id); });
+    if (vowels || consonants) {   // solo esa zona: de 0,7 a 2,8 kHz, o de 2,8 a 11
+        using namespace fxp;
+        edit::addEffect(s.masterInserts, FxType::Eq);
+        FxParams& e = s.masterInserts.back().params;
+        e[EqHpf] = vowels ? 707.0f : 1000.0f;
+        e[EqLpf] = vowels ? 2828.0f : 11300.0f;
+        if (consonants) e[EqP1F] = 1250, e[EqP1G] = -18, e[EqP1Q] = 0.7f, e[EqP2F] = 2000, e[EqP2G] = -18, e[EqP2Q] = 1, e[EqHsF] = 3000, e[EqHsG] = 18;
     }
     return s;
 }
@@ -248,38 +317,141 @@ static bool touched(const AutoMixPrep& prep, const Track& now) {
     return was && !sameMix(*was, now);
 }
 
+// Lo que se entiende la voz (0 a 1, como en ear.h) sabiendo cuánto va por delante de toda la música junta en cada zona, en dB. Sacado de canciones de
+// verdad: se aparta como mucho 6 centésimas de lo que dice la escucha, y no hace falta tener las dos cosas sonando a la vez para saberlo.
+double understood(double vowels, double consonants) {
+    const auto heard = [](double ahead) { return std::clamp((ahead + 15) / 30, 0.0, 1.0); };
+    return 0.13 + 0.76 * (0.8 * heard(vowels) + 0.2 * heard(consonants));
+}
+constexpr double kMuddy = 0.555, kClear = 0.60;   // por debajo de una se sube la voz hasta la otra: con el margen, los 0,54 que da por buenos la escucha
+constexpr double kBuried = -2, kLevel = 0.5;      // lo mismo en LUFS respecto a la música: aunque se entienda, no puede ir por detrás (como en song::planVoices)
+constexpr double kApart = 0.80, kClose = 0.74;    // y por encima suena separada de la música
+constexpr double kNormal = 5;                     // dB que una pista suelta se puede apartar de lo habitual en su papel sin que esté mal: cada canción es distinta
+constexpr double kHot = -18;                      // sin un máster que ponga el tope, la mezcla no pasa de aquí (LUFS)
+
 void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs, const Project* now) {
-    // Ganancia que necesita cada pista para llegar a su objetivo.
-    std::map<std::string, double> gain;
-    for (Track& t : prep.planned.tracks) {
-        auto it = lufs.find(t.id);
-        if (it == lufs.end()) continue;
-        if (it->second < -70.0) {
-            prep.notes.push_back("«" + t.name + "» casi no suena: no le toco el volumen.");
+    struct Part {
+        const AutoMixUnit* u;
+        double loud, zone[2];   // LUFS con los volúmenes de ahora: de todo, y de cada zona de las palabras
+        double gain = 0;        // lo que hay que moverla
+        bool group() const { return u->key == kBeat || u->key == kSung; }
+    };
+    Project& P = prep.planned;
+    const auto heard = [&](const std::string& key) {
+        const auto it = lufs.find(key);
+        return it == lufs.end() ? -200.0 : it->second;
+    };
+    std::vector<Part> music, voices;
+    for (const AutoMixUnit& u : prep.units) {
+        Part x{&u, heard(u.key), {heard(kZones[0] + u.key), heard(kZones[1] + u.key)}};
+        if (x.loud < -70.0) {
+            if (!x.group()) prep.notes.push_back("«" + P.findTrack(u.key)->name + "» casi no suena: no le toco el volumen.");
             continue;
         }
-        gain[t.id] = autoMixTargetLufs(t.role) - it->second;
+        if (!x.group()) {   // se ha medido con su fader a 0 dB y sin sus buses
+            const Track& t = *P.findTrack(u.key);
+            double fader = double(t.volumeDb);
+            int hops = 0;
+            for (const Bus* b = P.findBus(t.outputBus); b && ++hops < kMaxBuses; b = P.findBus(b->outputBus)) fader += double(b->volumeDb);
+            x.loud += fader, x.zone[0] += fader, x.zone[1] += fader;
+        }
+        (u.voice ? voices : music).push_back(x);
     }
-    // Lo que importa es el equilibrio entre pistas: si alguna necesita subir más de lo que deja el
-    // fader, todas bajan lo mismo (el mastering, o el volumen master, pone después la sonoridad final).
-    double maxG = -1e9;
-    for (const auto& [id, g] : gain) maxG = std::max(maxG, g);
-    const double shift = maxG > 0.0 ? -maxG : 0.0;
+    const auto total = [](const std::vector<Part>& v, int zone = -1) {
+        double e = 0;
+        for (const Part& x : v) e += std::pow(10.0, ((zone < 0 ? x.loud : x.zone[zone]) + x.gain) / 10);
+        return e > 0 ? 10 * std::log10(e) : -200.0;
+    };
+
+    // ---- La música suelta: se compara con lo habitual en cada papel, y solo se mueve la que se sale. Unas pistas que ya venían mezcladas se quedan igual.
+    std::vector<double> off;
+    for (const Part& x : music) {
+        const auto same = std::count_if(music.begin(), music.end(), [&](const Part& y) { return !y.group() && y.u->role == x.u->role; });
+        double usual = autoMixTargetLufs(x.u->role);
+        if (!x.group() && same > 1) usual -= 10 * std::log10(double(same));   // cuatro teclados juntos no suenan cuatro veces más
+        if (x.u->role == TrackRole::Drums && !x.group()) {   // un charles suelto no va tan fuerte como el bombo
+            static const char* const light[] = {" hat", "hihat", "charl", "plato", "shaker", "maraca", "perc"};
+            const std::string name = " " + producerNormalize(P.findTrack(x.u->key)->name);
+            if (std::any_of(std::begin(light), std::end(light), [&](const char* w) { return name.find(w) != std::string::npos; })) usual -= 8;
+        }
+        off.push_back(x.loud - usual);
+    }
+    if (!music.empty()) {
+        const auto lead = std::find_if(music.begin(), music.end(), [](const Part& x) { return x.group() || x.u->role == TrackRole::Instrumental; });
+        std::vector<double> sorted = off;
+        std::sort(sorted.begin(), sorted.end());
+        const double right = lead != music.end() ? off[size_t(lead - music.begin())] : sorted[sorted.size() / 2];
+        for (size_t i = 0; i < music.size(); ++i)
+            if (!music[i].group() && std::fabs(off[i] - right) > kNormal) music[i].gain = right - off[i];
+    }
+
+    // ---- Las demás voces, detrás de la principal.
+    if (!voices.empty()) {
+        const auto rank = [](const Part& x) { return std::tuple(x.group(), x.u->role == TrackRole::LeadVocal, x.loud); };
+        const auto lead = std::max_element(voices.begin(), voices.end(), [&](const Part& a, const Part& b) { return rank(a) < rank(b); });
+        for (Part& x : voices) {
+            if (&x == &*lead || x.group()) continue;
+            const double behind = x.loud - lead->loud - (autoMixTargetLufs(x.u->role) - autoMixTargetLufs(TrackRole::LeadVocal));
+            if (behind > 2 || behind < -6) x.gain = -behind;
+        }
+    }
+
+    // ---- Y la voz, respecto a la suma de la música: que se entienda.
+    double moved = 0;
+    if (!voices.empty() && !music.empty()) {
+        const double vowels = total(voices, 0) - total(music, 0), consonants = total(voices, 1) - total(music, 1), ahead = total(voices) - total(music);
+        const auto reach = [&](double clear) {   // lo que hay que moverla para que se entienda así
+            double low = -14, high = 14;
+            for (int i = 0; i < 12; ++i) (understood(vowels + (low + high) / 2, consonants + (low + high) / 2) < clear ? low : high) = (low + high) / 2;
+            return std::max(high, kLevel - ahead);
+        };
+        if (understood(vowels, consonants) < kMuddy || ahead < kBuried) moved = std::max(0.0, reach(kClear));
+        else if (understood(vowels, consonants) > kApart) moved = std::min(0.0, reach(kClose));
+        for (Part& x : voices) x.gain += moved;
+    }
+
+    // ---- Los límites: ningún fader pasa de +6 dB, y sin máster la suma no puede salir rota. Si hace falta, baja todo lo mismo.
+    bool changed = prep.dressed;
+    double shift = 0;
+    for (std::vector<Part>* v : {&music, &voices})
+        for (Part& x : *v) {
+            if (std::fabs(x.gain) < 0.25) x.gain = 0;
+            changed = changed || x.gain != 0;
+            for (const std::string& id : x.u->tracks) shift = std::min(shift, 6.0 - double(P.findTrack(id)->volumeDb) - x.gain);
+        }
+    const bool limited = std::any_of(P.masterInserts.begin(), P.masterInserts.end(), [](const Effect& e) { return e.enabled && (e.type == FxType::Limiter || e.type == FxType::TpLimiter); });
+    if (changed && !limited) {
+        std::vector<Part> all = music;
+        all.insert(all.end(), voices.begin(), voices.end());
+        shift = std::min(shift, kHot - total(all) - double(P.masterVolumeDb));
+    }
     std::string levels;
-    for (Track& t : prep.planned.tracks) {
-        auto it = gain.find(t.id);
-        if (it == gain.end()) continue;
-        // La automatización de volumen se respeta: el fader solo desplaza toda la curva.
-        t.volumeDb = float(std::round(std::clamp(it->second + shift, -40.0, 6.0) * 10.0) / 10.0);
-        if (const Track* n = now ? now->findTrack(t.id) : nullptr; n && touched(prep, *n)) continue;
+    const auto say = [](double v) {
         char b[32];
-        std::snprintf(b, sizeof b, " %+.1f dB", double(t.volumeDb));
-        for (char& c : b)
-            if (c == '.') c = ',';
-        levels += (levels.empty() ? "Volumen: " : " · ") + t.name + b;
-    }
-    if (!levels.empty()) prep.notes.push_back(levels);
-    prep.planned.masterVolumeDb = 0.0f;
+        std::snprintf(b, sizeof b, "%+.1f dB", v);
+        std::string t = b;
+        std::replace(t.begin(), t.end(), '.', ',');
+        return t;
+    };
+    for (const std::vector<Part>* v : {&music, &voices})
+        for (const Part& x : *v) {
+            // La automatización de volumen se respeta: el fader solo desplaza toda la curva.
+            const float by = float(std::round((x.gain + shift) * 10.0) / 10.0);
+            if (by == 0.0f) continue;
+            bool told = false;
+            for (const std::string& id : x.u->tracks) {
+                Track& t = *P.findTrack(id);
+                t.volumeDb = std::clamp(t.volumeDb + by, -60.0f, 6.0f);
+                const Track* n = now ? now->findTrack(id) : nullptr;
+                told = told || !n || !touched(prep, *n);
+            }
+            if (told) levels += (levels.empty() ? "Volumen: " : " · ") + (x.u->key == kBeat ? "la instrumental" : x.u->key == kSung ? "las voces cantadas" : P.findTrack(x.u->key)->name) + " " + say(double(by));
+        }
+    if (moved > 0.25) prep.notes.push_back("La música tapaba la voz: ahora va por delante.");
+    else if (moved < -0.25) prep.notes.push_back("La voz iba muy por delante, como puesta encima: la he acercado a la música.");
+    else if (!voices.empty() && !music.empty()) prep.notes.push_back("La voz ya se entendía: sigue a la misma distancia de la música.");
+    if (shift < -0.25) prep.notes.push_back("Todo junto iba demasiado fuerte y podía salir roto: baja todo lo mismo. El volumen final lo pone el máster.");
+    prep.notes.push_back(levels.empty() ? "Los volúmenes ya estaban equilibrados: no los he tocado." : levels + ".");
 }
 
 std::vector<std::string> applyAutoMix(Project& dst, const AutoMixPrep& prep) {

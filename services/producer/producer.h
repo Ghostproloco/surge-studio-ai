@@ -3,8 +3,8 @@
 //
 // 1) Lo que se le pide con palabras se convierte en órdenes de la paleta (Ctrl+K). Aquí no se ejecuta nada: la interfaz enseña lo que va a hacer y lo
 //    hace en un solo paso de deshacer. Son reglas propias, sin red ni modelos: ver language.h.
-// 2) Mezcla automática: cadena de voz en las voces sin efectos, una reverb común y el volumen de cada pista según su papel, medido en LUFS sobre su
-//    propio audio.
+// 2) Mezcla automática: cadena de voz en las voces sin efectos, una reverb común y el equilibrio de lo que suena, midiéndolo. Lo que ya viene
+//    equilibrado no se toca, y con una voz delante el resultado se tiene que entender.
 #include <map>
 #include <optional>
 #include <string>
@@ -80,16 +80,26 @@ std::string producerHelp();
 
 // ---- Mezcla automática ----
 
-// Sonoridad objetivo de cada papel (LUFS integrados de la pista sola, tras sus efectos).
-// La voz principal queda 1 LU por encima del instrumental; el resto, por debajo.
+// Lo fuerte que suele ir cada papel, en LUFS y sonando solo: sirve para comparar unos con otros.
 double autoMixTargetLufs(TrackRole role);
 // Papel deducido del nombre de la pista ("Voz", "Beat", "Coros 2"...); Other si no se sabe.
 TrackRole guessRoleFromName(const std::string& name);
 
+// Lo que se mueve junto: una pista suelta, o todas las de la instrumental de SURGE, o todas las voces que canta el programa. Esas ya vienen
+// equilibradas entre ellas, y sus distancias no se cambian.
+struct AutoMixUnit {
+    std::string key;                    // la pista, o el nombre del grupo
+    TrackRole role = TrackRole::Other;
+    bool voice = false;
+    std::vector<std::string> tracks;
+};
+
 struct AutoMixPrep {
     Project planned;                    // copia con la estructura nueva (cadenas, bus, envios)
     Project before;                     // y como estaba: lo que se cambie mientras se mide no se pisa
-    std::vector<std::string> measure;   // pistas que hay que medir
+    std::vector<AutoMixUnit> units;
+    std::vector<std::string> measure;   // lo que hay que medir: cada cosa, sola, con autoMixSoloProject
+    bool dressed = false;               // alguna voz estrena cadena: suena distinta que antes
     std::vector<std::string> notes;
     std::string error;
     bool ok = false;
@@ -99,10 +109,11 @@ struct AutoMixPrep {
 // envían a ningún bus, y abre los dobles y las armonías si hay varias.
 AutoMixPrep prepareAutoMix(const Project& p);
 
-// Copia para medir una pista: solo ella suena, sin envíos, directa al master, master limpio a 0 dB.
-Project autoMixSoloProject(const Project& planned, const std::string& trackId);
+// Copia para medir una cosa de prep.measure, con el master limpio. Una pista: solo ella suena, sin envíos, directa al master y con el fader a 0 dB. Un
+// grupo: como suena de verdad, con sus volúmenes, sus buses y sus envíos. Lo demás no se calcula.
+Project autoMixSoloProject(const Project& planned, const std::string& what);
 
-// Ajusta los faders de 'prep.planned' con lo medido (LUFS de cada pista sola con el fader a 0 dB).
+// Ajusta los faders de 'prep.planned' con lo medido (LUFS de cada cosa de prep.measure).
 // 'now': el proyecto como está al acabar de medir; de las pistas que se hayan tocado mientras tanto no se cuenta un volumen que no se les va a poner.
 void finishAutoMix(AutoMixPrep& prep, const std::map<std::string, double>& lufs, const Project* now = nullptr);
 

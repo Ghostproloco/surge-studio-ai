@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "dsp/effects/fx_params.h"
 #include "engine/timeline/history.h"
 #include "services/beat/beat.h"
 #include "services/beat/beat_internal.h"
@@ -256,6 +257,199 @@ TEST(beat_cambios_sobre_la_anterior) {
     CHECK(q.kind == RequestKind::Another && q.notUnderstood.empty());
     CHECK(parseRequest("hazme un trap y ponlo triste", &a.request, 9).kind == RequestKind::New);
     for (const char* text : {"la misma", "no me convence"}) CHECK(parseRequest(text, &a.request, 9).kind == RequestKind::Nothing);
+}
+
+// El perreo es un reguetón y el drill un trap: en la calle son un solo género. Se hace el que dice más, y no se avisa de nada.
+TEST(beat_dos_palabras_un_solo_genero) {
+    using enum Genre;
+    const std::pair<const char*, Genre> one[] = {
+        {"reguetón perreo", Perreo}, {"reggaeton perreo intenso", Perreo}, {"perreo reggaeton", Perreo}, {"trap drill", Drill}, {"drill trap", Drill}, {"R&B y trapsoul", RnB}, {"trapsoul triste", RnB}, {"trap r&b", RnB},
+        {"rap trap", Trap}, {"hip hop trap", Trap}, {"rap lofi", LoFi}, {"rap boom bap", BoomBap}, {"dembow y reguetón viejo", Reggaeton}, {"dembow dominicano tipo reggaeton", Dembow}, {"perreo con dembow", Perreo},
+        {"dembow para perrear", Dembow}, {"trap para perrear", Trap}, {"pop balada", Ballad}, {"corridos tumbados trap", Corrido}, {"reggaeton pop", Reggaeton}, {"reguetón romántico", Reggaeton}, {"trap latino", Trap},
+        {"latin trap", Trap}, {"perreo sucio", Perreo}, {"afro house", House}};
+    for (const auto& [text, want] : one) {
+        const ParsedRequest q = parseRequest(text);
+        const bool ok = q.kind == RequestKind::New && q.request.genre == want && q.warnings.empty() && q.notUnderstood.empty();
+        if (!ok) std::printf("  «%s»: %s, %zu avisos, %zu sin entender\n", text, genreKey(q.request.genre), q.warnings.size(), q.notUnderstood.size());
+        CHECK(ok);
+    }
+    CHECK(parseRequest("dembow y reguetón viejo").request.year == 2001);
+    CHECK(parseRequest("reggaeton de perreo viejo").request.genre == Reggaeton);
+    // Las que sí son dos, se dicen.
+    for (const char* text : {"reggaeton con toque de trap", "house con trap", "boom bap con trap", "afrobeat con reggaeton"}) CHECK(mentions(parseRequest(text).warnings, "dos géneros"));
+}
+
+// «Sin piano, con guitarra» en una sola frase: la guitarra toca nota por nota lo que tocaba el piano, y los demás ni se enteran.
+TEST(beat_el_que_entra_toca_lo_del_que_se_va) {
+    const auto plays = [](const PartPlan& x, Sound s) { return sameFamily(s, soundOfPreset(x.preset.c_str())); };
+    int cases = 0;
+    for (const char* text : {"trap triste con piano", "trap oscuro con campanas", "reggaeton con piano", "pop triste con piano", "boom bap oscuro con piano", "house con piano", "balada"})
+        for (uint32_t seed = 1; seed <= 4; ++seed) {
+            const BeatPlan a = beat::compose(parseRequest(text, nullptr, seed).request);
+            if (std::none_of(a.parts.begin(), a.parts.end(), [&](const PartPlan& x) { return isTuned(x.part) && plays(x, Sound::Piano); })) continue;
+            for (const char* change : {"sin piano, con guitarra", "quítale el piano y ponle guitarra", "cambia el piano por una guitarra", "guitarra en vez de piano"}) {
+                const ParsedRequest q = parseRequest(change, &a.request, 9);
+                const BeatPlan b = beat::compose(q.request);
+                CHECK(q.kind == RequestKind::Change && q.notUnderstood.empty());
+                CHECK(b.parts.size() == a.parts.size() && b.sections == a.sections && b.chords == a.chords);
+                for (const PartPlan& x : a.parts) {
+                    const PartPlan* y = b.find(x.part);
+                    CHECK(y != nullptr);
+                    if (!y || !isTuned(x.part) || !plays(x, Sound::Piano)) {
+                        CHECK(samePart(a, b, x.part));
+                        continue;
+                    }
+                    ++cases;
+                    CHECK(plays(*y, Sound::NylonGuitar) && y->targetLufs == x.targetLufs && y->name != x.name);
+                    const SoundRange& rg = rangeOf(y->preset);
+                    bool notes = y->notes.size() == x.notes.size();
+                    for (size_t i = 0; notes && i < x.notes.size(); ++i)
+                        notes = std::equal(x.notes[i].begin(), x.notes[i].end(), y->notes[i].begin(), y->notes[i].end(), [&](const Note& m, const Note& n) {
+                            return m.start == n.start && m.length == n.length && m.velocity == n.velocity && (m.pitch - n.pitch) % 12 == 0 && n.pitch >= rg.lo && n.pitch <= rg.hi;
+                        });
+                    CHECK(notes);
+                }
+                BeatRequest back;
+                CHECK(requestFromText(requestToText(q.request), back) && back == q.request && beat::compose(back).parts.size() == b.parts.size());
+                CHECK(samePart(beat::compose(back), b, Part::Lead));
+            }
+        }
+    CHECK(cases >= 20);
+    // En cadena, y de vuelta.
+    const BeatPlan a = beat::compose(parseRequest("trap triste con piano", nullptr, 7).request);
+    const auto sounds = [&](const BeatPlan& p, Sound s) { return std::any_of(p.parts.begin(), p.parts.end(), [&](const PartPlan& x) { return isTuned(x.part) && plays(x, s); }); };
+    const BeatPlan b = beat::compose(parseRequest("sin piano, con guitarra", &a.request, 9).request), c = beat::compose(parseRequest("sin guitarra, con flauta", &b.request, 9).request);
+    CHECK(sounds(b, Sound::NylonGuitar) && !sounds(b, Sound::Piano) && sounds(c, Sound::Flute) && !sounds(c, Sound::NylonGuitar) && !sounds(c, Sound::Piano));
+    CHECK(noteCount(c.find(Part::Lead)) == noteCount(a.find(Part::Lead)));
+    const BeatPlan d = beat::compose(parseRequest("con piano", &c.request, 9).request);
+    CHECK(sounds(d, Sound::Piano) && sounds(d, Sound::Flute));
+    // Al repartir otra vez los sonidos, lo pedido sigue en pie: sin piano y con guitarra.
+    for (const char* change : {"cambia los sonidos", "la misma en drill"})
+        for (uint32_t seed = 1; seed <= 4; ++seed) {
+            const BeatPlan e = beat::compose(parseRequest(change, &b.request, seed).request);
+            CHECK(!sounds(e, Sound::Piano) && sounds(e, Sound::NylonGuitar));
+        }
+    // Sin piano en la canción no pasa nada raro: la guitarra entra en su sitio y la melodía sigue siendo la misma.
+    for (uint32_t seed = 1; seed <= 12; ++seed) {
+        const BeatPlan e = beat::compose(parseRequest("trap oscuro", nullptr, seed).request);
+        if (sounds(e, Sound::Piano)) continue;
+        const ParsedRequest q = parseRequest("sin piano, con guitarra", &e.request, 9);
+        const BeatPlan f = beat::compose(q.request);
+        CHECK(sounds(f, Sound::NylonGuitar) && f.find(Part::Lead) && noteCount(f.find(Part::Lead)) > 20 && q.request.seats.empty());
+        for (Part x : {Part::Kick, Part::Bass, Part::Snare, Part::Hats}) CHECK(samePart(e, f, x));
+    }
+}
+
+// Pedir más bajo es más del que hay: ni otra canción ni otro instrumento.
+TEST(beat_bajo_mas_gordo) {
+    for (const char* text : {"trap oscuro", "reggaeton romantico", "boom bap"}) {
+        const BeatPlan a = beat::compose(parseRequest(text, nullptr, 7).request);
+        const auto check = [&](const char* change, int by) {
+            const ParsedRequest q = parseRequest(change, &a.request, 9);
+            const BeatPlan b = beat::compose(q.request);
+            const bool ok = q.kind == RequestKind::Change && q.notUnderstood.empty() && q.request.bass == by;
+            if (!ok) std::printf("  «%s»: %d\n", change, q.request.bass);
+            CHECK(ok);
+            for (const PartPlan& x : a.parts) {
+                const PartPlan* y = b.find(x.part);
+                CHECK(y && y->notes == x.notes && y->preset == x.preset);
+                if (y && x.part == Part::Bass) CHECK((y->targetLufs - x.targetLufs) * float(by) > 0);
+            }
+            for (Part p : changedParts(a.request, q.request)) CHECK(p == Part::Bass || p == Part::Kick);
+            CHECK(!changedParts(a.request, q.request).empty());
+        };
+        for (const char* t : {"con un bajo más gordo", "808 más gordo", "el 808 más duro", "que el 808 pegue más", "más bajos", "más bajo", "con el bajo más fuerte", "que el bajo retumbe", "que pegue más el bajo", "que se oiga más el 808",
+                              "más pegada en el 808", "dale más cuerpo al bajo", "engorda el bajo", "sube el bajo", "con más graves"}) check(t, 1);
+        check("un bajo mucho más gordo", 2);
+        for (const char* t : {"el bajo más suave", "bajo menos gordo", "menos bajo"}) check(t, -1);
+    }
+    // En una nueva, el 808 se elige.
+    const BeatRequest r = parseRequest("reggaeton con un 808 más gordo").request;
+    CHECK(r.bass == 1 && has(r.want, Sound::Bass808));
+    CHECK(parseRequest("trap con 808 duro").request.mood == Mood::Aggressive);   // y duro es también cómo suena la canción
+    CHECK(has(parseRequest("corrido con bajo sexto").request.want, Sound::BajoSexto));
+    // Al tope ya no hay más: con eso no cambia nada.
+    const BeatPlan top = beat::compose(parseRequest("trap con un bajo mucho más gordo").request);
+    CHECK(top.request.bass == 2 && sameBeat(top.request, parseRequest("808 más gordo", &top.request).request));
+    CHECK(!sameBeat(top.request, parseRequest("menos bajo", &top.request).request));
+}
+
+// Más rápida o más lenta es la misma canción: las mismas partes, en el mismo orden y con los mismos compases.
+TEST(beat_el_tempo_no_cambia_las_partes) {
+    const auto form = [](const BeatPlan& p) {
+        std::string s;
+        for (const SectionPlan& x : p.sections) s += std::string(sectionName(x.kind)) + std::to_string(x.bars) + " ";
+        return s;
+    };
+    int moved = 0;
+    for (Genre g : {Genre::Trap, Genre::Reggaeton, Genre::House, Genre::Corrido, Genre::Pop, Genre::BoomBap})
+        for (uint32_t seed = 1; seed <= 3; ++seed) {
+            const BeatPlan a = beat::compose(ask(g, seed));
+            for (const char* text : {"ponlo un poco más rápido", "mucho más lenta", "sube el tempo a 150", "a 80 bpm"}) {
+                ParsedRequest q = parseRequest(text, &a.request, 5);
+                CHECK(q.kind == RequestKind::Change && q.tempo);
+                moved += form(beat::compose(q.request)) != form(a);   // sin sujetarla, la forma se rehace
+                keepForm(a.request, q.request);
+                const BeatPlan b = beat::compose(q.request);
+                CHECK(b.bpm != a.bpm && form(b) == form(a));
+                CHECK(sameBeat(atTempo(a.request, b.bpm), q.request));   // solo cambia el tempo
+                // Y sigue así en lo que se pida después...
+                ParsedRequest next = parseRequest("cambia solo la melodía", &b.request, 6);
+                keepForm(b.request, next.request);
+                CHECK(form(beat::compose(next.request)) == form(a));
+                // ...salvo que se pida otra forma.
+                next = parseRequest("que dure 1 minuto", &b.request, 6);
+                keepForm(b.request, next.request);
+                CHECK(!next.request.heldForm && std::fabs(beat::compose(next.request).seconds() - 60) < 16);
+                next = parseRequest("con puente", &b.request, 6);
+                keepForm(b.request, next.request);
+                const BeatPlan c = beat::compose(next.request);
+                CHECK(std::any_of(c.sections.begin(), c.sections.end(), [](const SectionPlan& x) { return x.kind == SectionKind::Bridge; }));
+            }
+        }
+    CHECK(moved > 10);
+    // Un bucle sigue teniendo sus compases.
+    const BeatPlan loop = beat::compose(parseRequest("bucle de trap de 20 segundos").request);
+    ParsedRequest q = parseRequest("mucho más rápido", &loop.request, 5);
+    keepForm(loop.request, q.request);
+    CHECK(beat::compose(q.request).bars() == loop.bars() && beat::compose(q.request).bpm > loop.bpm);
+    // La receta lo recuerda.
+    BeatRequest held = atTempo(beat::compose(ask(Genre::Trap, 2)).request, 151), back;
+    CHECK(held.heldForm && requestFromText(requestToText(held), back) && back == held && form(beat::compose(back)) == form(beat::compose(ask(Genre::Trap, 2))));
+    // Con algo grabado encima, tampoco al pasarla a otro género. «Más triste» no pide otro tempo.
+    const BeatPlan a = beat::compose(ask(Genre::Trap, 2));
+    q = parseRequest("pásala a drill", &a.request, 5);
+    CHECK(!q.tempo && !parseRequest("más triste", &a.request, 5).tempo);
+    keepForm(a.request, q.request, true);
+    CHECK(form(beat::compose(q.request)) == form(a));
+}
+
+// A una voz sola se le mide mal el tempo: solo se da por bueno el que sale igual al oírla entera y por mitades. Son medidas de voces de verdad.
+TEST(beat_el_tempo_de_una_voz_sola) {
+    const auto heard = [](double bpm, float sure) {
+        analysis::TempoResult t;
+        t.ok = bpm > 0;
+        t.bpmRaw = bpm;
+        t.bpm = std::fabs(bpm - std::round(bpm)) < 0.15 ? std::round(bpm) : bpm;
+        t.confidence = sure;
+        return t;
+    };
+    const auto pace = [&](double a, float x, double b, float y, double c, float z) { return voicePace(heard(a, x), heard(b, y), heard(c, z)); };
+    VoicePace p = pace(91.00, 0.69f, 91.08, 0.61f, 91.03, 0.80f);
+    CHECK(p.sure && p.bpm == 91 && p.maybe.empty());
+    p = pace(132.00, 0.39f, 131.99, 0.43f, 131.98, 0.33f);
+    CHECK(p.sure && p.bpm == 132);
+    // Una balada a 68 se oye a 136: vale, y al hacer una balada se toma la mitad.
+    p = pace(136.02, 0.28f, 135.96, 0.13f, 68.00, 0.36f);
+    CHECK(p.sure && paceFor(p.bpm, Genre::Ballad) == 68 && paceFor(p.bpm, Genre::Trap) == 136);
+    CHECK(paceFor(91, Genre::Reggaeton) == 91 && paceFor(46, Genre::Reggaeton) == 92 && paceFor(137, Genre::Reggaeton) == 137);
+    // Esta va a 137: la medida entera dice 93, y muy segura. Al oírla por mitades se ve que no.
+    p = pace(92.86, 0.51f, 91.78, 0.58f, 137.05, 0.51f);
+    CHECK(!p.sure && p.maybe.size() == 2 && p.maybe[0] == 92 && p.maybe[1] == 137);
+    p = pace(89.25, 0.20f, 134.04, 0.37f, 89.34, 0.14f);
+    CHECK(!p.sure && p.maybe.size() == 2 && p.maybe[0] == 134);
+    // Demasiado corta, o sin ritmo: no se sabe, y no se inventa.
+    CHECK(!pace(92, 0.9f, 0, 0, 0, 0).sure && pace(73.1, 0.02f, 73.3, 0.01f, 97, 0.05f).maybe.empty() && !pace(0, 0, 0, 0, 0, 0).sure);
 }
 
 // Los acordes escritos por su nombre siguen a la cancion cuando sube o baja de tono; los grados tambien.
@@ -852,6 +1046,155 @@ TEST(beat_cambio_parcial_respeta_retoques) {
     CHECK(lead.volumeDb == -3.25f && dump(lead) == dump(same));  // solo han cambiado los clips
     CHECK(dump(lead) != dump(leadBefore));
     CHECK(currentRequest(p, now) && now == b.plan.request);
+}
+
+// Lo que la persona cambia en la mezcla sigue ahí al pedir cambios, como diferencia con lo que pone el programa.
+TEST(beat_los_cambios_respetan_la_mezcla_de_la_persona) {
+    const auto id = [](const Project& q, const char* part) {
+        for (const auto& [k, v] : q.beat.tracks)
+            if (k == part) return v;
+        return std::string();
+    };
+    const auto track = [&](Project& q, const char* part) -> Track& { return *q.findTrack(id(q, part)); };
+    const auto bus = [](Project& q, const char* name) -> Bus& { return *std::find_if(q.buses.begin(), q.buses.end(), [&](const Bus& b) { return b.name == name; }); };
+    // Como build() pero sin medir: los faders se ponen a mano, distintos en cada una, como saldrían de medirla.
+    const auto made = [](const BeatRequest& r, float from) {
+        BeatBuild b = quick(r);
+        for (size_t k = 0; k < b.project.tracks.size(); ++k) b.project.tracks[k].volumeDb = from - 0.5f * float(k);
+        return b;
+    };
+    const auto fader = [](const BeatBuild& b, const char* part) {
+        for (size_t k = 0; k < b.plan.parts.size(); ++k)
+            if (std::string(partKey(b.plan.parts[k].part)) == part) return b.project.tracks[k].volumeDb;
+        return -999.0f;
+    };
+    const BeatBuild a = made(parseRequest("trap oscuro a 140 en fa menor", nullptr, 7).request, -6);
+    Project start;
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(start, a, {}, r, err));
+    const float padPan = track(start, "colchon").pan;
+    Project touched = start;
+    track(touched, "melodia").volumeDb += 3;
+    track(touched, "charles").volumeDb -= 4;
+    track(touched, "colchon").pan = padPan - 0.5f;
+    track(touched, "percusion").mute = true;
+    track(touched, "bajo").name = "Mi 808";
+    edit::addEffect(track(touched, "melodia").inserts, FxType::Delay);
+    const std::string delay = track(touched, "melodia").inserts.back().id;
+    track(touched, "caja").inserts.clear();
+    Track& arp = track(touched, "arpegio");
+    CHECK(arp.sends.size() == 2);
+    const std::string reverb = arp.sends[0].busId;
+    arp.sends[0].levelDb += 5;
+    arp.sends.pop_back();
+    track(touched, "colchon").inserts[0].params[fxp::EqHsG] = 6;
+    bus(touched, "Batería").volumeDb -= 2;
+    edit::addEffect(bus(touched, "Música").inserts, FxType::Compressor);
+    CHECK(edit::removeTrack(touched, id(touched, "contramelodia")));
+    BeatRequest now;
+    CHECK(currentRequest(touched, now));
+    for (const char* text : {"hazlo un poco más lento", "que dure 3 minutos", "más oscura", "más aguda", "pásala a drill"}) {
+        Project p = touched;
+        const BeatRequest next = parseRequest(text, &now, 11).request;
+        const BeatBuild b = made(next, -9);
+        CHECK(apply(p, b, {}, r, err));
+        const bool same = std::string(text) != "pásala a drill";   // con los mismos instrumentos
+        const auto near = [&](float x, float y) { return std::fabs(x - y) < 0.02f; };
+        const bool ok = near(track(p, "melodia").volumeDb, fader(b, "melodia") + 3) && near(track(p, "charles").volumeDb, fader(b, "charles") - 4) && near(track(p, "bombo").volumeDb, fader(b, "bombo"));
+        if (!ok) std::printf("  «%s»: melodía %.1f (la mide a %.1f)\n", text, double(track(p, "melodia").volumeDb), double(fader(b, "melodia")));
+        CHECK(ok);
+        CHECK(near(track(p, "colchon").pan, padPan - 0.5f));
+        CHECK(track(p, "percusion").mute && track(p, "bajo").name == "Mi 808");
+        CHECK(std::any_of(track(p, "melodia").inserts.begin(), track(p, "melodia").inserts.end(), [&](const Effect& e) { return e.id == delay; }));
+        CHECK(track(p, "caja").inserts.empty());
+        CHECK(track(p, "colchon").inserts[0].params[fxp::EqHsG] == 6);
+        CHECK(near(bus(p, "Batería").volumeDb, -2) && bus(p, "Música").inserts.size() >= bus(touched, "Música").inserts.size());
+        if (same) {
+            const Track& t = track(p, "arpegio");
+            CHECK(t.sends.size() == 1 && t.sends[0].busId == reverb && near(t.sends[0].levelDb, track(start, "arpegio").sends[0].levelDb + 5));
+            CHECK(id(p, "contramelodia").empty());   // la borró: no vuelve
+        }
+        // Lo demás es lo del programa: los efectos y su automatización siguen enlazados.
+        for (const Track& t : p.tracks)
+            for (const ParamLane& l : t.paramAuto)
+                if (l.target.rfind("fx/", 0) == 0) CHECK(std::any_of(t.inserts.begin(), t.inserts.end(), [&](const Effect& e) { return l.target.find(e.id) != std::string::npos; }));
+        // Y en el siguiente cambio tampoco se pierde ni se suma dos veces.
+        BeatRequest again;
+        CHECK(currentRequest(p, again) && again == b.plan.request);
+        const BeatBuild c = made(parseRequest("más rápida", &again, 12).request, -7);
+        CHECK(apply(p, c, {}, r, err));
+        CHECK(near(track(p, "melodia").volumeDb, fader(c, "melodia") + 3) && near(track(p, "charles").volumeDb, fader(c, "charles") - 4));
+    }
+    // Un cambio de una sola parte: la que cambia de sonido también se queda con lo suyo.
+    {
+        Project p = touched;
+        const ParsedRequest q = parseRequest("sin campanas, con guitarra", &now, 11);
+        ApplyOptions o;
+        o.only = changedParts(now, q.request);
+        CHECK(!o.only.empty());
+        const BeatBuild b = made(q.request, -9);
+        CHECK(apply(p, b, o, r, err));
+        CHECK(std::fabs(track(p, "melodia").volumeDb - (fader(b, "melodia") + 3)) < 0.02f && dump(track(p, "charles")) == dump(track(touched, "charles")));
+    }
+    // Una instrumental de antes no tiene apuntados sus faders: con los mismos sonidos se queda el que hay.
+    {
+        Project p = touched;
+        BeatRequest old = now;
+        old.faders = {};
+        p.beat.recipe = requestToText(old);
+        CHECK(p.beat.recipe.find("faders") == std::string::npos);
+        const BeatBuild b = made(parseRequest("hazlo un poco más lento", &old, 11).request, -9);
+        CHECK(apply(p, b, {}, r, err));
+        for (const char* part : {"melodia", "charles", "bombo"}) CHECK(std::fabs(track(p, part).volumeDb - track(touched, part).volumeDb) < 0.02f);
+    }
+    // Otra idea empieza de cero.
+    {
+        Project p = touched;
+        const BeatBuild b = made(parseRequest("hazme un trap triste", nullptr, 99).request, -9);
+        CHECK(apply(p, b, {}, r, err));
+        CHECK(track(p, "melodia").volumeDb == fader(b, "melodia") && track(p, "bajo").name != "Mi 808" && !id(p, "contramelodia").empty());
+    }
+}
+
+// «Sube el tempo a 150» con una voz grabada encima: las partes siguen en su compás, y la voz se va con la suya.
+TEST(beat_cambiar_el_tempo_mueve_la_cancion_entera) {
+    const BeatBuild a = quick(parseRequest("trap oscuro a 140 en fa menor", nullptr, 7).request);
+    Project p;
+    p.bpm = 140;
+    ApplyOptions o;
+    o.at = int64_t(4 * 60.0 / 140 * 4 * 48000);   // empieza en el quinto compás
+    ApplyResult r;
+    std::string err;
+    CHECK(apply(p, a, o, r, err));
+    const auto bars = [](const Project& q, int64_t pos) { return double(pos) / q.samplesPerBar(); };
+    const auto voice = mediaFrom(sine(1, 48000 * 6, 48000, 220, 0.2f), "voz.wav");
+    const std::string mine = edit::addTrack(p, "Voz", TrackRole::LeadVocal).id;
+    const Marker hook = *std::find_if(p.markers.begin(), p.markers.end(), [](const Marker& m) { return m.name.rfind("Estribillo", 0) == 0; });
+    edit::addClip(p, mine, *voice, hook.position + 1000);
+    const Project was = p;
+    CHECK_NEAR(bars(p, p.beat.start), 4, 1e-3);
+    CHECK(retime(p, 150) && p.bpm == 150);
+    CHECK_NEAR(bars(p, p.beat.start), 4, 1e-3);
+    CHECK(p.markers.size() == was.markers.size() && p.tracks.size() == was.tracks.size() && allNotes(p) == allNotes(was));
+    for (size_t i = 0; i < p.markers.size(); ++i) CHECK(p.markers[i].name == was.markers[i].name && std::fabs(bars(p, p.markers[i].position) - bars(was, was.markers[i].position)) < 1e-3);
+    CHECK_NEAR(bars(p, p.findTrack(mine)->clips[0].start), bars(was, was.findTrack(mine)->clips[0].start), 1e-3);
+    // La receta dice lo que hay: un cambio posterior cae en su sitio.
+    BeatRequest now;
+    CHECK(currentRequest(p, now) && now.bpm == 150 && now.heldForm);
+    const BeatPlan plan = beat::compose(now);
+    CHECK(plan.sections.size() == p.markers.size());
+    for (size_t i = 0; i < plan.sections.size() && i < p.markers.size(); ++i) CHECK_NEAR(bars(p, p.markers[i].position) - 4, plan.sections[i].firstBar, 1e-3);
+    const ParsedRequest q = parseRequest("cambia solo la melodía", &now, 5);
+    ApplyOptions only;
+    only.only = changedParts(now, q.request);
+    CHECK(!only.only.empty() && std::find(only.only.begin(), only.only.end(), Part::Kick) == only.only.end());
+    CHECK(apply(p, quick(q.request), only, r, err));
+    for (const auto& [part, id] : p.beat.tracks)
+        for (const Clip& c : p.findTrack(id)->clips) CHECK(std::fabs(bars(p, c.start) - std::round(bars(p, c.start))) < 1e-3);
+    CHECK(!retime(p, 150) && !retime(p, 5));
+    Project none;
+    CHECK(!retime(none, 150));
 }
 
 // Sin tocar el tempo del proyecto, la instrumental se adapta a el.

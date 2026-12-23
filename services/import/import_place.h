@@ -28,9 +28,11 @@ constexpr float kSureKey = 0.30f;
 
 // Lo medido junto con el tempo escrito en el nombre ("Loop 95 BPM.wav"; 0 = no lo dice), que manda.
 analysis::TempoResult withNamedTempo(const analysis::TempoResult& measured, double inName);
-// El tempo del grupo. Pistas de una misma cancion: la medida mas segura. Si no, el tempo que mas se repite.
+// El tempo del grupo lo dice quien lo lleva: la instrumental o la bateria; si no, los demas instrumentos; y una voz, solo si no hay nada mas. Pistas de una
+// misma cancion: la medida mas segura de ellas. Si no, el tempo que mas se repite.
 analysis::TempoResult groupTempo(const std::vector<Ready>& items);
-// La tonalidad del grupo: la que mas se repite entre lo melodico (una tonalidad y su relativa cuentan juntas).
+// La tonalidad del grupo, igual: la de la instrumental; si no, la que mas se repite entre los acordes y el bajo (una tonalidad y su relativa cuentan
+// juntas); y si solo hay voces, la de la principal. Una voz con sus dobles es una sola.
 bool groupKey(const std::vector<Ready>& items, int& key, bool& minor);
 
 // Semitonos (-5..+6) que llevan una tonalidad a la otra. Una tonalidad y su relativa (La menor / Do mayor) tienen las

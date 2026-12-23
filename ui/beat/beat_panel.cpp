@@ -10,6 +10,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "services/beat/beat_phrase.h"
+#include "services/producer/producer.h"
+#include "services/vocal/vocal_analysis.h"
 #include "ui/beat/beat_ui.h"
 #include "ui/components/widgets.h"
 #include "ui/mobile/phone.h"
@@ -18,6 +20,7 @@
 #include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
+#include "ui/timeline/clip_tools.h"
 #include "ui/voice_lab/voice_ui.h"
 
 namespace surge {
@@ -26,6 +29,8 @@ using namespace ui;
 using namespace theme;
 using namespace beat;
 using State = BeatIdea::State;
+using heavy::Cancel;
+using heavy::Progress;
 
 namespace {
 
@@ -66,6 +71,20 @@ unsigned sectionColor(SectionKind k) {
 bool hasOwnMaterial(const Project& p) {
     const auto in = [](const auto& list, const std::string& id) { return std::any_of(list.begin(), list.end(), [&](const auto& x) { return x.second == id; }); };
     return std::any_of(p.tracks.begin(), p.tracks.end(), [&](const Track& t) { return !t.clips.empty() && t.id != p.song.melodyId && !in(p.beat.tracks, t.id) && !in(p.song.tracks, t.id); });
+}
+std::string loneVoice(const Project& p) {
+    const auto in = [](const auto& list, const std::string& id) { return std::any_of(list.begin(), list.end(), [&](const auto& x) { return x.second == id; }); };
+    std::string best;
+    std::pair<bool, int64_t> most{false, 0};
+    for (const Track& t : p.tracks) {
+        if (t.clips.empty() || t.id == p.song.melodyId || in(p.beat.tracks, t.id) || in(p.song.tracks, t.id)) continue;
+        const TrackRole role = t.role == TrackRole::Other ? guessRoleFromName(t.name) : t.role;
+        if (t.isInstrument() || (!isVocalRole(role) && role != TrackRole::Other)) return {};   // hay música: el tempo del proyecto es el suyo
+        int64_t length = 0;
+        for (const Clip& c : t.clips) length += c.muted ? 0 : c.length;
+        if (const std::pair<bool, int64_t> it{role == TrackRole::LeadVocal, length}; length > 0 && (best.empty() || it > most)) best = t.id, most = it;
+    }
+    return best;
 }
 std::string bpmText(double v) {
     char s[24];
@@ -249,7 +268,8 @@ BeatIdea ideaOf(BeatUi& bt, const BeatRequest& r, bool toSong) {
 
 // Es la que tiene ahora la canción (y no la que se puso: se puede haber deshecho).
 bool inSong(const App& app, const BeatIdea& d) {
-    return app.hasProject_ && d.build && !app.project_.beat.recipe.empty() && app.project_.beat.recipe == d.build->project.beat.recipe;
+    BeatRequest now;
+    return app.hasProject_ && d.build && currentRequest(app.project_, now) && now == d.build->plan.request;
 }
 
 // Quita las más viejas que sobran. La que suena y las que se están haciendo no se tocan.
@@ -281,6 +301,150 @@ void trim(App& app) {
     }
 }
 
+// ---- La voz que ya hay ----
+
+constexpr double kFactoryBpm = 120;   // el de un proyecto recién hecho: si sigue ahí, nadie ha dicho a qué va la canción
+
+// Qué falta por saber de la voz para hacerle una base.
+struct Unknown {
+    bool tempo = false, key = false;
+    bool any() const { return tempo || key; }
+};
+Unknown unknown(const App& app, const BeatRequest& r) {
+    if (!app.hasProject_ || !app.project_.song.empty() || loneVoice(app.project_).empty()) return {};
+    BeatRequest now;
+    if (currentRequest(app.project_, now)) return {};   // ya tiene una base: la voz va con ella
+    return {r.bpm <= 0 && std::fabs(app.project_.bpm - kFactoryBpm) < 0.01, r.key < 0 && app.project_.key.empty()};
+}
+std::string voicePrint(const Project& p) {
+    const Track* const t = p.findTrack(loneVoice(p));
+    std::string s = t ? t->id : std::string();
+    if (t)
+        for (const Clip& c : t->clips) s += "|" + c.mediaId + "," + std::to_string(c.start) + "," + std::to_string(c.offset) + "," + std::to_string(c.length) + (c.muted ? "m" : "");
+    return s;
+}
+
+// La oye entera y por mitades, y al acabar sigue con 'then'. Si ya se sabe, sigue ahora mismo.
+void hearVoice(App& app, Cancel cancel, Progress progress, std::function<void()> then) {
+    auto& v = app.bt_->singer;
+    const std::string print = voicePrint(app.project_);
+    if (then) v.then.push_back(std::move(then));
+    if (v.listening) return;
+    if (v.of == print && v.known) {
+        for (const auto& next : std::exchange(v.then, {})) next();
+        return;
+    }
+    v.of = print, v.known = false, v.listening = true;
+    v.pace = {}, v.key = -1, v.mode = 0;
+    const Project solo = vocal::rawSoloProject(app.project_, loneVoice(app.project_));
+    int64_t from = INT64_MAX, end = 0;
+    for (const Clip& c : solo.findTrack(loneVoice(app.project_))->clips)
+        if (!c.muted) from = std::min(from, c.start), end = std::max(end, c.end());
+    TrackSlots slots;
+    const std::shared_ptr<RenderGraph> graph = buildRenderGraph(solo, app.pool_, slots);
+    const int64_t to = std::min(end, from + int64_t(90) * solo.sampleRate);   // con minuto y medio basta
+    v.from = double(from) / solo.sampleRate;
+    const auto finish = [&app, print, cancel] {
+        auto& v = app.bt_->singer;
+        v.listening = false;
+        v.known = v.of == print && !cancel->load();
+        for (const auto& next : std::exchange(v.then, {})) next();
+    };
+    const auto failed = [finish](const std::string&) { finish(); };   // sin saberlo, se pregunta
+    heavy::voice(app, "Escuchando tu voz", graph, from, to, nullptr, {}, cancel, progress, [=, &app](std::shared_ptr<AudioBuffer> raw, std::shared_ptr<remote::VoiceHeard> heard) {
+        if (!raw || !heard || cancel->load()) return finish();
+        auto& v = app.bt_->singer;
+        if (heard->report.ok && heard->report.keyOk) v.key = heard->report.key, v.mode = heard->report.scale == int(pitch::Scale::Major) || heard->report.scale == int(pitch::Scale::MajorPentatonic) ? 1 : 2;
+        const auto piece = [raw](double a, double z) {
+            const auto m = std::make_shared<AudioBuffer>();
+            const int64_t at = int64_t(a * double(raw->frames)), n = int64_t(z * double(raw->frames)) - at;
+            m->allocate(1, n, raw->sampleRate);
+            for (const auto& ch : raw->channels)
+                for (int64_t i = 0; i < n; ++i) m->channels[0][size_t(i)] += ch[size_t(at + i)] / float(raw->channels.size());
+            return m;
+        };
+        const auto third = std::make_shared<std::array<analysis::TempoResult, 3>>();
+        const auto done = [=, &app] {
+            app.bt_->singer.pace = voicePace((*third)[0], (*third)[1], (*third)[2]);
+            finish();
+        };
+        heavy::tempo(app, "Buscando el tempo de tu voz", piece(0, 1), false, [=, &app](const remote::Heard& h) {
+            (*third)[0] = h.tempo;
+            heavy::tempo(app, "Buscando el tempo de tu voz", piece(0, 0.5), false, [=, &app](const remote::Heard& h) {
+                (*third)[1] = h.tempo;
+                heavy::tempo(app, "Buscando el tempo de tu voz", piece(0.5, 1), false, [=](const remote::Heard& h) {
+                    (*third)[2] = h.tempo;
+                    done();
+                }, failed);
+            }, failed);
+        }, failed);
+    }, failed);
+}
+// Lo que se sabe de la voz, a la petición. false: falta el tempo.
+bool fitVoice(const App& app, BeatRequest& r) {
+    const Unknown u = unknown(app, r);
+    const auto& v = app.bt_->singer;
+    if (u.key && v.key >= 0) {
+        r.key = v.key, r.fixedKey = true;
+        if (r.mode == 0) r.mode = v.mode, r.fixedMode = true;
+    }
+    if (u.tempo && v.pace.sure) r.bpm = paceFor(v.pace.bpm, r.genre), r.fixedBpm = true;
+    return r.bpm > 0 || !u.tempo;
+}
+// Los tempos entre los que elegir: lo que se ha creído oír y el que tiene puesto el proyecto.
+std::vector<double> paces(const App& app, Genre g) {
+    std::vector<double> v;
+    for (double x : app.bt_->singer.pace.maybe)
+        if (const double y = std::round(paceFor(x, g)); std::find(v.begin(), v.end(), y) == v.end() && v.size() < 3) v.push_back(y);
+    if (std::find(v.begin(), v.end(), kFactoryBpm) == v.end()) v.push_back(kFactoryBpm);
+    return v;
+}
+std::string unclear(const App& app) {
+    const auto& maybe = app.bt_->singer.pace.maybe;
+    std::string s = "No oigo claro a qué tempo va tu voz";
+    for (size_t i = 0; i < std::min<size_t>(2, maybe.size()); ++i) s += (i ? " o " : ": puede ser ") + bpmText(maybe[i]);
+    return s + (maybe.empty() ? ". " : " BPM. ");
+}
+// Lo mismo para la ventana: qué se sabe, qué se está oyendo y qué hay que preguntar.
+struct Singing {
+    bool lone = false, wait = false, ask = false;   // una voz sola; todavía se la está oyendo; no está claro a qué tempo va
+    double bpm = 0;
+    std::string says;
+};
+Singing singing(App& app, const BeatRequest& r) {
+    Singing s;
+    const Unknown u = unknown(app, r);
+    s.lone = unknown(app, {}).tempo;
+    if (!u.any() && !s.lone) return s;
+    auto& v = app.bt_->singer;
+    const bool known = v.known && v.of == voicePrint(app.project_);
+    if (!known && !v.listening) hearVoice(app, std::make_shared<std::atomic<bool>>(false), std::make_shared<std::atomic<double>>(0.0), nullptr);
+    if ((s.wait = !known)) return s.says = "Estoy escuchando tu voz, para hacerla a su tempo y en su tono.", s;
+    s.ask = u.tempo && !v.pace.sure;
+    if (s.lone && v.pace.sure) s.bpm = paceFor(v.pace.bpm, r.genre);
+    if (s.ask) return s.says = unclear(app) + "Elige uno o escribe los BPM:", s;
+    if (u.tempo) s.says = "Tu voz va a " + bpmText(s.bpm) + " BPM";
+    if (u.key && v.key >= 0) s.says += (s.says.empty() ? "Tu voz va en " : " y en ") + pitch::keyName(v.key, v.mode == 1 ? pitch::Scale::Major : pitch::Scale::Minor);
+    if (!s.says.empty()) s.says += ": la instrumental se hace así.";
+    if (u.key && v.key < 0) s.says += (s.says.empty() ? "" : " ") + std::string("No oigo claro en qué tono cantas: elígelo tú si lo sabes.");
+    return s;
+}
+// Una base al tempo de la voz no sirve si cae a destiempo: se la lleva al tiempo más cercano. Devuelve si la ha movido.
+bool onTheBeat(App& app, double beatAt) {
+    Project& p = app.project_;
+    const double beat = 60.0 / p.bpm, off = std::remainder(beatAt, beat);
+    if (std::fabs(off) < 0.035) return false;
+    int64_t shift = -std::llround(off * p.sampleRate);
+    std::vector<Clip*> mine;
+    for (Track& t : p.tracks)
+        if (!t.isInstrument())
+            for (Clip& c : t.clips) mine.push_back(&c);
+    for (const Clip* c : mine)
+        if (c->start + shift < 0) shift += std::llround(beat * p.sampleRate);
+    for (Clip* c : mine) c->start = std::max<int64_t>(0, c->start + shift);
+    return true;
+}
+
 void create(App& app) {
     auto& bt = *app.bt_;
     const ParsedRequest q = parseRequest(bt.text, nullptr, nextSeed(bt));
@@ -288,7 +452,8 @@ void create(App& app) {
     BeatRequest r = q.request;
     const bool toSong = bt.toSong && app.hasProject_ && hasOwnMaterial(app.project_);
     if (toSong) {
-        r.bpm = app.project_.bpm;
+        if (!fitVoice(app, r)) return app.toast(unclear(app) + "Dime sus BPM antes de crearla.", kYellow, 8);
+        if (r.bpm <= 0 || !unknown(app, {}).tempo) r.bpm = app.project_.bpm;   // con una voz sola, los BPM que se escriben son los suyos
         r.fixedBpm = true;
         int key = 0;
         pitch::Scale scale = pitch::Scale::Minor;
@@ -321,10 +486,28 @@ void another(App& app, int id) {
 
 // ---- Meterla en la canción ----
 
-bool place(App& app, const BeatBuild& b, const ApplyOptions& o, const std::string& label) {
+// Lo que va con la instrumental en el mismo paso de deshacer.
+struct Along {
+    double bpm = 0;       // la canción entera pasa a este tempo, con lo grabado estirado y en su compás
+    double beatAt = -1;   // en este segundo de la canción cae un tiempo de la voz: la instrumental tiene que caer con él
+};
+double paceOfVoice(const App& app, const BeatBuild& b) {
+    const auto& v = app.bt_->singer;
+    const double octaves = v.pace.sure ? std::log2(b.plan.bpm / v.pace.bpm) : 0.5;
+    return unknown(app, {}).tempo && std::fabs(octaves - std::round(octaves)) < 0.001 ? v.from + v.pace.beatAt : -1;
+}
+void faster(App& app, double bpm) {
+    const double k = app.project_.bpm / bpm;
+    beat::retime(app.project_, bpm);
+    clips::scaleAudio(app, k);
+}
+
+bool place(App& app, const BeatBuild& b, const ApplyOptions& o, const std::string& label, Along along = {}) {
+    const double was = app.project_.bpm;
     Project copy = app.project_;  // se prueba en una copia: si no se puede, no ha cambiado nada
     ApplyResult r;
     std::string error;
+    if (along.bpm > 0) beat::retime(copy, along.bpm);
     if (!apply(copy, b, o, r, error)) {
         app.toast(error, kRed, 8);
         return false;
@@ -333,6 +516,8 @@ bool place(App& app, const BeatBuild& b, const ApplyOptions& o, const std::strin
     // Un proyecto recien abierto y sin nombre toma el de la idea: es el que se propone al guardar.
     if (app.projectFile_.empty() && copy.name == Project().name && !hasOwnMaterial(app.project_)) copy.name = b.plan.title;
     app.project_ = std::move(copy);
+    if (along.bpm > 0) clips::scaleAudio(app, was / along.bpm);
+    if (along.beatAt >= 0 && onTheBeat(app, along.beatAt)) r.notes.push_back("Tu voz empezaba a destiempo: la he movido un pelo para que caiga con la música.");
     if (b.plan.request.loop && o.only.empty()) {  // un bucle se oye dando vueltas
         Project& p = app.project_;
         p.loopStart = p.beat.start;
@@ -340,6 +525,7 @@ bool place(App& app, const BeatBuild& b, const ApplyOptions& o, const std::strin
         p.loopEnabled = true;
     }
     app.endEdit();
+    if (along.bpm > 0) app.seek(std::llround(double(app.engine_.position()) * was / along.bpm));   // el cursor sigue en su compás
     app.selectedClip_.clear();
     app.multiSel_.clear();
     if (!r.trackIds.empty()) app.selectedTrack_ = r.trackIds.front();
@@ -360,8 +546,9 @@ void useIdea(App& app, int id) {
     }
     ApplyOptions o;
     o.at = bt.atCursor && hasOwnMaterial(app.project_) ? app.engine_.position() : 0;  // sin nada grabado, la casilla ni se ve
-    o.setTempoAndKey = !(bt.toSong && hasOwnMaterial(app.project_));
-    if (!place(app, *d->build, o, "Crear instrumental")) return;
+    // Hecha al tempo de la canción no hay nada que cambiarle; al de una voz que no lo tenía puesto, sí.
+    o.setTempoAndKey = !(hasOwnMaterial(app.project_) && d->toSong && std::fabs(d->plan.bpm - app.project_.bpm) < 0.01);
+    if (!place(app, *d->build, o, "Crear instrumental", {0, paceOfVoice(app, *d->build)})) return;
     app.backupSoon();
     app.seek(app.project_.beat.start);
     app.fitPending_ = true;
@@ -712,21 +899,25 @@ void creating(App& app, float width) {
         const bool on = x.seconds < 0 ? r.loop : !r.loop && r.bars == 0 && int(r.seconds + 0.5) == x.seconds;
         if (chip(x.name, on, kBlue, s, x.tip)) bt.text = x.seconds < 0 ? withLoop(bt.text, on ? 0 : 8) : withLength(bt.text, on ? 0 : x.seconds);
     }
-    const bool song = app.hasProject_ && hasOwnMaterial(app.project_), fixed = song && bt.toSong;
+    const bool song = app.hasProject_ && hasOwnMaterial(app.project_);
+    // Una voz sin nada debajo no va al tempo que tenga puesto el proyecto: se la escucha y, si no está claro, se pregunta.
+    const Singing voice = song && bt.toSong ? singing(app, r) : Singing{};
+    const bool fixed = song && bt.toSong && !voice.lone;
     const float half = ph ? (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f : 118 * s;
     if (phone::touch() && r.bpm > 0 && !fixed) {
-        flow(chipWidth("El tempo del estilo", s), 6 * s);
-        if (chip("El tempo del estilo", false, kCyan, s)) bt.text = withTempo(bt.text, 0);
+        const char* const back = voice.lone ? "El tempo de mi voz" : "El tempo del estilo";
+        flow(chipWidth(back, s), 6 * s);
+        if (chip(back, false, kCyan, s)) bt.text = withTempo(bt.text, 0);
     }
     if (!ph) flow(118 * s, 12 * s);
-    ImGui::BeginDisabled(fixed);
+    ImGui::BeginDisabled(fixed || voice.wait);
     ImGui::SetNextItemWidth(half);
     int bpm = int(r.bpm + 0.5), lo = 60, mid = 120, hi = 180;
     genreTempo(r.genre, lo, mid, hi);
-    int shown = fixed ? int(app.project_.bpm + 0.5) : bpm > 0 ? bpm : mid;
-    if (ImGui::DragInt("##tempo", &shown, 0.35f, 50, 200, bpm > 0 || fixed ? "%d BPM" : "%d BPM (auto)")) bt.text = withTempo(bt.text, std::clamp(shown, 50, 200));
+    int shown = fixed ? int(app.project_.bpm + 0.5) : bpm > 0 ? bpm : voice.bpm > 0 ? int(voice.bpm + 0.5) : mid;
+    if (ImGui::DragInt("##tempo", &shown, 0.35f, 50, 200, voice.wait ? "Escuchando..." : voice.ask ? "¿BPM?" : bpm > 0 || fixed || voice.lone ? "%d BPM" : "%d BPM (auto)")) bt.text = withTempo(bt.text, std::clamp(shown, 50, 200));
     if (bpm > 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) bt.text = withTempo(bt.text, 0);
-    ImGui::SetItemTooltip("%s", fixed ? "El tempo de tu canción" : bpm > 0 ? "Arrastra para cambiarlo, o haz doble clic y escríbelo. Botón derecho: el del estilo." : "Arrastra para elegir el tempo, o haz doble clic y escríbelo. Si no, el del estilo.");
+    ImGui::SetItemTooltip("%s", fixed ? "El tempo de tu canción" : voice.lone && bpm <= 0 && !voice.ask ? "El tempo de tu voz. Si no es ese, arrastra o haz doble clic y escríbelo." : bpm > 0 ? "Arrastra para cambiarlo, o haz doble clic y escríbelo. Botón derecho: el del estilo." : "Arrastra para elegir el tempo, o haz doble clic y escríbelo. Si no, el del estilo.");
     ImGui::EndDisabled();
     flow(half, 6 * s);
     ImGui::SetNextItemWidth(half);
@@ -740,11 +931,24 @@ void creating(App& app, float width) {
     }
     if (song) {
         ui::checkbox("Al tempo de mi canción", &bt.toSong);
-        ImGui::SetItemTooltip("La canción ya tiene algo grabado: la instrumental se hace a %s BPM%s y no se le cambia el tempo.", bpmText(app.project_.bpm).c_str(), app.project_.key.empty() ? "" : " y en su tono");
+        if (voice.lone) ImGui::SetItemTooltip("La canción solo tiene tu voz: la instrumental se hace a su tempo y en su tono.");
+        else ImGui::SetItemTooltip("La canción ya tiene algo grabado: la instrumental se hace a %s BPM%s y no se le cambia el tempo.", bpmText(app.project_.bpm).c_str(), app.project_.key.empty() ? "" : " y en su tono");
         if (ph) sameLineIfFits(markWidth("Desde el cursor"));
         else ImGui::SameLine(0, 14 * s);
         ui::checkbox("Desde el cursor", &bt.atCursor);
         ImGui::SetItemTooltip("Empieza en el compás donde está el cursor de reproducción. Si no, al principio.");
+    }
+    if (!voice.says.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(voice.ask ? kYellow : kText2));
+        ImGui::TextWrapped("%s", voice.says.c_str());
+        ImGui::PopStyleColor();
+        first = true;
+        for (double x : voice.ask ? paces(app, r.genre) : std::vector<double>()) {
+            const std::string t = bpmText(x) + " BPM";
+            if (!first) flow(chipWidth(t.c_str(), s), 6 * s);
+            first = false;
+            if (chip(t.c_str(), false, kCyan, s)) bt.text = withTempo(bt.text, int(std::lround(x)));
+        }
     }
     ImGui::EndChild();
 
@@ -758,11 +962,13 @@ void creating(App& app, float width) {
     const bool ready = bt.read.kind != RequestKind::Nothing && !bt.text.empty();
     std::string when;
     if (!ready) when = "Elige un estilo o escríbelo";
+    else if (voice.wait) when = "Escuchando tu voz...";
+    else if (voice.ask) when = "Dime antes los BPM de tu voz";
     else when = "Unos " + std::to_string(std::max(1, int(std::ceil(bt.seconds)))) + " s cada una";
     if (ph) dimText("%s", when.c_str());
     if (segmented("cuantas", &which, counts, 3, ph ? std::min(width * 0.58f, 260 * s) : 208 * s)) bt.count = which + 1;
     ImGui::SameLine(0, 10 * s);
-    ImGui::BeginDisabled(!ready || making > 3);
+    ImGui::BeginDisabled(!ready || making > 3 || voice.wait || voice.ask);
     if (primaryButton("Crear", ImVec2(ph ? -1 : 130 * s, 34 * s))) create(app);
     ImGui::EndDisabled();
     if (ph) return;
@@ -971,62 +1177,153 @@ void App::openBeat() {
     showBeat_ = true;
 }
 
+namespace {
+
+// Pedir los BPM: en la conversación, con botones que lo piden otra vez con cada tempo, y si no, en un aviso.
+void askPace(App& app, const std::string& text, Genre g, bool tell) {
+    const std::string why = unclear(app) + "La base tiene que ir a los suyos, o no casarán.";
+    std::vector<std::pair<std::string, std::string>> choices;
+    for (double v : paces(app, g)) choices.push_back({bpmText(v) + " BPM" + (v == kFactoryBpm ? ", como la canción" : ""), text + " a " + bpmText(v) + " bpm"});
+    if (tell) {
+        app.producerSay(why + " Elige uno o dímelos: «" + text + " a 95 bpm».", kYellow);
+        for (const auto& [name, ask] : choices) app.producer_.log.back().options.push_back({name, ask});
+        app.producerMissed();
+        return;
+    }
+    std::vector<std::pair<std::string, std::function<void()>>> buttons;
+    for (const auto& [name, ask] : choices) buttons.push_back({name, [&app, ask = ask] { app.createBeat(ask); }});
+    app.dropToasts("tempo de la voz");
+    app.offer(why + " Elige uno, o añade los BPM a la petición.", std::move(buttons), kYellow, 40);
+    app.toasts_.back().tag = "tempo de la voz";
+}
+
+void order(App& app, const std::string& text, bool tell);
+
+void working(BeatUi& bt, const std::string& what) {
+    bt.changing = true;
+    bt.changingWhat = what;
+    bt.changeCancel = std::make_shared<std::atomic<bool>>(false);
+    bt.changeProgress = std::make_shared<std::atomic<double>>(0.0);
+}
+
+}  // namespace
+
 // Crea una instrumental nueva, o cambia la que hay, con una frase. Es lo que usan la ventana para los cambios, la paleta
 // de órdenes y el asistente.
 void App::createBeat(const std::string& text) {
-    auto& bt = *bt_;
-    if (bt.changing) return toast("Espera a que termine el cambio de antes.", kYellow, 5);
+    if (bt_->changing) return toast("Espera a que termine el cambio de antes.", kYellow, 5);
     if (!hasProject_) newUntitledProject();
     if (!project_.song.empty()) {  // es la música de una canción: el cambio pasa por ella, para que la voz siga casando
         openSong();
         return songui::request(*this, text);
     }
+    order(*this, text, producer_.stepping);   // lo pide el asistente: el resultado se cuenta también allí
+}
+
+namespace {
+
+void order(App& app, const std::string& text, bool tell) {
+    auto& bt = *app.bt_;
+    Project& P = app.project_;
     BeatRequest now;
-    const bool has = currentRequest(project_, now);
-    const ParsedRequest q = parseRequest(text, has ? &now : nullptr, nextSeed(bt));
-    toast(q.summary(), q.kind == RequestKind::Nothing ? kYellow : kGreen, 8);
-    if (q.kind == RequestKind::Nothing) return;
+    const bool has = currentRequest(P, now), own = hasOwnMaterial(P);
+    if (has && std::fabs(now.bpm - P.bpm) > 0.01) now = atTempo(now, P.bpm);   // se ha cambiado el tempo de la canción a mano: la instrumental va con ella
+    ParsedRequest q = parseRequest(text, has ? &now : nullptr, nextSeed(bt));
+    BeatRequest& r = q.request;
+    if (q.kind == RequestKind::Nothing) return app.toast(q.summary(), kYellow, 8);
+    // Una voz sin nada debajo: antes de hacerle la base hay que saber a qué tempo va, y mejor en qué tono.
+    if (unknown(app, r).any() && !(bt.singer.known && bt.singer.of == voicePrint(P))) {
+        working(bt, "Escuchando tu voz");
+        const auto cancel = bt.changeCancel;
+        return hearVoice(app, cancel, bt.changeProgress, [&app, text, tell, cancel, id = P.id] {
+            app.bt_->changing = false;
+            if (!cancel->load() && app.hasProject_ && app.project_.id == id) return order(app, text, tell);
+            if (tell) app.producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow), app.producerMissed();
+        });
+    }
+    if (!fitVoice(app, r)) return askPace(app, text, r.genre, tell);
+    app.toast(q.summary(), kGreen, 8);
+    const bool deaf = unknown(app, r).key;
+
     BuildOptions bo;
-    bo.sampleRate = project_.sampleRate;
+    bo.sampleRate = P.sampleRate;
     ApplyOptions ao;
-    if (q.kind == RequestKind::Change) ao.only = changedParts(now, q.request);
+    Along along{0, -1};
+    std::string moved;   // lo que hay que decir de lo que ya estaba
+    if (q.kind == RequestKind::Change) {
+        if (own) {   // con algo grabado encima, ni el tempo ni el modo se mueven sin pedirlo: «más triste», «la misma en drill»
+            if (!q.tempo) r.bpm = P.bpm;
+            if (!r.fixedMode) r.mode = now.mode;
+        }
+        keepForm(now, r, own);
+        const BeatPlan was = beat::compose(now), will = beat::compose(r);
+        const bool parts = std::equal(was.sections.begin(), was.sections.end(), will.sections.begin(), will.sections.end(), [](const SectionPlan& a, const SectionPlan& b) { return a.kind == b.kind && a.bars == b.bars; });
+        BeatRequest from = now;
+        if (std::fabs(will.bpm - was.bpm) > 0.01) {
+            along.bpm = will.bpm;
+            from = atTempo(now, will.bpm);
+            moved = "De " + bpmText(was.bpm) + " a " + bpmText(will.bpm) + " BPM. ";
+            if (parts) moved += own ? "Las partes siguen igual, y lo que habías puesto encima va con ellas, sin cambiar de tono." : "Las partes siguen igual.";
+        }
+        if (own && !parts) moved += "Las partes ya no están donde estaban: mira si lo que habías puesto encima sigue en su sitio.";
+        for (Part x : q.named)   // una pista que se borró a mano y que ahora se pide
+            if (std::any_of(P.beat.tracks.begin(), P.beat.tracks.end(), [&](const auto& t) { return t.first == partKey(x) && !P.findTrack(t.second); })) ao.back.push_back(x);
+        const bool same = sameBeat(from, r);
+        if (same && ao.back.empty()) {   // solo cambia el tempo, o nada: no hay que volver a hacerla
+            if (along.bpm > 0) {
+                const double k = P.bpm / along.bpm;
+                app.beginEdit("Tempo de la instrumental");
+                faster(app, along.bpm);
+                app.endEdit();
+                app.seek(std::llround(double(app.engine_.position()) * k));
+                app.backupSoon();
+            }
+            const std::string done = along.bpm > 0 ? moved : "Con eso no cambia nada: la instrumental ya está así.";
+            app.toast(done, along.bpm > 0 ? kGreen : kYellow, 8);
+            if (tell) app.producerSay(done, along.bpm > 0 ? kGreen : kYellow);
+            return;
+        }
+        ao.only = changedParts(from, r);
+        if (same || !ao.only.empty()) ao.only.insert(ao.only.end(), ao.back.begin(), ao.back.end());
+    } else if (own) {   // otra idea para lo que ya hay grabado: a su tempo y en su tono, salvo que se pidan otros
+        int key = 0;
+        pitch::Scale scale = pitch::Scale::Minor;
+        if (r.bpm <= 0) r.bpm = P.bpm, r.fixedBpm = true;
+        if (r.key < 0 && !P.key.empty() && pitch::parseKey(P.key, key, scale)) r.key = key, r.mode = scale == pitch::Scale::Major ? 1 : 2, r.fixedKey = r.fixedMode = true;
+    }
     bo.only = ao.only;
-    // El tempo de la canción no se cambia si ya hay algo grabado, salvo que se pida.
-    const bool asked = !has || q.request.bpm != now.bpm || q.request.fixedBpm != now.fixedBpm;
-    ao.setTempoAndKey = !hasOwnMaterial(project_) || (has && asked);
-    BeatRequest request = q.request;
-    if (!has && hasOwnMaterial(project_) && request.bpm == 0) request.bpm = project_.bpm, request.fixedBpm = true;
-    bt.changing = true;
-    bt.changingWhat = has ? "Cambiando la instrumental" : "Creando la instrumental";
-    bt.changeCancel = std::make_shared<std::atomic<bool>>(false);
-    bt.changeProgress = std::make_shared<std::atomic<double>>(0.0);
+    working(bt, has ? "Cambiando la instrumental" : "Creando la instrumental");
     const auto cancel = bt.changeCancel;
-    const auto progress = bt.changeProgress;
-    const std::string projectId = project_.id;
-    const bool tell = producer_.stepping;  // lo pide el asistente: el resultado se cuenta tambien alli
-    heavy::beat(*this, bt.changingWhat, request, bo, 0, cancel, progress, [this, ao, cancel, projectId, has, tell](std::shared_ptr<remote::Beat> made) {
+    const std::string projectId = P.id;
+    heavy::beat(app, bt.changingWhat, r, bo, 0, cancel, bt.changeProgress, [=, &app](std::shared_ptr<remote::Beat> made) mutable {
         const BeatBuild& b = made->build;
-        bt_->changing = false;
-        if (cancel->load() || project_.id != projectId) {  // cancelado, o se abrió otro proyecto
-            if (tell) producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow), producerMissed();
+        app.bt_->changing = false;
+        if (cancel->load() || app.project_.id != projectId) {  // cancelado, o se abrió otro proyecto
+            if (tell) app.producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow), app.producerMissed();
             return;
         }
-        const bool playing = engine_.isPlaying();
-        if (!place(*this, b, ao, has ? "Cambiar instrumental" : "Crear instrumental")) {
-            if (tell) producerSay("No he podido ponerla: " + (b.error.empty() ? std::string("mira el aviso de abajo.") : b.error), kRed), producerMissed();
+        const bool playing = app.engine_.isPlaying();
+        if (!has) along.beatAt = paceOfVoice(app, b);
+        if (!place(app, b, ao, has ? "Cambiar instrumental" : "Crear instrumental", along)) {
+            if (tell) app.producerSay("No he podido ponerla: " + (b.error.empty() ? std::string("mira el aviso de abajo.") : b.error), kRed), app.producerMissed();
             return;
         }
-        backupSoon();
-        if (!playing && !has) fitPending_ = true;
+        app.backupSoon();
+        if (!playing && !has) app.fitPending_ = true;
+        std::string more = moved.empty() ? moved : " " + moved;
+        if (deaf) more += " No oigo claro en qué tono cantas: si no casa, pídela en otro, por ejemplo «en sol menor».";
+        if (!more.empty()) app.toast(more.substr(1), deaf ? kYellow : kText2, 10);
         if (tell) {
             const std::string what = b.plan.describe();   // "Trap triste · 140 BPM · Mi menor · 2:31 · Guitarra y humo"
-            producerSay(has ? "Cambiada: " + what + "." : "Ya está en tu canción, con cada instrumento en su pista (" + std::to_string(b.plan.parts.size()) + "): " + what + ".", kGreen);
+            app.producerSay((has ? "Cambiada: " + what + "." : "Ya está en tu canción, con cada instrumento en su pista (" + std::to_string(b.plan.parts.size()) + "): " + what + ".") + more, kGreen);
         }
-    }, [this, tell](const std::string& why) {
-        bt_->changing = false;
-        if (tell) producerSay("La instrumental se ha quedado sin hacer. " + why, kRed), producerMissed();
+    }, [&app, tell](const std::string& why) {
+        app.bt_->changing = false;
+        if (tell) app.producerSay("La instrumental se ha quedado sin hacer. " + why, kRed), app.producerMissed();
     });
 }
+
+}  // namespace
 
 void beatui::tick(App& app) {
     auto& bt = *app.bt_;

@@ -231,6 +231,7 @@ std::vector<SectionPlan> planForm(const BeatRequest& r, const GenreDef& g, doubl
         for (size_t i = 0; i < r.sections.size(); ++i) form.push_back({r.sections[i], given ? std::clamp(r.sectionBars[i], 1, 64) : usualBars(r.sections[i], g.genre)});
         // Con las partes puestas a mano y sin duracion pedida, cada una dura lo suyo.
         if (!given && (r.seconds > 0 || r.bars > 0)) fit(form, target, wide);
+        if (given && r.heldForm) editForm(form, r);   // "con puente", "sin intro": sobre las que hay
     } else {
         // Las dos o tres formas que mas se acercan; entre ellas elige la semilla.
         struct Cand {
@@ -277,6 +278,65 @@ std::vector<SectionPlan> planForm(const BeatRequest& r, const GenreDef& g, doubl
         out.push_back(std::move(p));
     }
     return out;
+}
+
+// Al cambiar el tempo, las partes se volverían a repartir para durar lo mismo: otro orden y otros compases. Aquí se quedan las que había.
+void keepForm(const BeatRequest& before, BeatRequest& after, bool anyGenre) {
+    const bool genre = after.genre != before.genre;
+    const bool asked = after.seconds != before.seconds || after.bars != before.bars || after.loop != before.loop || after.sections != before.sections || (genre && !anyGenre) ||
+                       after.seeds.form != before.seeds.form || after.seeds.idea != before.seeds.idea;
+    if (asked) {   // se pide otra forma: la de antes ya no manda
+        if (after.heldForm && after.sections == before.sections) after.sections.clear();
+        after.sectionBars.clear();
+        after.heldForm = false;
+        return;
+    }
+    if (after.heldForm || (!before.sectionBars.empty() && before.sectionBars.size() == before.sections.size())) return;
+    const BeatPlan was = compose(before);
+    if (!genre && compose(after).bpm == was.bpm) return;
+    if (after.loop) {
+        after.bars = was.bars();
+        after.seconds = 0;
+        return;
+    }
+    after.sections.clear();
+    for (const SectionPlan& s : was.sections) after.sections.push_back(s.kind), after.sectionBars.push_back(s.bars);
+    after.heldForm = true;
+}
+
+BeatRequest atTempo(const BeatRequest& r, double bpm) {
+    BeatRequest n = r;
+    n.bpm = bpm;
+    keepForm(r, n);
+    return n;
+}
+
+VoicePace voicePace(const analysis::TempoResult& whole, const analysis::TempoResult& firstHalf, const analysis::TempoResult& secondHalf) {
+    const auto same = [](const analysis::TempoResult& a, const analysis::TempoResult& b, double within) {
+        if (!a.ok || !b.ok || a.bpmRaw <= 0 || b.bpmRaw <= 0) return false;
+        const double octaves = std::log2(a.bpmRaw / b.bpmRaw);
+        return std::fabs(octaves - std::round(octaves)) < std::log2(1 + within);
+    };
+    VoicePace p;
+    p.sure = same(whole, firstHalf, 0.006) && same(whole, secondHalf, 0.006);
+    if (p.sure) {
+        p.bpm = whole.bpm;
+        p.beatAt = whole.firstDownbeat;
+        return p;
+    }
+    std::vector<const analysis::TempoResult*> heard{&whole, &firstHalf, &secondHalf}, apart;
+    std::stable_sort(heard.begin(), heard.end(), [](const auto* a, const auto* b) { return a->confidence > b->confidence; });
+    for (const auto* t : heard)
+        if (t->ok && t->confidence >= 0.1f && std::none_of(apart.begin(), apart.end(), [&](const auto* o) { return same(*t, *o, 0.03); })) apart.push_back(t), p.maybe.push_back(std::round(t->bpm));
+    return p;
+}
+
+double paceFor(double bpm, Genre g) {
+    const GenreDef& d = genreDef(g);
+    const auto usual = [&](double v) { return v >= d.bpmLo * 0.9 && v <= d.bpmHi * 1.1; };
+    for (double v : {bpm, bpm / 2, bpm * 2})
+        if (usual(v)) return v;
+    return bpm;
 }
 
 }  // namespace surge::beat

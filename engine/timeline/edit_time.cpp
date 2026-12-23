@@ -313,7 +313,7 @@ bool scaleTempo(Project& p, double newBpm) {
     for (Marker& m : p.markers) m.position = scaled(m.position);
     for (LyricLine& l : p.lyrics)
         if (l.time >= 0) l.time = scaled(l.time);
-    for (int64_t* x : {&p.loopStart, &p.loopEnd, &p.punchIn, &p.punchOut}) *x = scaled(*x);
+    for (int64_t* x : {&p.loopStart, &p.loopEnd, &p.punchIn, &p.punchOut, &p.beat.start, &p.song.start}) *x = scaled(*x);
     p.bpm = newBpm;
     return true;
 }

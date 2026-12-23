@@ -293,6 +293,34 @@ void addParts(Ctx& c, const Slots& s) {
     for (Part part : {Part::Chords, Part::Pad, Part::Arp, Part::Lead, Part::Counter}) melodic(part);
 }
 
+// «Sin piano, con guitarra»: se escribe todo como si siguiera el piano y, al final, la guitarra coge sus notas una por una, en la octava que le va.
+void takeSeats(Ctx& c) {
+    for (const BeatSeat& x : c.r.seats) {
+        PartPlan* p = nullptr;
+        for (PartPlan& q : c.plan.parts)
+            if (q.part == x.part) p = &q;
+        const char* preset = soundPreset(x.sound, c.r);
+        if (!p || !preset || !findInstrumentPreset(preset)) continue;
+        setSound(*p, preset, c.r, 0x5000u + uint32_t(x.part));
+        p->name = std::string(kPartNames[size_t(x.part)]) + " · " + findInstrumentPreset(preset)->name;
+        const SoundRange rg = rangeOf(preset);
+        int shift = 0;
+        long least = -1;
+        for (int k : {0, -12, 12, -24, 24}) {
+            long out = 0;
+            for (const auto& v : p->notes)
+                for (const Note& n : v) out += std::max(0, rg.lo - n.pitch - k) + std::max(0, n.pitch + k - rg.hi);
+            if (least < 0 || out < least) least = out, shift = k;
+        }
+        for (auto& v : p->notes)
+            for (Note& n : v) {
+                n.pitch += shift;
+                while (n.pitch < rg.lo) n.pitch += 12;
+                while (n.pitch > rg.hi && n.pitch - 12 >= rg.lo) n.pitch -= 12;
+            }
+    }
+}
+
 }  // namespace
 
 // ---- Transiciones y ambiente ----
@@ -527,6 +555,7 @@ BeatPlan compose(const BeatRequest& request) {
     // Una parte que al final no toca nada no merece pista.
     std::erase_if(p.parts, [](const PartPlan& x) { return std::all_of(x.notes.begin(), x.notes.end(), [](const auto& v) { return v.empty(); }); });
     std::stable_sort(p.parts.begin(), p.parts.end(), [](const PartPlan& a, const PartPlan& b) { return int(a.part) < int(b.part); });
+    takeSeats(c);
     planMix(c);
     // La peticion queda con lo que se ha decidido, para poder pedir cambios sobre ella.
     p.request.bpm = p.bpm;

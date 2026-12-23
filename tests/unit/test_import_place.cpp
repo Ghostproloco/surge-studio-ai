@@ -172,6 +172,53 @@ TEST(importar_lleva_lo_melodico_a_la_tonalidad_de_la_cancion) {
     CHECK(groupKey(items, key, minor));
 }
 
+// Una voz con sus dobles y el beat, cada archivo con lo que se le ha medido: manda el beat, que lleva los acordes y el ritmo.
+TEST(importar_voces_y_beat_manda_el_beat) {
+    std::vector<Ready> items = {audio("Voz", 53, TrackRole::LeadVocal, 93, 0.5f), audio("Doble 1", 53, TrackRole::Doubles, 93, 0.5f), audio("Doble 2", 53, TrackRole::Doubles, 93.1, 0.5f),
+                                audio("Coros", 53, TrackRole::Harmonies, 93, 0.4f), audio("Beat", 65, TrackRole::Instrumental, 91, 0.65f)};
+    for (Ready& r : items) r.keyKnown = true, r.key = 2, r.minor = true;   // las voces, en Re menor
+    items[4].key = 7;                                                      // el beat, en Sol menor
+    int key = -1;
+    bool minor = false;
+    CHECK(groupKey(items, key, minor) && key == 7 && minor);
+    CHECK_NEAR(groupTempo(items).bpm, 91, 1e-9);
+    // Con pistas de una misma canción, igual: aunque una voz se mida «más segura».
+    for (Ready& r : items) r = audio(r.name, 53, r.role, r.tempo.bpm, r.role == TrackRole::Instrumental ? 0.5f : 0.9f);
+    CHECK_NEAR(groupTempo(items).bpm, 91, 1e-9);
+    // Sin beat, los acordes y el bajo. Dos contra uno entre ellos: la que más se repite.
+    items = {audio("Voz", 30, TrackRole::LeadVocal), audio("Doble", 30, TrackRole::Doubles), audio("Coros", 30, TrackRole::Harmonies), audio("Guitarra", 30, TrackRole::Other), audio("Piano", 30, TrackRole::Other), audio("Bajo", 30, TrackRole::Bass)};
+    const int keys[] = {0, 0, 0, 9, 4, 9};
+    for (size_t i = 0; i < items.size(); ++i) items[i].keyKnown = true, items[i].key = keys[i], items[i].minor = i > 2;
+    items[0].key = items[1].key = items[2].key = 5;
+    CHECK(groupKey(items, key, minor) && key == 9 && minor);
+    // Solo voces: la principal, y las demás no suman.
+    items.resize(3);
+    items[0] = audio("Doble 1", 30, TrackRole::Doubles, 120, 0.8f), items[1] = audio("Doble 2", 30, TrackRole::Doubles, 120, 0.8f), items[2] = audio("Voz", 30, TrackRole::LeadVocal, 90, 0.6f);
+    items[0].keyKnown = items[1].keyKnown = items[2].keyKnown = true;
+    items[2].key = 7, items[2].minor = true;
+    CHECK(groupKey(items, key, minor) && key == 7 && minor);
+    CHECK_NEAR(groupTempo(items).bpm, 90, 1e-9);
+    // Si el beat no tiene un ritmo claro, se pregunta a los demás.
+    items.push_back(audio("Ambiente", 40, TrackRole::Instrumental, 77, 0.1f));
+    CHECK_NEAR(groupTempo(items).bpm, 90, 1e-9);
+}
+
+TEST(importar_los_dobles_cambian_de_tono_con_su_voz) {
+    Project p = song();
+    p.key = "Am";
+    std::vector<Ready> items = {audio("Voz", 4, TrackRole::LeadVocal), audio("Doble", 4, TrackRole::Doubles), audio("Guitarra", 4, TrackRole::Other)};
+    items[0].keyKnown = items[1].keyKnown = items[2].keyKnown = true;
+    items[0].key = 7, items[0].minor = true;   // Sol menor: +2
+    items[1].key = 2, items[1].minor = true;   // el doble, mal medido: canta lo mismo que la voz
+    items[2].key = 0;
+    Plan plan;
+    plan.matchKey = true;
+    place(p, items, plan);
+    CHECK_NEAR(edit::stretchSettings(p.tracks[0].clips[0]).semitones, 2, 1e-9);
+    CHECK_NEAR(edit::stretchSettings(p.tracks[1].clips[0]).semitones, 2, 1e-9);
+    CHECK(p.tracks[2].clips[0].stretch.empty());
+}
+
 TEST(importar_el_tempo_del_nombre_manda) {
     analysis::TempoResult m;
     m.ok = true;

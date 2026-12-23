@@ -3,6 +3,7 @@
 // queda en la canción es la instrumental elegida, con su receta (Project::beat).
 #include <array>
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -46,6 +47,15 @@ struct BeatUi {
     bool toSong = true;                  // al tempo de la canción, cuando ya hay algo grabado
     bool atCursor = false;
     uint32_t seed = 0;                   // 0: aún sin elegir
+    // La voz que ya está grabada, sin música todavía: a qué tempo va y en qué tono canta, para hacerle la base encima. Se oye una vez cada una.
+    struct Singer {
+        std::string of;                  // qué voz y dónde: si cambia, se vuelve a oír
+        bool listening = false, known = false;
+        beat::VoicePace pace;
+        double from = 0;                 // segundo de la canción desde el que se ha oído
+        int key = -1, mode = 0;          // -1: no está claro
+        std::vector<std::function<void()>> then;   // lo que espera a saberlo
+    } singer;
     // Un compás de cada género, para dibujarlo en su botón.
     struct Pattern {
         bool ready = false;
@@ -94,6 +104,8 @@ const std::vector<MoodLook>& moods();
 unsigned sectionColor(beat::SectionKind k);
 // Hay algo en el proyecto que no es de la instrumental ni de la canción hecha con ella: entonces manda el tempo que ya tiene.
 bool hasOwnMaterial(const Project& p);
+// Una voz (o varias) sin nada debajo: el tempo del proyecto puede no ser el suyo. Vacío: no es el caso. Si lo es, la pista que hay que oír.
+std::string loneVoice(const Project& p);
 std::string bpmText(double bpm);
 std::string clock(double seconds);  // "2:12"
 // Coloca el siguiente control en esta línea si cabe y, si no, en la de abajo.
