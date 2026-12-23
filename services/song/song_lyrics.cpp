@@ -23,7 +23,7 @@ int Lyrics::syllables() const {
     return n;
 }
 
-std::string decodeLyricsFile(const std::string& b) {
+static std::string decoded(const std::string& b) {
     const auto at = [&](size_t i) { return (unsigned char)b[i]; };
     if (b.size() >= 3 && at(0) == 0xEF && at(1) == 0xBB && at(2) == 0xBF) return b.substr(3);
     const bool le = b.size() >= 2 && at(0) == 0xFF && at(1) == 0xFE, be = b.size() >= 2 && at(0) == 0xFE && at(1) == 0xFF;
@@ -50,6 +50,12 @@ std::string decodeLyricsFile(const std::string& b) {
         t += c >= 0x80 && c < 0xA0 ? high[c - 0x80] : char32_t(c);
     }
     return toUtf8(t);
+}
+std::string decodeLyricsFile(const std::string& b) {
+    // Los finales de linea de Windows y de los Mac antiguos: si no, queda un signo invisible detras de cada verso.
+    std::string t = decoded(b);
+    for (size_t p = 0; (p = t.find('\r', p)) != std::string::npos;) t.replace(p, p + 1 < t.size() && t[p + 1] == '\n' ? 2 : 1, "\n");
+    return t;
 }
 
 namespace {

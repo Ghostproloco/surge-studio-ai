@@ -270,6 +270,7 @@ TEST(letra_partes_propuestas) {
 TEST(letra_archivos_y_parentesis) {
     CHECK(decodeLyricsFile("\xEF\xBB\xBFhola") == "hola");
     CHECK(decodeLyricsFile("Coraz\xF3n") == "Corazón");
+    CHECK(decodeLyricsFile("uno\r\ndos\rtres\n\r\n") == "uno\ndos\ntres\n\n");
     CHECK(decodeLyricsFile(std::string("\xFF\xFEh\0o\0", 6)) == "ho");
     const Line l = readLine("Me quedo contigo (ey) hasta mañana (no te vayas)");
     CHECK(l.text == "Me quedo contigo hasta mañana");
