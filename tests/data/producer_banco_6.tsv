@@ -436,7 +436,7 @@ Preguntas	D	cuanto dura la cancion	=Dura 4:00\.
 Preguntas	D	suena bien?	^-: producer\.listen todo\s*$
 Preguntas	D	que le pasa a la voz	^-: producer\.listen pista\s*$
 Preguntas	D	por que suena tan flojo	^-: producer\.listen volumen\s*$
-Preguntas	D	se entiende lo que digo?	^-: producer\.listen todo\s*$
+Preguntas	D	se entiende lo que digo?	^-: producer\.listen pista\s*$
 Preguntas	D	que pegue duro	^-: producer\.auto loud\s*$
 Preguntas	D	que voces tengo	^-: voice\.library\s*$
 Preguntas	D	donde esta el piano roll	^-: view\.pianoroll\s*$

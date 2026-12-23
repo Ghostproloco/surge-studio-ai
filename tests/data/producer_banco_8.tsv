@@ -6,7 +6,7 @@ Escuchar	D	¿suena bien?	^-: producer\.listen todo\s*$
 Escuchar	D	qué falla	^-: producer\.listen todo\s*$
 Escuchar	D	que le pasa a la cancion	^-: producer\.listen todo\s*$
 Escuchar	D	porque suena mal	^-: producer\.listen todo\s*$
-Escuchar	D	¿se entiende lo que digo?	^-: producer\.listen todo\s*$
+Escuchar	D	¿se entiende lo que digo?	^-: producer\.listen pista\s*$
 Escuchar	D	¿qué tal la mezcla?	^-: producer\.listen todo\s*$
 Escuchar	D	revisa la canción	^-: producer\.listen todo\s*$
 Escuchar	D	busca fallos	^-: producer\.listen todo\s*$

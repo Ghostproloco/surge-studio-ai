@@ -10,6 +10,7 @@
 #include "services/export/exporter.h"
 #include "services/producer/mix_moves.h"
 #include "ui/app.h"
+#include "ui/platform/file_dialogs.h"
 #include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
 #include "ui/timeline/clip_tools.h"
@@ -243,6 +244,52 @@ static bool listen(App& app, const std::string& topic, std::string& r) {
     });
     if (!ok) return r = "«" + t->name + "» está vacía", false;
     return r = "Escuchando...", true;
+}
+
+// Qué pista suena más fuerte: se miden las que se oyen, con sus efectos, su fader y el de su bus. La canción entera se haría esperar: de cada una, un trozo
+// del estribillo, o desde donde empieza a sonar. Entre todas, unos cuatro minutos de música.
+static bool loudest(App& app, std::string& r) {
+    const bool solo = std::any_of(app.project_.tracks.begin(), app.project_.tracks.end(), [](const Track& t) { return t.solo; });
+    Strs ids;
+    for (const Track& t : app.project_.tracks)
+        if (!t.mute && (t.solo || !solo) && !t.clips.empty()) ids.push_back(t.id);
+    Project p = app.project_;
+    const int64_t each = p.sampleRate * std::clamp<int64_t>(240 / std::max<int64_t>(int64_t(ids.size()), 1), 20, 60), end = p.contentEnd();
+    const auto parts = sections::list(p);
+    bool part = false;
+    for (const std::string& id : ids) {
+        Track& t = *p.findTrack(id);
+        std::erase_if(t.clips, [](const Clip& c) { return c.muted; });
+        if (t.clips.empty()) continue;
+        const auto by = [](const Clip& a, const Clip& b) { return a.start < b.start; };
+        const int64_t first = std::min_element(t.clips.begin(), t.clips.end(), by)->start;
+        int64_t from = first;
+        for (const sections::Block& b : parts)
+            if (from == first && (b.name.rfind("Estribillo", 0) == 0 || b.name.rfind("Coro", 0) == 0) && std::any_of(t.clips.begin(), t.clips.end(), [&](const Clip& c) { return c.start < b.from + each / 4 && c.end() > b.from + each / 2; })) from = b.from;
+        part = part || from > first || end - from > each;
+        Strs all;
+        for (const Clip& c : t.clips) all.push_back(c.id);
+        for (const std::string& c : all) edit::splitClip(p, c, from + each), edit::splitClip(p, c, from);
+        std::erase_if(t.clips, [&](const Clip& c) { return c.start < from || c.start >= from + each; });
+        for (Clip& c : t.clips) c.start -= from;
+    }
+    const bool ok = !ids.empty() && app.producerMeasure("Midiendo las pistas", p, ids, [&app, part](const App::Measured& m) {
+        std::vector<std::pair<double, std::string>> v;
+        for (const auto& [id, x] : m) {
+            const Track* const t = app.project_.findTrack(id);
+            if (!t || x.silent || x.integratedLufs <= -70) continue;
+            double at = x.integratedLufs + double(t->volumeDb);
+            const Bus* b = app.project_.findBus(t->outputBus);
+            for (int deep = 0; b && deep < 8; ++deep, b = app.project_.findBus(b->outputBus)) at += b->mute ? -200.0 : double(b->volumeDb);   // y el volumen de los buses por los que pasa
+            if (at > -70) v.push_back({at, t->name});
+        }
+        if (v.empty()) return app.producerSay("No suena ninguna pista.", kYellow);
+        std::sort(v.rbegin(), v.rend());
+        Strs lines;
+        for (const auto& [lufs, name] : v) lines.push_back(name + ": " + dB(lufs).substr(0, dB(lufs).size() - 3) + " LUFS");
+        app.producerSay("La que más suena es «" + v[0].second + "»." + (v.size() > 1 ? " La que menos, «" + v.back().second + "»." : "") + (part ? " He medido un trozo de cada una." : ""), 0, lines);
+    });
+    return r = ok ? "Midiendo..." : "No hay ninguna pista que suene", ok;
 }
 
 void App::producerCommands() {
@@ -618,6 +665,135 @@ void App::producerCommands() {
     window("view.inspector", "Mostrar el Inspector", &App::showInspector_, "Inspector###inspector");
     window("view.browser", "Mostrar el navegador de archivos", &App::showBrowser_, "Navegador###browser");
     window("view.history", "Mostrar el historial y las revisiones", &App::showHistory_, "Historial###history");
+
+    // ---- Un trozo de la canción por su tiempo ----
+    // "80 81 s id|id": de dónde a dónde, en segundos o en compases, y qué pistas. "fin": hasta el final. Sin pistas: todas.
+    struct Stretch {
+        moves::Span at;
+        Strs ids;
+    };
+    const auto stretch = [this](const std::string& a, Stretch& out) {
+        const Strs w = split(a, ' ');
+        double from = 0, to = 0;
+        if (w.size() < 2 || !number(w[0], from) || (w[1] != "fin" && !number(w[1], to))) return false;
+        const double one = w.size() > 2 && w[2] == "compases" ? project_.samplesPerBar() : project_.sampleRate;
+        out.at = {int64_t(std::llround(from * one)) + (from < 0 ? project_.contentEnd() : 0), w[1] == "fin" ? project_.contentEnd() : int64_t(std::llround(to * one))};   // negativo: contando desde el final
+        if (w.size() > 3) out.ids = split(w[3], '|');
+        out.at.from = std::max<int64_t>(out.at.from, 0);
+        return out.at.to > out.at.from;
+    };
+    onProject("time.gain", "Subir, bajar o callar unas pistas en un trozo de la canción", "-60 80 81 s [id|id]", "Volumen de un trozo", [=, this](auto& a) {
+        double db = 0;
+        std::string rest;
+        Stretch s;
+        if (!numberFirst(a, db, rest) || !stretch(rest, s)) return say(false, "Escribe los dB, desde qué segundo y hasta cuál: «-3 60 80 s», o «-60 120 fin s»");
+        moves::Result r = say(false, "Esas pistas ya no están");
+        bool any = false;
+        for (const std::string& id : s.ids.empty() ? Strs{""} : s.ids)
+            if (id.empty() || project_.findTrack(id)) r = moves::gain(project_, id, {s.at}, std::clamp(db, -60.0, 12.0)), any = any || r.ok;
+        return any ? say(true, db <= -40 ? "En silencio en ese trozo" : dB(db) + " en ese trozo") : r;
+    });
+    onProject("time.erase", "Borrar lo que hay en unas pistas entre dos momentos, sin mover lo demás", "45 fin s id|id", "Borrar un trozo", [=, this](auto& a) {
+        Stretch s;
+        if (!stretch(a, s) || s.ids.empty()) return say(false, "Escribe desde qué segundo, hasta cuál y en qué pista");
+        const int64_t soft = project_.sampleRate / 100;   // 10 ms, para que el corte no suene
+        int n = 0;
+        for (const std::string& id : s.ids) {
+            Strs inside;
+            if (const Track* const t = project_.findTrack(id))
+                for (const Clip& c : t->clips)
+                    if (c.end() > s.at.from && c.start < s.at.to) inside.push_back(c.id);
+            for (const std::string& c : inside) {
+                const std::string after = edit::splitClip(project_, c, s.at.to), cut = edit::splitClip(project_, c, s.at.from);
+                if (Clip* const k = project_.findClip(after); k && !k->midi) k->fadeIn = std::min(soft, k->length);
+                if (Clip* const k = cut.empty() ? nullptr : project_.findClip(c); k && !k->midi) k->fadeOut = std::min(soft, k->length);
+                n += edit::removeClip(project_, cut.empty() ? c : cut);
+            }
+        }
+        return say(n > 0, n ? "Borrado" : "Ahí no hay nada que borrar");
+    });
+    onProject("time.cut", "Quitar un trozo de la canción en todas las pistas y juntar lo demás, por compases o por segundos", "0 8 compases", "Quitar un trozo", [=, this](auto& a) {
+        Stretch s;
+        if (!stretch(a, s)) return say(false, "Escribe desde dónde y hasta dónde: «0 8 compases», o «60 80 s»");
+        return s.at.from < project_.contentEnd() && edit::deleteTime(project_, s.at.from, s.at.to) ? say(true, "Quitado") : say(false, "Ahí no hay nada que quitar");
+    });
+    onProject("time.loop", "Repetir en bucle un trozo de la canción", "60 75 | 0 fin | 0 16 compases", "Bucle", [=, this](auto& a) {
+        Stretch s;
+        if (!stretch(a, s)) return say(false, "Escribe desde qué segundo y hasta cuál: «60 75»");
+        project_.loopStart = s.at.from, project_.loopEnd = s.at.to, project_.loopEnabled = true;
+        if (engine_.position() < s.at.from || engine_.position() >= s.at.to) seek(s.at.from);
+        return say(true, "En bucle");
+    });
+    onProject("section.open", "Que la canción empiece con una parte, o con sus primeros compases", "4 Estribillo (0: entera)", "Empezar con una parte", [=, this](auto& a) {
+        double bars = 0;
+        std::string names, error;
+        if (!numberFirst(a, bars, names)) return say(false, "Escribe cuántos compases y la parte: «4 Estribillo»");
+        const auto v = partsOf(*this, names, error);
+        if (v.empty()) return say(false, error);
+        const int64_t to = bars > 0 ? std::min(v[0].to, v[0].from + int64_t(std::llround(bars * project_.samplesPerBar()))) : v[0].to;
+        if (edit::duplicateTime(project_, v[0].from, to, 0).empty()) return say(false, "Ahí no hay nada que copiar");
+        return say(true, "Ahora empieza con " + v[0].name);
+    });
+
+    onProject("section.move", "Cambiar de sitio una parte de la canción", "Puente|antes|Estribillo 2", "Mover una parte", [=, this](auto& a) {
+        const Strs w = split(a, '|');
+        std::string error = "Escribe la parte, «antes» o «despues», y la otra: «Puente|antes|Estribillo 2»";
+        const auto v = w.size() == 3 ? partsOf(*this, w[0], error) : std::vector<sections::Block>(), to = v.empty() ? v : partsOf(*this, w[2], error);
+        if (to.empty()) return say(false, error);
+        return edit::moveTime(project_, v[0].from, v[0].to, w[1] == "despues" ? to[0].to : to[0].from) ? say(true, v[0].name + ", en su sitio nuevo") : say(false, "Ya está ahí");
+    });
+
+    // ---- Tomas, grupos y preguntas ----
+    onTrack("take.delete", "Borrar la última toma grabada en la pista; vuelve a sonar la de antes", "", "Borrar la última toma", [=, this](auto& id, auto&) {
+        const Track* const t = project_.findTrack(id);
+        // La del grupo que se está mirando: al grabar, la toma nueva queda elegida.
+        const Clip* const seen = project_.findClip(selectedClip_);
+        const bool here = seen && !seen->takeGroup.empty() && std::any_of(t->clips.begin(), t->clips.end(), [&](const Clip& c) { return c.id == seen->id; });
+        const Clip* last = nullptr;
+        for (const Clip& c : t->clips)
+            if (!c.takeGroup.empty() && (!here || c.takeGroup == seen->takeGroup) && (!last || c.takeNo > last->takeNo || (c.takeNo == last->takeNo && c.start > last->start))) last = &c;
+        if (!last) return say(false, "En «" + t->name + "» no hay ninguna toma grabada");
+        const std::string gone = last->id, name = last->name;
+        Strs left = edit::takeAlternatives(project_, gone);
+        std::erase(left, gone);
+        edit::removeClip(project_, gone);
+        if (!left.empty()) edit::chooseTake(project_, left.back());
+        selectedClip_ = left.empty() ? std::string() : left.back();
+        return say(true, "Borrada: " + name);
+    });
+    onProject("bus.group", "Llevar varias pistas a un mismo bus, para subirlas y bajarlas juntas", "id|id", "Agrupar pistas", [=, this](auto& a) {
+        std::vector<Track*> v;
+        for (const std::string& id : split(a, '|'))
+            if (Track* const t = project_.findTrack(id)) v.push_back(t);
+        if (v.size() < 2) return say(false, "Para agrupar hacen falta dos pistas");
+        const auto all = [&](auto f) { return std::all_of(v.begin(), v.end(), f); };
+        const Bus* const b = project_.findBus(v[0]->outputBus);
+        const std::string in = b && all([&](const Track* t) { return t->outputBus == b->id; }) ? b->id : "";   // si ya van a un bus con más pistas, el nuevo cuelga de él
+        if (!in.empty() && size_t(std::count_if(project_.tracks.begin(), project_.tracks.end(), [&](const Track& t) { return t.outputBus == in; })) == v.size()) return say(false, "Ya van juntas, en el bus «" + b->name + "»");
+        std::string name = all([](const Track* t) { return isVocalRole(t->role); }) ? "Voces" : all([](const Track* t) { return drums(*t); }) ? "Batería" : "Grupo";
+        if (std::any_of(project_.buses.begin(), project_.buses.end(), [&](const Bus& x) { return x.name == name; })) name = v[0]->name + " y " + (v.size() == 2 ? v[1]->name : "otras " + std::to_string(v.size() - 1));
+        const std::string bus = edit::addBus(project_, name);
+        if (bus.empty()) return say(false, "No caben más buses");
+        if (!in.empty()) edit::setBusOutput(project_, bus, in);
+        for (const Track* t : v) edit::setTrackOutput(project_, t->id, bus);
+        return say(true, "Juntas en el bus «" + project_.findBus(bus)->name + "»");
+    });
+    commands_.push_back({"transport.bar", "Ir a un compás", "número", [=, this](const std::string& a, std::string& r) {
+        double n = 0;
+        if (!needProject(r)) return false;
+        if (!number(a, n) || n < 1) return r = "Escribe el número del compás", false;
+        return seek(int64_t(std::llround((std::floor(n) - 1) * project_.samplesPerBar()))), r = "Compás " + a, true;
+    }});
+    commands_.push_back({"producer.loudest", "Decir qué pista suena más fuerte, midiéndolas", "", [=, this](const std::string&, std::string& r) { return needProject(r) && loudest(*this, r); }});
+    commands_.push_back({"project.where", "Decir dónde está guardada la canción", "", [=, this](const std::string&, std::string& r) {
+        if (!needProject(r)) return false;
+        std::string text = platform::kIsWeb ? "«" + project_.name + "» se guarda en este navegador, y en ningún otro sitio. Para tenerla fuera, dime «guárdala en un ZIP»."
+                           : projectFile_.empty() ? "Todavía no la has guardado. Dime «guárdala como Verano» y la guardo en " + settings_.projectsDir + "."
+                                                  : "La canción está guardada aquí: " + projectFile_;
+        const auto out = std::find_if(export_.results.rbegin(), export_.results.rend(), [](const ExportResult& x) { return x.ok; });
+        if (out != export_.results.rend() && !platform::kIsWeb) text += "\nLo último que has exportado: " + pathToUtf8(out->path);
+        return producerSay(text, 0), r = "Dicho", true;
+    }});
 }
 
 }  // namespace surge

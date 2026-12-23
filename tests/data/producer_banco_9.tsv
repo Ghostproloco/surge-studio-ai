@@ -1,0 +1,159 @@
+# Lo que escribe de verdad gente que habla español de todas partes: deprisa, sin tildes o dictado. Las 150 del primer lote, con lo que tiene que pasar.
+# Todas sobre la canción de cuatro minutos (D). Cómo se lee cada columna: al principio de tests/unit/test_producer_language.cpp.
+Volumen	D	subeme la vos un poquito q casi no se oye	^Voz: track\.set_volume (0\.5|1|1\.5|2|2\.5|3)$ && seguro
+Volumen	D	mano el bit ta muy duro bajalo tantito	^Beat: track\.set_volume (-5|-4\.5|-4|-3\.5)$ && seguro	^Beat: tone\.shape dureza -
+Volumen	D	la gitarra se come ala voz	^Guitarra: track\.set_volume (-9|-8\.5|-8|-7\.5|-7|-6\.5|-6)$ || ^Guitarra: tone\.shape presencia - || ^Voz: track\.set_volume (1|1\.5|2|2\.5|3)$
+Volumen	D	hecha los coros patras	^Coros: track\.set_volume (-9|-8\.5|-8|-7\.5|-7)$ && seguro	^Coros: track\.send_reverb
+Volumen	D	bajale dos rayitas al piano	^Piano: track\.set_volume -8$ && seguro
+Volumen	D	sube la voz dos decibelios y medio	^Voz: track\.set_volume 2\.5$ && seguro
+Volumen	D	no se oye nada q paso	^-: audio\.devices\s*$
+Volumen	D	quiero oir nomas la voz	^Voz: track\.solo on$ && seguro
+Volumen	D	sube la guitarra pero nada mas en el coro	^Guitarra: section\.gain (1|1\.5|2|3) Estribillo\|Estribillo 2$ && seguro
+Volumen	D	el bajo no se siente en el celular	? && =altavoz tan pequeño && [Saturación] ^Bajo: fx\.add saturation && [Más medios] ^Bajo: tone\.shape medios [1-4]$
+Volumen	D	subile un toque a la viola	^Guitarra: track\.set_volume (-4\.5|-4|-3\.5|-3)$ && seguro
+Volumen	D	sube todo menos la voz	^-: track\.nudge_volume [1-3] d2\|d3\|d4\|d5\|d6\|d7$ || ^Voz: track\.set_volume -[1-3]$
+Volumen	D	bajale a todo un poquito q esta tronando	^-: mixer\.master_volume -(0\.5|1|1\.5|2|3)$ || ^-: track\.nudge_volume -[1-3] d1\|d2\|d3\|d4\|d5\|d6\|d7$
+Volumen	D	subelela vozen el estribillo	^Voz: section\.gain (1|1\.5|2|3) Estribillo\|Estribillo 2$
+Volumen	D	los coros y los dobles ala mitad	^Coros: track\.set_volume -12$ && ^Dobles: track\.set_volume -14$ && seguro
+Volumen	D	la voz ta muy alante metela mas en la pista	^Voz: track\.set_volume (-3|-2\.5|-2|-1\.5|-1)$ && seguro
+Volumen	D	mira es q la voz se me oye como muy abajo y la guitarra muy arriba no se si puedes como nivelar eso	^Voz: track\.set_volume (1|1\.5|2|2\.5|3)$ && ^Guitarra: track\.set_volume (-8|-7\.5|-7|-6\.5|-6)$ && seguro
+Volumen	D	a partir del minuto dos baja el beat y deja el piano	^-: time\.gain -(1|1\.5|2|3|4|6) 120 fin s d4$ && seguro
+Efectos	D	metele rever ala voz como si fuera una catedral	^Voz: track\.send_reverb -[3-9]$ && seguro
+Efectos	D	kitale tanto eco ala voz q suena lejos	^Voz: fx\.(remove delay|nudge delay -[1-3])$ || ^Voz: (track\.send_reverb -(1[89]|[2-4]\d)|fx\.remove reverb)$
+Efectos	D	ponle un di ley a la voz	^Voz: fx\.add delay\s*$ && seguro
+Efectos	D	quiero la voz como por telefono en la intro	? && =(pista entera|por partes) && [toda la pista] ^Voz: tone\.shape telefono
+Efectos	D	ponle eco nomas a la ultima palabra de cada frase	? && =solo en unas palabras, todavía no && [en toda «Voz»] ^Voz: fx\.add delay -1$
+Efectos	D	distorcionale el 808	^Bajo: fx\.add saturation\s*$ && seguro
+Efectos	D	metele un corus a la guitarra	? && =No tengo chorus && [eco] ^Guitarra: fx\.add delay && [reverb] ^Guitarra: track\.send_reverb
+Efectos	D	la voz sequita sin nada	^Voz: fx\.remove reverb$ && ^Voz: fx\.remove delay$ && seguro || ^Voz: fx\.remove todos$
+Efectos	D	q el beat suene como debajo del agua en el puente	? && =(pista entera|por partes) && [toda la pista] ^Beat: tone\.shape agua
+Efectos	D	hazle como cuando se para un disco justo antes del coro	? && =frenazo de disco todavía no && [silencio antes] ^-: section\.drop_all Estribillo\|Estribillo 2$
+Efectos	D	que el beat se agache cuando yo canto	^Beat: track\.sidechain d1$ && seguro
+Efectos	D	que la reverb de los coros se quede mas rato	^Coros: track\.send_reverb -([6-9]|1[0-2])$ || ^Coros: fx\.nudge reverb [12]$
+Efectos	D	pon la guitarra a la izquierda y el piano a la derecha	^Guitarra: track\.set_pan -\d+$ && ^Piano: track\.set_pan [1-9]\d*$ && seguro
+Efectos	D	a la guitarra ponle un filtro q se vaya abriendo	? && =se abre poco a poco todavía no && [bajo el agua] ^Guitarra: tone\.shape agua
+Efectos	D	quiero q la voz de vueltas de un oido a otro	? && =de un oído a otro && [los dos lados] ^Voz: vocal\.parts dobles$ && [A la izquierda] ^Voz: track\.set_pan -
+Voz	D	la voz me quedo re finita engordala un cacho	^Voz: tone\.shape (cuerpo|graves) [1-4]$ && seguro
+Voz	D	sueno como con la nariz tapada	^Voz: tone\.shape caja -[1-4]$ && seguro
+Voz	D	me duelen los oidos cuando digo las eses	^Voz: fx\.add deesser\s*$ && seguro
+Voz	D	a ratos grito y a ratos ni se me escucha emparejalo	^Voz: fx\.add compressor\s*$ && seguro
+Voz	D	quiero la voz mas gruesa como de malandro	^Voz: tone\.shape (cuerpo|graves) [1-4]$ || ^Voz: clip\.pitch -[1-4]$
+Voz	D	ponme voz de ardilla en los dobles	^Dobles: clip\.pitch [5-9]$ && seguro
+Voz	D	que no se oiga tanto cuando agarro aire	^Voz: edit\.breaths -\d+$ && seguro
+Voz	D	cuando digo la p truena el microfono	^Voz: tone\.shape graves -[2-6]$ && seguro
+Voz	D	siento la voz apagada como con una cobija encima	^Voz: tone\.shape (brillo|agudos|presencia) [1-4]$ && seguro
+Voz	D	dale vida a la voz q esta como muerta	^Voz: tone\.shape (brillo|presencia) [1-4]$ || ^Voz: vocal\.chain (pop|urbano)
+Voz	D	hazme sonar como bad bunny	^Voz: vocal\.chain urbano afinar$ && =no la copio
+Voz	D	kiero q mi bos suene profecional	^Voz: vocal\.chain (pop|urbano)( afinar)?$
+Voz	D	voy atrasado del beat en la voz arreglalo	^Voz: clip\.move -\d+ ms$ && seguro
+Voz	D	suena a lata mi voz	^Voz: tone\.shape (caja -[1-4]|cuerpo [1-4])$ && seguro
+Voz	D	mira a ver si me puedes poner la voz mas clarita es q no se me entiende cuando rapeo rapido	^Voz: tone\.shape (brillo|presencia) [1-4]$ && seguro
+Voz	D	la voz suena como metida en un baño	? && =no se puede quitar del todo && [entre frases] ^Voz: fx\.add gate
+Autotune	D	metele autotune duro tipo t pain	^Voz: fx\.add tune\s*$ && ^Voz: fx\.set tune speed 0$ && seguro
+Autotune	D	auto tun suavecito q no se note	^Voz: fx\.add tune\s*$ && ^Voz: fx\.set tune speed [4-9]\d$ && seguro
+Autotune	D	quitame el autotune en la intro	? && =(pista entera|por partes) && [Quitarlo de toda la pista] ^Voz: fx\.remove tune$
+Autotune	D	la cancion esta en la menor pon el autotune en eso	^Voz: fx\.add tune\s*$ && seguro	^-: project\.set_key Am$|^Voz: track\.tune_key
+Autotune	D	en el coro desafino un monton ayudame	^Voz: fx\.add tune\s*$ && =pista entera || ? && =pista entera && [Afinar] ^Voz: fx\.add tune\s*$
+Autotune	D	me sale muy robot no me gusta	^Voz: fx\.(nudge tune -[1-3]|set tune speed [3-9]\d)$ && seguro
+Autotune	D	autotune pa los coros tambien	^Coros: fx\.add tune\s*$ && seguro
+Autotune	D	sube toda la cancion un tono	^-: project\.transpose 2$ && seguro
+Autotune	D	bajame la pista medio tono q no llego a los agudos	^Beat: clip\.pitch -1$ && ^Bajo: clip\.pitch -1$ && ^Guitarra: clip\.pitch -1$ && ^Piano: clip\.pitch -1$ || ^-: project\.transpose -1$	^-: project\.set_key G#m$
+Autotune	D	en q tono esta esto	^-: producer\.listen tono$
+Autotune	D	afiname la voz pero q siga sonando a mi	^Voz: fx\.add tune\s*$ && ^Voz: fx\.set tune speed [4-9]\d$ && seguro
+Autotune	D	el autotune hace cosas raras en las notas largas	^-: producer\.listen pista$ || ^Voz: fx\.(nudge tune -[1-3]|set tune speed [3-9]\d)$
+Coros	D	hazme coros con mi propia voz	^Voz: vocal\.parts terceras?$ && seguro
+Coros	D	ponme una segunda voz mas aguda en el estribillo	? && =solo en una parte, todavía no && [toda la canción] ^Voz: vocal\.parts tercera$
+Coros	D	los dobles no van al mismo tiempo q la principal	^Dobles: edit\.align Voz$ && seguro
+Coros	D	doblame la voz en el hook	? && =solo en una parte, todavía no && [toda la canción] ^Voz: vocal\.parts dobles$
+Coros	D	coros bien abiertos y con arta reverb	^Coros: vocal\.parts dobles$ && ^Coros: track\.send_reverb -[3-9]$
+Coros	D	quita los dobles de las estrofas	^Dobles: section\.gain -60 Verso\|Verso 2$ && seguro
+Coros	D	los dobles se oyen mas q yo	^Dobles: track\.set_volume (-12|-11\.5|-11|-10\.5|-10|-9\.5|-9)$ && seguro
+Coros	D	metele una octava abajo a la voz en el coro	? && =solo en una parte, todavía no && [toda la canción] ^Voz: vocal\.parts octava-abajo$
+Coros	D	metele ad libs en los huecos	? && =hay que grabarlos && [Crear la pista] ^-: track\.create_vocal Adlibs$
+Coros	D	borra los coros del segundo verso	^Coros: section\.gain -60 Verso 2$ && seguro
+Coros	D	borra todo y empezamos de cero	? && [Canción nueva] ^-: project\.new\s*$ && [Guardar] ^-: project\.save\s*$
+Coros	D	en el estribillo quiero q se oiga como mas grande no se como mas lleno	^-: section\.gain_all (1|1\.5|2) Estribillo\|Estribillo 2$
+Ruido	D	se escucha el ventilador en la grabacion	^Voz: track\.repair ruido$
+Ruido	D	quita ese ssss de fondo	^Voz: track\.repair ruido$ && seguro
+Ruido	D	hay un zumbido como de corriente todo el rato	^-: view\.restore\s*$ || ^Voz: track\.repair ruido$
+Ruido	D	grabe en mi cuarto y rebota mucho	? && =no se puede quitar del todo && [entre frases] ^Voz: fx\.add gate
+Ruido	D	hay un clic en el segundo 35	^Voz: track\.repair clics$
+Ruido	D	ladra un perro en el minuto uno y medio sacalo	? && =no se puede quitar && [Callar «Voz» en 1:30] ^-: time\.gain -60 90 92 s d1$ && [Oírlo] ^-: transport\.seek 88$ + ^-: transport\.play
+Ruido	D	se me mete la pista de los audifonos en la grabacion	^Voz: fx\.add gate\s*$ && =a la vez que la voz no se puede quitar
+Ruido	D	limpia la voz entre frase y frase	^Voz: edit\.strip_silence\s*$ || ^Voz: fx\.add gate\s*$
+Ruido	D	se colo el claxon de un carro como por el 2 15	? && =no se puede quitar && [Callar «Voz» en 2:15] ^-: time\.gain -60 135 137 s d1$ && [Oírlo] ^-: transport\.seek 133$ + ^-: transport\.play
+Mezcla	D	mezclame la rola completa	^-: producer\.auto streaming$ && seguro
+Mezcla	D	dejala lista pa espotifai	^-: (producer|master)\.auto streaming$
+Mezcla	D	masteri sala a todo lo q da	^-: master\.auto loud$ && seguro
+Mezcla	D	q suene duro en el carro	^-: (producer|master)\.auto loud$
+Mezcla	D	ponlo a menos 9 lufs	^-: master\.auto loud$ && seguro
+Mezcla	D	esta todo embarrado no se distingue nada	^-: tone\.master (barro|graves) -[1-4]$ || ^-: producer\.listen todo$
+Mezcla	D	los graves se comen todo	^-: tone\.master graves -[1-4]$ && seguro || ^Bajo: (tone\.shape graves -[1-4]|track\.set_volume -[5-8])$
+Mezcla	D	le falta pegada al beat	^Beat: tone\.shape pegada [1-4]$ && seguro
+Mezcla	D	q el bombo y el bajo no se peleen	? && =bombo: suena dentro de «Beat» && [Bajar los graves] ^Beat: tone\.shape graves -[1-4]$
+Mezcla	D	quedo muy aplastado dale aire	^-: master\.auto apple$
+Mezcla	D	parce quiero q suene una chimba	^-: producer\.auto streaming$
+Mezcla	D	haz el master y sacamela en mp3	^-: master\.auto streaming$ && ^-: render\.export mp3$ && ^-: render\.run\s*$ && seguro
+Mezcla	D	no me gusta como quedo dejalo como estaba	^-: history\.undo\s*$ && seguro
+Mezcla	D	quiero el sonido de los 2000 tipo regueton viejo	? && [Hacer una base así] ^-: beat\.create .*regueton viejo$ && [más antiguo] ^-: tone\.master cuerpo [1-4]$
+Mezcla	D	no me convence como suena	^-: producer\.listen todo$ || ?
+Comparar	D	suena igual de fuerte q las de spotify?	^-: producer\.listen volumen$
+Comparar	D	comparala con una de feid	? && =Con otra canción no la comparo && [Medir el volumen] ^-: producer\.listen volumen$
+Comparar	D	quiero q suene como esta cancion q tengo en el celu	? && =otra canción todavía no && [Medir el volumen] ^-: producer\.listen volumen$
+Comparar	D	xq las de karol g suenan mas duro q la mia	^-: producer\.listen volumen$ && =mastering
+Comparar	D	ponme la referencia y luego la mia pa ver	? && =ninguna canción de referencia && [Importarla] ^-: clip\.import\s*$
+Comparar	D	mi voz va mas alta o mas baja q en una cancion normal	^-: producer\.listen pista$
+Comparar	D	se parece a alguna cancion q ya exista?	* && =no lo puedo saber
+Preguntas	D	q tal suena?	^-: producer\.listen todo$
+Preguntas	D	q le falta a mi cancion	^-: producer\.listen todo$
+Preguntas	D	se entiende lo q digo o no	^-: producer\.listen pista$
+Preguntas	D	esta saturando algo?	^-: producer\.listen recortes$
+Preguntas	D	a cuanto va el tema	^-: producer\.listen tempo$ && =90 BPM
+Preguntas	D	donde desafino	^Voz: vocal\.analyze\s*$
+Preguntas	D	cual pista esta mas alta	^-: producer\.loudest\s*$
+Preguntas	D	ya la puedo sacar o le falta	^-: producer\.listen todo$
+Preguntas	D	xq suena feo el coro	? && =estribillo, o la pista «Coros» && [El estribillo] ^-: producer\.listen todo$ && [La pista] ^Coros: vocal\.analyze\s*$
+Preguntas	D	q le harias tu a la voz	^-: producer\.listen pista$
+Partes	D	repite el coro al final	^-: section\.copy Estribillo( 2)?$ && seguro
+Partes	D	kita el segundo berso	^-: section\.delete Verso 2$ && confirmar
+Partes	D	quiero q el estribillo lo pete	^-: section\.gain_all (1|1\.5|2|3) Estribillo\|Estribillo 2$
+Partes	D	dejala en dos minutos y medio	^-: song\.cut 150 fin$
+Partes	D	pon un pedacito del coro al principio	^-: section\.open [2-8] Estribillo$
+Partes	D	ponla desde el puente	^-: section\.go Puente$ && ^-: transport\.play\s*$ && seguro
+Partes	D	marcame donde va cada parte	* && =Intro \(0:00\).*Estribillo \(1:00\).*Final
+Partes	D	corta desde el 3 10 pa lante	^-: song\.cut 190 fin$ && seguro
+Partes	D	metele candela al segundo coro	^-: section\.gain_all (1|1\.5|2|3) Estribillo 2$ && seguro
+Finales	D	quitale el silencio del principio	^-: song\.trim_start\s*$
+Finales	D	un silencio chiquito antesdel coro	^-: section\.drop_all Estribillo\|Estribillo 2$
+Finales	D	q sebaya apagando al final	^-: song\.fade_out \d+$
+Finales	D	q el beat entre cuando yo empiezo a cantar	^Beat: section\.gain -60 Intro$
+Finales	D	hay un hueco feo en el 2 10	? && =2:10 && [Oírlo] ^-: transport\.seek 127$ + ^-: transport\.play && [Quitar 2 segundos] ^-: song\.cut 130 132$
+Finales	D	la intro esta larguisima	? && [Quitarle la mitad] ^-: section\.halve Intro$ && [Quitarla entera] ^-: section\.delete Intro$
+Finales	D	que arranque solo con la guitarra y dspues entre todo	^-: section\.solo d6 Intro$ && seguro
+Finales	D	para la musica un segundo en el 1 20 y q vuelva con todo	^-: time\.gain -60 80 81 s$ || ^-: time\.gain -60 80 81 s d4\|d5\|d6\|d7$
+Finales	D	al final del todo quiero q se quede la voz sola con eco y se acabe	^-: section\.solo d1 Final$ && =eco no lo pongo solo ahí
+Finales	D	entrada suave de 5 segundos	^-: song\.fade_in 5$ && seguro
+Cadena	D	baja la guitarra y metele eco a los coros en el estribillo	^Guitarra: track\.set_volume (-8|-7\.5|-7|-6\.5|-6)$ && =(pista entera|por partes) && [toda la pista] ^Coros: fx\.add delay
+Cadena	D	vajale al beat 2 db y subele alos coros 3	^Beat: track\.set_volume -5$ && ^Coros: track\.set_volume -3$ && seguro
+Cadena	D	quita el ruido afina la voz y ponle un poquito de eco	^Voz: track\.repair ruido$ && ^Voz: fx\.add tune\s*$ && ^Voz: fx\.add delay -1$ && seguro
+Seguidas	D	sube la guitarra >> un poco mas	^Guitarra: track\.set_volume (-2\.5|-2|-1\.5|-1)$ && seguro
+Seguidas	D	ponle reverb ala voz >> ahora en los coros	^Coros: track\.send_reverb -1[0-6]$ && seguro
+Seguidas	D	baja la guitarra >> no mejor el piano	^Piano: track\.set_volume (-9|-8\.5|-8|-7\.5|-7)$	^-: history\.undo|^Guitarra: track\.set_volume -5$
+Seguidas	D	metele delay a la voz >> te pasaste	^Voz: fx\.nudge delay -1$ && seguro
+Seguidas	D	sube los dobles >> pero solo en el coro	^Dobles: track\.set_volume -8$ && ^Dobles: section\.gain 2 Estribillo\|Estribillo 2$ && seguro
+Seguidas	D	masteriza >> mas fuerte	^-: master\.auto loud$ && seguro
+Seguidas	D	el piano molesta >> mas bajito >> ahi perfecto	*
+Seguidas	D	silencia los dobles >> ya ponlos otra vez	^Dobles: track\.mute off$ && seguro
+Seguidas	D	donde desafino >> arreglalo	^Voz: fx\.add tune\s*$ && seguro
+Seguidas	D	la voz suena rara >> como metalica	^Voz: tone\.shape (caja|dureza) -[1-4]$
+Imposible	D	hazme la portada	? && =ni vídeos ni portadas
+Imposible	D	cuanto me dan por un millon de plays	* && =De eso no sé
+Imposible	D	va a llover mañana?	* && =De eso no sé
+Imposible	D	subela a mi tiktok	^-: render\.export (wav|mp3)$ && ^-: render\.run\s*$ && =no se conecta	^-: (producer|master)\.auto streaming$
+# Los pasos de en medio de las que van seguidas.
+Seguir	D	sube los dobles	^Dobles: track\.set_volume (-7|-6\.5|-6|-5\.5|-5)$ && seguro
+Seguir	D	metele delay a la voz	^Voz: fx\.add delay\s*$ && seguro
+Seguir	D	el piano molesta	^Piano: track\.set_volume (-9|-8\.5|-8|-7\.5|-7)$ && seguro
+Seguir	D	el piano molesta >> mas bajito	^Piano: track\.set_volume (-12|-11\.5|-11|-10\.5|-10|-9\.5|-9|-8\.5)$ && seguro
+Seguir	D	silencia los dobles	^Dobles: track\.mute on$ && seguro
+Seguir	D	la voz suena rara	^Voz: vocal\.chain (pop|urbano)$ || ^-: producer\.listen pista$

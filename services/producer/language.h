@@ -26,12 +26,13 @@ struct Question {
 
 // Algo ya entendido. Se guarda para poder seguir hablando de ello.
 struct Act {
-    enum class Kind : int { Other, Volume, Send, Tone, Fx, NoFx, Pan, Mute, Chain, Section, Tempo, Master, Compose, Music };
+    enum class Kind : int { Other, Volume, Send, Tone, Fx, NoFx, Pan, Mute, Chain, Section, Tempo, Master, Compose, Music, Pitch, Heard };   // Heard: se preguntó algo
     Kind kind = Kind::Other;
     std::vector<std::string> ids;   // pistas ("@master": la mezcla entera)
     double value = 0;               // lo que se ha movido, o el valor si 'absolute'
     bool absolute = false;
     std::string what, how;          // efecto, cualidad, parte...
+    std::string said;               // lo que se le pidió a la instrumental o a la canción
     size_t from = 0;                // primer paso suyo en la propuesta
 };
 
@@ -44,6 +45,7 @@ struct Reply {
     std::vector<std::string> doubts;  // palabras que nadie ha sabido explicar
     bool lost = false;                // hay un trozo del que no se ha entendido nada
     bool extends = false;             // sigue la propuesta que había («y baja el beat») o la corrige: la sustituye entera
+    bool instead = false;             // se ha pedido otra cosa y falta un dato: lo propuesto se queda sin hacer, y un «sí» es para esto
     // Se puede hacer sin preguntar. Con una palabra sin explicar, una corrección a ojo o algo a medias, no.
     bool sure = true;
 };
@@ -62,6 +64,13 @@ private:
     std::vector<Act> last_, proposed_;
     std::vector<ProducerStep> steps_;                          // los pasos de lo propuesto
     std::vector<std::pair<std::string, std::string>> story_;   // lo que se ha hecho: pista y frase, para «¿qué le has hecho a la voz?»
+    // De lo último que se preguntó: sus botones («sí», «la segunda»), la petición con un hueco para la pista («la guitarra»), de qué pistas y de qué iba.
+    std::vector<Option> offered_;
+    std::string blank_, topic_;
+    std::vector<std::string> asked_;
+    bool question_ = false;                                                // y si era una pregunta, o solo botones debajo de una explicación
+    std::optional<Act> heard_;                                             // lo último que se preguntó de la canción, para «arréglalo»
+    std::string chosen(const std::string& request, bool pending) const;   // lo que se ha contestado, como petición entera; "" si no es una respuesta
 };
 
 std::string presetText(const std::string& key);   // para qué se masteriza: "Spotify y YouTube"

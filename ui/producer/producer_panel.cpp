@@ -45,7 +45,7 @@ bool beatWindow(const ProducerStep& s) { return s.command == "beat.create" && s.
 
 // Lo que solo mira, abre o se pide tal cual ("dale al play", "deshaz") no se pregunta.
 bool harmless(const ProducerStep& s) {
-    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "vocal.analyze", "voice.library", "voice.train", "media.links", "audio.", "section.go", "song.open", "project.save", "project.untitled", "clip.import", "midi.import"});
+    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "producer.loudest", "project.where", "vocal.analyze", "voice.library", "voice.train", "media.links", "audio.", "section.go", "song.open", "project.save", "project.untitled", "clip.import", "midi.import"});
 }
 // Lo que abre una ventana: se queda delante de la conversación.
 bool opens(const ProducerStep& s) { return beatWindow(s) || oneOf(s, {"view.", "voice.library", "voice.train", "media.links", "audio.devices", "song.open", "render.", "clip.import", "midi.import", "project.open"}); }
@@ -172,8 +172,9 @@ void App::producerAnswer(const lang::Reply& r, const std::string& request, bool 
         if (!r.plan.reply.empty()) producerSay(r.plan.reply, 0);
         return producerLater();
     }
+    if (r.instead) producerDrop();
     ProducerPlan plan = r.plan;
-    if (const ProducerMsg* m = producerCard(); m && plan.steps.size() == 1 && plan.steps[0].command == "history.undo" && m->undoSteps > 1 && m->undoTop && m->undoTop == history_.topId())
+    if (const ProducerMsg* m = producerCard(); m && !plan.steps.empty() && plan.steps[0].command == "history.undo" && m->undoSteps > 1 && m->undoTop && m->undoTop == history_.topId())
         plan.steps[0].arg = std::to_string(m->undoSteps);   // «deshaz» deshace entero lo último que se hizo
     const std::vector<ProducerStep>& steps = plan.steps;
     std::vector<std::string> warnings = r.plan.problems;

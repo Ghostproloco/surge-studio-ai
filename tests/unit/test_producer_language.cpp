@@ -7,8 +7,10 @@
 //   contexto:  A canción con un beat y voces; B canción producida por pistas; D la de cuatro minutos (Voz, Dobles, Coros, Beat, Bajo, Guitarra y Piano);
 //              T y U las de las pruebas de siempre; I la A con una instrumental de SURGE; S canción hecha desde la letra; N sin proyecto; V proyecto vacío. Con una v detrás, está elegida la voz.
 //   petición:  si son varias seguidas, separadas por >>. Cada una se hace antes de la siguiente.
-//   esperado:  expresiones sobre "Pista: orden argumento", separadas por " && "; todas tienen que salir. "*": no se hace nada y se dice por qué.
-//              "?": se pregunta. "=texto": se contesta eso. Se pueden dar varias salidas buenas con " || ".
+//   esperado:  expresiones sobre "Pista: orden argumento", separadas por " && "; todas tienen que salir, y ningún paso más. "x2 expresión": sale justo dos
+//              veces. "*": no se hace nada y se dice por qué. "?": no se hace nada y se pregunta. "=texto": se contesta, se pregunta o se avisa de eso.
+//              "[Etiqueta] expresión": hay un botón con esas palabras y, al pulsarlo, hace eso y nada más (con " + ", varias cosas). "seguro": se hace sin
+//              preguntar. "confirmar": se enseña antes. Se pueden dar varias salidas buenas con " || ".
 //   permitido: pasos de más que valen.
 #include <algorithm>
 #include <cstdio>
@@ -124,7 +126,7 @@ ProducerContext context(const std::string& name) {
 
 // Los pasos con la pista a la que se hacen, y el contexto como queda después.
 Strs carryOut(const ProducerPlan& p, ProducerContext& c) {
-    static const std::set<std::string> project = {"mixer.", "master.", "producer.", "project.", "transport.", "render.", "compose.", "beat.", "song.", "history.", "view.", "voice.", "media.", "midi.", "bus.", "audio.", "clip.import", "clip.split", "track.create", "track.nudge_volume", "fx.master", "tone.master", "section.go", "section.loop", "section.create", "section.gain_all", "section.drop_all", "section.solo", "section.copy", "section.repeat", "section.halve", "section.delete", "section.ramp", "record.toggle", "record.metronome"};
+    static const std::set<std::string> project = {"mixer.", "master.", "producer.", "project.", "transport.", "render.", "compose.", "beat.", "song.", "history.", "view.", "voice.", "media.", "midi.", "bus.", "audio.", "clip.import", "clip.split", "track.create", "track.nudge_volume", "fx.master", "tone.master", "section.go", "section.loop", "section.create", "section.gain_all", "section.drop_all", "section.solo", "section.open", "section.move", "section.copy", "section.repeat", "section.halve", "section.delete", "section.ramp", "record.toggle", "record.metronome", "time."};
     Strs out;
     std::string now = c.selectedTrack;
     for (const ProducerStep& s : p.steps) {
@@ -144,6 +146,7 @@ Strs carryOut(const ProducerPlan& p, ProducerContext& c) {
         std::replace(arg.begin(), arg.end(), '\n', '/');
         out.push_back((whole || (!t && now != "@copia" && now != "@varias") ? "-" : t ? t->name : now == "@copia" ? "Copia" : "Varias") + ": " + s.command + " " + arg);
         if (s.command == "track.duplicate") now = "@copia";
+        if (s.command.rfind("track.create", 0) == 0) now = "@nueva";
         if (t && !whole) {
             if (s.command == "track.set_volume") t->volumeDb = float(std::atof(s.arg.c_str()));
             if (s.command == "track.set_pan") t->pan = float(std::atof(s.arg.c_str()) / 100);
@@ -155,7 +158,8 @@ Strs carryOut(const ProducerPlan& p, ProducerContext& c) {
             for (ProducerTrack& x : c.tracks)
                 if (("|" + s.arg.substr(s.arg.find(' ') + 1) + "|").find("|" + x.id + "|") != std::string::npos) x.volumeDb += float(std::atof(s.arg.c_str()));
         if (s.command == "mixer.master_volume") c.masterVolumeDb = float(std::atof(s.arg.c_str()));
-        if (s.command == "project.set_tempo") c.bpm = std::atof(s.arg.c_str());
+        if (s.command == "project.set_tempo" || s.command == "project.speed") c.bpm = std::atof(s.arg.c_str());
+        if (s.command == "project.set_key") c.key = s.arg;
         if (s.command == "master.auto") c.masteringActive = true;
     }
     if (now[0] != '@') c.selectedTrack = now;
@@ -165,10 +169,15 @@ Strs carryOut(const ProducerPlan& p, ProducerContext& c) {
 struct Outcome {
     Reply reply;
     Strs steps;
+    Talk talk;            // la conversación y la canción como quedan: para pulsar un botón
+    ProducerContext c;
     std::string text() const {
         std::string s;
         for (const std::string& x : steps) s += "[" + x + "] ";
-        if (reply.ask) s += "¿" + reply.ask->text + "? ";
+        if (reply.ask) {
+            s += "¿" + reply.ask->text + "? ";
+            for (const lang::Option& x : reply.ask->options) s += "(" + x.label + ": " + x.request + ") ";
+        }
         for (const std::string& x : reply.plan.problems) s += "{" + x + "} ";
         if (!reply.plan.reply.empty()) s += "«" + reply.plan.reply.substr(0, 110) + "» ";
         for (const std::string& x : reply.fixes) s += "~" + x + " ";
@@ -177,30 +186,64 @@ struct Outcome {
     }
 };
 Outcome talkThrough(const std::string& where, const std::string& request) {
-    ProducerContext c = context(where);
-    Talk talk;
     Outcome o;
+    o.c = context(where);
     for (const std::string& turn : cut(request, ">>")) {
-        o.reply = talk.say(trim(turn), c, false);
-        o.steps = carryOut(o.reply.plan, c);
-        talk.done();
+        o.reply = o.talk.say(trim(turn), o.c, false);
+        o.steps = carryOut(o.reply.plan, o.c);
+        o.talk.done();
     }
     return o;
 }
-
-bool matches(const Outcome& o, const std::string& expected, const std::string& allowed) {
-    if (expected == "*") return o.steps.empty() && (o.reply.ask || !o.reply.plan.problems.empty() || !o.reply.plan.reply.empty() || o.reply.kind != Reply::Kind::Plan);
-    if (expected == "?") return o.steps.empty() && o.reply.ask && !o.reply.ask->text.empty();
-    if (expected[0] == '=') return std::regex_search(o.reply.plan.reply + (o.reply.ask ? o.reply.ask->text : ""), std::regex(expected.substr(1)));
-    const Strs want = cut(expected, " && ");
+// Todos los pasos son de los que se esperan (o de los permitidos), y no falta ninguno.
+bool onlyThese(const Strs& steps, const Strs& want, const std::string& allowed) {
     std::vector<bool> hit(want.size(), false);
-    for (const std::string& s : o.steps) {
+    for (const std::string& s : steps) {
         bool good = !allowed.empty() && std::regex_search(s, std::regex(allowed));
         for (size_t k = 0; k < want.size(); ++k)
             if (std::regex_search(s, std::regex(want[k]))) hit[k] = good = true;
         if (!good) return false;
     }
     return std::all_of(hit.begin(), hit.end(), [](bool h) { return h; });
+}
+// "[Quitarlo de toda la pista] ^Voz: fx\.remove tune": ese botón está y hace eso.
+bool button(const Outcome& o, const std::string& piece) {
+    const size_t end = piece.find(']');
+    if (!o.reply.ask) return false;
+    for (const lang::Option& x : o.reply.ask->options) {
+        if (x.label.find(piece.substr(1, end - 1)) == std::string::npos) continue;
+        Talk talk = o.talk;
+        ProducerContext c = o.c;
+        const Reply r = talk.say(x.request, c);
+        if (onlyThese(carryOut(r.plan, c), cut(trim(piece.substr(end + 1)), " + "), "")) return true;
+    }
+    return false;
+}
+
+bool matches(const Outcome& o, const std::string& expected, const std::string& allowed) {
+    const Reply& r = o.reply;
+    const bool told = r.ask || !r.plan.problems.empty() || !r.plan.reply.empty() || r.kind != Reply::Kind::Plan;
+    std::string text = r.plan.reply + (r.ask ? "\n" + r.ask->text : "");
+    for (const std::string& x : r.plan.problems) text += "\n" + x;
+    Strs want;
+    for (const std::string& p : cut(expected, " && ")) {
+        if (p == "*") {
+            if (!o.steps.empty() || !told) return false;
+        } else if (p == "?") {
+            if (!o.steps.empty() || !r.ask || r.ask->text.empty()) return false;
+        } else if (p == "seguro" || p == "confirmar") {
+            if (r.sure != (p == "seguro")) return false;
+        } else if (p[0] == '=') {
+            if (!std::regex_search(text, std::regex(p.substr(1)))) return false;
+        } else if (p[0] == '[') {
+            if (!button(o, p)) return false;
+        } else {
+            const bool counted = p[0] == 'x' && p.size() > 3 && std::isdigit(static_cast<unsigned char>(p[1])) && p[2] == ' ';
+            want.push_back(counted ? p.substr(3) : p);
+            if (counted && std::count_if(o.steps.begin(), o.steps.end(), [&](const std::string& s) { return std::regex_search(s, std::regex(want.back())); }) != p[1] - '0') return false;
+        }
+    }
+    return want.empty() || onlyThese(o.steps, want, allowed);
 }
 
 }  // namespace
@@ -213,7 +256,7 @@ TEST(producer_frases) {
     CHECK(!banks.empty());
     for (const auto& path : banks) {
         std::ifstream f(path);
-        int n = 0, bad = 0, line = 0, doubtful = 0;
+        int n = 0, bad = 0, line = 0, doubtful = 0, dead = 0;
         for (std::string l; std::getline(f, l);) {
             ++line;
             if (trim(l).empty() || l[0] == '#') continue;
@@ -222,6 +265,14 @@ TEST(producer_frases) {
             for (std::string& x : col) x = trim(x);
             ++n;
             const Outcome o = talkThrough(col[1], col[2]);
+            if (o.reply.ask)
+                for (const lang::Option& x : o.reply.ask->options) {   // ni un botón que no haga nada
+                    Talk talk = o.talk;
+                    const Reply y = talk.say(x.request, o.c);
+                    if (!y.lost && (!y.plan.steps.empty() || y.ask || !y.plan.reply.empty() || !y.plan.problems.empty() || y.kind != Reply::Kind::Plan)) continue;
+                    ++dead;
+                    std::printf("  %s:%d  %s\n      el botón «%s» pide «%s» y no lleva a nada\n", path.filename().string().c_str(), line, col[2].c_str(), x.label.c_str(), x.request.c_str());
+                }
             const Strs ways = cut(col[3], " || ");
             doubtful += !o.steps.empty() && !o.reply.sure;
             if (std::any_of(ways.begin(), ways.end(), [&](const std::string& w) { return matches(o, trim(w), col[4]); })) continue;
@@ -229,7 +280,7 @@ TEST(producer_frases) {
             std::printf("  %s:%d  %s\n      esperado: %s\n      hace:     %s\n", path.filename().string().c_str(), line, col[2].c_str(), col[3].c_str(), o.text().c_str());
         }
         std::printf("  [info] %s: %d frases, %d fallan, %d esperan un sí\n", path.filename().string().c_str(), n, bad, doubtful);
-        CHECK(n > 0 && bad == 0);
+        CHECK(n > 0 && bad == 0 && dead == 0);
     }
 }
 
@@ -251,6 +302,7 @@ struct Chat {
         std::string s;
         ProducerContext after = c;
         for (const std::string& x : carryOut(last.plan, after)) s += (s.empty() ? "" : " | ") + x;
+        if (last.instead) pending = false, talk.dropped();
         if (!last.plan.steps.empty()) pending = true;
         next = after;
         return s;
@@ -309,6 +361,30 @@ TEST(producer_conversacion_sobre_lo_ya_hecho) {
     CHECK(x.say("¿qué le has hecho a la voz?").empty() && x.last.plan.reply.find("Subir «Voz principal» 2 dB") != std::string::npos);
 }
 
+// Lo que se añade después, con la propuesta todavía sin aceptar: la cambia, no hace otra cosa.
+TEST(producer_lo_que_se_anade_despues) {
+    Chat x;
+    const auto fresh = [&](const char* first) { x = {}, x.c = context("D"), x.say(first); };
+    fresh("sube los dobles");
+    CHECK(x.say("pero solo en el coro") == "Dobles: section.gain 2 Estribillo|Estribillo 2" && x.last.extends);
+    fresh("sube los dobles 4");
+    CHECK(x.say("pero menos") == "Dobles: track.set_volume -6");
+    fresh("metele delay a la voz");
+    CHECK(x.say("te pasaste") == "Voz: fx.add delay -1");
+    fresh("ponle autotune a la voz");
+    CHECK(x.say("mas suave") == "Voz: fx.add tune | Voz: fx.set tune speed 60");
+    for (const char* t : {"quita eso", "uy no no quita eso", "antes sonaba mejor", "no me gusta", "no"}) {
+        fresh("sube el piano");
+        CHECK(x.say(t) == "(no)");
+    }
+    fresh("sube el piano");
+    CHECK(x.say("donde desafino") == "Voz: vocal.analyze ");   // otra cosa: la de antes se deja
+    fresh("bajame la musica un tono y medio");
+    CHECK(x.say("otro medio tono mas") == "Beat: clip.pitch -4 | Bajo: clip.pitch -4 | Guitarra: clip.pitch -4 | Piano: clip.pitch -4 | -: project.set_key Fm");
+    fresh("ponlo en noventa y cinco");
+    CHECK(x.say("no mejor cien") == "-: project.set_tempo 100");
+}
+
 // Lo que no se conoce no se hace sin preguntar, por mucho que lo demás se entienda.
 TEST(producer_lo_dudoso_se_confirma) {
     const auto c = context("A");
@@ -341,6 +417,79 @@ TEST(producer_lo_dudoso_se_confirma) {
             CHECK(ok);
         }
     }
+}
+
+// Una pregunta nunca cambia la canción, lleve o no los signos. Pedir las cosas por favor no es preguntar.
+TEST(producer_preguntar_no_cambia_nada) {
+    static const Strs looks = {"producer.listen", "producer.loudest", "vocal.analyze", "view.", "voice.library", "voice.train", "song.open", "project.where", "transport.", "section.go", "audio.", "track.select"};
+    for (const char* where : {"D", "J", "S"})
+        for (const char* t : {"donde desafino", "cual pista esta mas alta", "que pista suena mas fuerte", "se entiende lo que digo o no", "a cuanto va el tema", "a que velocidad va", "porque suena feo el coro", "mi voz va mas alta o mas baja que en una cancion normal",
+                              "la voz esta muy baja o es cosa mia", "el bajo suena bien o esta muy alto", "se oye mucho la guitarra o poco", "que tan fuerte suena", "cuanto dura la intro", "en que tono esta", "como suena la voz", "que le falta al estribillo", "esta afinada la voz o no",
+                              "tiene mucha reverb la voz o no", "cual es la que menos se oye", "ya la puedo subir", "donde esta guardada", "crees que el beat tapa la voz", "que hago ahora", "cuantas pistas hay", "por que se oye tan bajo", "¿subo la voz?", "¿esta muy fuerte el bajo?"}) {
+            const Reply r = Talk().say(t, context(where));
+            const bool ok = r.kind == Reply::Kind::Plan && std::all_of(r.plan.steps.begin(), r.plan.steps.end(), [&](const ProducerStep& s) { return std::any_of(looks.begin(), looks.end(), [&](const std::string& k) { return s.command.rfind(k, 0) == 0; }); });
+            if (!ok) std::printf("  %s: «%s» cambia algo: %s\n", where, t, r.plan.steps.back().text.c_str());
+            CHECK(ok);
+            CHECK(!r.plan.steps.empty() || r.ask || !r.plan.reply.empty() || !r.plan.problems.empty());   // y siempre se contesta algo
+        }
+    for (const char* t : {"¿me subes la voz?", "¿puedes subir la voz?", "me subes la voz porfa", "no se si puedes subir la voz", "podrias subirme la voz"}) CHECK(talkThrough("D", t).steps == (Strs{"Voz: track.set_volume 2"}));
+}
+
+// Una palabra que no se conoce no decide nada: ni mezcla, ni masteriza, ni exporta, ni graba, ni crea pistas.
+TEST(producer_lo_que_no_conoce_no_decide) {
+    for (const char* t : {"zascandilea", "zascandilea la voz", "ponle zascandil", "quiero un zascandil", "hazme un zascandil", "el zascandil esta grumplin", "que zascandilee el beat", "metele grumplin a la cancion", "dale zascandil al segundo coro", "un grumplin en el minuto 2"}) {
+        const Outcome o = talkThrough("D", t);
+        const bool big = std::any_of(o.steps.begin(), o.steps.end(), [](const std::string& s) { return std::regex_search(s, std::regex("(producer|master)\\.auto|render\\.|record\\.|track\\.create|beat\\.create|project\\.(new|close)|delete")); });
+        if (big || (!o.steps.empty() && o.reply.sure)) std::printf("  «%s» hace: %s\n", t, o.text().c_str());
+        CHECK(!big && (o.steps.empty() || !o.reply.sure));
+    }
+    // Lo que no va de la canción, aunque lleve palabras que en ella serían otra cosa: "revienta", "cuelga", "listo", "coche", "mezcla".
+    for (const char* t : {"me explota el corazon", "me revienta la cabeza", "cuelga el cuadro en la pared", "termine con mi novia", "me pega el sol", "mezcla la masa", "sube al coche", "ponme una playlist para el carro", "dobla la ropa", "abre la puerta", "esto lo peta", "listo el pollo",
+                          "estoy cansado", "la vida es dura", "me duele la cabeza", "que calor hace", "cargame el movil", "limpia la casa", "ponme el partido del madrid", "que me pongo esta noche para salir", "palabras que peguen con madrugada", "quiero ser famoso"}) {
+        const Outcome o = talkThrough("D", t);
+        if (!o.steps.empty()) std::printf("  «%s» hace: %s\n", t, o.text().c_str());
+        CHECK(o.steps.empty());
+    }
+    // Delante o detrás de lo que se pide, no lo cambia: se hace, y se dice que esa palabra no se conoce.
+    for (const char* t : {"zascandil sube la voz", "sube la voz zascandil"}) {
+        const Outcome o = talkThrough("D", t);
+        CHECK(o.steps == (Strs{"Voz: track.set_volume 2"}) && !o.reply.sure && o.reply.doubts == (Strs{"zascandil"}));
+    }
+    // A quién se llama sí se conoce: no estorba.
+    for (const char* t : {"klk sube la voz", "che subí la voz", "parce sube la voz", "oye bro sube la voz", "mano sube la voz porfa", "oiga suba la voz"}) {
+        const Outcome o = talkThrough("D", t);
+        if (!o.reply.sure || o.steps.empty()) std::printf("  «%s» hace: %s\n", t, o.text().c_str());
+        CHECK(o.steps == (Strs{"Voz: track.set_volume 2"}) && o.reply.sure);
+    }
+}
+
+// A lo que pregunta se le puede contestar como a una persona: el nombre del botón, "sí", "la segunda", o la pista que faltaba.
+TEST(producer_se_contesta_a_lo_que_pregunta) {
+    const auto last = [](const char* where, const char* t) { return talkThrough(where, t).steps; };
+    CHECK(last("D", "subele al theremin >> la guitarra") == (Strs{"Guitarra: track.set_volume -3"}));
+    CHECK(last("D", "la guitarra >> bajala un poco") == (Strs{"Guitarra: track.set_volume -6"}));
+    CHECK(last("D", "la intro esta larguisima >> la primera") == (Strs{"-: section.halve Intro"}));
+    CHECK(last("D", "que el beat suene como debajo del agua en el puente >> si") == (Strs{"Beat: tone.shape agua"}));
+    CHECK(last("D", "que el beat suene como debajo del agua en el puente >> Ponerlo en toda la pista") == (Strs{"Beat: tone.shape agua"}));
+    CHECK(last("D", "metele eco a los coros >> no >> si") == (Strs{"-: history.undo "}));
+    CHECK(last("D", "cual pista esta mas alta >> bajala >> el piano") == (Strs{"Piano: track.set_volume -8"}));
+    CHECK(last("V", "hazme un beat >> trap") == (Strs{"-: beat.create hazme una base de trap"}));
+    CHECK(last("V", "hazme un beat >> uno de reggaeton") == (Strs{"-: beat.create una base de reggaeton"}));
+    // Un "sí" a varias salidas: ¿cuál?
+    const Outcome o = talkThrough("D", "metele ad libs en los huecos >> si");
+    CHECK(o.steps.empty() && o.reply.ask && o.reply.ask->options.size() == 2);
+    // Con una propuesta sin aceptar, el "sí" es para lo último que se ha preguntado; si solo se pregunta algo de la canción, sigue siendo para ella.
+    Chat x;
+    x.c = context("D");
+    x.say("sube el piano");
+    x.say("que el beat suene como debajo del agua en el puente");
+    CHECK(!x.pending && x.say("si") == "Beat: tone.shape agua");
+    x = {}, x.c = context("D");
+    x.say("sube el piano");
+    x.say("cuanto dura la cancion");
+    CHECK(x.pending && x.say("si") == "(sí)");
+    // Y si se cambia de tema, la pregunta se queda atrás.
+    CHECK(last("D", "la intro esta larguisima >> sube la voz") == (Strs{"Voz: track.set_volume 2"}));
 }
 
 // Los ejemplos de la ventana y los de la ayuda se entienden del todo: enseñan lo que de verdad sabe hacer.

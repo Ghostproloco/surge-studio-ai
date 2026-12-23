@@ -3,6 +3,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ struct Token {
     Do verb = Do::None;
     bool order = false;          // forma de mandar: "sube", "ponle", "suba"
     bool infinitive = false;     // "subir", "ponerle"
+    bool wish = false;           // forma de desear: "que suene", "que suba". "suena" y "sube" cuentan lo que pasa
     std::string clitic;          // "lo", "le", "selo"
     Kind kind = Kind::None;
     std::string val;
@@ -45,6 +47,11 @@ std::string panText(double v);              // " al centro", " 30 a la izquierda
 std::string goalText(const std::string& command, const std::string& preset);
 std::string clock(double seconds);         // "2:05"
 std::string keyText(const std::string& key);      // "Am" -> "La menor"
+const std::set<std::string>& callWords();        // "bro", "klk", "oye": se quitan de delante
+class Clause;
+bool loops(const Clause& c);                     // "en bucle", "loopéalo", "una y otra vez": para oírlo sin parar, no para copiarlo
+bool ordinal(const std::string& w);             // "primer", "segunda", "ultimo"
+std::string artistIn(const std::string& words, std::string* genre = nullptr);   // "bad bunny" -> "Bad Bunny"; "" si no se conoce
 
 // Un trozo de la petición con una sola idea: "súbela un poco". Quien pregunta por una palabra la da por explicada: lo que nadie ha mirado sale
 // después en Reply::doubts.
@@ -52,7 +59,8 @@ class Clause {
 public:
     std::vector<Token> t;
     std::string join;            // lo que lo une al anterior: ",", "y", "pero", "luego"...
-    bool question = false;
+    bool question = false;       // pregunta algo, lleve o no los signos. Entonces no se cambia nada
+    bool told = false;           // cuenta algo a lo que se refiere el siguiente: "la melodía me aburre | cámbiamela"
 
     void set(std::vector<Token> tokens);
     void set() { set(std::move(t)); }
@@ -99,11 +107,17 @@ private:
     enum class Aim { Any, Voice };   // a qué pista va lo que no nombra ninguna: a la elegida, o a la voz
 
     // ---- language_read.cpp ----
+    void calls(std::vector<Token>& t);                           // "klk, bro, móntame...": a quién se llama no cambia lo que se pide
     std::vector<Clause> split(const std::vector<Token>& t) const;
+    void relate();                                               // "cámbiamela", "pégalo", "hazme uno": lo que se nombró antes en la misma frase
+    bool asks(const Clause& c) const;
     bool answer(const std::vector<Clause>& cl);
     void chorus(Clause& c) const;
     void resume(size_t n);                                       // sigue lo propuesto, con sus 'n' primeros actos
     void one(Clause& c);
+    void answerAny(Clause& c);                                   // una pregunta que nadie ha contestado
+    bool offTopic(const Clause& c, bool asked = true) const;     // no va de la canción. 'asked': solo si pide o pregunta algo
+    bool foreign(const Clause& c) const;                         // se le hace a algo que no es de la canción: "me explota el corazón", "cuelga el cuadro"
     void finish();
     bool follow(Clause& c);
     bool inherit(Clause& c);
@@ -117,7 +131,7 @@ private:
     Strs group(const std::string& noun) const;
     bool targets(const Clause& c, Strs& ids, Aim aim = Aim::Any, bool whole = true);
     bool missing(const Clause& c, const std::string& noun);
-    std::vector<Option> which(const Clause& c, const std::string& noun) const;   // la misma petición con cada pista
+    std::vector<Option> which(const Clause& c, const std::string& noun);   // la misma petición con cada pista
     Amount amount(const Clause& c) const;
     bool ownVerb(const Clause& c) const;                         // manda algo por sí mismo
     const Clause* next(int n = 1) const;
@@ -151,10 +165,13 @@ private:
     bool effects(Clause& c);
     bool tone(Clause& c);
     void volume(const Strs& ids, double v, bool absolute);
-    void send(const Strs& ids, double db);
+    void shiftKey(int by);
+    void pitch(const Strs& ids, double semitones, const std::string& command);   // 'ids' vacío: toda la canción
+    void send(const Strs& ids, double db, bool less = false);   // 'less': se pide menos, aunque no se sepa cuánta lleva
     void shape(const Strs& ids, const std::string& quality, double db);
     void addFx(const Strs& ids, const std::string& fx, double much = 0);   // 'much': -1 un poco, 2 bastante; 0 lo normal
     void moreFx(const Strs& ids, const std::string& fx, double steps);   // -1: menos
+    void tuneTo(const Strs& ids, const std::string& how);        // autotune "strong", que se note, o "soft"; si ya lo lleva, se ajusta
     void dropFx(const Strs& ids, const std::string& fx);
     void bypass(const Strs& ids, const Strs& fx, bool off);
     bool lacksFx(const std::string& id, const std::string& fx) const;   // se sabe que esa pista no lo tiene
@@ -167,6 +184,8 @@ private:
     bool chain(Clause& c);
     bool modelVoice(Clause& c);                                  // entrenar, convertir, mis voces
     Strs onlyVoices(Strs ids) const;
+    void uneven();                                               // "a ratos grito y a ratos ni se me oye"
+    bool intruder(Clause& c);                                    // un perro, un claxon, lo que se cuela de los cascos
 
     // ---- language_music.cpp: instrumentales, canciones con letra, partes, componer, instrumentos ----
     bool whole();                                                // peticiones que no se pueden partir: enlaces y letras
@@ -176,6 +195,8 @@ private:
     bool otherMusic(Clause& c) { return changeMusic(c); }
     bool song(Clause& c);
     std::string songPart(const Clause& c) const;                 // "Verso 2", "Estribillo, línea 3"; "" si no habla de ninguna
+    bool lyric();                                                // pedir una letra, una rima o cambiar un verso: la letra la pone la persona
+    std::string beatWords(std::string text, bool tell = true);   // lo mismo con palabras que conoce quien hace las instrumentales
     bool sections(Clause& c);
     bool edges(Clause& c);
     bool cut(Clause& c);                                         // quitar un trozo de la canción: "los primeros 10 segundos"
@@ -186,6 +207,12 @@ private:
     void composeStep(const std::string& part, const std::string& style, bool other);
     void chords(const Clause& c, const std::string& style);
     void sectionGain(const std::string& where, const Strs& ids, double db);   // sin pistas: la canción entera
+    void timeGain(const Strs& ids, double db, double from, double to, const std::string& unit = {});   // en segundos (o compases); to < 0: hasta el final
+    bool byTime(Clause& c);                                      // "a partir del minuto dos baja el beat", "para la música un segundo en el 1:20"
+    bool snippet(Clause& c);                                     // "un cachito de 15 segundos del estribillo para una historia"
+    bool range(const Clause& c, double& from, double& to, std::string& unit) const;   // "a partir del minuto dos", "los primeros ocho compases"
+    std::string elsewhere(const std::string& where) const;       // todas las partes menos esas
+    bool byParts(Clause& c);                                     // un efecto en una parte: se dice que va en toda la pista
     std::string sectionOf(const Clause& c, std::string* called = nullptr);   // sus nombres en la canción, separados por '|'
 
     // ---- language_project.cpp: proyecto, transporte, clips, ventanas, preguntas y lo que no se puede ----
@@ -193,6 +220,7 @@ private:
     bool look(Clause& c);
     bool project(Clause& c);
     bool transport(Clause& c);
+    bool record(Clause& c);
     bool tracks(Clause& c);
     bool clips(Clause& c);
     bool files(Clause& c);
@@ -201,11 +229,13 @@ private:
     bool silent(Clause& c);                                      // "no se oye nada"
     bool moment(const Clause& c, double& seconds) const;         // "en el minuto 1:20", "en el segundo 10"
     bool facts(Clause& c);
+    bool tempoNow(Clause& c);
     bool listen(Clause& c);
     bool cannot(Clause& c);
     bool smallTalk(Clause& c);
     bool key(const Clause& c, std::string& out) const;
     void goal(const std::string& command, const std::string& preset);
+    void hear(const std::string& topic, const std::string& id, const std::string& about);   // escuchar para contestar; 'about': de qué iba, para «arréglalo»
 
     Talk& talk_;
     const std::string text_;
@@ -219,6 +249,8 @@ private:
     std::string sel_;                       // la pista elegida por la propuesta ("" si aún ninguna)
     size_t closed_ = 0;                     // pasos que ya son de algún acto
     Strs about_;                            // de qué pistas se viene hablando
+    Strs strangers_;                        // palabras de delante que no se conocen: "zutano, sube la voz"
+    std::string blank_, topic_;             // ver Talk
     bool complained_ = false;               // lo último era una queja ya arreglada: "se oye poco, súbela"
 };
 
