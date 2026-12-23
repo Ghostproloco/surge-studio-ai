@@ -79,7 +79,7 @@ TEST(voz_busca_python_compatible) {
         }
         return 999;
     };
-    auto py = voice::findSystemPython(r.fn());
+    auto py = voice::findPython(r.fn());
     CHECK(py.ok);
     CHECK(py.version == "3.13");
 
@@ -91,7 +91,7 @@ TEST(voz_busca_python_compatible) {
         }
         return 999;
     };
-    auto p2 = voice::findSystemPython(old.fn());
+    auto p2 = voice::findPython(old.fn());
     CHECK(!p2.ok);
     CHECK(p2.error.find("3.9") != std::string::npos);
 }

@@ -20,5 +20,8 @@ struct GpuAdapter {
 std::vector<GpuAdapter> listGpuAdapters();
 const char* gpuVendorName(uint32_t vendorId);  // "NVIDIA", "AMD", "Intel", "Apple" o "Otro"
 bool isNvidia(const GpuAdapter& a);
+// Por su nombre, es de antes de la GTX 16 y la RTX 20: el PyTorch de los motores (CUDA 13.2) no la admite. Se dice antes de bajar gigas; quien manda de verdad
+// es el trabajador, que se lo pregunta a la tarjeta. De un nombre que no se conoce no se dice nada.
+bool tooOldForCuda(const std::string& name);
 
 }  // namespace surge

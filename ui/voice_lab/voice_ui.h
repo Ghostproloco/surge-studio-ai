@@ -14,6 +14,9 @@ voice::ProcessRunner processRunner();
 void title(const char* text);
 void note(unsigned color, const std::string& text);              // texto de varias lineas en color
 void status(bool good, unsigned badColor, const std::string& text);
+// Lo que hace falta en el ordenador antes de bajar un motor: un Python (si no hay uno que sirva, lo trae SURGE) y las librerias de Visual C++. Dice lo que
+// falte y como ponerlo; false si asi no se puede seguir. 'checked': a false para volver a buscar.
+bool needs(const voice::PythonFound& py, bool& checked);
 void progress(const std::string& label, double fraction, const std::string& line = {});
 // Emblema de una voz: su inicial y un anillo de barras propio de cada nombre. 'level' 0..1 lo anima al sonar.
 void emblem(ImDrawList* dl, ImVec2 center, float radius, const std::string& name, float level, bool dim = false);

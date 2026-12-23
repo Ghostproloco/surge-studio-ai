@@ -118,7 +118,7 @@ bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::P
     std::error_code ec;
     const voice::Flavor flavor = voice::flavorFromKey(flavorName);
     const fs::path torch = torchList(p, flavor);
-    if (!py.ok) {
+    if (!py.usable()) {
         error = py.error;
         return false;
     }

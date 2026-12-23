@@ -93,7 +93,7 @@ void App::linksInstall(bool update) {
         if (!update) {
             say("Preparando el entorno de Python", 0.05);
             std::error_code e;
-            const voice::PythonFound py = known.ok || fs::exists(voice::envPython(paths), e) ? known : voice::findSystemPython(runner);
+            const voice::PythonFound py = known.ok || fs::exists(voice::envPython(paths), e) ? known : voice::findPython(runner, voiceEngineDirectory().parent_path());
             ok = voice::ensureEnv(paths, py, runner, line, &job.cancel, err);
             if (ok) {
                 const auto r = askWorker(paths, "links-check", json::object(), &job.cancel, 90 * 1000);

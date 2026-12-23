@@ -168,6 +168,7 @@ add_library(surge_core STATIC
     services/util/failure.cpp
     services/util/file_lock.cpp
     services/util/sha256.cpp
+    services/util/download.cpp
     services/util/inflate.cpp
     services/util/zip_reader.cpp
     services/util/zip_writer.cpp
@@ -182,6 +183,7 @@ add_library(surge_core STATIC
     services/vocal/vocal_analysis.cpp
     services/vocal/vocal_parts.cpp
     services/voice/voice_engine.cpp
+    services/voice/own_python.cpp
     services/voice/voice_library.cpp
     services/voice/voice_auto.cpp
     services/voice/voice_sing.cpp
@@ -218,7 +220,7 @@ target_compile_definitions(surge_core PUBLIC
     SURGE_VERSION_STRING="${SURGE_VERSION_FULL}")
 if(WIN32)
     target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(surge_core PUBLIC psapi ws2_32 winhttp)
+    target_link_libraries(surge_core PUBLIC psapi ws2_32 winhttp version)
 endif()
 if(EMSCRIPTEN)
     # Los trabajos (importar, exportar) se ejecutan por partes en el hilo principal.
@@ -395,6 +397,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_renderer.cpp
         tests/unit/test_wav.cpp
         tests/unit/test_music_ai.cpp
+        tests/unit/test_own_python.cpp
         tests/unit/test_project.cpp
         tests/unit/test_peaks.cpp
         tests/unit/test_engine.cpp

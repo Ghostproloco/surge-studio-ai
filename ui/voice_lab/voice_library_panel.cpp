@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "imgui.h"
+#include "services/voice/own_python.h"
 #include "imgui_internal.h"
 #include "services/util/paths.h"
 #include "services/util/sysinfo.h"
@@ -132,6 +133,29 @@ void note(unsigned color, const std::string& text) {
     ImGui::PushStyleColor(ImGuiCol_Text, vec(color));
     ImGui::TextWrapped("%s", text.c_str());
     ImGui::PopStyleColor();
+}
+
+bool needs(const voice::PythonFound& py, bool& checked) {
+    // Se mira cada poco: al volver de instalarlas, el aviso se va solo.
+    static voice::VisualC visual = voice::VisualC::Fine;
+    static double next = -1;
+    if (ImGui::GetTime() >= next) visual = voice::visualC(), next = ImGui::GetTime() + 2;
+    const float tall = 32 * ImGui::GetIO().FontGlobalScale;
+    if (visual != voice::VisualC::Fine) {
+        note(kYellow, visual == voice::VisualC::Missing ? "A este Windows le faltan las librerías de Visual C++, gratis y de Microsoft. Sin ellas el motor no arranca: instálalas antes de seguir."
+                                                        : "Las librerías de Visual C++ de este Windows son antiguas. Lo mejor es actualizarlas antes: son gratis, de Microsoft.");
+        if (ImGui::Button("Bajarlas de Microsoft", ImVec2(0, tall))) platform::openUrl(voice::kVisualCUrl);
+        ImGui::Spacing();
+    }
+    if (!py.usable()) {
+        status(false, kYellow, py.error);
+        ImGui::TextWrapped("Instala Python 3.13 y vuelve a comprobar.");
+        if (ImGui::Button("Abrir python.org", ImVec2(0, tall))) platform::openUrl("https://www.python.org/downloads/");
+        ImGui::SameLine();
+        if (ImGui::Button("Volver a comprobar", ImVec2(0, tall))) checked = false;
+        return false;
+    }
+    return visual != voice::VisualC::Missing;
 }
 
 void status(bool good, unsigned badColor, const std::string& text) {

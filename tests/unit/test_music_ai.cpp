@@ -14,6 +14,7 @@
 #include "services/music_ai/music_judge.h"
 #include "services/music_ai/music_prompt.h"
 #include "services/projects/project_io.h"
+#include "services/util/gpu_detect.h"
 #include "test_framework.h"
 #include "test_helpers.h"
 
@@ -262,7 +263,7 @@ struct Computer {
     }
 };
 
-const voice::PythonFound kPython{true, {"python3.13"}, "3.13", ""};
+const voice::PythonFound kPython{true, {"python3.13"}, "3.13", "", {}};
 
 }  // namespace
 
@@ -302,6 +303,40 @@ TEST(ia_musica_se_instala_aparte) {
     CHECK(!fs::exists(pc.p.root, ec));
 }
 
+// En un PC sin Python: se trae uno y se sigue, sin pedir nada.
+TEST(ia_musica_se_instala_sin_python) {
+    Computer pc("ia_sin_python");
+    voice::PythonFound none;
+    none.error = "No se encontró Python en este equipo.";
+    std::string error;
+    CHECK(!musicai::install(pc.p, none, pc.run(), "normal", nullptr, nullptr, error) && error == none.error);
+    int brought = 0;
+    none.fetch = [&](const voice::LineSink& line, const std::atomic<bool>*, std::string&, fs::path& exe) {
+        ++brought;
+        if (line) line("Trayendo Python 3.13.17: 50 %");
+        exe = pc.p.root / "python.exe";
+        return true;
+    };
+    std::vector<std::string> lines;
+    error.clear();
+    CHECK(musicai::install(pc.p, none, pc.run(), "normal", [&](int, const std::string&, double, const std::string& l) { lines.push_back(l); }, nullptr, error) && error.empty());
+    CHECK(brought == 1 && musicai::readState(pc.p).installed);
+    CHECK(std::any_of(lines.begin(), lines.end(), [](const std::string& l) { return holds(l, "Trayendo Python"); }));
+}
+
+TEST(tarjetas_nvidia_que_ya_no_valen) {
+    for (const char* n : {"NVIDIA GeForce GTX 470", "NVIDIA GeForce GTX 750 Ti", "NVIDIA GeForce GTX 1060 6GB", "GeForce GTX1050", "NVIDIA GeForce GT 1030", "NVIDIA GeForce GT 710", "NVIDIA GeForce MX150", "NVIDIA GeForce MX350", "NVIDIA GeForce 940MX", "NVIDIA TITAN Xp",
+                          "NVIDIA TITAN V", "Quadro P2000", "Quadro M1200", "NVIDIA Tesla K80"}) {
+        if (!tooOldForCuda(n)) std::printf("  %s\n", n);
+        CHECK(tooOldForCuda(n));
+    }
+    for (const char* n : {"NVIDIA GeForce GTX 1650", "NVIDIA GeForce GTX 1660 Ti", "NVIDIA GeForce RTX 2060", "NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 4070 Laptop GPU", "NVIDIA GeForce RTX 5090", "NVIDIA TITAN RTX", "NVIDIA GeForce MX450", "Quadro RTX 4000", "NVIDIA RTX A2000",
+                          "Quadro T1000", "NVIDIA T600", "Tesla T4", "NVIDIA H100", "", "una tarjeta"}) {
+        if (tooOldForCuda(n)) std::printf("  %s\n", n);
+        CHECK(!tooOldForCuda(n));
+    }
+}
+
 TEST(ia_musica_si_falla_no_queda_a_medias) {
     for (const char* step : {"venv", "requirements-music-torch.txt", "requirements-music.txt", "get", "check"}) {
         Computer pc("ia_falla");
@@ -313,7 +348,7 @@ TEST(ia_musica_si_falla_no_queda_a_medias) {
     }
     Computer pc("ia_sin_python");
     std::string error;
-    CHECK(!musicai::install(pc.p, {false, {}, "", "No se encontró Python en este equipo."}, pc.run(), "normal", nullptr, nullptr, error));
+    CHECK(!musicai::install(pc.p, {false, {}, "", "No se encontró Python en este equipo.", {}}, pc.run(), "normal", nullptr, nullptr, error));
     CHECK(holds(error, "Python"));
     CHECK(pc.calls.empty());
 }

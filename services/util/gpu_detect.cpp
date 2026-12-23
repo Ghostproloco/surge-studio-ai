@@ -1,6 +1,7 @@
 #include "services/util/gpu_detect.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 
@@ -24,6 +25,31 @@ const char* gpuVendorName(uint32_t v) {
 }
 
 bool isNvidia(const GpuAdapter& a) { return a.vendorId == 0x10DE && !a.software; }
+
+bool tooOldForCuda(const std::string& name) {
+    std::string n;
+    for (const char c : name) n += char(std::toupper(static_cast<unsigned char>(c)));
+    const auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+    // El numero que va detras de 'word' ("GTX 1060", "GTX1060 Ti"): -1 si no lo hay.
+    const auto after = [&](const char* word) {
+        const size_t at = n.find(word);
+        if (at == std::string::npos) return -1;
+        size_t i = at + std::string(word).size();
+        while (i < n.size() && n[i] == ' ') ++i;
+        int v = -1;
+        for (; i < n.size() && std::isdigit(static_cast<unsigned char>(n[i])); ++i) v = std::max(v, 0) * 10 + (n[i] - '0');
+        return v;
+    };
+    if (has("RTX")) return false;
+    if (const int gtx = after("GTX"); gtx >= 0) return gtx < 1600;
+    if (has("TITAN")) return true;                       // X, Xp, Z, V: la TITAN RTX ya ha salido arriba
+    if (const int mx = after(" MX"); mx >= 0) return mx < 450;
+    if (const int gt = after(" GT "); gt >= 0) return true;   // GT 710, GT 730, GT 1030
+    if (has("QUADRO")) return !has("QUADRO T");          // K, M, P, GV100
+    if (has("TESLA")) return !has("TESLA T4");
+    if (const int m = after("GEFORCE"); m >= 100 && m < 1000) return true;   // 840M, 920MX, 940M
+    return false;
+}
 
 #ifdef _WIN32
 static std::string wideToUtf8(const wchar_t* w) {

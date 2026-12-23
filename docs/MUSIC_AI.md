@@ -26,6 +26,10 @@ Todos los archivos están fijados a una revisión y a su huella SHA-256 (`ai/wor
 se cargan en ellas. Los 43 paquetes de Python van también con su huella (`requirements-music.txt`, `--no-deps`); PyTorch, con versión fijada, como
 en el motor de voz.
 
+En Windows, si no hay un Python 3.12–3.14, SURGE trae el suyo: el paquete oficial de la Python Software Foundation en nuget.org (3.13.17, 15 MB, huella
+SHA-256 fijada en `services/voice/own_python.cpp`). Va en la carpeta de datos de SURGE, no se registra en el sistema y se borra con el último motor que lo
+use. PyTorch necesita además las librerías de Visual C++ de Microsoft, que no trae: se comprueba antes de bajar nada y, si faltan, se enlaza a su página.
+
 ## Qué hace, paso a paso
 
 1. **La base.** Se mezcla la instrumental de SURGE tal como está en la canción, con lo que se haya retocado, y se pasa por su máster.
@@ -54,17 +58,18 @@ En 4 núcleos, sin GPU, con 34 segundos de trap a 140 BPM. «Acordes» y «golpe
 | **Equilibrada (80 %) con partitura** | 1,00 | 0,82 | 0,92 | igual |
 | Libre (90 %) con partitura | 0,92 | 0,64 | 0,82 | −1,9 dB |
 | Equilibrada, red grande | 1,00 | 0,87 | 0,93 | igual |
+| Equilibrada, una canción entera (2:34) | 1,00 | 0,90 | 0,96 | +0,4 dB |
+| Equilibrada, balada de piano solo (44 s) | ritmo libre | 0,91 | 0,90 | igual |
 
 Desde texto y sin base, la red se va del tempo pedido (pidiendo 92 BPM salió a 90,7 y a 94,5): por eso SURGE siempre le da una base.
 
-Tiempo por versión de 34 s: unos 3 minutos con la red normal y 5 con la grande. Con una tarjeta tiene que ser cuestión de segundos, pero **no se
+Tiempo por versión de 34 s: unos 3 minutos con la red normal y 5 con la grande; la canción de 2:34, 17 minutos con otros programas trabajando a la vez. Con una tarjeta tiene que ser cuestión de segundos, pero **no se
 ha probado**. Memoria, sin tarjeta: hasta 9,6 GB al tocar con la red normal (3 son del archivo, que el sistema recupera si hacen falta); entre red y
 red se devuelve toda. En ordenadores con menos de 12 GB se usa una precisión que ocupa la mitad y va más lenta.
 
 ## Sin probar
 
 - En un PC con tarjeta NVIDIA, y en un Windows de verdad.
-- Una canción de más de un minuto de principio a fin.
 - Que suene mejor que otros programas: hace falta que lo oiga gente, a ciegas.
 
 ## Archivos

@@ -81,6 +81,7 @@ struct MusicAiUi {
     bool large = false, sureRemove = false;
     std::string card;                    // la tarjeta NVIDIA que ve el sistema, y su memoria
     double cardGb = 0;
+    bool old = false;          // es NVIDIA, pero de antes de las que admite el motor
     // Tocar
     struct Ask {
         int idea = 0;                    // 0: la que hay en la cancion

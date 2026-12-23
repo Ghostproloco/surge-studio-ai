@@ -32,6 +32,10 @@ Tus instrumentales, con sonido de producción.
 ### Proyectos
 - **Un ZIP con varias canciones se abre entero**: cada una va a su carpeta en «Mis proyectos» y se abre la primera. Antes solo se podía con una.
 
+### Instalar los motores en Windows
+- **Ya no hace falta instalar Python**: si en tu PC no hay uno que sirva, SURGE trae el suyo (15 MB, el oficial) a su carpeta, sin tocar Windows. Vale para las voces, la IA de música y los enlaces.
+- **Avisa antes de bajar gigas** si a tu Windows le faltan las librerías de Visual C++ de Microsoft, con el botón para ponerlas.
+
 ### Voces
 - **Suelta una voz entrenada (.pth) en cualquier parte de la ventana** y se guarda en «Mis voces» con su índice.
 

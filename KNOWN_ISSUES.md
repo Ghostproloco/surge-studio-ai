@@ -2,6 +2,9 @@
 
 ## IA de música (1.14, en desarrollo)
 - **Sin probar con tarjeta NVIDIA ni en un Windows de verdad.** Todo lo medido es en Linux y con el procesador.
+- **La instalación entera en Windows, tampoco.** Con Wine se ha visto que el programa trae Python, lo comprueba y lo deja listo; lo siguiente (crear el entorno)
+  no se puede probar ahí, porque a Wine le falta una función de Windows. Los paquetes de las tres versiones de Python existen para Windows con su huella.
+- Las tarjetas NVIDIA anteriores a la GTX 16 y la RTX 20 no valen: va con el procesador, y lo dice antes de instalar.
 - Nadie ha comparado a ciegas su sonido con el de SURGE solo ni con el de otros programas. La puntuación que se enseña es cuánto sigue a la base, no
   si suena bonita.
 - Sin tarjeta tarda minutos: unos 3 por cada medio minuto de música y versión.
@@ -64,7 +67,7 @@
 36. **Sin probar con un modelo RVC real.** La conversión se probó de principio a fin con un modelo de pesos aleatorios (la salida es ruido, como corresponde) y cada pieza por separado con pruebas (HuBERT frente a otra implementación, RMVPE con señales sintéticas). La calidad con modelos entrenados de verdad no está comprobada.
 37. Sin probar en Windows real: la búsqueda de Python (`py -3.x`), la instalación y la conversión solo se han ejecutado en Linux.
 38. En Windows se instala PyTorch para CPU (sin GPU NVIDIA). En una CPU de 4 núcleos, 20 s de voz tardan unos 16 s más la carga del modelo.
-39. Hace falta tener instalado Python 3.12, 3.13 o 3.14 (de python.org). La app no lo instala.
+39. Resuelto en 1.14.0-alpha.1 para Windows: si no hay un Python que sirva, SURGE trae el suyo. En Linux hace falta 3.12, 3.13 o 3.14 del sistema.
 40. En Linux el PyTorch de PyPI trae las bibliotecas de CUDA: la instalación ocupa unos 6 GB.
 41. Modelos `.pth` de RVC v1/v2 y `.surgevoice` (desde la 0.6). `.onnx` todavía no.
 42. La conversión trabaja sobre el clip entero; no hay conversión en tiempo real mientras se graba.

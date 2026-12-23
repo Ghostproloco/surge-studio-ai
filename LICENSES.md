@@ -42,6 +42,7 @@ instalador ni del repositorio):
 
 | Componente | Versión | Origen | Licencia |
 |---|---|---|---|
+| Python (solo en Windows y si no hay uno que sirva) | 3.13.17 | nuget.org, paquete `python` de la Python Software Foundation | PSF License 2 |
 | PyTorch | 2.16.0 | PyPI | BSD-3-Clause |
 | NumPy | 2.5.5 | PyPI | BSD-3-Clause |
 | SciPy | 1.18.1 | PyPI | BSD-3-Clause |

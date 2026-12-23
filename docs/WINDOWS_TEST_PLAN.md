@@ -154,7 +154,7 @@ pero las pruebas deben hacerse sobre copias.
 
 ## 4. Voice Lab en CPU
 
-1. Instala el motor eligiendo **CPU**. Necesita Python 3.12–3.14 de python.org.
+1. Instala el motor eligiendo **CPU**. Mejor en un PC sin Python: SURGE tiene que traer el suyo sin pedir nada (se ve en «Qué se baja»).
 2. Comprobar entorno: debe decir "CPU". Convierte un clip corto con un modelo propio.
 3. **Lo que más importa de la 1.10: escúchalo.** Con una toma tuya, «Probar 8 s de cada estilo». Compara Natural y Clásico: en Natural no debe oírse el zumbido metálico, y las eses y las respiraciones
    deben sonar a persona. Di cuál te gusta más y qué te sigue sonando raro.
@@ -192,8 +192,9 @@ Con una GTX 10 o anterior, "Volver a detectar" debe decir que es demasiado antig
 **Una inferencia en CPU no demuestra la GPU**: el informe y "Comprobar entorno" deben decir CUDA.
 
 ### IA de música (1.14)
-Hace falta Python 3.12, 3.13 o 3.14 y unos 10 GB libres (15 con la red grande).
-1. «Ventanas > IA de música». Tiene que decir qué tarjeta hay y cuánta memoria. Apúntalo.
+Hacen falta unos 15 GB libres (22 con la red grande). Python no: si no lo hay, lo trae SURGE.
+1. «Ventanas > IA de música». Tiene que decir qué tarjeta hay y cuánta memoria. Apúntalo. Si avisa de que faltan las librerías de Visual C++, instalarlas con
+   su botón y comprobar que el aviso se va solo.
 2. «Instalar». Mientras baja, seguir usando SURGE. Cortar internet a mitad y volver a pulsar: tiene que seguir por donde iba.
 3. Al terminar tiene que poner «Instalada: va con» y el nombre de la tarjeta. Si pone «va con el procesador», copiar el aviso de debajo.
 4. «Crear una instrumental», «trap a 140, 1 minuto», una idea. «Que suene de verdad». Apuntar cuánto tarda la primera vez y la segunda.

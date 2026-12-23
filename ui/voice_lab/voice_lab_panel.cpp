@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "engine/audio/media_decoder.h"
+#include "services/voice/own_python.h"
 #include "json.hpp"
 #include "services/export/wav_writer.h"
 #include "services/projects/project_io.h"
@@ -81,7 +82,7 @@ void App::voiceCheckPython() {
     if (vl_.pythonChecking || platform::kIsWeb) return;
     vl_.pythonChecking = true;
     jobs_.submit("Buscando Python", [this](Job& job) -> std::function<void()> {
-        voice::PythonFound py = voice::findSystemPython(voiceui::processRunner());
+        voice::PythonFound py = voice::findPython(voiceui::processRunner(), voiceEngineDirectory().parent_path());
         job.progress.store(1.0);
         return [this, py]() {
             vl_.python = py;
@@ -92,7 +93,7 @@ void App::voiceCheckPython() {
 }
 
 void App::voiceStartInstall() {
-    if (vl_.installing || vl_.converting || voiceTrainingNow() || !vl_.python.ok) return;
+    if (vl_.installing || vl_.converting || voiceTrainingNow() || !vl_.python.usable()) return;
     voiceEnsurePaths();
     vl_.installing = true;
     vl_.installError.clear();
@@ -226,13 +227,13 @@ static void computeSection(App& app) {
 #ifdef _WIN32
     if (vl.install.flavor != "cuda" && voice::cudaFlavorAvailable(vl.paths)) {
         bool nvidia = false;
-        for (auto& g : listGpuAdapters()) nvidia = nvidia || isNvidia(g);
+        for (auto& g : listGpuAdapters()) nvidia = nvidia || (isNvidia(g) && !tooOldForCuda(g.name));
         if (nvidia) {
             ImGui::Spacing();
             ImGui::TextColored(vec(kVioletHi), "Este equipo tiene una GPU NVIDIA.");
             if (ImGui::Button("Instalar el motor para GPU...")) {
                 vl.installCuda = true;
-                if (vl.python.ok)
+                if (vl.python.usable())
                     vl.confirmInstall = true;
                 else
                     app.voiceCheckPython();
@@ -245,7 +246,6 @@ static void computeSection(App& app) {
 
 static void engineTab(App& app) {
     auto& vl = app.vl_;
-    const float s = app.uiScale();
     title("Motor de voz");
     if (vl.installing) {
         std::string text, line;
@@ -268,7 +268,7 @@ static void engineTab(App& app) {
                                   (vl.install.flavor == "cuda" ? " (motor GPU)." : " (motor CPU)."));
         dimText("Todo se hace en este equipo. Tu voz no se envía a ningún sitio.");
         if (ui::smallButton("Reparar")) {
-            if (vl.python.ok)
+            if (vl.python.usable())
                 vl.confirmInstall = true;
             else
                 app.voiceCheckPython();
@@ -291,17 +291,8 @@ static void engineTab(App& app) {
         if (!vl.pythonChecked) {
             app.voiceCheckPython();
             ImGui::TextDisabled("Buscando Python...");
-        } else if (!vl.python.ok) {
-            status(false, kYellow, vl.python.error);
-            ImGui::TextWrapped("Instala Python 3.13 desde python.org (es gratis; marca \"Add python.exe to PATH\") y vuelve a comprobar.");
-            if (primaryButton("Abrir python.org")) platform::openUrl("https://www.python.org/downloads/");
-            ImGui::SameLine();
-            if (ImGui::Button("Volver a comprobar", ImVec2(0, 32 * s))) {
-                vl.pythonChecked = false;
-                app.voiceCheckPython();
-            }
-        } else {
-            status(true, kYellow, "Python " + vl.python.version + " encontrado.");
+        } else if (voiceui::needs(vl.python, vl.pythonChecked)) {
+            if (vl.python.ok) status(true, kYellow, "Python " + vl.python.version + " encontrado.");
             if (primaryButton(vl.install.outdated ? "Actualizar el motor de voz..." : "Instalar el motor de voz...")) vl.confirmInstall = true;
         }
     }
@@ -329,6 +320,10 @@ static void engineDialogs(App& app) {
                 note(kYellow, "Necesita una NVIDIA GTX 16, RTX 20 o posterior con un controlador compatible con CUDA 13.2. Descarga unos 2,3 GB.");
         }
         ImGui::TextWrapped("Se va a descargar e instalar en una carpeta propia de SURGE:");
+        if (!vl.python.ok) {
+            ImGui::Bullet();
+            ImGui::TextWrapped("Python %s (15 MB), de su paquete oficial. No toca nada de Windows.", voice::ownPythonPackage().version.c_str());
+        }
         ImGui::Bullet();
         ImGui::TextWrapped("%s", vl.installCuda
                                      ? "PyTorch para CUDA (de download.pytorch.org) con las bibliotecas de NVIDIA, NumPy, SciPy, faiss y einops, en versiones fijadas."

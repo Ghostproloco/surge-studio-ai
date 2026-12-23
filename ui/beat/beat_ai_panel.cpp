@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "dsp/analysis/loudness.h"
+#include "services/voice/own_python.h"
 #include "engine/audio/media_decoder.h"
 #include "engine/rendering/render_graph.h"
 #include "imgui.h"
@@ -403,7 +404,7 @@ void checkPython(App& app) {
     if (m.pythonChecking || m.pythonChecked) return;
     m.pythonChecking = true;
     app.jobs_.submit("Buscando Python", [&app](Job&) -> std::function<void()> {
-        const voice::PythonFound py = voice::findSystemPython(voiceui::processRunner());
+        const voice::PythonFound py = voice::findPython(voiceui::processRunner(), musicEngineDirectory().parent_path());
         return [&app, py] {
             auto& ui = app.bt_->ai;
             ui.python = py;
@@ -496,8 +497,9 @@ bool look(App& app) {
     for (const auto& e : fs::directory_iterator(m.paths.root / "tomas", ec))
         if (e.path().extension() == ".wav" && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(72)) stale.push_back(e.path());
     for (const fs::path& f : stale) fs::remove(f, ec);
-    m.cuda = m.card.empty() ? 0 : 1;
-    m.large = m.cardGb > 11;
+    m.old = tooOldForCuda(m.card);
+    m.cuda = m.card.empty() || m.old ? 0 : 1;
+    m.large = m.cuda == 1 && m.cardGb > 11;
     return true;
 }
 
@@ -509,6 +511,7 @@ std::string describe(App& app) {
     const auto& m = app.bt_->ai;
     if (m.card.empty()) return "Este equipo no tiene tarjeta NVIDIA: funciona, pero un minuto de música puede tardar 5 o 10 minutos.";
     const std::string card = m.card + (m.cardGb > 0.5 ? " (" + std::to_string(int(std::lround(m.cardGb))) + " GB)" : "");
+    if (m.old) return card + ": es anterior a las que admite esta IA (de la GTX 16 y la RTX 20 en adelante). Irá con el procesador: un minuto de música puede tardar 5 o 10 minutos.";
     if (m.cardGb > 11) return card + ": sobrada, también para la red grande.";
     if (m.cardGb > 5.5 || m.cardGb < 0.5) return card + ": va bien con la red normal.";
     return card + ": va justa de memoria. Si no cabe, elige «Procesador».";
@@ -833,17 +836,10 @@ void window(App& app) {
     } else {
         checkPython(app);
         if (m.state.outdated) voiceui::status(false, kYellow, "La que hay es de otra versión de SURGE: hay que actualizarla. La red ya bajada se aprovecha.");
-        voiceui::status(!m.card.empty() && (m.cardGb > 5.5 || m.cardGb < 0.5), kYellow, describe(app));
-        if (!m.python.ok && m.pythonChecked) {
-            voiceui::status(false, kYellow, m.python.error);
-            ImGui::TextWrapped("Instala Python 3.13 desde python.org (es gratis; marca \"Add python.exe to PATH\") y vuelve a comprobar.");
-            if (primaryButton("Abrir python.org")) platform::openUrl("https://www.python.org/downloads/");
-            ImGui::SameLine();
-            if (sideButton("Volver a comprobar")) m.pythonChecked = false;
-            return ImGui::End();
-        }
+        voiceui::status(m.cuda == 1 && (m.cardGb > 5.5 || m.cardGb < 0.5), kYellow, describe(app));
+        if (m.pythonChecked && !voiceui::needs(m.python, m.pythonChecked)) return ImGui::End();
         voiceui::title("Qué se baja");
-        if (m.cardGb > 9 || m.large) {
+        if ((m.cuda == 1 && m.cardGb > 9) || m.large) {
             int big = m.large ? 1 : 0;
             const char* const nets[] = {"Normal (6,3 GB)", "Grande (11,5 GB)"};
             if (segmented("cual", &big, nets, 2)) m.large = big == 1;
@@ -855,6 +851,10 @@ void window(App& app) {
         ImGui::TextWrapped("La red ACE-Step 1.5 (%s), de la página de sus autores y con la huella de cada archivo comprobada.", gb(net.gigabytes).c_str());
         ImGui::Bullet();
         ImGui::TextWrapped("PyTorch%s y sus paquetes (unos %s), en versiones fijadas y con un Python propio que no toca el tuyo.", m.cuda == 1 ? " para tarjetas NVIDIA" : "", gb(packages).c_str());
+        if (m.pythonChecked && !m.python.ok) {
+            ImGui::Bullet();
+            ImGui::TextWrapped("Python %s (15 MB), de su paquete oficial, en la carpeta de SURGE. No toca nada de Windows.", voice::ownPythonPackage().version.c_str());
+        }
         dimText("Va aparte de las voces: se instala y se quita sin tocarlas. Carpeta: %s", pathToUtf8(m.paths.root).c_str());
         voiceui::title("De quién es lo que hace");
         ImGui::TextWrapped("ACE-Step 1.5 tiene licencia MIT: puedes usar y vender lo que toque. Sus autores dicen que la entrenaron con música con licencia, de dominio público y hecha por ordenador.");
@@ -867,7 +867,10 @@ void window(App& app) {
         ImGui::EndDisabled();
         if (!m.pythonChecked) ImGui::SameLine(), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Buscando Python...");
     }
-    if (!m.error.empty()) voiceui::note(kRed, m.error);
+    if (!m.error.empty()) {
+        voiceui::note(kRed, m.error);
+        if (m.error.find("Visual C++") != std::string::npos && sideButton("Bajarlas de Microsoft")) platform::openUrl(voice::kVisualCUrl);
+    }
     ImGui::Spacing();
     dimText("Si publicas la canción, di que lleva IA: DistroKid, Spotify y otras lo preguntan al subirla.");
     if (settingsText(before) != settingsText(st)) {

@@ -1,5 +1,7 @@
 #include "services/voice/voice_engine.h"
 #include "dsp/pitch/pitch.h"
+#include "services/util/download.h"
+#include "services/voice/own_python.h"
 #include "services/voice/voice_compute.h"
 
 #include <algorithm>
@@ -42,9 +44,11 @@ bool parsePythonVersion(const std::string& text, int& major, int& minor) {
     return true;
 }
 
-PythonFound findSystemPython(const ProcessRunner& run) {
+PythonFound findPython(const ProcessRunner& run, const fs::path& dataRoot) {
     PythonFound r;
     std::vector<std::vector<std::string>> cands;
+    std::error_code ec;
+    if (!dataRoot.empty() && fs::exists(ownPythonExe(dataRoot), ec)) cands.push_back({pathToUtf8(ownPythonExe(dataRoot))});
 #ifdef _WIN32
     for (int m = kPyMaxMinor; m >= kPyMinMinor; --m) cands.push_back({"py", "-3." + std::to_string(m)});
     cands.push_back({"python"});
@@ -72,6 +76,14 @@ PythonFound findSystemPython(const ProcessRunner& run) {
     }
     r.error = seen.empty() ? "No se encontró Python en este equipo."
                            : "Se encontró Python " + seen + ", pero hace falta 3.12, 3.13 o 3.14.";
+    if (!dataRoot.empty() && ownPythonFits())
+        r.fetch = [dataRoot](const LineSink& onLine, const std::atomic<bool>* cancel, std::string& error, fs::path& exe) {
+            const PythonPackage& p = ownPythonPackage();
+            exe = ownPythonExe(dataRoot);
+            return getOwnPython(dataRoot, p, downloadFile, [&](double v) {
+                if (onLine) onLine("Trayendo Python " + p.version + ": " + std::to_string(int(v * 100)) + " %");
+            }, cancel, error);
+        };
     return r;
 }
 
@@ -137,6 +149,9 @@ WorkerResult runWorker(const Paths& p, const ProcessRunner& run, const std::stri
         r.ok = true;
         return r;
     }
+    const auto said = [&](const char* w) { return r.error.find(w) != std::string::npos || r.log.find(w) != std::string::npos; };
+    if (said("Visual C++ Redistributable") || said("WinError 126]") || said("WinError 1114]"))
+        r.error = "A este Windows le faltan las librerías de Visual C++ de Microsoft, o son antiguas. Instálalas y vuelve a intentarlo.";
     if (r.error.empty())
         r.error = code == -1 ? "El " + p.who + " se detuvo (tiempo agotado o cerrado a la fuerza)."
                              : "El " + p.who + " terminó con el código " + std::to_string(code) + ".";
@@ -168,14 +183,16 @@ bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, 
                const std::atomic<bool>* cancel, std::string& error) {
     std::error_code ec;
     if (fs::exists(envPython(p), ec)) return true;
+    std::vector<std::string> args = py.cmd;
     if (!py.ok) {
-        error = py.error;
-        return false;
+        fs::path exe;
+        if (!py.fetch) return error = py.error, false;
+        if (!py.fetch(onLine, cancel, error, exe)) return error = error == "Cancelado" ? error : "No se ha podido traer Python. " + error, false;
+        args = {pathToUtf8(exe)};
     }
     fs::create_directories(p.root, ec);
     std::string last;
     int code = -1;
-    std::vector<std::string> args = py.cmd;
     args.insert(args.end(), {"-m", "venv", pathToUtf8(p.env)});
     const bool ran = run(args, [&](const std::string& line) {
         if (!line.empty()) last = line;
@@ -218,7 +235,7 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
     std::error_code ec;
     const Flavor flavor = flavorFromKey(flavorKeyStr);
     const fs::path reqFile = requirementsFor(p, flavor);
-    if (!py.ok) {
+    if (!py.usable()) {
         error = py.error;
         return false;
     }
@@ -303,6 +320,7 @@ bool uninstallEngine(const Paths& p, std::string& error) {
         error = "No se pudo borrar " + pathToUtf8(p.root) + ": " + ec.message();
         return false;
     }
+    dropOwnPython(p.root.parent_path());
     return true;
 }
 

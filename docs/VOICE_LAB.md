@@ -8,7 +8,7 @@ ofrece la función.
 
 ### Qué hace la persona usuaria
 1. **Instalar motor de voz** (una vez). La app busca Python 3.12, 3.13 o 3.14 en el equipo; si
-   no lo encuentra, lo dice y enlaza a python.org. Antes de instalar muestra **qué se descarga,
+   no lo encuentra, en Windows trae el suyo (1.14) y en Linux lo dice. Antes de instalar muestra **qué se descarga,
    de dónde, cuánto ocupa y en qué carpeta**, y espera confirmación.
 2. Entrenar un modelo en la pestaña **Entrenar** (v0.6, ver abajo) o copiar sus modelos
    (`.surgevoice`, o `.pth` con sus índices `.index`) en

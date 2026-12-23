@@ -48,14 +48,19 @@ fs::path envPython(const Paths& p);
 // "Python 3.13.1" -> 3, 13. false si no se reconoce.
 bool parsePythonVersion(const std::string& text, int& major, int& minor);
 
+using LineSink = std::function<void(const std::string& line)>;
+
 struct PythonFound {
     bool ok = false;
     std::vector<std::string> cmd;  // p. ej. {"py", "-3.13"} o {"python3"}
     std::string version;
     std::string error;
+    // No hay ninguno que sirva, pero SURGE puede traer el suyo (Windows): se hace al instalar, y deja en 'exe' donde ha quedado.
+    std::function<bool(const LineSink& onLine, const std::atomic<bool>* cancel, std::string& error, fs::path& exe)> fetch;
+    bool usable() const { return ok || fetch != nullptr; }
 };
-// Busca un Python del sistema entre 3.12 y 3.14.
-PythonFound findSystemPython(const ProcessRunner& run);
+// Busca uno entre 3.12 y 3.14: el que ya haya traido SURGE a 'dataRoot' (la carpeta donde van los motores) o el del sistema.
+PythonFound findPython(const ProcessRunner& run, const fs::path& dataRoot = {});
 
 // Evento de la salida del trabajador.
 struct WorkerEvent {
@@ -88,8 +93,7 @@ struct InstallState {
 };
 InstallState readInstallState(const Paths& p);
 
-// Crea el entorno de Python aislado si aún no está. Lo usan el motor de voz y las herramientas de enlaces.
-using LineSink = std::function<void(const std::string& line)>;
+// Crea el entorno de Python aislado si aún no está, trayendo antes Python si hace falta. Lo usan los dos motores y las herramientas de enlaces.
 bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, const LineSink& onLine,
                const std::atomic<bool>* cancel, std::string& error);
 // Instala paquetes en ese entorno: 'args' es lo que se le pasa a su Python ("-m", "pip", "install"...).
