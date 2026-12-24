@@ -39,13 +39,14 @@ class Grid:
 
 
 class Ear:
-    """Lo que hay que oír de una canción para contarla, dándosela a trozos (mono, 16 kHz)."""
+    """Lo que hay que oír de una canción para contarla, dándosela a trozos (mono, 16 kHz): los golpes de siempre (env, como manner.Hits), los de cada banda
+    (quick), cómo suena (tone), sus acordes (chroma) y su bajo (deep). Guarda 1,5 KB por segundo: un concierto de tres horas ocupa lo que una canción."""
 
     def __init__(self):
         self.hits = manner.Hits()
         self.win, self.wide = np.hanning(481)[:-1].astype(np.float32), np.hanning(WIN + 1)[:-1].astype(np.float32)
         self.rest, self.last, self.long, self.part = np.zeros(240, np.float32), None, np.zeros(WIN // 2, np.float32), np.zeros((0, 26), np.float32)
-        self.quick, self.tone, self.chroma, self.deep = [np.zeros((2, 4), np.float16)], [], [], []
+        self.out = {"quick": [np.zeros((2, 4), np.float16)], "tone": [], "chroma": [], "deep": []}
         f = np.arange(WIN // 2 + 1) * SR / WIN
         use = np.flatnonzero((f > 130) & (f < 2000))
         self.notes = np.zeros((len(f), 12), np.float32)
@@ -56,6 +57,7 @@ class Ear:
         self._look(np.asarray(x, np.float32))
 
     def _look(self, x):
+        put = lambda k, v: self.out[k].append(v.astype(np.float16))
         y = np.concatenate([self.rest, x])
         n = max(0, (len(y) - 480) // HOP + 1)
         fr = np.lib.stride_tricks.sliding_window_view(y, 480)[::HOP][:n] if n else ()
@@ -63,11 +65,11 @@ class Ear:
             p = np.abs(sfft.rfft(fr[a:a + 4000] * self.win, 512, axis=1)) ** 2 / (512 * 120)
             t = np.concatenate([self.part, np.log1p(3000 * p @ manner._bank().T)])
             k = len(t) // SLOW * SLOW
-            self.tone.append(t[:k].reshape(-1, SLOW, 26).mean(1).astype(np.float16))
+            put("tone", t[:k].reshape(-1, SLOW, 26).mean(1))
             self.part = t[k:]
             b = np.log1p(3000 * np.stack([p[:, i:j].mean(1) for i, j in BANDS], 1))
             b = b if self.last is None else np.concatenate([self.last, b])
-            self.quick.append(np.maximum(0, b[2:] - b[:-2]).astype(np.float16))
+            put("quick", np.maximum(0, b[2:] - b[:-2]))
             self.last = b[-2:].copy()
         self.rest = y[n * HOP:].copy()
         z = np.concatenate([self.long, x])
@@ -75,20 +77,20 @@ class Ear:
         fr = np.lib.stride_tricks.sliding_window_view(z, WIN)[::SLOW * HOP][:n] if n else ()
         for a in range(0, n, 256):
             p = np.sqrt(np.abs(sfft.rfft(fr[a:a + 256] * self.wide, axis=1)) / WIN)
-            self.chroma.append((p @ self.notes).astype(np.float16))
-            self.deep.append(p[:, 8:66].astype(np.float16))
+            put("chroma", p @ self.notes)
+            put("deep", p[:, 8:66])
         self.long = z[n * SLOW * HOP:].copy()
 
     def done(self):
         """Matrices pequeñas (un byte por casilla), para guardar con np.savez."""
-        env = self.hits.done()
+        out = {"env": self.hits.done()}
         self._look(np.zeros(WIN // 2 + SLOW * HOP, np.float32))
-        k = len(env) // SLOW
-
-        def small(v, n, top=99.9):
-            v = np.concatenate(v)[:n].astype(np.float32) if v else np.zeros((0, 1), np.float32)
-            return np.clip(255 * v / max(float(np.percentile(v, top)) if v.size else 1, 1e-6), 0, 255).astype(np.uint8)
-        return {"env": env, "quick": small(self.quick, len(env), 99.8), "tone": small(self.tone, k), "chroma": small(self.chroma, k), "deep": small(self.deep, k)}
+        for k in list(self.out):
+            v = np.concatenate(self.out.pop(k) or [np.zeros((0, 1), np.float16)])[: len(out["env"]) // (1 if k == "quick" else SLOW)]
+            top = float(np.percentile(v, 99.8 if k == "quick" else 99.9)) if v.size else 0
+            v = v * np.float32(255 / max(top, 1e-6))
+            out[k] = np.clip(v, 0, 255, out=v).astype(np.uint8)
+        return out
 
 
 # ------------------------------------------------------------------------------------------------ el pulso
@@ -246,7 +248,7 @@ def grid(heard, onsets=None):
     """La rejilla de una canción con su música, o None si no lleva un pulso claro. heard: lo que da Ear.done(), o un dict solo con «env».
     onsets: segundos en los que entra cada sílaba, si se saben: ayudan a dar con el uno."""
     env = np.asarray(heard["env"])
-    if len(env) < 9 * BLOCK:
+    if not 9 * BLOCK <= len(env) <= 40 * 6000:  # con menos de 23 s no se sabe nada; de 40 minutos seguidos, no es una canción
         return None
     o = _clean(env)
     line = _Line(o, _best(*_tempos(o))[0])
@@ -271,13 +273,15 @@ def grid(heard, onsets=None):
         p = np.exp(whole - whole[first])
         p = p / p.sum()
         same = np.mean([int(np.argmax(v)) == first for v in quarters]) if quarters else 0.0
-        # Lo que acierta de verdad, medido con canciones que no se usaron para ajustar: con .8, 98 de cada 100.
-        sure = float(1 / (1 + np.exp(-(1.15 * np.clip(np.log(p[first] / (1 - p[first] + 1e-9)), -3, 5) + .76 * same + .26))))
+        # Lo que acierta de verdad, medido con canciones que no se usaron para ajustar: con .8, 98 de cada 100. Con menos de veinte compases, menos seguro.
+        odds = 1.15 * np.clip(np.log(p[first] / (1 - p[first] + 1e-9)), -3, 5) + .76 * same + .26
+        sure = float(1 / (1 + np.exp(-odds * min(1, len(k) / (20 * num * div)))))
         firm = float(p.reshape(num, div)[:, first % div].sum())
     else:  # voces de antes: solo se guardaron los golpes, y con ellos se sabe dónde cae el pulso, no cuál es el uno
         hit = np.interp(t, np.arange(len(env)) * STEP, o)
-        n = len(hit) // div
-        first, firm = int(np.argmax(hit[: n * div].reshape(n, div).mean(0))), 1.0
+        hit = hit[: len(hit) // div * div].reshape(-1, div).mean(0)
+        first = int(np.argmax(hit))
+        firm = min(1.0, 1.1 - .4 * np.sort(hit)[-2] / hit[first])
     beats, n = line.beats((k[0] + first) / div % 1, -.05, end)
     # Y al milímetro: donde de verdad suenan los golpes de esos pulsos.
     near = np.arange(-5, 6) * STEP
@@ -285,7 +289,7 @@ def grid(heard, onsets=None):
     i = int(np.clip(np.argmax(fold), 1, len(near) - 2))
     l, c, r = fold[i - 1:i + 2]
     beats = beats + near[i] + STEP * float(np.clip(.5 * (l - r) / (l - 2 * c + r - 1e-9), -.5, .5)) + manner.HIT
-    return Grid(beats, num, ((k[0] + first) // div - n) % num if sure >= .8 else None, sure, "music", firm)
+    return Grid(beats, num, int((k[0] + first) // div - n) % num if sure >= .8 else None, sure, "music", firm)
 
 
 # ------------------------------------------------------------------------------------------------ con la voz sola
