@@ -1531,6 +1531,26 @@ def socket_name():
     return socket.gethostname().lower()
 
 
+class PipeTest(unittest.TestCase):
+    def test_vigilar_la_entrada_no_para_a_los_demas(self):
+        """Un hilo espera a que se cierre la entrada mientras otro carga numpy. En Windows, si ese hilo se queda leyendo, el
+        otro no vuelve nunca: la canción bajaba entera y se quedaba ahí para siempre."""
+        code = ("import os, sys, threading, time; sys.path.insert(0, %r); from surge_voice import links_child as c; "
+                "t = threading.Thread(target=c._until_closed, daemon=True); t.start(); time.sleep(0.4); "
+                "os.fstat(0); import numpy; print('sigue', flush=True); t.join(20); print('cerrada', not t.is_alive(), flush=True); os._exit(0)"
+                % os.path.dirname(HERE))
+        p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.kill)
+        said = []
+        reader = threading.Thread(target=lambda: said.extend(p.stdout.readline().strip() for _ in range(1)), daemon=True)
+        reader.start()
+        reader.join(60)
+        self.assertEqual(said, [b"sigue"], "se ha quedado parado")
+        p.stdin.close()  # y en cuanto se cierra, se entera
+        self.assertEqual(p.stdout.readline().strip(), b"cerrada True")
+
+
 class BatchTest(unittest.TestCase):
     """El reparto de una tanda larga, sin red: links.download se sustituye por uno que solo apunta quién lo llama."""
 

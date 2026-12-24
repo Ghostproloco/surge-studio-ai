@@ -217,13 +217,20 @@ bool parseQuestion(const json& ev, AutoQuestion& out) {
     out.message = str(ev, "message");
     out.canContinue = flag(ev, "can_continue");
     out.usable = num(ev, "usable_seconds");
+    out.apart = num(ev, "apart_seconds");
+    out.noStems = flag(ev, "no_stems");
+    out.songs = flag(ev, "songs");
     out.megabytes = num(ev, "download_mb");
     for (const auto& s : list(ev, "speakers")) {
         AutoSpeaker a;
         a.id = str(s, "id"), a.seconds = num(s, "seconds"), a.tone = num(s, "tone_hz"), a.chosen = flag(s, "chosen_before");
+        a.audios = s.contains("audios") ? int(num(s, "audios")) : int(list(s, "sources").size());
         for (const auto& m : list(s, "samples")) a.samples.push_back({str(m, "path"), str(m, "title"), str(m, "at"), num(m, "seconds")});
         if (!a.id.empty()) out.speakers.push_back(std::move(a));
     }
+    // Lo normal es que casi todos sean de la misma persona: se quitan los que no, en vez de ir marcando uno a uno.
+    if (out.songs && !flag(ev, "answered") && std::none_of(out.speakers.begin(), out.speakers.end(), [](const AutoSpeaker& s) { return s.chosen; }))
+        for (auto& s : out.speakers) s.chosen = true;
     if (out.what != "speaker" && out.what != "more_audio" && out.what != "stems_model") out.what.clear();
     if (out.what == "speaker" && out.speakers.empty()) out.what.clear();
     return bool(out);
@@ -235,10 +242,10 @@ json questionToJson(const AutoQuestion& q) {
     for (const auto& s : q.speakers) {
         json m = json::array();
         for (const auto& x : s.samples) m.push_back({{"path", x.path}, {"title", x.title}, {"at", x.at}, {"seconds", x.seconds}});
-        sp.push_back({{"id", s.id}, {"seconds", s.seconds}, {"tone_hz", s.tone}, {"chosen_before", s.chosen}, {"samples", m}});
+        sp.push_back({{"id", s.id}, {"seconds", s.seconds}, {"tone_hz", s.tone}, {"chosen_before", s.chosen}, {"audios", s.audios}, {"samples", m}});
     }
     return {{"event", "need"}, {"what", q.what}, {"message", q.message}, {"can_continue", q.canContinue},
-            {"usable_seconds", q.usable}, {"download_mb", q.megabytes}, {"speakers", sp}};
+            {"usable_seconds", q.usable}, {"apart_seconds", q.apart}, {"no_stems", q.noStems}, {"songs", q.songs}, {"answered", true}, {"download_mb", q.megabytes}, {"speakers", sp}};
 }
 
 json speakerAnswer(const AutoQuestion& q) {

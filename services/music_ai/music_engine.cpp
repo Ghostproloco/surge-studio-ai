@@ -127,7 +127,6 @@ bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::P
         return false;
     }
     fs::create_directories(p.root, ec);
-    fs::remove(p.marker(), ec);  // si algo falla a medias, queda como no instalado
     const auto say = [&](int step, const std::string& what, double fraction) {
         if (onStep) onStep(step, what, fraction, "");
         return [&onStep, step, what, fraction](const std::string& line) {
@@ -135,17 +134,25 @@ bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::P
         };
     };
     if (!voice::ensureEnv(p, py, run, say(1, "Creando el entorno de Python aislado", 0.0), cancel, error)) return false;
-    const std::vector<std::string> pip = {"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--progress-bar", "off", "--only-binary=:all:"};
-    const auto packages = [&](const fs::path& list, bool alone, const voice::LineSink& line) {
-        std::vector<std::string> args = pip;
+    // pip lo baja todo antes de tocar nada: mientras baja, el motor que ya hubiera sigue entero y vale. Desde que empieza a cambiar
+    // paquetes, y hasta la comprobación final, queda como no instalado.
+    const auto packages = [&](const fs::path& list, bool alone, const std::string& what, double from, double to, double bytes) {
+        std::vector<std::string> args;
         if (alone) args.push_back("--no-deps");
         args.insert(args.end(), {"-r", pathToUtf8(list)});
-        if (voice::runEnvPython(p, run, args, line, cancel, error)) return true;
+        if (onStep) onStep(2, what, from, "");
+        voice::PipMeter meter(bytes);
+        const bool ok = voice::pipInstall(p, run, args, meter, [&](const std::string& line, double v) {
+            if (meter.installing()) fs::remove(p.marker(), ec);
+            if (onStep) onStep(2, what, from + (to - from) * v, line);
+        }, cancel, error);
+        if (ok) return fs::remove(p.marker(), ec), true;
         if (error != "Cancelado") error = "No se han podido instalar los paquetes. " + error;
         return false;
     };
-    if (!packages(torch, false, say(2, flavor == voice::Flavor::Cuda ? "Instalando PyTorch para tarjetas NVIDIA (unos 3 GB)" : "Instalando PyTorch", 0.02))) return false;
-    if (!packages(p.requirements, true, say(2, "Instalando lo que necesita la IA de música", 0.26))) return false;
+    const bool card = flavor == voice::Flavor::Cuda;
+    if (!packages(torch, false, card ? "Instalando PyTorch para tarjetas NVIDIA (unos 3 GB)" : "Instalando PyTorch", 0.02, 0.25, card ? 2.4e9 : 0.2e9)) return false;
+    if (!packages(p.requirements, true, "Instalando lo que necesita la IA de música", 0.26, 0.29, 0.06e9)) return false;
     say(3, "Bajando la IA de música", 0.3);
     if (!addModel(p, run, model, onStep, cancel, error)) return false;
 

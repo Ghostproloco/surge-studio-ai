@@ -423,7 +423,7 @@ def _publish(folder, base, sources, label=None):
 def _move(source, target, over=False):
     """Cambia de sitio sin copiar (es el mismo disco). over=False: si el nombre ya existe, FileExistsError. Se insiste un
     poco: el antivirus de Windows suele tener abierto un archivo recién escrito."""
-    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 3.0, None):
         try:
             return os.replace(source, target) if over else _move_new(source, target)
         except PermissionError:

@@ -26,6 +26,7 @@ import contextlib
 import gc
 import math
 import os
+import re
 import time
 
 import numpy as np
@@ -116,6 +117,14 @@ def _save(path, obj):
     replace(tmp, path)
 
 
+def card_precision(name, major):
+    """La precision con la que va mejor cada tarjeta. PyTorch dice que hay bf16 tambien cuando solo lo imita: en una RTX 20
+    entrenaria mucho mas despacio. Esas, fp16. Las GTX 16 dan resultados rotos (NaN) con fp16: ahi, fp32."""
+    if major >= 8:  # RTX 30 en adelante: bf16 de verdad
+        return "bf16"
+    return "fp16" if re.search(r"\b(RTX|TITAN|Tesla|V100|T4)\b", name, re.I) else "fp32"
+
+
 class Amp:
     """Precision mixta. dtype None = fp32 (sin cambios). En CUDA, fp16 usa GradScaler; bf16 no lo necesita.
     En CPU se admite bf16 (sirve para probar esta ruta sin GPU)."""
@@ -125,7 +134,8 @@ class Amp:
         self.dtype = None
         if precision == "auto":
             if self.device_type == "cuda":
-                precision = "bf16" if torch.cuda.is_bf16_supported() else "fp16"
+                card = torch.cuda.get_device_properties(0)
+                precision = card_precision(card.name, card.major)
             else:
                 precision = "fp32"
         if precision == "fp16":
@@ -256,7 +266,9 @@ def train_step(G, D, optG, optD, cfg, batch, accum=1, amp=None, state=None):
             state["d_done"] = True
             state["loss_disc"] = ld
             state["rngs"] = rngs
-        rngs = state.get("rngs") or [None] * len(chunks)
+        rngs = state.get("rngs") or []
+        if len(rngs) != len(chunks):  # el lote se ha partido en mas trozos entre medias: los de antes ya no casan
+            rngs = [None] * len(chunks)
         optG.zero_grad()
         sums = [0.0, 0.0, 0.0, 0.0]
         for c, rs in zip(chunks, rngs):
@@ -478,6 +490,14 @@ def run(req, on_step, on_epoch, pretrained=None):
             "ema": ema.state() if ema else None,
         })
 
+    told = []
+
+    def busy(e):
+        """Otro programa tiene cogido un archivo: por eso no se para un entrenamiento de horas. Se guarda en la vuelta que viene."""
+        if not told:
+            told.append(1)
+            notice("%s Mientras tanto se sigue entrenando, y se vuelve a intentar en la próxima vuelta." % e)
+
     def judge_epoch(epoch, entry):
         """Nota de la epoca con la media movil; si es la mejor hasta ahora, se guarda aparte y se deja una muestra."""
         judge.load_state_dict(ema.shadow)
@@ -485,12 +505,16 @@ def run(req, on_step, on_epoch, pretrained=None):
         entry["val_conv"] = round(score, 5)
         better = not st["best_epoch"] or score < st["best"] * (1 - MIN_GAIN)
         if better:
-            st["best"], st["best_epoch"] = score, epoch
-            _save(best_path, {"G": {k: v.half() if v.is_floating_point() else v for k, v in judge.state_dict().items()
-                                    if not k.startswith("enc_q.")},
-                              "config": cfg["model"], "sample_rate": fl["sample_rate"], "epoch": epoch, "score": score,
-                              "step": st["global_step"]})
-            write_preview(judge, data, judge_ids, cfg, device, os.path.join(ck_dir, PREVIEW), seed)
+            try:
+                _save(best_path, {"G": {k: v.half() if v.is_floating_point() else v for k, v in judge.state_dict().items()
+                                        if not k.startswith("enc_q.")},
+                                  "config": cfg["model"], "sample_rate": fl["sample_rate"], "epoch": epoch, "score": score,
+                                  "step": st["global_step"]})
+                st["best"], st["best_epoch"] = score, epoch
+                write_preview(judge, data, judge_ids, cfg, device, os.path.join(ck_dir, PREVIEW), seed)
+            except PermissionError as e:
+                better = st["best_epoch"] == epoch
+                busy(e)
         entry["best"], entry["best_epoch"], entry["val_start"] = better, st["best_epoch"], round(st["start"], 5)
 
     steps = math.ceil(len(train_ids) / batch)
@@ -564,13 +588,19 @@ def run(req, on_step, on_epoch, pretrained=None):
             if epoch >= floor_epochs and epoch - st["best_epoch"] >= wait:
                 st["stopped"] = entry["stopped"] = True
         on_epoch(entry)
-        last = epoch == epochs or st["stopped"]
+        last, kept = epoch == epochs or st["stopped"], False
         if epoch % save_every == 0 or last:
-            save()
+            try:
+                save()
+                kept = True
+            except PermissionError as e:
+                if last:
+                    raise
+                busy(e)
         if st["stopped"]:
             break
         if pause_file and os.path.exists(pause_file):
-            if not (epoch % save_every == 0 or last):
+            if not kept:
                 save()
             try:
                 os.remove(pause_file)

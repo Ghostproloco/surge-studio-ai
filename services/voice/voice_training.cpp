@@ -38,7 +38,7 @@ bool loadTraining(const fs::path& dir, Training& out, std::string& error) {
 }
 
 bool createTraining(const fs::path& root, const std::string& name, const std::string& creator,
-                    const std::string& sampleRate, const json& consent, Training& out, std::string& error) {
+                    const std::string& sampleRate, const json& consent, Training& out, std::string& error, const std::vector<fs::path>& others) {
     if (sampleRate != "40k" && sampleRate != "48k" && sampleRate != "32k") {
         error = "Frecuencia no admitida";
         return false;
@@ -54,7 +54,9 @@ bool createTraining(const fs::path& root, const std::string& name, const std::st
         error = "No se pudo crear " + pathToUtf8(root) + ": " + ec.message();
         return false;
     }
-    const fs::path dir = uniquePath(root / pathFromUtf8(clean));
+    fs::path dir = uniquePath(root / pathFromUtf8(clean));
+    for (int n = 2; std::any_of(others.begin(), others.end(), [&](const fs::path& o) { return fs::exists(o / dir.filename(), ec); }); ++n)
+        dir = uniquePath(root / pathFromUtf8(clean + " (" + std::to_string(n) + ")"));
     for (const char* sub : {"fuentes", "checkpoints", "export"}) {
         fs::create_directories(dir / sub, ec);
         if (ec) {
@@ -78,17 +80,19 @@ bool createTraining(const fs::path& root, const std::string& name, const std::st
     return saveTraining(out, error);
 }
 
-std::vector<Training> listTrainings(const fs::path& root) {
+std::vector<Training> listTrainings(const std::vector<fs::path>& roots) {
     std::vector<std::pair<fs::file_time_type, Training>> found;
     std::error_code ec;
-    if (!fs::is_directory(root, ec)) return {};
-    for (auto& e : fs::directory_iterator(root, ec)) {
-        if (!e.is_directory(ec)) continue;
-        Training t;
-        std::string err;
-        if (!loadTraining(e.path(), t, err)) continue;
-        auto when = fs::last_write_time(e.path() / kTrainingFile, ec);
-        found.emplace_back(when, std::move(t));
+    for (size_t i = 0; i < roots.size(); ++i) {
+        if (!fs::is_directory(roots[i], ec) || std::find(roots.begin(), roots.begin() + std::ptrdiff_t(i), roots[i]) != roots.begin() + std::ptrdiff_t(i)) continue;
+        for (auto& e : fs::directory_iterator(roots[i], ec)) {
+            if (!e.is_directory(ec)) continue;
+            Training t;
+            std::string err;
+            if (!loadTraining(e.path(), t, err)) continue;
+            auto when = fs::last_write_time(e.path() / kTrainingFile, ec);
+            found.emplace_back(when, std::move(t));
+        }
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     std::vector<Training> out;

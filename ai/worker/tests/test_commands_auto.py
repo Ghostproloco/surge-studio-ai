@@ -90,6 +90,32 @@ class CronometroTest(unittest.TestCase):
             self.assertEqual(len(veces), 2)
 
 
+class TarjetaTest(unittest.TestCase):
+    def test_el_lote_no_crece_con_la_tarjeta(self):
+        """Las vueltas son las mismas: con un lote de 16 se darian la cuarta parte de los pasos."""
+        for libre, lote in ((2000, 2), (5000, 4), (11000, 4), (24000, 4)):
+            t = commands_auto.WorkerTools(voice_worker, {})
+            t._device = "cuda"
+            with mock.patch.object(voice_worker, "gpu_info", lambda libre=libre: {"recommended_batch": voice_worker.recommend_batch(libre)}):
+                self.assertEqual(t.default_batch(), lote)
+
+    def test_si_no_cabe_en_la_tarjeta_se_sigue_con_el_procesador(self):
+        dicho, donde = [], []
+        t = commands_auto.WorkerTools(voice_worker, {})
+        t._device = "cuda"
+
+        def mide(batch, sr):
+            donde.append(t.device)
+            if t.device == "cuda":
+                raise torch.OutOfMemoryError("CUDA out of memory. Tried to allocate 20.00 MiB")
+            return {"step": 1.0}
+
+        with mock.patch.object(t, "_time_training", mide), mock.patch.object(t, "emit", lambda **k: dicho.append(k)):
+            self.assertEqual(t.time_training(4, "40k"), {"step": 1.0})
+        self.assertEqual((donde, t.req["device"]), (["cuda", "cpu"], "cpu"))
+        self.assertIn("no tiene memoria para entrenar", dicho[-1]["message"])
+
+
 class CapaTest(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()

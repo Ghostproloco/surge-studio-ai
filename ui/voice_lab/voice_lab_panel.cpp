@@ -42,6 +42,22 @@ void App::voiceRefreshInstall() {
     voiceEnsurePaths();
     vl_.install = voice::readInstallState(vl_.paths);
     vl_.installRead = true;
+#ifdef _WIN32   // en los demás hay un solo motor, que ya sabe usar la tarjeta
+    const auto cards = listGpuAdapters();
+    vl_.hasCard = voice::cudaFlavorAvailable(vl_.paths) && std::any_of(cards.begin(), cards.end(), [](const GpuAdapter& g) { return isNvidia(g) && !tooOldForCuda(g.name); });
+#endif
+}
+
+bool App::voiceOnlyCpu() const { return vl_.hasCard && vl_.install.installed && vl_.install.flavor != "cuda" && !vl_.installing; }
+
+void App::voiceAskCard() {
+    vl_.installCuda = vl_.flavorChosen = true;
+    if (voiceTrainingNow()) {
+        vl_.cardAfterPause = true;
+        voiceAutoPause();
+        return void(toast("En cuanto se pause se instala el motor de tu tarjeta. Lo hecho no se pierde.", kGreen, 8));
+    }
+    voiceAskInstall("entrenar");
 }
 
 voice::ComputePrefs App::voiceCompute() const {
@@ -101,7 +117,9 @@ void App::voiceAskInstall(const char* after) {
 }
 
 void App::voiceStartInstall() {
-    if (vl_.installing || vl_.converting || voiceTrainingNow() || !vl_.python.usable()) return;
+    if (voiceTrainingNow()) return void(toast("Hay un entrenamiento en marcha: páusalo, instala el motor y dale a seguir. Lo hecho no se pierde.", kYellow, 9));
+    if (vl_.converting) return void(toast("Espera a que termine la conversión.", kYellow, 6));
+    if (vl_.installing || !vl_.python.usable()) return;
     voiceEnsurePaths();
     vl_.installing = true;
     vl_.installError.clear();
@@ -114,6 +132,9 @@ void App::voiceStartInstall() {
     const std::string flavor = vl_.installCuda ? "cuda" : "cpu";
     jobs_.submit("Instalando el motor de voz", [this, prog, cancel, paths, py, flavor](Job& job) -> std::function<void()> {
         std::string err;
+        const ProgressMirror mirror([&] {   // al cerrar SURGE no se espera a que pip diga algo
+            if (job.cancel.load()) cancel->store(true);
+        });
         const bool ok = voice::installEngine(
             paths, py, voiceui::processRunner(),
             [&](int step, const std::string& text, double frac, const std::string& line) {
@@ -127,12 +148,15 @@ void App::voiceStartInstall() {
             },
             cancel.get(), err, flavor);
         job.progress.store(1.0);
-        return [this, ok, err]() {
+        return [this, ok, err, flavor]() {
             vl_.installing = false;
             vl_.hwChecked = false;
             voiceRefreshInstall();
             const std::string after = std::exchange(vl_.afterInstall, {});
-            if (ok) {
+            if (ok && flavor == "cuda" && vl_.install.device != "cuda") {
+                toast("El motor está puesto, pero tu NVIDIA no se puede usar con el controlador que tienes: actualízalo en nvidia.com y reinicia. Mientras tanto irá con el procesador, mucho más despacio.", kYellow, 20);
+                if (!after.empty()) vl_.wantTab = after;
+            } else if (ok) {
                 toast(after == "entrenar" ? "Motor de voz instalado. Ya puedes darle a «Entrenar la voz»." : "Motor de voz instalado. Elige un modelo y un clip para convertir.", kGreen, 8);
                 if (!after.empty()) vl_.wantTab = after;
             } else {
@@ -220,7 +244,7 @@ static void computeSection(App& app) {
             st.voicePrecision = precKeys[prec];
             changed = true;
         }
-        ImGui::SetItemTooltip("Automática: precisión mixta en GPU (bf16 si la tarjeta la admite, si no fp16) y fp32 en CPU.\n"
+        ImGui::SetItemTooltip("Automática: la que mejor le va a cada tarjeta: bf16 en las RTX 30 y posteriores, fp16 en las RTX 20 y fp32 en las GTX 16 y en CPU.\n"
                               "La precisión mixta gasta menos memoria y suele ir más rápido.");
         if (dev != 1) {
             label("Memoria de la GPU");

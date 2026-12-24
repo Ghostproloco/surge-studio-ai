@@ -69,6 +69,10 @@ public:
     int count(State s) const;
     double seconds() const;  // duración de todo lo que se sabe
 
+    // Lo que falta por bajar, para guardarlo, y su vuelta a la lista: listos para bajar, sin mirarlos otra vez.
+    nlohmann::json kept() const;
+    void restore(const nlohmann::json& saved);
+
     // Petición de links-get para esos enlaces, que pasan a «en espera».
     nlohmann::json request(const std::vector<std::string>& ids, const Rights& rights, const std::string& folder, int maxMinutes,
                            const std::string& cancelFile);

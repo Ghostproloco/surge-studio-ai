@@ -178,6 +178,40 @@ class SenalTest(unittest.TestCase):
         self.assertLess(clean.tonal_share(sa.ruido("rosa", 6, SR), SR), 0.1)
 
 
+class RitmoTest(unittest.TestCase):
+    """El trap y el reggaeton son casi todo bateria: no tienen notas, y se tomaban por ruido. Se entrenaba con el ritmo dentro."""
+
+    def bateria(self, segundos=5.8, bpm=95):
+        r, n = np.random.RandomState(3), int(segundos * SR)
+        y, paso = np.zeros(n), 60.0 / bpm / 4
+        for k in range(int(segundos / paso)):
+            a = int(k * paso * SR)
+            t = np.arange(min(n - a, int(0.12 * SR))) / SR
+            if k % 8 in (0, 3, 6):
+                y[a : a + len(t)] += np.sin(2 * np.pi * 55 * t) * np.exp(-t * 30)
+            if k % 8 == 4:
+                y[a : a + len(t)] += r.normal(size=len(t)) * np.exp(-t * 40) * 0.6
+            y[a : a + len(t)] += r.normal(size=len(t)) * np.exp(-t * 150) * 0.15
+        return y
+
+    def test_la_bateria_lleva_pulso_y_el_ruido_no(self):
+        r, n = np.random.RandomState(1), int(5.8 * SR)
+        for bpm in (72, 95, 140):
+            self.assertGreater(clean.beat(self.bateria(bpm=bpm), SR), 0.6)
+        golpes = np.zeros(n)
+        golpes[r.randint(0, n, 40)] = 1.0
+        for ruido in (r.normal(size=n), np.convolve(golpes, r.normal(size=600) * np.exp(-np.linspace(0, 6, 600)), mode="same"), np.cumsum(r.normal(size=n)) * 0.01):
+            self.assertLess(clean.beat(ruido, SR), clean.MUSIC_BEAT)
+        self.assertEqual(clean.beat(np.zeros(n), SR), 0.0)
+        self.assertEqual(clean.beat(np.zeros(100), SR), 0.0)
+
+    def test_se_separa_aunque_no_haya_notas(self):
+        self.assertTrue(clean.is_music({"accomp_db": 3.0, "tonal": 0.1, "beat": 0.75}))
+        self.assertFalse(clean.is_music({"accomp_db": 3.0, "tonal": 0.1, "beat": 0.3}))   # ruido fuerte
+        self.assertFalse(clean.is_music({"accomp_db": -40.0, "tonal": 0.1, "beat": 0.9}))  # lo que se escapa de una voz sola
+        self.assertTrue(clean.is_music({"accomp_db": -20.0, "tonal": 0.4}))                # de un estado guardado antes
+
+
 class FuenteTest(Temporal):
     def test_por_tramos_da_lo_mismo_que_entero(self):
         for sr in (22050, 44100, 48000, 88200, 96000):

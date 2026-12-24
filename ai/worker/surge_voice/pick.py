@@ -27,6 +27,7 @@ PRE, POST = 0.15, 0.20              # aire a cada lado: ahi estan el ataque de l
 MIN_SECONDS = 1.0                   # el preparador del dataset tira los trozos con menos de 0,6 s de sonido
 Q = vf.N_CEPS
 
+SONG_DB = -12.0  # con la musica por encima de esto respecto a la voz es una cancion, y no alguien hablando con musica de fondo
 F0_BINS = 25  # histograma de tonos cada 2 semitonos desde 60 Hz, para elegir con variedad
 
 
@@ -160,12 +161,18 @@ def measure_phrase(ft, a, b, floor=0.0):
 # -------------------------------------------------------------------- nota
 def judge(p):
     """Nota, etiqueta y motivo de una frase a partir de sus medidas. Se llama tambien al final, cuando ya se sabe
-    como suele sonar esa persona (para reconocer un grito)."""
+    como suele sonar esa persona (para reconocer un grito).
+
+    En una cancion la musica suena tan fuerte como la voz, y la voz lleva reverb, delay y dobles: es lo normal, y quitada la
+    musica sirve. Ahi todo eso resta menos (con las cuentas de una entrevista se tiraban dos tercios de la voz de ocho
+    canciones corrientes, y la mitad de ellas no daba ni una frase). El orden es el mismo: lo mas limpio va primero."""
     cuts = []  # (puntos que resta, motivo)
     ratio = p["voiced"] / max(p["active"], 0.05)
     if p["active"] < 0.3 or p["level_db"] < -65:
         return 0, OUT, "Casi no hay voz."
     m = p.get("music_db")
+    song = bool(p.get("song"))
+    wet = 0.5 if song else 1.0  # lo que pesan el eco y los dobles
     if m is not None and m > 12:
         return 0, OUT, "Es música, no voz."
     if p["seconds"] < MIN_SECONDS or p["active"] < 0.6:
@@ -183,7 +190,7 @@ def judge(p):
         if c > 0:
             cuts.append((min(60.0, c), "Tenía demasiado ruido de fondo." if c > 30 else "Tenía algo de ruido de fondo."))
     if m is not None and m > -22:
-        c = (m + 22) * 1.7
+        c = (m + 22) * (0.8 if song else 1.7)
         what = ("Había mucho ruido debajo.", "El ruido tapa la voz.") if p.get("noisy") else ("Tenía música debajo.", "La música tapa la voz.")
         cuts.append((min(65.0, c), what[1] if m > -2 else what[0]))
     if p.get("clip", 0.0) > 0.05:
@@ -191,13 +198,13 @@ def judge(p):
     e = p.get("echo_db")
     echo = e is not None and e > -16.5
     if echo and p["overlap"] >= 0.7:  # la cola de una sala grande se parece a otra voz: ahi no se puede acusar a nadie
-        cuts.append((45, "Suena con mucho eco."))
+        cuts.append((45 * wet, "Suena con mucho eco."))
     elif echo:
-        cuts.append((min(26.0, 8 + (e + 16.5) * 3.2), "Suena con eco."))
+        cuts.append((min(26.0, 8 + (e + 16.5) * 3.2) * wet, "Suena con eco."))
     elif p["overlap"] >= 0.9:
-        cuts.append((60, "Suenan dos voces a la vez."))
+        cuts.append((60 * wet, "Suenan dos voces a la vez."))
     elif p["overlap"] >= 0.7:
-        cuts.append((35, "Puede que suenen dos voces a la vez."))
+        cuts.append((35 * wet, "Puede que suenen dos voces a la vez."))
     if p.get("shout"):
         cuts.append((35, "Es un grito."))
     score = int(round(max(0.0, 100.0 - sum(c for c, _ in cuts))))
@@ -233,8 +240,12 @@ def phrases_of_block(y, sr, start, snr_db=None, music_env=None, clip_env=None, e
         if clip_env is not None:
             seg = clip_env[int((start + a) / 0.05) : max(int((start + a) / 0.05) + 1, int(math.ceil((start + b) / 0.05)))]
             p["clip"] = round(float((seg > 0).mean()), 3) if len(seg) else 0.0
-        p["score"], p["label"], p["why"] = judge(p)
         out.append(p)
+    levels = [p["music_db"] for p in out if "music_db" in p]
+    song = bool(levels) and not noisy and float(np.median(levels)) > SONG_DB
+    for p in out:
+        p["song"] = song
+        p["score"], p["label"], p["why"] = judge(p)
     return out
 
 

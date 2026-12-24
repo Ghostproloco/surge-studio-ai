@@ -25,7 +25,7 @@ import math
 
 import numpy as np
 import scipy.fft as sfft
-from scipy import ndimage, special
+from scipy import ndimage, signal, special
 
 from .resample import resample
 from .wavstream import WavReader
@@ -43,6 +43,7 @@ SEPARATE_NOISE_SNR = 15.0  # con ruido mas fuerte que esto, separar la voz limpi
 
 MUSIC_DB = -38.0           # musica: lo que no es voz queda por encima de esto (dB respecto a la voz)...
 MUSIC_TONAL = 0.20         # ... y ademas tiene notas (parte armonica del acompanamiento)
+MUSIC_BEAT, BEAT_DB = 0.5, -25.0  # o lleva un pulso: el trap y el reggaeton son casi todo bateria. Medido: ritmos 0,7-0,9; ruidos hasta 0,45
 ACCOMP_FLOOR = -48.0       # un bloque con pausas mas calladas que esto no lleva musica debajo
 ECHO_DB = -16.5            # parte de la voz que se predice con lo que sono antes: seca -37..-20, sala > -16
 ECHO_STRONG_DB = -12.0
@@ -431,7 +432,30 @@ def tonal_share(x, sr):
     return float(t.sum() / (e.sum() + 1e-20))
 
 
-def music_in_pauses(x, sr):
+def beat(x, sr):
+    """De 0 a 1, cuanto se repite el patron de golpes. La musica con bateria apenas tiene notas (0,1-0,16) y se tomaba por ruido:
+    se le pasaba el reductor y se entrenaba con el ritmo dentro. El trafico, la lluvia, los aplausos o un teclado no llevan
+    compas. Se miran las subidas de tres bandas (bombo, caja, platos) cada 10 ms, y si vuelven a caer a la misma distancia."""
+    n, best = int(round(0.010 * sr)), 0.0
+    if len(x) < 250 * n:
+        return 0.0
+    for kind, f in (("lowpass", 160.0), ("bandpass", (160.0, 2500.0)), ("highpass", 4000.0)):
+        if np.max(f) >= 0.45 * sr:  # un audio de telefono no llega a los platos
+            continue
+        y = signal.sosfilt(signal.butter(2, f, kind, fs=sr, output="sos"), x.astype(np.float64)) ** 2
+        e = y[: len(y) // n * n].reshape(-1, n).mean(axis=1)
+        d = np.maximum(np.diff(np.log(e + 1e-3 * e.mean() + 1e-12)), 0.0)
+        d = np.convolve(d, np.hanning(5) / 2.0, mode="same")
+        d -= d.mean()
+        if d.std() < 1e-9:
+            continue
+        a = signal.fftconvolve(d, d[::-1])[len(d) - 1 :]
+        a = a / a[0] * len(d) / np.arange(len(d), 0, -1)
+        best = max(best, float(a[20:130].max()))  # de 0,2 a 1,3 s: de semicorchea a dos negras
+    return min(1.0, best)
+
+
+def music_in_pauses(x, sr, limit=MUSIC_DB):
     """Hay musica debajo? Para cuando no se puede separar la voz: se mira solo el 5 % mas callado del trozo (20 s o mas).
     Si ahi sigue sonando algo y son notas, es musica: alguien que canta solo tambien calla para respirar."""
     e, t = _notes(x, sr)
@@ -440,7 +464,7 @@ def music_in_pauses(x, sr):
         return False
     quiet = e <= np.percentile(e, 5)
     level = db(e[quiet].mean() / e[e > top * 1e-3].mean())
-    return bool(level > MUSIC_DB and t[quiet].sum() >= 0.6 * e[quiet].sum())
+    return bool(level > limit and t[quiet].sum() >= 0.6 * e[quiet].sum())
 
 
 def split_voice(x, sr, separator):
@@ -452,16 +476,16 @@ def split_voice(x, sr, separator):
 
 
 def music_probe(x, sr, separator):
-    """Mide un trozo: {"accomp_db": lo que no es voz respecto a la voz, "tonal": parte con notas, "voice_db"}."""
+    """Mide un trozo: {"accomp_db": lo que no es voz respecto a la voz, "tonal": parte con notas, "beat": si lleva pulso, "voice_db"}."""
     voc, acc, _ = split_voice(x, sr, separator)
     ev, ea = envelope(voc, sr), envelope(acc, sr)
     act = active_power(ev)
-    return {"accomp_db": round(db(ea.mean() / max(act, 1e-20)), 1), "tonal": round(tonal_share(acc, sr), 3),
+    return {"accomp_db": round(db(ea.mean() / max(act, 1e-20)), 1), "tonal": round(tonal_share(acc, sr), 3), "beat": round(beat(acc, sr), 3),
             "voice_db": round(db(act), 1), "mix_db": round(db(envelope(x.mean(axis=0), sr).mean()), 1)}, voc
 
 
 def is_music(p, limit=MUSIC_DB):
-    return p["accomp_db"] > limit and p["tonal"] >= MUSIC_TONAL
+    return p["accomp_db"] > limit and (p["tonal"] >= MUSIC_TONAL or (p["accomp_db"] > BEAT_DB and p.get("beat", 0.0) >= MUSIC_BEAT))
 
 
 def is_only_music(p):
@@ -679,7 +703,7 @@ def analyze(src, separator=None, music="auto", progress=lambda v: None, cancelle
             progress(0.5 + 0.4 * (i + 1) / len(spots))
             if i == 0 and not is_music(p, limit) and not is_only_music(p):
                 break  # donde mas fondo hay no hay musica: no hace falta mirar mas
-    elif separator is None and music == "auto":
+    elif separator is None and music in ("auto", "yes"):
         rep["music_left"] = any(music_in_pauses(piece(t, 20.0).mean(axis=0), src.sr) for t in probe_spots(env, 20.0)[:3])
     hits = [p for p in probes if is_music(p, limit) or is_only_music(p)]
     if probes:
@@ -756,9 +780,9 @@ def make_plan(rep, music="auto", noise="auto", echo="auto", separator=True, sepa
             notes.append("Tiene música fuerte: se separa la voz.")
         else:
             notes.append("Tiene música de fondo: se separa la voz.")
-    elif music == "yes":
+    elif music == "yes" and not rep.get("music_left"):
         notes.append("No se puede quitar la música: falta el modelo de separación.")
-    elif music == "auto" and rep.get("music_left"):
+    elif music in ("auto", "yes") and rep.get("music_left"):  # aunque se haya pedido: con ella dentro la voz saldria con musica
         plan["music_left"] = True
         notes.append("Parece que lleva música y no se puede quitar: falta el modelo de separación. Solo se usan las partes sin música.")
     if rep.get("hum") and noise != "no":

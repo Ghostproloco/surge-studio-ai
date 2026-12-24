@@ -217,8 +217,9 @@ bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<st
         offline = offline || has("connection broken by") || has("Retrying (Retry(") || has("ProxyError") || has("CERTIFICATE_VERIFY_FAILED");
         full = full || has("No space left") || has("Errno 28") || has("WinError 112");
         denied = denied || has("Errno 13") || has("WinError 5]") || has("WinError 32]");
-        if (!line.empty()) last = line;
-        if (onLine) onLine(last);
+        const bool meter = line.rfind("Progress ", 0) == 0;
+        if (!line.empty() && !meter) last = line;
+        if (onLine) onLine(meter ? line : last);
     }, cancel, code, 0);
     if (ran && code == 0) return true;
     error = (cancel && cancel->load()) ? "Cancelado"
@@ -226,6 +227,42 @@ bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<st
             : offline ? "No se ha podido conectar con pypi.org. Comprueba internet y vuelve a intentarlo."
             : denied  ? "El sistema no deja escribir en la carpeta del " + p.who + ". Cierra otras ventanas de SURGE y vuelve a intentarlo."
                       : last;
+    return false;
+}
+
+bool PipMeter::read(const std::string& line) {
+    installing_ = installing_ || line.rfind("Installing collected packages", 0) == 0;
+    long long got = 0, of = 0;
+    if (std::sscanf(line.c_str(), "Progress %lld of %lld", &got, &of) != 2) return false;
+    if (double(got) < now_) before_ += now_;   // empieza otro paquete
+    now_ = double(got), size_ = double(of);
+    return true;
+}
+
+double PipMeter::fraction() const { return installing_ ? 1.0 : std::min(1.0, (before_ + now_) / std::max(1.0, expected_)); }
+
+std::string PipMeter::text() const {
+    const auto mb = [](double bytes) {
+        std::string s = std::to_string(static_cast<long long>(bytes / 1e6 + 0.5));
+        for (int i = int(s.size()) - 3; i > 0; i -= 3) s.insert(size_t(i), ".");
+        return s;
+    };
+    return "Bajando " + mb(now_) + (size_ > 0 ? " de " + mb(size_) : std::string()) + " MB";
+}
+
+bool pipInstall(const Paths& p, const ProcessRunner& run, const std::vector<std::string>& args, PipMeter& meter,
+                const std::function<void(const std::string&, double)>& onLine, const std::atomic<bool>* cancel, std::string& error) {
+    bool old = false;   // un pip de antes de la 24.1 no sabe contar por donde va
+    for (const char* bar : {"raw", "off"}) {
+        std::vector<std::string> all = {"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--progress-bar", bar, "--only-binary=:all:"};
+        all.insert(all.end(), args.begin(), args.end());
+        if (runEnvPython(p, run, all, [&](const std::string& line) {
+                old = old || line.find("invalid choice: 'raw'") != std::string::npos;
+                const bool counts = meter.read(line);
+                if (onLine) onLine(counts ? meter.text() : line, meter.fraction());
+            }, cancel, error)) return true;
+        if (!old) return false;
+    }
     return false;
 }
 
@@ -244,7 +281,6 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
         return false;
     }
     fs::create_directories(p.root, ec);
-    fs::remove(p.marker(), ec);  // si algo falla a medias, queda como no instalado
     auto keepLast = [&](int step, const std::string& text, double frac) {
         return [&, step, text, frac](const std::string& line) {
             if (onStep) onStep(step, text, frac, line);
@@ -261,12 +297,18 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
         const std::string t = flavor == Flavor::Cuda ? "Instalando PyTorch para GPU NVIDIA y paquetes de audio (descarga muy grande)"
                                                      : "Instalando PyTorch y paquetes de audio (descarga grande)";
         if (onStep) onStep(2, t, 0.05, "");
-        if (!runEnvPython(p, run, {"-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
-                                   "--only-binary=:all:", "-r", pathToUtf8(reqFile)},
-                          keepLast(2, t, 0.05), cancel, error)) {
+        PipMeter meter(flavor == Flavor::Cuda ? 2.4e9 : 0.25e9);
+        // pip lo baja todo antes de tocar nada: mientras baja, el motor que ya hubiera sigue entero y vale. Desde que empieza a
+        // cambiar paquetes, y hasta la comprobacion final, queda como no instalado.
+        const bool ok = pipInstall(p, run, {"-r", pathToUtf8(reqFile)}, meter, [&](const std::string& line, double v) {
+            if (meter.installing()) fs::remove(p.marker(), ec);
+            if (onStep) onStep(2, t, 0.05 + 0.5 * v, line);
+        }, cancel, error);
+        if (!ok) {
             if (error != "Cancelado") error = "No se han podido instalar los paquetes. " + error;
             return false;
         }
+        fs::remove(p.marker(), ec);
     }
     // 3. Modelos base (HuBERT y RMVPE) con huella SHA-256 verificada.
     {

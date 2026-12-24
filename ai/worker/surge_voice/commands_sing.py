@@ -390,12 +390,7 @@ class Voice:
         if index is None and not path:
             return None
         try:
-            if index is None:
-                import faiss
-
-                with open(path, "rb") as f:  # lo abre Python: faiss, en Windows, puede no entender las rutas con tildes
-                    index = faiss.read_index(faiss.PyCallbackIOReader(f.read))
-            index = Index(index=index)
+            index = Index(path, index)
         except Exception as e:
             if no_memory(e):
                 raise

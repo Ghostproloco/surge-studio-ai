@@ -205,6 +205,30 @@ std::vector<std::string> List::pending() const {
     return out;
 }
 
+json List::kept() const {
+    json out = json::array();
+    for (const auto& l : links)
+        if (l.pending() || (l.busy() && l.state != State::Looking)) out.push_back({{"url", l.url}, {"key", l.key}, {"site", l.site}, {"title", l.title}, {"seconds", l.seconds}});
+        else if (l.isList() || l.state == State::Looking) out.push_back({{"url", l.url}, {"look", true}});   // aún no se sabe qué hay dentro
+    return out;
+}
+
+void List::restore(const json& saved) {
+    if (!saved.is_array()) return;
+    for (const auto& j : saved) {
+        Link l;
+        l.url = j.is_string() ? j.get<std::string>() : text(j, "url");
+        if (l.url.empty() || (j.is_object() && flag(j, "look", false))) continue;
+        l.key = text(j, "key");
+        if (l.key.empty()) l.key = l.url;
+        if (std::any_of(links.begin(), links.end(), [&](const Link& o) { return o.key == l.key; })) continue;
+        l.id = "g" + std::to_string(++next_);
+        l.site = text(j, "site"), l.title = text(j, "title"), l.seconds = number(j, "seconds");
+        l.state = State::Ready;
+        links.push_back(std::move(l));
+    }
+}
+
 int List::count(State s) const {
     return int(std::count_if(links.begin(), links.end(), [&](const Link& l) { return l.state == s; }));
 }

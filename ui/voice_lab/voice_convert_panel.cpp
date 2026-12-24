@@ -631,6 +631,7 @@ static void settingsColumn(App& app, const std::vector<App::VoiceTake>& takes) {
         ImGui::TextDisabled("Un clip, %s de voz.", formatTime(secs).c_str());
     else
         dimText("%d clips, %s de voz. Todos con el mismo tono, en una pista nueva.", int(takes.size()), formatTime(secs).c_str());
+    if (secs == 0 || secs > 20) dimText("Tiene que ser la voz sola. Si lleva música, sepárala antes: clic derecho en el clip, «Separar pistas».");
     ImGui::Spacing();
 
     title("Estilo");

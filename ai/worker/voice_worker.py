@@ -125,11 +125,28 @@ def pick_device(pref):
                          "Elige CPU o Automático.")
     if pref in ("auto", "mps") and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
         return "mps"
+    if pref == "auto" and torch.version.cuda and nvidia_driver():  # hay tarjeta y motor para ella, y aun asi no se puede usar
+        notice("Tu tarjeta NVIDIA no se puede usar con el controlador que tienes puesto, así que se usa el procesador, que tarda mucho más. "
+               "Actualiza el controlador en nvidia.com, reinicia el ordenador y dale a seguir: lo hecho no se pierde.")
     return "cpu"
 
 
 def notice(message):
     emit(event="notice", message=message)
+
+
+def _has_music(audio, sr):
+    """Una cancion entera en vez de la voz sola. Se mira medio minuto del centro: basta, y no retrasa una conversion corta."""
+    from surge_voice.clean import music_in_pauses
+
+    x = audio.mean(axis=1) if audio.ndim == 2 else audio
+    half = int(15 * sr)
+    mid = len(x) // 2
+    try:
+        # Mas exigente que al limpiar: la voz ya separada de una cancion, con su reverb y su delay, no puede saltar (12 de 18 lo hacian).
+        return music_in_pauses(x[max(0, mid - half) : mid + half].astype("float64"), sr, limit=-22.0)
+    except Exception:  # noqa: BLE001 - es solo un aviso
+        return False
 
 
 def nvidia_driver():
@@ -169,7 +186,7 @@ def gpu_info():
         return info
     p = torch.cuda.get_device_properties(0)
     info.update(count=torch.cuda.device_count(), name=p.name, capability="%d.%d" % (p.major, p.minor),
-                vram_total_mb=int(p.total_memory // 2**20), bf16=bool(torch.cuda.is_bf16_supported()))
+                vram_total_mb=int(p.total_memory // 2**20), bf16=p.major >= 8)  # de verdad: is_bf16_supported() cuenta tambien las que lo imitan
     ok, why = gpu_supported()
     info["supported"] = ok
     if not ok:
@@ -338,9 +355,9 @@ def cmd_inspect(req):
     idx = req.get("index") or ""
     if idx and emb_index is None:
         try:
-            import faiss
+            from surge_voice.surgevoice import read_index_file
 
-            info["index"] = _index_info(faiss.read_index(idx), info["version"])
+            info["index"] = _index_info(read_index_file(idx), info["version"])
         except Exception as e:
             info["index"] = {"error": str(e)[:200]}
     emit(event="result", **info)
@@ -468,7 +485,7 @@ def cmd_convert(req):
     voice = _voice_range(req, man)
     if info["f0"] and not voice and any(r.get("transpose") in ("auto", "auto_free") for r in items):
         notice("Este modelo no dice en qué registro se entrenó: no se cambia el tono. Puedes ajustarlo a mano.")
-    done = []
+    done, warned = [], []
     total = float(sum(_wav_seconds(r["input"]) for r in items)) or 1.0
 
     def run_on(dev):
@@ -480,6 +497,10 @@ def cmd_convert(req):
             if old is None:
                 audio, sr = read_wav(r["input"])
                 sec = len(audio) / sr
+                if sec > 20.0 and not warned and _has_music(audio, sr):
+                    warned.append(1)
+                    notice("Esta toma parece llevar música debajo, y así la voz sale mal. Sepárala antes: clic derecho en el clip, «Separar pistas», "
+                           "y convierte solo la voz.")
                 old = conv.prepare(audio, sr, info["f0"], _natural(r),
                                    lambda v: progress("Escuchando la entonación", 0.02 + 0.23 * (before + v * sec) / total))
                 old["key"] = key
@@ -655,7 +676,7 @@ def cmd_export(req):
 
     from surge_voice import trainer
     from surge_voice.dataset import QUIET, read_filelist, voice_range
-    from surge_voice.surgevoice import build_index, index_to_bytes, write_surgevoice
+    from surge_voice.surgevoice import build_index, index_to_bytes, write_index_file, write_surgevoice
     from surge_voice.train_model import CONFIGS
 
     run_dir = req["run_dir"]
@@ -686,10 +707,8 @@ def cmd_export(req):
         pth = os.path.join(exp, safe + ".pth")
         torch.save({"weight": weights, "config": cfg, "info": info, "sr": sr_name, "f0": 1, "version": "v2"}, pth + ".tmp")
         replace(pth + ".tmp", pth)
-        import faiss
-
         idx_path = os.path.join(exp, "added_IVF%d_Flat_nprobe_1_%s_v2.index" % (n_ivf, safe))
-        faiss.write_index(index, idx_path)
+        write_index_file(idx_path, index)
     last = hist[-1] if hist else {}
     rep = fl.get("report", {})
     manifest = {

@@ -97,6 +97,9 @@ fs::path defaultDocumentsDirectory();
 // Carpeta local (no itinerante) del motor de Voice Lab: entorno de Python y
 // modelos base, varios GB.
 fs::path voiceEngineDirectory();
+// Donde se entrenan las voces. En Windows, fuera de Documentos: muchas veces es una carpeta de OneDrive, que subiria gigas a la nube y,
+// mientras los sube, no deja cambiar los archivos. Las voces terminadas si van a Documentos.
+fs::path trainingsDirectory();
 fs::path musicEngineDirectory();  // y la de la IA de musica, aparte: quitar una no toca la otra
 bool loadSettings(Settings& s, std::string& error);
 std::string settingsText(const Settings& s);  // lo que se guarda, para saber si algo ha cambiado

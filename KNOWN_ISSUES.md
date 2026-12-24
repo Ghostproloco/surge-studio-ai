@@ -206,11 +206,12 @@
 ## Voces, importación y edición (1.10.0-alpha.1)
 145. Nadie ha escuchado todavía las voces nuevas: las mejoras están medidas con señales propias (`docs/VOICE_LAB.md`), no con oídos.
 146. El modo natural sube unos 2 cents el error de tono al cantar. El estilo «Clásico» sigue siendo el RVC de siempre.
-147. Entrenar en CPU son horas. Los tiempos con una tarjeta NVIDIA no se han podido medir.
+147. Entrenar en CPU son horas. Los tiempos con una tarjeta NVIDIA no se han podido medir. El recorrido entero (canción con música, limpiar, elegir, entrenar, guardar y convertir) está probado con el Python de Windows en Wine y con el procesador; con una tarjeta de verdad, no.
 148. Separar personas por el sonido de su voz falla con dos voces muy parecidas o con mucha música: por eso pregunta y deja escuchar muestras.
      Medido con señales de prueba: dos personas del mismo sexo se juntan sin avisar en el 5 % de los casos con audio limpio y el 12 % con ruido y otro vídeo; cuando hablan dos a la vez, se cuela cerca de la mitad de esas frases.
+     En canciones no puede saber si dos grupos de frases son la misma persona en otro tono o una colaboración (medido con tres cantantes de un banco público: las distancias se solapan del todo). Vienen todos marcados y decide la persona, de oído.
      Pausar mientras se separa la música puede tardar unos 20 segundos (cancelar es inmediato). El tiempo que anuncia al principio se queda largo a propósito.
-149. Audio desde enlaces: sin probar con YouTube de verdad ni en Windows. YouTube cambia cada pocas semanas y puede dejar de funcionar hasta actualizar la herramienta (`docs/LINKS.md`).
+149. Audio desde enlaces: en un Windows real bajaba la canción entera y se quedaba parado al abrirla (arreglado en la 1.14; repetido y comprobado con el Python de Windows en Wine, contra un servidor propio). Falta confirmarlo en Windows real de principio a fin. YouTube cambia cada pocas semanas y puede dejar de funcionar hasta actualizar la herramienta (`docs/LINKS.md`).
 150. M4A, OGG, WMA y vídeos se abren con lo que trae Windows; sin probar allí. En Linux hacen falta las herramientas de enlaces.
 151. Al poner el primer efecto en una pista que mezcla clips mono y estéreo, los clips mono suben 3 dB: sin efectos cada clip usa su ley de panorama y con efectos la pista entera usa la de estéreo. Viene de la 1.0
      y no se ha cambiado para no alterar las canciones ya mezcladas.

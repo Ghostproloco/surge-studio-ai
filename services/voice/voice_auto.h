@@ -96,6 +96,7 @@ struct AutoSpeaker {
     };
     std::string id;
     double seconds = 0, tone = 0;
+    int audios = 0;  // en cuántos suena
     bool chosen = false;
     std::vector<Sample> samples;
 };
@@ -104,7 +105,10 @@ struct AutoQuestion {
     std::string message;
     std::vector<AutoSpeaker> speakers;
     bool canContinue = false;  // more_audio: se puede seguir con lo que hay
+    bool songs = false;        // speaker: son canciones, y una misma persona sale en varios grupos: vienen todos marcados
     double usable = 0;         // more_audio: segundos que sirven
+    double apart = 0;          // more_audio: los que se han dejado fuera por la voz que se eligió
+    bool noStems = false;      // more_audio: se dijo de seguir sin quitar la música
     double megabytes = 0;      // stems_model: lo que ocupa la descarga
     explicit operator bool() const { return !what.empty(); }
 };

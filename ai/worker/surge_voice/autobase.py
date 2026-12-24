@@ -37,7 +37,13 @@ def no_memory(e):
     palabras. LiteRT (la voz guía), con las suyas."""
     t = str(e).lower()
     return isinstance(e, MemoryError) or any(x in t for x in (
-        "can't allocate memory", "not enough memory", "failed with error '12'", "xnnpack"))
+        "can't allocate memory", "not enough memory", "failed with error '12'", "xnnpack", "out of memory"))
+
+
+def card_failed(e):
+    """Ha fallado la tarjeta grafica (o su controlador), no el audio. Despues de esto no vuelve a ir hasta empezar de nuevo."""
+    t = str(e).lower()  # solo los errores de PyTorch: los de archivos llevan su nombre, y hay canciones que se llaman «Que me sacuda»
+    return isinstance(e, RuntimeError) and any(x in t for x in ("cuda", "cudnn", "cufft", "cublas")) and "out of memory" not in t
 
 
 # ------------------------------------------------------------------- textos
@@ -153,14 +159,47 @@ def consent_for_model(c):
 
 # -------------------------------------------------------------- en el disco
 def replace(tmp, path):
-    for i in range(20):
+    """Pone tmp en el sitio de path. En Windows no se puede si otro programa lo tiene abierto: el antivirus, un instante;
+    OneDrive, lo que tarde en subirlo. Se insiste, y se prueba tambien la forma nueva, que si puede con quien solo lee."""
+    for i in range(40):
         try:
             os.replace(tmp, path)
             return
-        except PermissionError:  # en Windows un antivirus puede tener el archivo abierto un instante
-            if i == 19:
-                raise
+        except PermissionError as e:
+            if os.name == "nt" and _swap_open(tmp, path):
+                return
+            if i == 39:
+                raise PermissionError("Otro programa tiene abierto «%s» y no deja guardarlo. Si esa carpeta es de OneDrive, "
+                                      "pausa la sincronización y dale a seguir." % os.path.basename(path)) from e
             time.sleep(0.1)
+
+
+def _swap_open(tmp, path):
+    """El cambio con la semantica de POSIX (Windows 10 de 2016 en adelante). True si ha podido."""
+    import ctypes
+
+    try:
+        k = ctypes.WinDLL("kernel32")
+        k.CreateFileW.restype = ctypes.c_void_p
+        k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p]
+        k.SetFileInformationByHandle.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        name = os.path.abspath(path)
+        size = len(name.encode("utf-16-le"))
+
+        class Rename(ctypes.Structure):  # FILE_RENAME_INFO
+            _fields_ = [("flags", ctypes.c_ulong), ("root", ctypes.c_void_p), ("size", ctypes.c_ulong), ("name", ctypes.c_wchar * (size // 2 + 1))]
+
+        h = k.CreateFileW(tmp, 0x00110000, 7, None, 3, 0, None)  # DELETE y SYNCHRONIZE; compartido; tiene que existir
+        if h in (None, ctypes.c_void_p(-1).value):
+            return False
+        try:
+            what = Rename(3, None, size, name)  # cambiar el que haya, aunque este abierto
+            return bool(k.SetFileInformationByHandle(h, 22, ctypes.byref(what), ctypes.sizeof(what)))
+        finally:
+            k.CloseHandle(h)
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 def free_path(path):

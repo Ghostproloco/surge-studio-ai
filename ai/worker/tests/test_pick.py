@@ -87,7 +87,28 @@ class FrasesTest(unittest.TestCase):
         nota = lambda db: np.mean([p["score"] for p in pick.phrases_of_block(v, SR, 0.0, 45.0, np.full(400, 10 ** ((-23 + db) / 10)))])
         n = [nota(db) for db in (-40, -15, -5, 5)]
         self.assertEqual(n, sorted(n, reverse=True))
-        self.assertGreater(n[0] - n[-1], 30)
+        self.assertGreater(n[0] - n[-1], 20)
+
+    def test_una_cancion_no_es_una_entrevista(self):
+        """La voz de una cancion corriente (musica tan fuerte como ella, reverb y dobles) sirve; esas mismas medidas en una
+        entrevista, no. Asi se tiraban dos tercios de la voz de ocho canciones."""
+        for m in (0.0, 3.0, 6.0):
+            self.assertNotEqual(frase(song=True, music_db=m, echo_db=-14.0)["label"], pick.OUT)
+            self.assertNotEqual(frase(song=True, music_db=m, overlap=0.95)["label"], pick.OUT)
+            self.assertLess(frase(music_db=m, noisy=True)["score"], frase(song=True, music_db=m)["score"] - 15)  # eso era ruido
+        self.assertEqual(frase(overlap=0.95)["label"], pick.OUT)
+        self.assertEqual(frase(music_db=-18.0, overlap=0.95)["label"], pick.OUT)  # dos hablando con musiquita de fondo
+        self.assertEqual(frase(song=True, music_db=2.0)["label"], pick.GOOD)
+        self.assertEqual(frase(song=True, music_db=14.0)["label"], pick.OUT)  # ahi ya no hay voz
+        # Se sabe por lo fuerte que suena la musica en el trozo.
+        v, _ = sa.voz(20, SR, semilla=7)
+        for db, es in ((3.0, True), (-20.0, False)):
+            ps = pick.phrases_of_block(v, SR, 0.0, 45.0, np.full(400, 10 ** ((-23 + db) / 10)))
+            self.assertEqual({p["song"] for p in ps}, {es})
+        self.assertFalse(any(p["song"] for p in pick.phrases_of_block(v, SR, 0.0, 45.0, np.full(400, 10 ** (-2.0)), noisy=True)))
+        # Y se sigue prefiriendo lo mas limpio.
+        n = [frase(song=True, music_db=m, echo_db=e, overlap=o)["score"] for m, e, o in ((-10.0, None, 0.1), (3.0, None, 0.1), (3.0, -14.0, 0.1), (3.0, -14.0, 0.95))]
+        self.assertEqual(n, sorted(n, reverse=True))
 
     def test_motivos_con_palabras(self):
         self.assertEqual(frase()["label"], pick.GOOD)

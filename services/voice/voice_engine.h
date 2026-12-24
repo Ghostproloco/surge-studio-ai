@@ -100,6 +100,23 @@ bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, 
 bool runEnvPython(const Paths& p, const ProcessRunner& run, const std::vector<std::string>& args, const LineSink& onLine,
                   const std::atomic<bool>* cancel, std::string& error);
 
+// Lo que lleva bajado pip ("Progress 123 of 456", en bytes), sumando los paquetes anteriores.
+class PipMeter {
+public:
+    explicit PipMeter(double expectedBytes) : expected_(expectedBytes) {}
+    bool read(const std::string& line);              // false: esa linea no habla de eso
+    double fraction() const;                         // 0..1 de lo que se espera bajar
+    std::string text() const;                        // "Bajando 1.230 de 2.300 MB"
+    bool installing() const { return installing_; }  // ya no baja: esta cambiando los paquetes que hubiera
+
+private:
+    double expected_, before_ = 0, now_ = 0, size_ = 0;
+    bool installing_ = false;
+};
+// pip install en ese entorno. 'onLine' recibe la linea que ensenar y por donde va (0..1).
+bool pipInstall(const Paths& p, const ProcessRunner& run, const std::vector<std::string>& args, PipMeter& meter,
+                const std::function<void(const std::string& line, double fraction)>& onLine, const std::atomic<bool>* cancel, std::string& error);
+
 // Instala o repara el motor: entorno virtual, paquetes fijados (solo binarios)
 // y modelos base verificados. 'onStep' recibe el paso (1..4), su texto y la
 // ultima linea de salida. Bloquea: llamar desde un trabajo en segundo plano.

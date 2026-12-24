@@ -119,7 +119,8 @@ Pestaña **Entrenar** de Voice Lab (solo escritorio). Todo se hace en el equipo;
    declaración de permiso.
 
 ### Carpeta de cada entrenamiento
-`Documentos/SURGE STUDIO AI/Entrenamientos de voz/<Nombre>/`: `entrenamiento.json` (datos,
+`%LOCALAPPDATA%\SURGERAPS\SurgeStudioAI\Entrenamientos de voz\<Nombre>\` en Windows (fuera de Documentos: suele ser
+una carpeta de OneDrive) y `SURGE STUDIO AI/Entrenamientos de voz/<Nombre>/` en Linux: `entrenamiento.json` (datos,
 fuentes, informe, parámetros, historial por época, exportaciones), `fuentes/`, `dataset/`
 (`0_gt` a la frecuencia del modelo, `1_16k`, `2a_f0`, `2b_f0nsf`, `3_feature768`,
 `dataset.json`), `checkpoints/latest.pt` (unos 1,3 GB: pesos de G y D en 32 bits más el
@@ -188,9 +189,10 @@ huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetens
 ## GPU NVIDIA (1.1.0-alpha.1, en desarrollo)
 - **Detección**: la pantalla de inicio lista las tarjetas (DXGI en Windows). En Voice Lab, con el motor instalado,
   "Volver a detectar" pregunta al trabajador (`hw`): CUDA sí/no, nombre, VRAM, controlador (`nvidia-smi`), capacidad
-  y lote recomendado según la VRAM (<4 GB → 2, <6 → 4, <8 → 6, <12 → 8, <16 → 12, más → 16).
-- **Ajustes**: dispositivo Automático / CPU / GPU NVIDIA; precisión al entrenar Automática (en GPU, BF16 si la tarjeta lo admite y si no FP16;
-  en CPU, FP32), FP32, FP16 (solo GPU), BF16; VRAM máxima (10–100 %, `set_per_process_memory_fraction`). Se aplican a
+  y lote recomendado según la VRAM (<4 GB → 2, <6 → 4, <8 → 6, <12 → 8, <16 → 12, más → 16). En el entrenamiento guiado,
+  como mucho 4: las vueltas son fijas, y con un lote mayor se darían menos pasos y la voz aprendería menos.
+- **Ajustes**: dispositivo Automático / CPU / GPU NVIDIA; precisión al entrenar Automática (BF16 en las RTX 30 y posteriores, FP16 en las
+  RTX 20, FP32 en las GTX 16 y en CPU: PyTorch dice que hay BF16 también donde solo lo imita), FP32, FP16 (solo GPU), BF16; VRAM máxima (10–100 %, `set_per_process_memory_fraction`). Se aplican a
   convertir, preparar el dataset, entrenar y separar. Pedir GPU sin GPU da un error claro (no pasa a CPU a escondidas).
 - **Falta de memoria (OOM)** al entrenar: se libera memoria, se duplica la acumulación de gradiente (mismo lote
   efectivo, trozos más pequeños) y se sigue, como mucho 3 veces, con un aviso en pantalla cada vez. Si no basta,
@@ -292,7 +294,12 @@ Pestaña **Entrenar** (la de siempre sigue en «Manual»). Orden `auto` del trab
 | La mejor | 40 min | 150 |
 
 - Antes de empezar dice **cuánto va a tardar en ese ordenador** y lo corrige sobre la marcha. En CPU son horas; con una NVIDIA, mucho menos (sin medir: no hay una aquí).
-- **Pregunta** solo si hay varias personas, si falta voz (menos de 3 minutos) o si hay que bajar el separador.
+- **Pregunta** solo si hay varias personas, si falta voz (menos de 3 minutos) o si hay que bajar el separador (esto, antes de empezar).
+- **Hay música** si lo que queda al quitar la voz tiene notas o lleva pulso (1.14): con trap y reggaetón, casi todo batería, las notas no bastan. Medido con el
+  separador de verdad: ritmos, 0,7 a 0,9; tráfico, lluvia, aplausos, teclado o gente, hasta 0,45; el corte está en 0,5.
+- **Con canciones** (1.14) la nota de cada frase cuenta con lo normal en una mezcla: música tan fuerte como la voz, reverb y dobles restan menos que en una
+  entrevista, y va primero lo más limpio. Las frases de un mismo cantante salen en varios grupos según el tono y la mezcla, y no hay forma de distinguir eso de una
+  colaboración: se limpia todo lo que haga falta, se pregunta una sola vez y vienen todos marcados, para quitar los que no sean.
 - Se puede pausar, cerrar el programa y seguir otro día; añadir o quitar audios y cambiar la calidad. Solo se repite lo que cambia.
 - **Una voz ya terminada** se puede mejorar en la misma carpeta:
 

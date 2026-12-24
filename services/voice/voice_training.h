@@ -35,12 +35,14 @@ struct Training {
 
 // Crea la carpeta (nombre limpio y unico) y su entrenamiento.json.
 // sampleRate: "40k" | "48k" | "32k".
+// 'others': otras carpetas donde tampoco puede estar ya ese nombre (de él sale el de la voz terminada, y se pisarían).
 bool createTraining(const fs::path& root, const std::string& name, const std::string& creator,
-                    const std::string& sampleRate, const nlohmann::json& consent, Training& out, std::string& error);
+                    const std::string& sampleRate, const nlohmann::json& consent, Training& out, std::string& error, const std::vector<fs::path>& others = {});
 bool loadTraining(const fs::path& dir, Training& out, std::string& error);
 bool saveTraining(const Training& t, std::string& error);
 // Entrenamientos de la carpeta raiz, mas recientes primero.
-std::vector<Training> listTrainings(const fs::path& root);
+std::vector<Training> listTrainings(const std::vector<fs::path>& roots);
+inline std::vector<Training> listTrainings(const fs::path& root) { return listTrainings(std::vector<fs::path>{root}); }
 
 fs::path sourcesDir(const Training& t);
 fs::path pauseFile(const Training& t);

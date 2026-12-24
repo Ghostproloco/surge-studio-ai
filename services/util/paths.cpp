@@ -28,12 +28,19 @@ std::string pathToUtf8(const fs::path& p) {
 
 bool replaceFileAtomic(const fs::path& tmp, const fs::path& target, std::string& error) {
 #ifdef _WIN32
-    if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        error = "No se pudo reemplazar el archivo (código " + std::to_string(GetLastError()) + ")";
+    // El antivirus, el buscador de Windows u OneDrive abren un instante lo recién escrito, y entonces Windows no deja cambiarlo: se insiste.
+    for (int i = 0;; ++i) {
+        if (MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        const DWORD code = GetLastError();
+        const bool busy = code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION;
+        if (busy && i < 20) {
+            Sleep(100);
+            continue;
+        }
+        error = busy ? "Otro programa tiene abierto el archivo y no deja guardarlo (código " + std::to_string(code) + ")"
+                     : "No se pudo reemplazar el archivo (código " + std::to_string(code) + ")";
         return false;
     }
-    return true;
 #else
     std::error_code ec;
     fs::rename(tmp, target, ec);

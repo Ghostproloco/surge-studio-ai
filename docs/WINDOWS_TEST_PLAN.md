@@ -169,6 +169,9 @@ pero las pruebas deben hacerse sobre copias.
    vuelve a preguntar, y al lado de la voz hay un archivo acabado en `.permiso.txt` con el mensaje entero y sus tildes.
 6. Sin el motor instalado (1.14): el botón grande es «Instalar el motor de voz». Con una NVIDIA de la GTX 16 en adelante tiene que venir marcada «GPU NVIDIA», y al acabar
    se vuelve a «Entrenar».
+7. **Con canciones normales, no con voz sola** (1.14): cinco o más enlaces tuyos o con permiso. Tienen que bajar enteras (antes se quedaban paradas al 100 %), preguntar una sola vez
+   qué voces son de otra persona, con todas marcadas, y decir al final con cuántos minutos se ha entrenado. Anótalo.
+8. Con una NVIDIA y el motor del procesador puesto: la pestaña «Entrenar» lo avisa en amarillo y su botón pone el otro.
 
 ### Audio desde enlaces (1.10)
 

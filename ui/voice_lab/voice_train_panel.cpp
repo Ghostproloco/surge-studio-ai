@@ -6,6 +6,8 @@
 // informe de minutos utiles) -> entrenar con progreso real, pausa y
 // reanudacion -> exportar .surgevoice a "Modelos de voz".
 // Todo corre en este equipo; nada se envia a ningun servidor.
+#include <SDL.h>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -33,7 +35,7 @@ using json = nlohmann::json;
 
 static const char* kRates[] = {"40k", "48k", "32k"};
 
-static fs::path trainRoot() { return voice::trainingsRoot(defaultDocumentsDirectory()); }
+static fs::path trainRoot() { return trainingsDirectory(); }
 
 static voice::ProcessRunner trainRunner() {
     return [](const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine,
@@ -58,7 +60,7 @@ static void saveMeta(App& app) {
 }
 
 void App::voiceTrainRefresh() {
-    vt_.list = voice::listTrainings(trainRoot());
+    vt_.list = voice::listTrainings({trainRoot(), voice::trainingsRoot(defaultDocumentsDirectory())});  // hasta la 1.13 iban a Documentos
     vt_.listed = true;
     if (vt_.hasCur) return;
     for (const auto& t : vt_.list)
@@ -477,7 +479,11 @@ void App::voiceTrainShutdown() {
     // Al cerrar la aplicacion: pausa limpia (termina el paso y guarda).
     std::string err;
     writeFileAtomic(voice::pauseFile(vt_.cur), "pausa", err);
-    for (int i = 0; i < 1200 && vt_.running->load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    SDL_SetWindowTitle(window_, "Guardando el entrenamiento para poder seguir otro día...");
+    for (int i = 0; i < 1200 && vt_.running->load(); ++i) {
+        SDL_PumpEvents();   // si no, Windows la da por colgada y ofrece matarla
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     voiceTrainDrainEpochs();
     if (auto prog = vt_.prog) {
         std::lock_guard<std::mutex> lk(prog->m);

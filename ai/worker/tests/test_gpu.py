@@ -50,6 +50,13 @@ class AccumTest(unittest.TestCase):
         D = train_model.MultiPeriodDiscriminator()
         return G, D
 
+    def test_precision_de_cada_tarjeta(self):
+        """bf16 solo donde es de verdad: en una RTX 20 PyTorch lo imita y va mucho mas lento. Las GTX 16, fp32: con fp16 dan NaN."""
+        for name, major, want in (("NVIDIA GeForce RTX 5070 Ti", 12, "bf16"), ("NVIDIA GeForce RTX 4060 Laptop GPU", 8, "bf16"), ("NVIDIA GeForce RTX 3050", 8, "bf16"),
+                                  ("NVIDIA GeForce RTX 2060 SUPER", 7, "fp16"), ("NVIDIA TITAN RTX", 7, "fp16"), ("Tesla T4", 7, "fp16"),
+                                  ("NVIDIA GeForce GTX 1660 Ti", 7, "fp32"), ("NVIDIA GeForce GTX 1650", 7, "fp32"), ("NVIDIA T400 4GB", 7, "fp32")):
+            self.assertEqual(trainer.card_precision(name, major), want, name)
+
     def test_rng_replay_gives_same_forward(self):
         """La fase 2 (generador) recalcula cada trozo con el mismo estado aleatorio que la fase 1."""
         with tempfile.TemporaryDirectory() as d:

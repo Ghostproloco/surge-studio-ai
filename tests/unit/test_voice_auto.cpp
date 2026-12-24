@@ -188,6 +188,14 @@ TEST(voz_guiada_preguntas_y_respuestas) {
     CHECK(q.canContinue && q.usable == 120 && q.speakers.empty());
     CHECK(parseQuestion(json::parse(R"({"event":"need","what":"stems_model","message":"Hace falta descargar...","download_mb":80})"), q) && q.megabytes == 80);
     CHECK(!parseQuestion(json::parse(R"({"event":"need","what":"otra cosa"})"), q) && !q);
+    // Con canciones vienen todas marcadas, para quitar las que no; y lo que se quita sigue quitado al volver a abrir.
+    CHECK(parseQuestion(json::parse(R"({"event":"need","what":"speaker","songs":true,"message":"x","speakers":[{"id":"A","seconds":90,"sources":["1","2"]},{"id":"B","seconds":40,"sources":["3"]}]})"), q));
+    CHECK(q.songs && q.speakers[0].chosen && q.speakers[1].chosen && q.speakers[0].audios == 2);
+    q.speakers[0].chosen = q.speakers[1].chosen = false;
+    CHECK(parseQuestion(json::parse(questionToJson(q).dump()), r) && r.songs && !r.speakers[0].chosen && !r.speakers[1].chosen && r.speakers[0].audios == 2);
+    // Falta voz por algo que se contestó antes.
+    CHECK(parseQuestion(json::parse(R"({"event":"need","what":"more_audio","message":"x","usable_seconds":50,"apart_seconds":300,"no_stems":true})"), q));
+    CHECK(q.apart == 300 && q.noStems && !q.canContinue);
     CHECK(!parseQuestion(json::parse(R"({"event":"need","what":"speaker","speakers":[]})"), q) && !parseQuestion(json(), q));
     CHECK(questionToJson(AutoQuestion{}).is_null());
 }

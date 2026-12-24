@@ -76,9 +76,9 @@ class Index:
 
     def __init__(self, path=None, index=None):
         if index is None:
-            import faiss  # solo si se usa un indice
+            from .surgevoice import read_index_file  # solo si se usa un indice
 
-            index = faiss.read_index(path)
+            index = read_index_file(path)
         self.index = index
         self.big = self.index.reconstruct_n(0, self.index.ntotal)
         self.dim = self.index.d

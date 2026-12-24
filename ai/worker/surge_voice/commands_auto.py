@@ -107,8 +107,10 @@ class WorkerTools:
 
     def default_batch(self):
         if self._batch is None:
+            # Nunca mas de 4, aunque la tarjeta pueda: las vueltas son las mismas, asi que con un lote de 16 se darian la cuarta
+            # parte de los pasos y la voz se quedaria a medio aprender justo en los ordenadores buenos.
             info = self.w.gpu_info() if self.device == "cuda" else {}
-            self._batch = info.get("recommended_batch") or self.w.recommend_batch(None)
+            self._batch = min(4, info.get("recommended_batch") or 4)
         return self._batch
 
     def _try_gpu(self, run):
@@ -153,9 +155,9 @@ class WorkerTools:
         return self._spec()[0]["size"] >> 20
 
     def stems_notice(self):
-        return ("Para quitar la música hace falta descargar una vez el modelo de separación HTDemucs (unos %d MB) del servidor "
-                "oficial de Demucs. Su código es libre (MIT), pero su autor dice que la licencia de los pesos no está clara. "
-                "Tu audio no se envía a ningún sitio. Si no quieres descargarlo, se puede seguir sin quitar la música." % self.stems_mb())
+        return ("Para quitar la música de tus canciones hay que bajar una sola vez lo que separa la voz (HTDemucs, unos %d MB, de su servidor "
+                "oficial). Tu audio no sale de este ordenador. Su código es libre (MIT); su autor avisa de que la licencia del modelo no está "
+                "clara del todo." % self.stems_mb())
 
     def allow_stems(self):
         self._stems_ok = bool(self.stems_dir)
@@ -264,6 +266,22 @@ class WorkerTools:
         return load, sec
 
     def time_training(self, batch, sr_name):
+        try:
+            return self._time_training(batch, sr_name)
+        except Exception as e:  # noqa: BLE001
+            if self.device != "cuda" or not self.w.is_oom(e):
+                raise
+            failed = str(e)
+        self.log("no cabe en la tarjeta: %s" % failed)
+        gc.collect()
+        from . import trainer
+
+        trainer.free_memory()
+        self._device = self.req["device"] = "cpu"
+        self.emit(event="notice", message="Tu tarjeta gráfica no tiene memoria para entrenar una voz: se usa el procesador, que tarda bastante más.")
+        return self._time_training(batch, sr_name)
+
+    def _time_training(self, batch, sr_name):
         """Pasos de verdad con el modelo y el lote que se van a usar (datos al azar). El primero no cuenta: incluye
         preparativos. Con dos basta si son lentos; si son rapidos se hacen unos pocos mas, porque uno suelto engana.
         Y una conversion, que es lo que el entrenador repite al final de cada vuelta con las frases reservadas."""

@@ -555,6 +555,8 @@ public:
         std::shared_ptr<VoiceProgress> prog;
         std::shared_ptr<std::atomic<bool>> cancel;
         bool confirmInstall = false, confirmUninstall = false;
+        bool hasCard = false;       // hay una NVIDIA que sirve (se mira al leer el motor instalado)
+        bool cardAfterPause = false;
         bool wantInstall = false;   // se ha pedido desde otra pestaña: en cuanto se sepa si hay Python, se enseña qué se baja
         bool flavorChosen = false;  // ya se ha decidido si el de la tarjeta o el del procesador
         std::string afterInstall;   // pestaña a la que volver al acabar
@@ -692,6 +694,7 @@ public:
         voice::AutoQuestion ask;
         nlohmann::json answer;   // respuesta para la próxima vez
         voice::AutoDone done;
+        Run startWhenKnown = Run::None;  // se ha dado a empezar y falta saber si las herramientas de enlaces están puestas
         bool finished = false, paused = false, confirmNew = false;
         std::string error;
         double pauseAt = -1;     // cuándo se pidió la pausa (-1 = no)
@@ -704,6 +707,8 @@ public:
         std::shared_ptr<std::atomic<bool>> stop, alive;
     } va_;
     bool voiceTrainingNow() const { return vt_.busy == "train" || va_.run != VoiceAuto::Run::None; }
+    bool voiceOnlyCpu() const;                         // hay una NVIDIA que sirve, y el motor puesto es el del procesador
+    void voiceAskCard();                               // poner el suyo; si se está entrenando, se pausa antes
     bool voiceEngineMissing() const { return !vl_.installing && (!vl_.install.installed || vl_.install.outdated); }
     void voiceAskInstall(const char* after);           // instalar el motor desde cualquier pestaña, y volver a ella
     std::string voiceAutoBlocked() const;               // por qué no se puede empezar ahora, o vacío

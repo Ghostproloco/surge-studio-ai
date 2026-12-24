@@ -88,6 +88,28 @@ TEST(enlaces_fallos_cancelar_y_reintentar) {
     CHECK(l.links.size() == 1 && l.find("p1:1") == nullptr);
 }
 
+TEST(enlaces_sin_bajar_vuelven_a_la_lista) {
+    links::List l;
+    l.apply(json::parse(kPasted), "p1");
+    l.apply(json::parse(R"({"event":"item","id":"1","state":"info","title":"Tema","seconds":204})"), "p1");
+    l.links[0].state = links::State::Failed, l.links[0].retry = "now";
+    const json kept = json::parse(l.kept().dump());
+    CHECK(kept.size() == l.links.size() && kept[0]["title"] == "Tema" && kept[1]["look"] == true);  // el segundo aún no se había mirado
+    links::List back;
+    back.restore(kept);
+    CHECK(back.links.size() == 1 && back.links[0].title == "Tema" && back.links[0].seconds == 204 && back.links[0].url == l.links[0].url);
+    CHECK(back.pending().size() == 1);  // se baja al darle a seguir, sin hacer nada más
+    CHECK(back.request(back.pending(), {1, true}, "/v", 180, "/c")["links"].size() == 1);
+    back.restore(kept);
+    CHECK(back.links.size() == 1);  // no se repite
+    // Lo ya bajado no se guarda, y como lo apuntaba la versión de prueba (solo la dirección) también vale.
+    back.links[0].state = links::State::Done;
+    CHECK(back.kept().empty());
+    links::List old;
+    old.restore(json::parse(R"(["https://www.youtube.com/watch?v=aaaaaaaaaaa", 3, ""])"));
+    CHECK(old.links.size() == 1 && old.pending().size() == 1);
+}
+
 TEST(enlaces_herramientas_y_tiempos) {
     const links::Tools t = links::parseTools(json::parse(R"({"ready":false,"missing":["yt-dlp"],"message":"Faltan","stale":true,
         "install_args":["-m","pip","install"],"update":{"available":true,"mb":3.2,"args":["-m"],"rollback_args":["-m","x"]}})"));

@@ -69,6 +69,14 @@ static fs::path engineDirectory(const char* windows, const char* other) {
 fs::path voiceEngineDirectory() { return engineDirectory("VoiceEngine", "voice-engine"); }
 fs::path musicEngineDirectory() { return engineDirectory("MusicEngine", "music-engine"); }
 
+fs::path trainingsDirectory() {
+#ifdef _WIN32
+    return engineDirectory("Entrenamientos de voz", "");
+#else
+    return defaultDocumentsDirectory() / "Entrenamientos de voz";
+#endif
+}
+
 fs::path defaultDocumentsDirectory() {
 #ifdef _WIN32
     fs::path d = knownFolder(FOLDERID_Documents);

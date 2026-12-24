@@ -209,6 +209,23 @@ def build_index(feats, seed=0):
     return index, n_ivf
 
 
+def read_index_file(path):
+    """El indice de un archivo. Lo abre Python y no faiss: en Windows, faiss no encuentra las rutas con tildes o enes."""
+    import faiss
+
+    with open(path, "rb") as f:
+        return faiss.read_index(faiss.PyCallbackIOReader(f.read))
+
+
+def write_index_file(path, index):
+    """Lo mismo al guardar: si no, el entrenamiento entero acababa en un error por llamarse la voz «Begoña»."""
+    import faiss
+
+    with open(path + ".tmp", "wb") as f:
+        faiss.write_index(index, faiss.PyCallbackIOWriter(f.write))
+    replace(path + ".tmp", path)
+
+
 def index_to_bytes(index):
     import faiss
 

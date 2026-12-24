@@ -568,7 +568,7 @@ void App::drawHome() {
         const SystemInfo si = querySystemInfo();
         row("CPU y RAM", std::to_string(si.cpuThreads) + " hilos, " + formatBytes(si.totalRamBytes), kText2);
         if (!platform::kIsWeb && !vl_.installRead) voiceRefreshInstall();
-        row("Voces (RVC)", vl_.install.installed ? std::string(vl_.install.flavor == "cuda" ? "Motor instalado, con tarjeta NVIDIA" : "Motor instalado, con el procesador") : "Sin instalar: se hace en Voice Lab", kText2);
+        row("Voces (RVC)", vl_.install.installed ? std::string(vl_.install.flavor != "cuda" ? "Motor instalado, con el procesador" : vl_.install.device == "cuda" ? "Motor instalado, con tarjeta NVIDIA" : "Motor para NVIDIA instalado, pero al ponerlo la tarjeta no respondía") : "Sin instalar: se hace en Voice Lab", kText2);
         if (beatui::ai::look(*this)) {
             const auto& ai = bt_->ai.state;
             row("IA de música", ai.installed ? ai.device == "cuda" ? "Instalada, con tarjeta NVIDIA" : "Instalada, con el procesador" : "Sin instalar: se hace en su ventana", kText2);

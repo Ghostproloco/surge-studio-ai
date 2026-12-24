@@ -294,8 +294,11 @@ class TestPipeline(unittest.TestCase):
         ix = faiss.IndexFlatL2(768)
         ix.add(data)
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "voz.index")
-            faiss.write_index(ix, p)
+            from surge_voice.surgevoice import write_index_file
+
+            p = os.path.join(d, "voz de Begoña.index")  # en Windows, faiss no sabe abrir una ruta con eñes por su cuenta
+            write_index_file(p, ix)
+            self.assertEqual(os.listdir(d), ["voz de Begoña.index"])
             index = pipeline.Index(p)
             q = torch.from_numpy(data[:10][None] + 1e-3)
             out = index.blend(q, 1.0)

@@ -20,6 +20,7 @@ from unittest import mock
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # con mas hilos, las matrices pequenas van mucho mas lentas
 
 import numpy as np  # noqa: E402
+import torch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -531,6 +532,76 @@ class PreguntasTest(Base):
         self.assertGreater(h.sep.tramos, 0)
 
 
+    def canciones(self, grupos):
+        """Como si todos los audios fueran canciones y al compararlas salieran esos grupos (uno por frase, por turno)."""
+        def reparte(ph):
+            for i, p in enumerate(p for p in ph if p["label"] != pick.OUT):
+                p["speaker"] = (p["src"] * 31 + p["block"] * 7 + p["i"]) % grupos
+            return True
+
+        for p in (mock.patch.object(pick, "group_speakers", reparte), mock.patch.object(autovoice.AutoVoice, "_songs", lambda s: True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_en_canciones_se_pregunta_una_vez_y_vienen_marcadas(self):
+        self.canciones(3)
+        r = self.corre(self.pide())
+        q = self.h.eventos[-1]
+        self.assertEqual((r["status"], q["what"], q["songs"]), ("need", "speaker", True))
+        self.assertIn("deja marcados todos los de Ana", q["message"])
+        self.assertTrue(self.vivo._clean_enough(False) or not self.vivo._order())  # ya se ha limpiado todo lo que hacia falta
+        r = self.corre(self.pide(answer={"speaker": [s["id"] for s in q["speakers"]], "more_audio": "continue"}))
+        self.assertEqual((r["status"], set(r["by_source"])), ("done", {"ana", "ana con musica"}))
+
+    def test_la_pregunta_se_acaba_aunque_haya_muchos_grupos(self):
+        """Los grupos que no caben en la lista tambien quedan apuntados. Antes parecian nuevos cada vez y se preguntaba sin fin."""
+        self.canciones(16)
+        with mock.patch.object(pick, "main_groups", lambda g, *a, **k: g):
+            self.assertEqual(self.corre(self.pide())["what"], "speaker")
+            q = self.h.eventos[-1]
+            self.assertEqual(len(q["speakers"]), 12)
+            ids = [s["id"] for s in q["speakers"]]
+            r = self.corre(self.pide(answer={"speaker": ids, "more_audio": "continue"}))
+            self.assertEqual(r["status"], "done")
+            self.assertEqual(len(self.estado()["speaker"]["chosen"]), 16)  # no ha quitado ninguna: las que no se veian tampoco sobran
+
+    def test_se_puede_volver_a_elegir_la_voz(self):
+        self.corre(self.pide(("ana", "leo"), answer=None))
+        leo = next(s["id"] for s in self.h.eventos[-1]["speakers"] if s["sources"] == ["leo"])
+        r = self.corre(self.pide(("ana", "leo"), answer={"speaker": [leo]}))
+        q = self.h.eventos[-1]
+        self.assertEqual((r["status"], q["what"]), ("need", "more_audio"))
+        self.assertGreater(q["apart_seconds"], 30)  # lo que se ha dejado fuera por lo que contesto
+        self.assertIn("Es la voz de otra persona", q["message"])
+        r = self.corre(self.pide(("ana", "leo"), answer={"speaker": "again"}))
+        self.assertEqual((r["status"], r["what"]), ("need", "speaker"))
+
+    def test_en_canciones_avisa_si_se_ha_quedado_fuera_mas_de_lo_que_se_usa(self):
+        """Marcar una sola de las varias en que sale una misma cantante deja fuera casi toda su voz: se dice, y se puede volver a elegir."""
+        self.canciones(3)
+        with mock.patch.multiple(autovoice, ASK_SECONDS=20.0, MIN_SECONDS=10.0):
+            self.corre(self.pide(answer=None))
+            uno = self.h.eventos[-1]["speakers"][0]["id"]
+            r = self.corre(self.pide(answer={"speaker": [uno]}))
+            q = self.h.eventos[-1]
+            self.assertEqual((r["status"], q["what"], q["can_continue"]), ("need", "more_audio", True))
+            self.assertGreater(q["apart_seconds"], q["usable_seconds"])
+            self.assertIn("vuelve a elegir", q["message"])
+            self.assertEqual(self.corre(self.pide(answer={"more_audio": "continue"}))["status"], "done")
+
+    def test_seguir_sin_quitar_la_musica_tiene_vuelta_atras(self):
+        h = Herramientas()
+        h.con_separador = h.separador_listo = False
+        r = self.corre(self.pide(("ana con musica",), answer={"stems_model": "skip"}), h)
+        self.assertEqual((r["status"], r["what"], h.eventos[-1]["no_stems"]), ("need", "more_audio", True))
+        h = Herramientas()
+        h.con_separador = h.separador_listo = False
+        self.assertEqual(self.corre(self.pide(("ana con musica",), answer=None), h)["what"], "stems_model")  # se vuelve a ofrecer
+        h = Herramientas()
+        h.con_separador = h.separador_listo = False
+        self.assertEqual(self.corre(self.pide(("ana con musica",), answer={"stems_model": "accept", "more_audio": "continue"}), h)["status"], "done")
+
+
 class PermisoTest(Base):
     def test_sin_permiso_no_se_abre_ni_un_audio(self):
         doc = os.path.join(self.t.name, "permiso.pdf")
@@ -667,6 +738,48 @@ class FallosTest(Base):
         self.assertEqual((self.h.cuenta["pasos"], self.cuenta_bloques), (0, Counter()))
 
 
+    def _con_la_limpieza_de_antes(self, **cambia):
+        s = self.estado()
+        del s["clean"]
+        s.update(cambia)
+        with open(os.path.join(self.d, "auto.json"), "w") as f:
+            json.dump(s, f)
+
+    def test_lo_limpiado_con_la_version_anterior_se_rehace(self):
+        """Una voz a medias que aun no se esta entrenando: se vuelve a limpiar con las cuentas de ahora."""
+        with mock.patch.object(autovoice, "CLEAN_VERSION", 1):
+            self.corre(self.pide(answer=None))  # se para a preguntar por el poco audio, con todo limpio
+        bloques = sum(self.cuenta_bloques.values())
+        self._con_la_limpieza_de_antes()
+        self.assertEqual(self.corre(self.pide())["status"], "done")
+        self.assertEqual(sum(self.cuenta_bloques.values()), bloques)
+
+    def test_un_entrenamiento_empezado_no_se_tira(self):
+        self.corre(self.pide())
+        self._con_la_limpieza_de_antes(trained=None, export=None)  # entrenando ya, sin haber acabado
+        self.assertEqual(self.corre(self.pide())["status"], "done")
+        self.assertEqual(self.cuenta_bloques, Counter())
+
+    def test_si_falla_la_tarjeta_no_se_culpa_al_audio(self):
+        h = Herramientas()
+
+        def rota(*a, **k):
+            raise RuntimeError("cuDNN error: CUDNN_STATUS_INTERNAL_ERROR")
+
+        h.sep = types.SimpleNamespace(separate=rota, tramos=0)
+        with self.assertRaises(UserError) as c:
+            self.corre(self.pide(), h)
+        self.assertIn("La tarjeta gráfica ha dejado de responder", str(c.exception))
+
+        self.assertFalse(autobase.card_failed(FileNotFoundError(2, "No existe", "Que me sacuda.wav")))
+        self.assertFalse(autobase.card_failed(torch.OutOfMemoryError("CUDA out of memory.")))
+
+    def test_a_la_tarjeta_le_falta_memoria(self):
+        with mock.patch.object(Herramientas, "train", side_effect=MemoryError("Sin memoria en la GPU incluso dividiendo el lote en 4 trozos.")), self.assertRaises(UserError) as c:
+            self.corre(self.pide())
+        self.assertIn("A la tarjeta gráfica le falta memoria", str(c.exception))
+
+
 class PiezasTest(unittest.TestCase):
     def test_tiempo_en_palabras(self):
         casos = [(5, False, "Queda menos de 1 minuto."), (60, False, "Queda alrededor de 1 minuto."), (240, False, "Quedan unos 4 minutos."), (740, False, "Quedan unos 10 minutos."),
@@ -692,7 +805,7 @@ class PiezasTest(unittest.TestCase):
 
     def test_la_nota_no_cambia_sin_subir_la_version(self):
         """Los bloques guardados llevan la nota dentro: si se cambian los umbrales hay que subir CLEAN_VERSION."""
-        self.assertEqual((autovoice.CLEAN_VERSION, pick.GOOD_AT, pick.REGULAR_AT), (1, 70, 45))
+        self.assertEqual((autovoice.CLEAN_VERSION, pick.GOOD_AT, pick.REGULAR_AT), (2, 70, 45))
 
 
 if __name__ == "__main__":

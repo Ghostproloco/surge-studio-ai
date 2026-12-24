@@ -35,12 +35,12 @@ import time
 import numpy as np
 
 from . import clean, pick
-from .autobase import (EngineError, Need, Paused, Stop, UserError, check_consent, clock, consent_for_model, eta_text, file_name, free_path, human_time,
+from .autobase import (card_failed, EngineError, Need, Paused, Stop, UserError, check_consent, clock, consent_for_model, eta_text, file_name, free_path, human_time,
                        key_of, minutes_text, no_memory, now_iso, only_one, read_json, replace, write_json)
 from .wavstream import WavError, WavReader, WavWriter, wav_info
 
 FORMAT = 1         # de auto.json
-CLEAN_VERSION = 1  # subirla si cambia la limpieza o la nota de las frases: obliga a rehacer los bloques
+CLEAN_VERSION = 2  # subirla si cambia la limpieza o la nota de las frases: obliga a rehacer los bloques. 2: las canciones se puntuan como canciones
 
 PHASES = (
     ("measure", "Midiendo tu ordenador"),
@@ -175,6 +175,11 @@ class AutoVoice:
             old = {}
         # Un audio que se quita de la lista se aparta, no se olvida: si vuelve, su limpieza sigue valiendo.
         known = {os.path.normcase(s["path"]): s for s in old.get("parked", []) + old.get("sources", [])}
+        # Con otra version de la limpieza se vuelve a escuchar y a limpiar. Si la voz ya se estaba entrenando con aquello, se acaba
+        # con ello: empezar de cero le costaria a la persona todo lo entrenado.
+        if old and old.get("clean", 1) != CLEAN_VERSION and not old.get("train") and not old.get("trained"):
+            for s in known.values():
+                self._unplan(s)
         used, errors = {s["n"] for s in known.values()}, {s["n"]: s.get("error") for s in known.values()}
         srcs = []
         for s in self._listed():
@@ -193,7 +198,7 @@ class AutoVoice:
         if not consents or consents[-1] != self.consent:
             consents.append(self.consent)
         fresh = {"spent": {}, "forecast": {}}
-        self.s = {"format": FORMAT, "name": self.name, "quality": self.quality, "sample_rate": self.sr_name, "consent": self.consent, "consents": consents,
+        self.s = {"format": FORMAT, "clean": CLEAN_VERSION, "name": self.name, "quality": self.quality, "sample_rate": self.sr_name, "consent": self.consent, "consents": consents,
                   "phase": "measure", "sources": srcs, "parked": list(known.values()), "speed": old.get("speed") or {}, "speaker": old.get("speaker"), "trained": old.get("trained"),
                   "accepted": old.get("accepted") or {}, "selection": old.get("selection"), "dataset": old.get("dataset"), "train": old.get("train"),
                   "export": old.get("export"), "timing": fresh if old.get("finished") else old.get("timing") or fresh, "created_at": old.get("created_at") or now_iso()}
@@ -248,6 +253,11 @@ class AutoVoice:
         sp = self.s.get("speaker") or {}
         names = list(sp.get("refs") or ())
         ids = [str(i) for i in ([ids] if isinstance(ids, str) else ids)]
+        if ids == ["again"]:  # se arrepiente de lo que contesto: se vuelve a preguntar con lo mismo
+            self.s["speaker"] = None
+            for s in self.s["sources"]:
+                s.pop("mine", None)
+            return
         if not names:
             return  # nadie ha preguntado: se mirara de nuevo cuando toque
         if [i.lower() for i in ids] in (["all"], ["todas"], ["todos"]):
@@ -255,6 +265,9 @@ class AutoVoice:
         bad = [i for i in ids if i not in names]
         if bad or not ids:
             raise UserError("Esa voz no está en la lista. Elige entre: %s." % ", ".join(names))
+        # Si no se quita ninguna de las que se ensenan, las que no cabian en la lista tampoco sobran.
+        if set(ids) >= set(sp.get("shown") or names):
+            ids = ids + [n for n in names if n not in ids]
         sp.update(chosen=ids, asked=True)
 
     def save(self):
@@ -263,7 +276,10 @@ class AutoVoice:
             sp[self.phase] = round(sp.get(self.phase, 0.0) + now - self._phase_t, 3)
             self._phase_t = now
         self.s["timing"]["shown"], self.s["updated_at"] = round(self._shown, 4), now_iso()
-        write_json(self.path, self.s, indent=1)
+        try:
+            write_json(self.path, self.s, indent=1)
+        except PermissionError as e:  # lo tiene cogido otro programa: se apunta la proxima vez, que es enseguida
+            self.tools.log("no se ha podido guardar el estado: %s" % e)
 
     def spent(self):
         return sum(self.s["timing"]["spent"].values()) + (time.monotonic() - self._phase_t if self.phase else 0.0)
@@ -337,11 +353,19 @@ class AutoVoice:
         return "No se ha usado: habla otra persona." if s.get("mine", 1.0) < 0.1 else "No se ha usado: los otros audios se oyen más limpios."
 
     def good_seconds(self):
-        """Voz buena que hay: la elegida si ya se ha elegido."""
+        """Voz que hay para entrenar: la elegida si ya se ha elegido. Si las frases impecables no llegan a diez minutos se completa
+        con las regulares, igual que hara choose(): en las canciones casi todas lo son, y la cuenta se quedaba a cero."""
         sel = self.s.get("selection") or {}
         if sel.get("done") and self.s["phase"] in ("dataset", "train", "export"):
             return sel["seconds"]
-        return sum(self._clean_seconds(s)[1] for s in self.s["sources"])
+        good, regular = (sum(self._clean_seconds(s)[i] for s in self.s["sources"]) for i in (1, 2))
+        return max(good, min(self.goal(), RECOMMENDED_SECONDS, good + regular))
+
+    def _songs(self):
+        """True si casi todo son canciones. Ahi las frases de una misma persona no se parecen entre si (estrofa grave, estribillo
+        agudo, otra mezcla en cada tema): se juntan en varios grupos y no hay forma de saber si son ella o una colaboracion."""
+        heard = [bool(s["report"].get("music")) for s in self._alive() if s.get("report")]
+        return len(heard) > 0 and sum(heard) * 2 > len(heard)
 
     def _wanted(self):
         """Segundos que cuentan para saber si hay bastante: los de la persona elegida, y los regulares valen menos."""
@@ -490,6 +514,9 @@ class AutoVoice:
                 return {"status": "need", "what": n.data["what"], "phase": self.s["phase"], "message": n.data["message"]}
             except Exception as e:
                 if no_memory(e):
+                    if "cuda" in str(e).lower() or "GPU" in str(e):
+                        raise UserError("A la tarjeta gráfica le falta memoria. Cierra lo que la esté usando (un juego, el navegador) y dale a seguir: "
+                                        "lo hecho no se pierde. Si se repite, elige «CPU» en Voice Lab, pestaña Motor.") from e
                     raise UserError("El ordenador se ha quedado sin memoria. Cierra otros programas y dale a seguir: lo hecho no se pierde.") from e
                 raise
             finally:
@@ -524,7 +551,9 @@ class AutoVoice:
             self._analyze()
         if self.req.get("stop_after") == "analyze":
             return self._plan()
-        look, must = not (self.s.get("speaker") or {}).get("looked"), False
+        # Con entrevistas o videos se pregunta pronto quien es, para no limpiar horas de otra persona. En canciones saldrian grupos
+        # nuevos al seguir y habria que preguntar otra vez: se limpia lo que haga falta y se pregunta al final, una sola vez.
+        look, must = not (self.s.get("speaker") or {}).get("looked") and not self._songs(), False
         while True:  # cada vuelta limpia al menos un bloque mas, o ya no quedan y _pick termina
             with self._in("clean"):
                 self._clean(look, must)
@@ -545,6 +574,9 @@ class AutoVoice:
         """Aparta un audio que no se puede usar y sigue con los demas. Si la culpa no es del audio, lo para todo."""
         if no_memory(e):
             raise e
+        if card_failed(e):
+            raise UserError("La tarjeta gráfica ha dejado de responder. Reinicia el ordenador y dale a seguir: lo hecho no se pierde. "
+                            "Si se repite, actualiza su controlador o elige «CPU» en Voice Lab, pestaña Motor.") from e
         if isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT if hasattr(errno, "EDQUOT") else -1):
             raise UserError("Se ha llenado el disco. Libera espacio y dale a seguir: lo hecho no se pierde.") from e
         self.tools.log("%s: %r" % (s["title"], e))
@@ -608,6 +640,8 @@ class AutoVoice:
         if sp.get("ready") and sp.get("mark") in (mark, mark[:-1] + [True]):
             return
         self.s["speed"] = sp = {"mark": mark, "segment": 0.0}
+        for k in ("sec_per_step", "epoch_extra"):  # lo que tardaba con otro motor ya no vale: decide cada cuanto se guarda
+            (self.s.get("train") or {}).pop(k, None)
         self.tell(0.3, "Cronometrando la limpieza.", force=True)
         sp["dsp"], sp["echo"] = time_cleaning()
         self.stop.check()
@@ -620,6 +654,7 @@ class AutoVoice:
         self.stop.check()
         self.tell(0.75, "Cronometrando dos pasos de entrenamiento.", force=True)
         sp.update(self.tools.time_training(self.batch(), self.sr_name))  # step, train_load, epoch_extra, epoch_piece
+        sp["mark"] = [self.tools.signature()] + mark[1:]  # si no ha cabido en la tarjeta, ahora va con el procesador
         self.stop.check()
         for k, v in sp.items():
             if isinstance(v, float):
@@ -943,7 +978,7 @@ class AutoVoice:
         if not sp.get("asked") and sum(g["speaker"] in mine for g in big) > 1:
             raise self._ask_who(ph, big, set(), unsure)  # se eligio sola porque parecia una voz, y ahora se ve que no
         new = [g for g in big if votes[g["speaker"]] == [0.0, 0.0]]
-        short = not more and sum(g["good_seconds"] for g in groups if g["speaker"] in mine) < min(self.goal(), RECOMMENDED_SECONDS)
+        short = not more and sum(g["seconds"] for g in groups if g["speaker"] in mine) < min(self.goal(), RECOMMENDED_SECONDS)
         if new and (short or not mine or any(g["share"] >= NEW_VOICE_SHARE for g in new)):
             raise self._ask_who(ph, [g for g in groups if g in big or g["speaker"] in mine], mine, unsure)
         first = sp["chosen"][0]
@@ -959,7 +994,10 @@ class AutoVoice:
         for f in os.listdir(self.sub("muestras")):
             os.remove(self.sub("muestras", f))
         view = {s["n"]: s for s in self.s["sources"]}
-        big = [g for i, g in enumerate(big) if i < 8 or g["speaker"] in mine]
+        # Todos quedan apuntados, tambien los que no caben en la lista: si no, la proxima vez parecerian nuevos y se preguntaria sin fin.
+        everyone, songs = big, self._songs()
+        big = sorted(big, key=lambda g: (g["speaker"] in mine, -g["seconds"]))  # los nuevos, delante
+        big = [g for i, g in enumerate(big) if i < 12 or g["speaker"] in mine]
         people = []
         for g in big:
             samples = []
@@ -973,7 +1011,14 @@ class AutoVoice:
                 samples.append({"path": f, "source": s["id"], "title": s["title"], "start": p["start"], "at": clock(p["start"]), "seconds": round(len(x) / sr, 1)})
             people.append({"id": g["id"], "seconds": g["seconds"], "minutes": round(g["seconds"] / 60, 1), "share": g["share"], "tone_hz": g["f0"],
                            "sources": [view[n]["id"] for n in g["sources"]], "chosen_before": g["speaker"] in mine, "samples": samples})
-        self.s["speaker"] = {"refs": {g["id"]: self._refs(ph, g) for g in big}, "chosen": None}
+        self.s["speaker"] = {"refs": {g["id"]: self._refs(ph, g) for g in everyone}, "chosen": None, "shown": [g["id"] for g in big]}
+        songs = songs and len(people) > 1
+        if songs:
+            who = self.consent["voice_owner"]
+            t = ("%sHe juntado las frases que suenan parecido en %d grupos. Una misma persona sale en varios: más aguda, más grave o en otra "
+                 "canción. Escúchalos, quita los que sean de otra persona (una colaboración, por ejemplo) y deja marcados todos los de %s."
+                 % ("Hay grupos que antes no se habían oído. " if mine else "", len(people), who))
+            return Need({"what": "speaker", "multiple": True, "unsure": unsure, "songs": True, "speakers": people, "message": t})
         if mine:
             t = "Ha aparecido otra voz que antes no se había oído."
         elif len(people) == 1:
@@ -991,17 +1036,29 @@ class AutoVoice:
         """Con poca voz limpia no sale una voz buena: se avisa, y por debajo de un minuto no se puede entrenar."""
         good = sum(p["seconds"] for p in mine if p["label"] == pick.GOOD)
         have = sum(p["seconds"] for p in mine if p["label"] != pick.OUT)
-        if have >= ASK_SECONDS or (have >= MIN_SECONDS and self.s["accepted"].get("more_audio")):
+        chosen = {p.get("speaker") for p in mine}
+        apart = sum(p["seconds"] for p in ph if p["label"] != pick.OUT and p.get("speaker") not in chosen)
+        # Con tres minutos sale una voz, pero si se ha dejado fuera mas de lo que se usa puede ser por marcar solo una de las suyas.
+        few = have < ASK_SECONDS or (self._songs() and have < RECOMMENDED_SECONDS and apart > have)
+        if not few or (have >= MIN_SECONDS and self.s["accepted"].get("more_audio")):
             return
-        why = self._left_out(ph, None)[:3]
+        why = self._left_out(ph, chosen)[:3]
+        # «Seguir sin quitar la musica» tiene vuelta atras: la proxima vez se vuelve a preguntar.
+        dry = self.s["accepted"].get("stems_model") == "skip" and not self.tools.can_separate()
+        if dry:
+            del self.s["accepted"]["stems_model"]
         if have < MIN_SECONDS:
             t = "Solo hay %s de voz que sirva y hace falta al menos 1 minuto (mejor 10). Añade más audios." % minutes_text(have)
-        else:
+        elif have < ASK_SECONDS:
             t = "Solo hay %s de voz que sirva. Con menos de 3 minutos la voz no se parecerá mucho. Añade más audios o sigue de todas formas." % minutes_text(have)
+        else:
+            t = "Con las voces que has marcado hay %s, y %s se han quedado fuera. Si alguna de esas también es suya, vuelve a elegir: cuanta más voz, mejor sale." \
+                % (minutes_text(have), minutes_text(apart))
         if why:
             t += " Lo que más se ha descartado: %s." % "; ".join("«%s» (%s)" % (r["why"].rstrip("."), minutes_text(r["seconds"])) for r in why)
         raise Need({"what": "more_audio", "message": t, "good_seconds": round(good, 1), "usable_seconds": round(have, 1), "minimum_seconds": MIN_SECONDS,
-                    "recommended_seconds": RECOMMENDED_SECONDS, "can_continue": have >= MIN_SECONDS, "reasons": why})
+                    "recommended_seconds": RECOMMENDED_SECONDS, "can_continue": have >= MIN_SECONDS, "reasons": why,
+                    "apart_seconds": round(apart, 1), "no_stems": dry})
 
     @staticmethod
     def _left_out(ph, chosen):

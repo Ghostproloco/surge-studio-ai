@@ -35,12 +35,30 @@ Tus instrumentales, con sonido de producción.
 ### Instalar los motores en Windows
 - **Ya no hace falta instalar Python**: si en tu PC no hay uno que sirva, SURGE trae el suyo (15 MB, el oficial) a su carpeta, sin tocar Windows. Vale para las voces, la IA de música y los enlaces.
 - **Arreglado: en Windows, los audios de enlaces se quedaban parados al 100 %**. La canción bajaba entera y no pasaba de ahí; a los cuatro minutos decía «La web tarda demasiado en contestar». No era la web: un hilo que esperaba leyendo dejaba bloqueado al que tenía que abrirla.
+- **Arreglado: en Windows no se podía guardar una voz con «ñ» o tildes en la ruta** (en su nombre o en el de tu usuario de Windows): entrenaba entera y fallaba al final.
+- **Cada NVIDIA entrena con la precisión que mejor le va**: en las RTX 20 usaba una que la tarjeta solo imita, mucho más lenta; en las GTX 16, la que no da resultados rotos.
 - **Dice lo que está haciendo de verdad**: con la canción ya bajada pone «Abriendo el audio», y no que la web no contesta.
 - **El botón de instalar, donde hace falta**: en «Entrenar» y en «Convertir», si falta el motor de voz el botón grande es «Instalar el motor de voz», y al acabar vuelves a donde estabas. Antes solo ponía que faltaba.
 - **Si tienes una NVIDIA que sirva, se elige sola**: venía marcado el procesador, que tarda horas en lo que la tarjeta hace en minutos.
 - **Dice que las canciones normales valen**: la música se quita sola al entrenar, y ahora lo pone donde se añaden los audios.
 - **Cerrar SURGE mientras bajan los vídeos ya no pierde lo rellenado**: el nombre, el permiso, los audios bajados y los enlaces que faltaban siguen ahí al volver.
 - **Avisa antes de bajar gigas** si a tu Windows le faltan las librerías de Visual C++ de Microsoft, con el botón para ponerlas.
+
+- **El entrenamiento va fuera de «Documentos»**: esa carpeta suele estar en OneDrive, que subía gigas a la nube y podía cortarlo. Los que ya tenías siguen saliendo en la lista. La voz terminada sí se guarda en Documentos.
+- **Si vas con el procesador teniendo una NVIDIA, te lo dice donde se ve**, con el botón para poner su motor. Se pausa, se instala y sigue donde estaba.
+- **La barra de la instalación se mueve de verdad** («Bajando 1.230 de 2.300 MB»), y si se corta, el motor que ya tenías sigue funcionando.
+- **Avisa si tu NVIDIA no se puede usar por tener el controlador antiguo**. Antes pasaba al procesador sin decir nada.
+- **Guardar insiste** si el antivirus u OneDrive tienen el archivo cogido un momento.
+
+### Entrenar con canciones
+- **Quita la música también cuando es casi todo batería.** En trap y reggaetón creía que aquello era ruido y no música: no la separaba, y la voz se entrenaba con el ritmo dentro. Ahora reconoce el pulso.
+- **Ya no tira la voz buena.** Con canciones normales (música fuerte, reverb, dobles) dejaba fuera dos tercios de la voz, y la mitad de las canciones no daba nada. Ahora se aprovecha casi todo y va primero lo más limpio.
+- **Pregunta una sola vez, y al final.** Una misma persona sale en varios grupos (más aguda, más grave, en otra canción): vienen todos marcados y solo quitas las colaboraciones. Antes la pregunta podía repetirse sin fin.
+- **Lo que hay que preguntar, al principio**, contigo delante. Si te necesita después, la ventana se pone delante y su icono parpadea.
+- **Se puede cambiar de idea**: volver a elegir la voz, o quitar la música si dijiste que no.
+- **En un PC con buena tarjeta la voz aprende lo mismo que en los demás**: antes daba menos pasos cuanta más memoria tenía.
+- **Los enlaces que no bajaron siguen en la lista** y se vuelven a intentar al darle a seguir.
+- **Avisa si conviertes una canción con música** en vez de la voz sola: así sale mal.
 
 ### Voces
 - **El permiso de otra persona se puede pegar**: el mensaje o el correo donde te lo da, sin buscar un archivo; una captura o un PDF siguen valiendo. Sigue pidiendo su nombre y confirmar que es cierto, una sola vez por voz.

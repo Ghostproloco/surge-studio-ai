@@ -163,7 +163,7 @@ TEST(voz_instalacion_del_motor) {
     py.cmd = {"python3.13"};
     py.version = "3.13";
     FakeRunner r;
-    bool pipFails = false;
+    bool pipFails = false, pipBroke = false;
     r.script = [&](const std::vector<std::string>& a, const std::function<void(const std::string&)>& out) {
         if (has(a, "venv")) {
             touch(voice::envPython(p));
@@ -171,6 +171,9 @@ TEST(voz_instalacion_del_motor) {
         }
         if (has(a, "pip")) {
             out("Collecting torch==2.16.0");
+            out("Progress 0 of 100000000");
+            out("Progress 50000000 of 100000000");
+            if (pipBroke) out("Installing collected packages: torch");
             return pipFails ? 1 : 0;
         }
         if (has(a, "fetch-base")) {
@@ -187,8 +190,12 @@ TEST(voz_instalacion_del_motor) {
     CHECK(!voice::readInstallState(p).installed);
     std::vector<int> steps;
     std::string err;
-    CHECK(voice::installEngine(p, py, r.fn(), [&](int st, const std::string&, double, const std::string&) { steps.push_back(st); },
+    std::vector<std::string> lines;
+    std::vector<double> at;
+    CHECK(voice::installEngine(p, py, r.fn(), [&](int st, const std::string&, double v, const std::string& line) { steps.push_back(st), at.push_back(v), lines.push_back(line); },
                                nullptr, err));
+    CHECK(std::is_sorted(at.begin(), at.end()));  // la barra no va hacia atrás, y mientras baja se mueve
+    CHECK(std::count(lines.begin(), lines.end(), "Bajando 50 de 100 MB") == 1);
     CHECK(r.calls.size() == 4);
     CHECK(has(r.calls[0].args, "venv"));
     CHECK(has(r.calls[1].args, "--only-binary=:all:") && has(r.calls[1].args, "-r"));
@@ -199,11 +206,17 @@ TEST(voz_instalacion_del_motor) {
     // Otra lista de paquetes (nueva version del programa): hay que actualizar.
     std::ofstream(p.requirements) << "torch==2.17.0\n";
     CHECK(voice::readInstallState(p).outdated);
-    // Un fallo de pip deja el motor como NO instalado (sin marca) y no repite el venv.
+    // Si pip se para bajando, el motor que ya había sigue entero: no se pierde (y no se repite el venv).
     pipFails = true;
     r.calls.clear();
     CHECK(!voice::installEngine(p, py, r.fn(), nullptr, nullptr, err));
-    CHECK(err.find("Collecting torch") != std::string::npos);
+    CHECK(voice::readInstallState(p).installed && voice::readInstallState(p).outdated);
+    CHECK(err.find("Progress") == std::string::npos);
+    // Si se para cambiando los paquetes, queda como NO instalado.
+    pipBroke = true;
+    r.calls.clear();
+    CHECK(!voice::installEngine(p, py, r.fn(), nullptr, nullptr, err));
+    CHECK(err.find("Installing collected packages") != std::string::npos);
     CHECK(r.calls.size() == 1 && has(r.calls[0].args, "pip"));
     CHECK(!voice::readInstallState(p).installed);
     // Sin Python valido no se lanza nada.
@@ -212,6 +225,29 @@ TEST(voz_instalacion_del_motor) {
     r.calls.clear();
     CHECK(!voice::installEngine(p, none, r.fn(), nullptr, nullptr, err));
     CHECK(r.calls.empty() && err == "No se encontro Python");
+}
+
+TEST(voz_avance_de_pip) {
+    voice::PipMeter m(200e6);
+    CHECK(!m.read("Collecting torch") && m.fraction() == 0);
+    CHECK(m.read("Progress 0 of 1230000000") && m.read("Progress 100000000 of 1230000000"));
+    CHECK(m.text() == "Bajando 100 de 1.230 MB" && std::abs(m.fraction() - 0.5) < 1e-9);
+    CHECK(m.read("Progress 0 of 50000000") && std::abs(m.fraction() - 0.5) < 1e-9);  // empieza otro: lo de antes sigue contando
+    CHECK(m.read("Progress 50000000 of 50000000") && std::abs(m.fraction() - 0.75) < 1e-9 && !m.installing());
+    CHECK(!m.read("Installing collected packages: numpy, torch") && m.installing() && m.fraction() == 1.0);
+    // Un pip viejo no sabe contar por dónde va: se vuelve a pedir sin eso.
+    auto p = testPaths("voz_pip_viejo");
+    touch(voice::envPython(p));
+    FakeRunner r;
+    r.script = [&](const std::vector<std::string>& a, const std::function<void(const std::string&)>& out) {
+        if (!has(a, "raw")) return 0;
+        out("option --progress-bar: invalid choice: 'raw' (choose from 'on', 'off')");
+        return 2;
+    };
+    voice::PipMeter n(1e6);
+    std::string err;
+    CHECK(voice::pipInstall(p, r.fn(), {"-r", "lista.txt"}, n, nullptr, nullptr, err));
+    CHECK(r.calls.size() == 2 && has(r.calls[1].args, "off") && has(r.calls[1].args, "lista.txt"));
 }
 
 TEST(voz_desinstalar_solo_su_carpeta) {
@@ -711,4 +747,13 @@ TEST(voz_carpeta_de_entrenamiento) {
     CHECK(voice::listTrainings(root).size() == 2);
     CHECK(!voice::loadTraining(root / "basura", back, err));
     CHECK(voice::listTrainings(docs / "no existe").empty());
+    // Los de la carpeta de antes salen junto a los de la de ahora, y cada uno una sola vez.
+    const fs::path other = tempDir("voz_train_otra");
+    voice::Training c;
+    CHECK(voice::createTraining(other, "Otra voz", "", "40k", json::object(), c, err));
+    CHECK(voice::listTrainings({other, root}).size() == 3 && voice::listTrainings({root, root}).size() == 2);
+    // Un nombre que ya está en la otra carpeta tampoco vale: las dos voces se guardarían en el mismo archivo.
+    voice::Training again;
+    CHECK(voice::createTraining(root, "Otra voz", "", "40k", json::object(), again, err, {other}));
+    CHECK(pathToUtf8(again.dir.filename()) == "Otra voz (2)");
 }
