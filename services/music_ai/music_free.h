@@ -38,6 +38,7 @@ struct FreeVerdict {
     int heard = -1;        // la tonalidad que se oye, con el detector de siempre (dsp/analysis/tempo_key.h); -1: no se sabe
     bool heardMinor = false;
     double heardSure = 0;  // 0..1
+    double follows = -1;   // 0..1: en que parte de los compases suena el acorde que se le dio; -1: no se sabe
     bool asAsked = true;   // es la pedida o su relativa, o no se puede decir que sea otra
     double silence = 0;    // segundos seguidos callada, sin contar la entrada y el final
     double highsDb = 0;    // energia de 4 a 16 kHz respecto al total
@@ -47,8 +48,14 @@ struct FreeVerdict {
     int score = 0;         // 0..100, para ordenar versiones
     std::vector<std::string> notes;
 };
+// Lo que se le dio, para saber si va en su tono. El detector solo no basta: tambien se confunde con la propia mezcla de SURGE (de «Rem Solm Rem La» dice que es re mayor, y de
+// los dos acordes de un dembow, a veces el otro).
+struct Asked {
+    std::vector<std::vector<std::string>> chords;   // por compas, los que valen ("F#m"): los da chordsOf (music_engine.h)
+    const AudioBuffer* mix = nullptr;               // la misma tocada por SURGE, desde la muestra cero y al tempo pedido
+};
 // 'key' 0 = Do; -1: no se pidio ninguno.
-FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int beatsPerBar = 4, bool guided = false);
+FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int beatsPerBar = 4, bool guided = false, const Asked& asked = {});
 
 // Los acordes que suenan de verdad, como los guarda el plan: un ciclo de 1, 2, 4 u 8 compases que vuelve a empezar en cada parte. La red puede cambiar los que se le dieron, y la
 // melodia de la voz, el autotune y las armonias se componen con los del plan: antes de cantar encima hay que ponerle estos. 'agree': en que parte de los compases se cumple.

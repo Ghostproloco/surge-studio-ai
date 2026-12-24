@@ -1365,7 +1365,7 @@ bool rekey(Project& p, const MediaPool& pool, const KeyMove& k, const KeyOptions
     };
     if (Track* const t = p.findTrack(p.song.melodyId)) turn(*t);
     // La música, con lo que tenga retocado, y con ella los coros y los instrumentos que haya puesto la persona. Sin instrumental, solo eso.
-    if (!beat::rekey(p, k.key, k.major ? 1 : 2, k.by)) {
+    if (!beat::rekey(p, k.key, k.major ? 1 : 2, k.by, &pool)) {
         for (Track& t : p.tracks)
             if (t.isInstrument() && t.id != p.song.melodyId && !isDrumMap(t.instrument.type) && t.role != TrackRole::Drums) turn(t);
         p.key = analysis::projectKeyName(k.key, !k.major);

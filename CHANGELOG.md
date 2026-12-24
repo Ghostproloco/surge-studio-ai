@@ -12,6 +12,7 @@ Las instrumentales las inventa la IA.
 - Primero suena la de SURGE, al momento; en cuanto la IA acaba, sale en la misma tarjeta para compararlas en el mismo punto de la canción.
 - Si aún no está instalada, se guarda lo que has pedido y lo hace al terminar de instalarse.
 - **En una canción con letra, la IA también toca la música**, con las notas de SURGE, que son las de la melodía de la voz. En la ventana de la canción tienes «La música, tocada por la IA».
+- **«Sube un tono» sube también la de la IA.** Es la misma, más arriba o más abajo. Antes se callaba y volvían los instrumentos de SURGE. De menor a mayor no puede ir: entonces la vuelve a tocar.
 - Al asistente: «que la invente la IA», «hazla desde cero con la IA». Y si las hace la IA, «hazme un trap» también se la pide.
 - Sin tarjeta, la red grande pide 1 GB de memoria en vez de 7, y la normal, menos todavía, sin perder calidad.
 - Las peticiones a la red van ahora en frases, como las que oyó al aprender, y no en una lista de palabras.

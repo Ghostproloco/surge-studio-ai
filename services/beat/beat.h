@@ -344,7 +344,9 @@ bool apply(Project& p, const BeatBuild& b, const ApplyOptions& o, ApplyResult& o
 // La instrumental a otro tono, con lo que cada pista tenga puesto a mano: las notas de los instrumentos se mueven 'by' semitonos (0: por el camino más
 // corto); la batería y los efectos, igual. De menor a mayor, o al revés, cambian las que hacen falta. Lo grabado no se toca. false si no hay instrumental o ya
 // está en ese tono.
-bool rekey(Project& p, int key, int mode, int by = 0);
+// El audio de la IA, si es el de ahora, sube o baja con las notas ('pool': donde está). De mayor a menor no puede ir, ni sin su audio a mano: entonces se calla y
+// vuelven los instrumentos.
+bool rekey(Project& p, int key, int mode, int by = 0, const MediaPool* pool = nullptr);
 int semitonesTo(int from, int to);   // el camino más corto entre dos tonos: de -5 a 6
 // La instrumental dura lo que la voz, que acaba en 'to' (muestras): se quitan sus partes de sobra, o se repiten, y el final se queda. No toca lo demás de la
 // canción. 'text': lo que ha hecho o, si no se puede, por qué.

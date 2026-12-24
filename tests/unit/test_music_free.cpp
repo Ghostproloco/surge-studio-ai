@@ -172,6 +172,51 @@ TEST(ia_inventa_se_juzga_sin_base) {
     CHECK(!musicai::judgeFree(little, p.bpm, p.key, minor).usable && !musicai::judgeFree(AudioBuffer(), 120, -1, false).usable);
 }
 
+// El detector de tono también se confunde con lo que toca SURGE, que está en su tono seguro: un corrido en menor armónica le suena mayor, y un dembow de dos acordes, al
+// otro. Con los acordes que se le dieron se sabe que no es «otro tono»; y si de verdad es otro, se sigue diciendo.
+TEST(ia_inventa_no_confunde_su_tono_con_otro) {
+    using V = std::vector<std::vector<std::string>>;
+    int fooled = 0;
+    for (const char* const phrase : {"drill en fa menor", "dembow en sol sostenido menor", "boom bap en sol menor"}) {
+        const BeatPlan p = planFor(phrase);
+        const auto mix = play(p, 26);
+        CHECK(mix != nullptr);
+        if (!mix) continue;
+        const bool minor = compose::isMinorScale(p.scale);
+        const musicai::Asked asked{musicai::chordsOf(p), nullptr};
+        CHECK(int(asked.chords.size()) == p.bars());
+        const musicai::FreeVerdict plain = musicai::judgeFree(*mix, p.bpm, p.key, minor, 4, true), v = musicai::judgeFree(*mix, p.bpm, p.key, minor, 4, true, asked);
+        fooled += !plain.asAsked;
+        CHECK(plain.follows < 0 && v.follows >= 0.5 && v.asAsked && v.usable);
+        // La misma, pedida cuatro semitonos más arriba: ni va por esos acordes ni está en ese tono.
+        musicai::Asked far = asked;
+        for (auto& bar : far.chords)
+            for (std::string& c : bar) {
+                constexpr const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+                const bool m = c.back() == 'm';
+                const std::string root = m ? c.substr(0, c.size() - 1) : c;
+                for (int k = 0; k < 12; ++k)
+                    if (root == names[k]) {
+                        c = std::string(names[(k + 4) % 12]) + (m ? "m" : "");
+                        break;
+                    }
+            }
+        const musicai::FreeVerdict other = musicai::judgeFree(*mix, p.bpm, (p.key + 4) % 12, minor, 4, true, far);
+        CHECK(other.follows < 0.4 && other.score < v.score);
+    }
+    CHECK(fooled > 0);   // si el detector dejara de confundirse, esto sobraría
+    // Con la mezcla de SURGE al lado: si el detector oye lo mismo en las dos, están en el mismo tono.
+    const BeatPlan p = planFor("corrido tumbado en re menor");
+    if (const auto mix = play(p, 26)) CHECK(musicai::judgeFree(*mix, p.bpm, p.key, true, 4, true, {V(), mix.get()}).asAsked);
+    // De un acorde con séptima vale lo que se oye de él.
+    BeatPlan q = p;
+    q.chords = {{5, compose::Quality::Min7}, {1, compose::Quality::Maj7}}, q.chordTicks = {q.barTicks() / 2, q.barTicks() / 2};
+    q.sections.resize(1), q.sections[0].firstBar = 0, q.sections[0].bars = 2;
+    CHECK(musicai::chordsOf(q) == (V{{"Fm", "G#", "C#"}, {"Fm", "G#", "C#"}}));
+    q.chordTicks = {q.barTicks() * 2, q.barTicks()}, q.sections[0].bars = 4;
+    CHECK(musicai::chordsOf(q) == (V{{"Fm", "G#"}, {"Fm", "G#"}, {"C#", "Fm"}, {"Fm", "G#"}}));
+}
+
 TEST(ia_inventa_los_acordes_que_suenan) {
     using V = std::vector<std::string>;
     // Cuatro compases que se repiten, con uno mal oído.

@@ -612,7 +612,7 @@ bool place(App& app, const BeatBuild& b, const ApplyOptions& o, const std::strin
     ApplyResult r;
     std::string error;
     if (along.bpm > 0) beat::retime(copy, along.bpm);
-    if (along.key >= 0) beat::rekey(copy, along.key, along.mode, along.by);
+    if (along.key >= 0) beat::rekey(copy, along.key, along.mode, along.by, &app.pool_);
     if (!apply(copy, b, o, r, error)) {
         app.toast(error, kRed, 8);
         return false;
@@ -1365,11 +1365,16 @@ void askPace(App& app, const std::string& text, Genre g, bool tell) {
 void order(App& app, const std::string& text, bool tell);
 
 // Lo grabado encima, al tono al que ha ido la música.
+// Audio que ha puesto la persona. El de la IA va con la instrumental.
+bool recorded(const Project& p, const Track& t) {
+    return !t.isInstrument() && !t.clips.empty() && std::none_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == t.id; });
+}
+
 void toneOfOwn(App& app, int semitones) {
     Project& P = app.project_;
     std::vector<std::string> ids;
     for (const Track& t : P.tracks)
-        if (!t.isInstrument() && t.role != TrackRole::Drums)
+        if (recorded(P, t) && t.role != TrackRole::Drums)
             for (const Clip& c : t.clips) ids.push_back(c.id);
     if (ids.empty() || semitones == 0) return;
     const std::vector<std::string> was = app.selectedClipIds();
@@ -1482,7 +1487,7 @@ void order(App& app, const std::string& text, bool tell) {
         }
         const bool same = sameBeat(from, r);
         if (along.key >= 0 && (will.key != was.key || r.fixedMode)) {   // si no, lo ha cambiado el ambiente que se pide
-            const bool sung = own && std::any_of(P.tracks.begin(), P.tracks.end(), [&](const Track& t) { return !t.isInstrument() && !t.clips.empty() && t.role != TrackRole::Drums; });
+            const bool sung = own && std::any_of(P.tracks.begin(), P.tracks.end(), [&](const Track& t) { return recorded(P, t) && t.role != TrackRole::Drums; });
             const bool mine = bt.singer.known && bt.singer.of == voicePrint(P) && bt.singer.key == will.key;
             moved += (moved.empty() ? "De " : " De ") + was.keyText() + " a " + will.keyText() + (!same ? ". Lo que no has pedido cambiar toca las mismas notas, movidas." : turned ? ": las mismas notas, cambiando las que hacen falta." : ": las mismas notas, también las que pusiste a mano.");
             if (sung) moved += mine ? " Tu voz ya cantaba en ese tono: no la he tocado." : turned ? " Lo que has grabado encima no puede pasar de " + std::string(will.scale == pitch::Scale::Major ? "menor a mayor" : "mayor a menor") + ": sigue como estaba." : " Lo que has grabado encima sigue en su tono.";
@@ -1494,11 +1499,13 @@ void order(App& app, const std::string& text, bool tell) {
         if (same && ao.back.empty()) {   // solo cambia el tempo o el tono, o nada: no hay que volver a hacerla
             const bool any = along.bpm > 0 || along.key >= 0;
             if (any) {
+                const bool sounded = beat::aiSounds(P);
                 const double k = along.bpm > 0 ? P.bpm / along.bpm : 1;
                 app.beginEdit(along.key < 0 ? "Tempo de la instrumental" : along.bpm > 0 ? "Tempo y tono de la instrumental" : "Tono de la instrumental");
                 if (along.bpm > 0) faster(app, along.bpm);
-                if (along.key >= 0) beat::rekey(P, along.key, along.mode, along.by);
+                if (along.key >= 0) beat::rekey(P, along.key, along.mode, along.by, &app.pool_);
                 app.endEdit();
+                moved += ai::turned(app, sounded, tell);
                 if (along.bpm > 0) app.seek(std::llround(double(app.engine_.position()) * k));
                 app.backupSoon();
             }

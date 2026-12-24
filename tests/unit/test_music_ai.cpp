@@ -14,6 +14,7 @@
 #include "services/music_ai/music_judge.h"
 #include "services/music_ai/music_prompt.h"
 #include "services/projects/project_io.h"
+#include "services/stretch/clip_render.h"
 #include "services/util/gpu_detect.h"
 #include "test_framework.h"
 #include "test_helpers.h"
@@ -517,8 +518,36 @@ TEST(ia_musica_con_el_tempo_y_el_tono) {
     CHECK(beat::aiSounds(faster) && !beat::aiOld(faster));   // el audio se estira con la canción
     Project higher = x.p;
     CHECK(beat::rekey(higher, 7, 2));
-    CHECK(!beat::aiSounds(higher) && beat::aiOld(higher));   // y no cambia de tono: vuelven las notas
+    CHECK(!beat::aiSounds(higher) && beat::aiOld(higher));   // sin su audio a mano no puede cambiar de tono: vuelven las notas
     CHECK(sounding(higher, false) == int(x.build.plan.parts.size()));
+}
+
+// Con su audio a mano, el audio de la IA sube y baja con la cancion, y sigue siendo la version de ahora.
+TEST(ia_musica_cambia_de_tono_con_la_cancion) {
+    Placed x = placed("trap a 140 en fa menor");
+    const beat::AiAudio audio = audioFor(x);
+    std::string error;
+    CHECK(beat::putAi(x.p, {audio}, error));
+    const auto clip = [](const Project& p) { return p.findTrack(p.beat.tracks.front().second)->clips.front(); };
+    const Clip was = clip(x.p);
+    const auto up = [&](Project& p, int key, int by) { return beat::rekey(p, key, 2, by, &x.pool) && beat::aiSounds(p) && !beat::aiOld(p); };
+    Project p = x.p;
+    CHECK(up(p, 7, 2) && clip(p).stretch.semitones == 2);
+    CHECK(clip(p).start == was.start && clip(p).length == was.length && clip(p).stretch.sourceFrames == audio.frames && clip(p).mediaId != was.mediaId);
+    CHECK(sounding(p, false) == sounding(x.p, false));   // debajo siguen calladas las mismas
+    CHECK(up(p, 0, 5) && clip(p).stretch.semitones == -5);   // 7 arriba es lo mismo que 5 abajo, y se estropea menos
+    CHECK(up(p, 5, 5) && clip(p).mediaId == was.mediaId);    // de vuelta en su tono, el original
+    CHECK(up(p, 5, 12) && clip(p).mediaId == was.mediaId);   // una octava es el mismo tono
+    // El tempo y el tono a la vez, en cualquier orden.
+    CHECK(beat::retime(p, 150) && stretch::scaleAudio(p, x.pool, 140.0 / 150) == 0 && up(p, 4, -1));
+    CHECK(clip(p).stretch.semitones == -1 && std::fabs(clip(p).stretch.ratio - 140.0 / 150) < 1e-9);
+    // De menor a mayor no hay manera: vuelven los instrumentos.
+    Project major = x.p;
+    CHECK(beat::rekey(major, 5, 1, 0, &x.pool) && !beat::aiSounds(major) && beat::aiOld(major) && clip(major).mediaId == was.mediaId);
+    // Y una que ya no era la de ahora no se vuelve a dar por buena.
+    Project old = x.p;
+    old.beat.aiRecipe = beat::requestToText(beat::parseRequest("trap a 141 en fa menor", nullptr, 3).request);
+    CHECK(beat::aiOld(old) && beat::rekey(old, 7, 2, 2, &x.pool) && beat::aiOld(old) && !beat::aiSounds(old));
 }
 
 TEST(ia_musica_las_versiones_van_por_el_mismo_sitio) {

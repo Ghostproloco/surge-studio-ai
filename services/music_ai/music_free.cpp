@@ -314,7 +314,20 @@ std::shared_ptr<AudioBuffer> square(const AudioBuffer& a, const Pulse& p, double
     return x;
 }
 
-FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int beats, bool guided) {
+namespace {
+
+analysis::MixKey keyOf(const AudioBuffer& a, double bpm, double one) {
+    std::vector<float> mono(size_t(a.frames), 0.0f);
+    for (const auto& ch : a.channels)
+        for (size_t i = 0; i < mono.size() && i < ch.size(); ++i) mono[i] += ch[i] / float(a.channels.size());
+    analysis::TempoResult tempo;
+    tempo.ok = true, tempo.bpm = tempo.bpmRaw = bpm, tempo.firstDownbeat = one, tempo.confidence = 1;
+    return analysis::detectMixKey(mono.data(), a.frames, a.sampleRate, &tempo);
+}
+
+}  // namespace
+
+FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int beats, bool guided, const Asked& asked) {
     FreeVerdict v;
     const Ear e = listen(a);
     v.pulse = pulseOf(e, bpm, beats, 0.08, guided);
@@ -333,16 +346,22 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
             return s / all;
         };
         v.inKey = in(key);
+        if (!asked.chords.empty() && !v.chords.empty()) {
+            // Un bucle viene en dos vueltas; en una cancion, lo que pasa del ultimo compas es la cola.
+            const size_t bars = asked.chords.size(), n = v.chords.size() + 1 < 2 * bars ? std::min(v.chords.size(), bars) : v.chords.size();
+            int hits = 0;
+            for (size_t i = 0; i < n; ++i) hits += std::find(asked.chords[i % bars].begin(), asked.chords[i % bars].end(), v.chords[i]) != asked.chords[i % bars].end();
+            v.follows = double(hits) / double(n);
+        }
         // Lo que suena, con el detector de siempre. El recuento de arriba se confunde con el ruido y los glides del 808: en un trap en su tono daba «otro».
-        std::vector<float> mono(size_t(a.frames), 0.0f);
-        for (const auto& ch : a.channels)
-            for (size_t i = 0; i < mono.size() && i < ch.size(); ++i) mono[i] += ch[i] / float(a.channels.size());
-        analysis::TempoResult tempo;
-        tempo.ok = true, tempo.bpm = tempo.bpmRaw = v.pulse.bpm, tempo.firstDownbeat = from, tempo.confidence = 1;
-        if (const analysis::MixKey k = analysis::detectMixKey(mono.data(), a.frames, a.sampleRate, &tempo); k.ok) {
+        if (const analysis::MixKey k = keyOf(a, v.pulse.bpm, from); k.ok) {
             v.heard = k.key, v.heardMinor = k.minor, v.heardSure = double(k.confidence);
             const int relative = (key + (minor ? 3 : 9)) % 12;
-            v.asAsked = k.confidence < 0.5f || (k.key == key && k.minor == minor) || (k.key == relative && k.minor != minor);
+            v.asAsked = k.confidence < 0.5f || (k.key == key && k.minor == minor) || (k.key == relative && k.minor != minor) || v.follows >= 0.5;
+            if (!v.asAsked && asked.mix) {   // ¿y en la de SURGE, que esta en el suyo, que se oye?
+                const analysis::MixKey own = keyOf(*asked.mix, bpm, 0);
+                v.asAsked = own.ok && own.key == k.key && own.minor == k.minor;
+            }
         }
         double best = v.inKey + 0.03;   // solo se mueve si gana de verdad, y si el detector tampoco la oye en su sitio
         for (const int s : {-1, 1, -2, 2})
@@ -370,7 +389,7 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
     const Pulse& p = v.pulse;
     const double off = std::fabs(p.bpm / bpm - 1);
     v.usable = p.ok && p.driftMs < 15 && off < 0.06 && v.silence < 2.5 && v.asAsked;
-    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0) + (key < 0 ? 25 : v.asAsked ? 15 + 10 * v.heardSure : 0) +
+    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0) + (key < 0 ? 25 : !v.asAsked ? 0 : v.follows >= 0 ? 10 + 15 * v.follows : 15 + 10 * v.heardSure) +
                     15 * std::clamp((v.highsDb + 40) / 18, 0.0, 1.0) + 10 * std::clamp(p.oneSure / 2, 0.0, 1.0);
     points -= 300 * std::max(0.0, off - 0.02) + 10 * std::max(0.0, v.silence - 1) + (v.shift ? 6 : 0);
     v.score = int(std::lround(std::clamp(points, 0.0, 100.0)));

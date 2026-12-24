@@ -1162,9 +1162,10 @@ bool retime(Project& p, double bpm) {
     return true;
 }
 
-bool rekey(Project& p, int key, int mode, int by) {
+bool rekey(Project& p, int key, int mode, int by, const MediaPool* pool) {
     BeatRequest r;
     if (!currentRequest(p, r)) return false;
+    const bool same = pool && !aiOld(p);
     const BeatPlan was = compose(r);
     const BeatRequest to = inKey(r, key, mode);
     const bool major = to.mode == 1, turn = major != (was.scale == pitch::Scale::Major);
@@ -1199,7 +1200,10 @@ bool rekey(Project& p, int key, int mode, int by) {
             for (MidiNote& n : c.notes) n.pitch = std::clamp(n.pitch + way + octave + (turn ? turnStep(n.pitch - was.key, chordAbove(c.start - c.offset + n.start), major) : 0), 0, 127);
     }
     p.beat.recipe = requestToText(to);
-    if (hasAi(p)) soundAi(p, false);   // las notas cambian de tono; el audio, no
+    if (hasAi(p)) {
+        if (same && !turn && moveAi(p, *pool, way)) p.beat.aiRecipe = p.beat.recipe;
+        else soundAi(p, false);
+    }
     p.key = projectKey(to.key, major ? pitch::Scale::Major : pitch::Scale::Minor);
     return true;
 }

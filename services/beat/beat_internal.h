@@ -175,5 +175,8 @@ bool asked(const BeatRequest& r, Sound s);
 bool banned(const BeatRequest& r, Sound s);
 bool moodIs(const BeatRequest& r, Mood m);
 inline int velOf(char d) { return 16 + (d - '0') * 11; }
+// El audio de la IA, 'by' semitonos arriba o abajo de como suena ahora, sin pasar en total de media octava: con la octava casa igual y se estropea más.
+// false si no se puede (falta su audio), y entonces no ha cambiado nada.
+bool moveAi(Project& p, const MediaPool& pool, int by);
 
 }  // namespace surge::beat

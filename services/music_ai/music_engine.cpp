@@ -181,6 +181,38 @@ Order orderFor(const beat::BeatPlan& plan, Stem stem) {
     return o;
 }
 
+std::vector<std::vector<std::string>> chordsOf(const beat::BeatPlan& plan) {
+    constexpr const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    using compose::Quality;
+    const auto triads = [&](const compose::Chord& c) {
+        const auto name = [&](int up, bool minor) { return std::string(names[((c.root + up) % 12 + 12) % 12]) + (minor ? "m" : ""); };
+        switch (c.quality) {
+            case Quality::Minor: return std::vector<std::string>{name(0, true)};
+            case Quality::Min7: return std::vector<std::string>{name(0, true), name(3, false)};
+            case Quality::Maj7: return std::vector<std::string>{name(0, false), name(4, true)};
+            case Quality::Dim: case Quality::Dim7: return std::vector<std::string>{name(0, true), name(3, true)};
+            case Quality::HalfDim7: return std::vector<std::string>{name(0, true), name(3, true)};
+            case Quality::Sus2: case Quality::Sus4: return std::vector<std::string>{name(0, false), name(0, true)};
+            default: return std::vector<std::string>{name(0, false)};
+        }
+    };
+    int loop = 0;
+    for (const int n : plan.chordTicks) loop += n;
+    std::vector<std::vector<std::string>> out;
+    for (const beat::SectionPlan& s : plan.sections)   // el ciclo vuelve a empezar en cada parte
+        for (int i = 0; i < s.bars; ++i) {
+            std::vector<std::string> all;
+            const int from = i * plan.barTicks(), to = from + plan.barTicks();
+            for (int at = 0; loop > 0 && at < to; at += loop)
+                for (size_t k = 0, t = size_t(at); k < plan.chords.size() && k < plan.chordTicks.size(); t += size_t(plan.chordTicks[k++]))
+                    if (int(t) < to && int(t) + plan.chordTicks[k] > from)
+                        for (std::string& x : triads(plan.chords[k]))
+                            if (std::find(all.begin(), all.end(), x) == all.end()) all.push_back(std::move(x));
+            out.push_back(std::move(all));
+        }
+    return out;
+}
+
 Order freeOrder(const beat::BeatPlan& plan, const std::string& shape) {
     Order o = orderFor(plan);
     o.caption = story(plan);

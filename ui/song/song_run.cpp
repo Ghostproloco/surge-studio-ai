@@ -837,6 +837,7 @@ static void shift(App& app, const Song& was, const song::KeyMove& key, double bp
     Project copy = app.project_;
     if (key.any() && !song::rekey(copy, app.pool_, key, {said.semitones, said.silence}, &redo)) return fail(app, "No he podido cambiar el tono: la canción ya no está en el proyecto.");
     if (bpm > 0 && !song::retime(copy, app.pool_, bpm, &stuck)) return fail(app, "A " + beatui::bpmText(bpm) + " BPM no puede ir: pídela entre 40 y 300.");
+    const bool sounded = beat::aiSounds(app.project_);
     app.beginEdit(label);
     app.project_ = std::move(copy);
     app.endEdit();
@@ -850,6 +851,7 @@ static void shift(App& app, const Song& was, const song::KeyMove& key, double bp
         if (said.semitones != 0) text += said.semitones > 0 ? " Tu voz sube con ella." : " Tu voz baja con ella.";
         if (said.silence) text += " Lo que habías grabado se queda callado en su pista, sin borrarse.";
         else if (!redo.empty()) text += redo.size() == 1 ? " Hay un verso que tienes que volver a grabar: está marcado en la lista." : " Hay " + std::to_string(redo.size()) + " versos que tienes que volver a grabar: están marcados en la lista.";
+        text += beatui::ai::turned(app, sounded, false);
     }
     if (bpm > 0) {
         song::OwnChange own;

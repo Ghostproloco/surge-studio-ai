@@ -118,7 +118,7 @@ void quietEnd(AudioBuffer& b, int64_t bars) {
 // Lo que ha inventado, listo para la canción: a su tempo, con el primer compás en la muestra cero y al nivel de la mezcla de SURGE. Y lo que se le ha oído.
 musicai::FreeVerdict settle(const Turn& t, AudioBuffer& x, const AudioBuffer& mix, bool loop) {
     const int beats = std::max(1, t.plan.barTicks() / beat::kTicksPerBeat), laps = loop ? 2 : 1;
-    const musicai::FreeVerdict v = musicai::judgeFree(x, t.plan.bpm, t.plan.key, compose::isMinorScale(t.plan.scale), beats, true);
+    const musicai::FreeVerdict v = musicai::judgeFree(x, t.plan.bpm, t.plan.key, compose::isMinorScale(t.plan.scale), beats, true, {musicai::chordsOf(t.plan), &mix});
     if (v.pulse.ok)
         if (const auto y = musicai::square(x, v.pulse, t.plan.bpm, beats, t.plan.bars() * laps, loop ? 0 : beat::kAiTail - 0.5)) x = std::move(*y);
     toStereo(x, loop ? t.frames * 2 : t.frames);
@@ -642,6 +642,16 @@ std::string describe(App& app) {
     if (m.cardGb > 11) return card + ": sobrada, también para la red grande.";
     if (m.cardGb > 5.5 || m.cardGb < 0.5) return card + ": va bien con la red normal.";
     return card + ": va justa de memoria. Si no cabe, elige «Procesador».";
+}
+
+std::string turned(App& app, bool sounded, bool tell) {
+    if (!sounded || beat::aiSounds(app.project_)) return {};
+    auto& m = app.bt_->ai;
+    if (!alone(app) || !m.after.empty()) return " El audio de la IA no puede hacer ese cambio: suenan los instrumentos de SURGE.";
+    MusicAiUi::Ask a;
+    a.freedom = -1, a.count = app.project_.song.empty() ? 0 : 1, a.tell = tell;
+    m.after = {a};
+    return " El audio de la IA no puede hacer ese cambio: la vuelve a tocar.";
 }
 
 void play(App& app, int id, int freedom, int count, bool tell) {

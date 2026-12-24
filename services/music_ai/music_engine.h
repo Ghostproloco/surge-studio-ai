@@ -72,6 +72,8 @@ struct Order {
 Order orderFor(const beat::BeatPlan& plan, Stem stem = Stem::All);
 // Para que la invente desde cero con la forma de ese plan. 'shape': su esqueleto (beat::skeleton) en un WAV a 48 kHz.
 Order freeOrder(const beat::BeatPlan& plan, const std::string& shape);
+// Los acordes que se le dan, por compas y con todos los nombres que valen, para 'Asked' (music_free.h): de un Fam7 vale oir Fam y Lab, que son sus notas.
+std::vector<std::vector<std::string>> chordsOf(const beat::BeatPlan& plan);
 nlohmann::json makeRequest(const voice::Paths& p, const Order& o, const fs::path& outDir, const std::string& name);
 struct Made {
     std::string path;

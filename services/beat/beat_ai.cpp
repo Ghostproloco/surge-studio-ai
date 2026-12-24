@@ -2,8 +2,10 @@
 #include <algorithm>
 
 #include "engine/rendering/render_graph.h"
+#include "engine/timeline/clip_stretch.h"
 #include "engine/timeline/project.h"
-#include "services/beat/beat.h"
+#include "services/beat/beat_internal.h"
+#include "services/stretch/clip_render.h"
 #include "services/util/paths.h"
 
 namespace surge::beat {
@@ -64,6 +66,32 @@ void soundAi(Project& p, bool ai) {
         t.mute = true;
         p.beat.hushed.push_back(t.id);
     });
+}
+
+bool moveAi(Project& p, const MediaPool& pool, int by) {
+    std::vector<std::pair<std::string, Clip>> moved;
+    bool ok = true;
+    each(p, true, [&](const std::string&, Track& t) {
+        if (t.role == TrackRole::Drums) return;
+        for (const Clip& c : t.clips) {
+            if (c.midi) continue;
+            edit::StretchSettings s = edit::stretchSettings(c);
+            if (c.stretch.empty()) s.mode = stretch::modeForRole(t.role);
+            double to = s.semitones + by;
+            while (to > 6) to -= 12;
+            while (to < -6) to += 12;
+            if (to == s.semitones) continue;
+            s.semitones = to;
+            const auto m = pool.get(edit::stretchSource(c));
+            Clip n = c;
+            if (!edit::stretchClip(n, s, m && m->buffer ? m->buffer->frames : 0, pitch::hopFor(p.sampleRate))) ok = false;
+            else moved.emplace_back(c.id, std::move(n));
+        }
+    });
+    if (!ok) return false;
+    for (auto& [id, n] : moved)
+        if (Clip* const c = p.findClip(id)) *c = std::move(n);
+    return true;
 }
 
 void removeAi(Project& p) {

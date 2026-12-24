@@ -82,7 +82,8 @@ estaba en el suyo: el ruido y los glides del 808 cuentan como notas de fuera.
 6. **En la canción.** Se pone al nivel de la mezcla de SURGE y pasa por el mismo máster, así que comparar las dos es justo. Entra en su pista, y las
    de SURGE se callan. «SURGE | IA» cambia cuál suena, con deshacer.
 
-Si después se cambia la instrumental («más triste», otro tono), suenan las notas nuevas y se avisa de que la versión de la IA es de la de antes.
+Si después se cambia la instrumental («más triste»), suenan las notas nuevas y se avisa de que la versión de la IA es de la de antes; si era la suya la que sonaba, la vuelve a tocar. Al cambiar el tempo o el
+tono, en cambio, su audio va detrás (`beat::moveAi`): se estira y sube o baja con todo lo demás, como mucho media octava, y sigue siendo la misma. De menor a mayor no puede ir.
 También puede tocar **cada familia en su pista** (batería, bajo y música) y **rehacer solo una parte**: sigue los acordes de SURGE, oye lo de
 alrededor para enlazar y deja lo demás intacto, muestra a muestra. Los **bucles** se le dan dos veces seguidas, y de las dos vueltas sale una que no
 salta al repetirse.

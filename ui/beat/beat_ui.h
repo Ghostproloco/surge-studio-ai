@@ -192,6 +192,9 @@ bool alone(App& app);                                                     // cad
 void makerBox(App& app, const beat::BeatRequest& asked);                  // «Quién la hace»
 // «Que suene de verdad»: la toca la IA. Sin instalar, abre la ventana que lo explica y lo hace al terminar. id 0: la que hay en la cancion.
 void play(App& app, int id, int freedom = -1, int count = 0, bool tell = false);
+// Tras un cambio de tono, si era ella la que sonaba ('sounded') y su audio no ha podido ir detrás (de menor a mayor): la vuelve a tocar, si es quien las hace.
+// Devuelve lo que hay que contar, o nada si sigue sonando.
+std::string turned(App& app, bool sounded, bool tell);
 void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)
 float rowHeight(App& app, const BeatIdea& d);                             // lo que ocupa bajo una idea
 void row(App& app, BeatIdea& d, float width);                             // versiones y boton
