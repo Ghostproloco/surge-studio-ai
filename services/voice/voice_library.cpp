@@ -140,9 +140,10 @@ json VoiceCard::manner() const {
 
 std::vector<std::string> VoiceCard::mannerWords() const {
     std::vector<std::string> out;
-    const json m = manner();
-    if (m.is_object() && m.contains("words") && m["words"].is_array())
-        for (const json& w : m["words"])
+    if (!hasManner()) return out;
+    const json& m = info["manner"];   // sin copiarlo: se pide en cada fotograma
+    if (const auto words = m.find("words"); words != m.end() && words->is_array())
+        for (const json& w : *words)
             if (w.is_string() && out.size() < 8 && w.get_ref<const std::string&>().size() < 240) out.push_back(w.get<std::string>());
     return out;
 }
