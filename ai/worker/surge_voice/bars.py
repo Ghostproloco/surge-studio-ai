@@ -52,8 +52,10 @@ class Ear:
         self.notes[use, np.round(69 + 12 * np.log2(f[use] / 440)).astype(int) % 12] = 1
 
     def feed(self, x):
-        x = np.asarray(x, np.float32)
         self.hits.feed(x)
+        self._look(np.asarray(x, np.float32))
+
+    def _look(self, x):
         y = np.concatenate([self.rest, x])
         n = max(0, (len(y) - 480) // HOP + 1)
         fr = np.lib.stride_tricks.sliding_window_view(y, 480)[::HOP][:n] if n else ()
@@ -79,8 +81,8 @@ class Ear:
 
     def done(self):
         """Matrices pequeñas (un byte por casilla), para guardar con np.savez."""
-        self.feed(np.zeros(WIN // 2 + SLOW * HOP, np.float32))
         env = self.hits.done()
+        self._look(np.zeros(WIN // 2 + SLOW * HOP, np.float32))
         k = len(env) // SLOW
 
         def small(v, n, top=99.9):
@@ -102,9 +104,8 @@ def _clean(env):
     return o / (o.std() + 1e-9)
 
 
-def _tempo(o, rates=RATES, w=np.hanning(4000), hint=None):
-    """Pulsos por segundo, y cuánto le saca a cualquier otro tempo. Se mira por ventanas (w) de 40 s: un corte en medio de la canción no estorba.
-    hint: un tempo que alguien ha apuntado: cuenta, pero no manda."""
+def _tempos(o, rates=RATES, w=np.hanning(4000)):
+    """Lo creíble que es cada tempo: (pulsos por segundo, nota). Se mira por ventanas (w) de 40 s: un corte en medio de la canción no estorba."""
     size = len(w)
     o = np.pad(o, (0, max(0, size - len(o))))
     n, spec, turns = 4 * size, 0, range(0, len(o) - size + 1, max(1, size // 2))
@@ -113,15 +114,20 @@ def _tempo(o, rates=RATES, w=np.hanning(4000), hint=None):
         spec = spec + np.abs(sfft.rfft((x - x.mean()) * w, n))
     spec = 10 * spec / (w.sum() * len(turns))
     f = np.exp(np.arange(np.log(LOW / 60), np.log(HIGH / 60), .02 / (size * STEP)))
-    s = sum(v * np.interp(m * f * n * STEP, np.arange(len(spec)), spec) for m, v in rates)
-    if hint:
-        turn = np.log2(f * 60 / hint)
-        s = s + 2 * (np.abs(turn - np.round(turn)) < .004)
+    return f, sum(v * np.interp(m * f * n * STEP, np.arange(len(spec)), spec) for m, v in rates)
+
+
+def _same(f, to, wide=.017):
+    """Qué tempos son ese, o su doble o su mitad (con las orillas se pasa de 80 a 160)."""
+    turn = np.log2(f / to)
+    return np.abs(turn - np.round(turn)) < wide
+
+
+def _best(f, s):
+    """El tempo que gana y cuánto le saca a cualquier otro."""
     k = int(np.argmax(s))
-    far = np.abs(np.log(f / f[k])) > .02
-    far &= np.abs(np.abs(np.log(f / f[k])) - np.log(2)) > .02
     best = float(f[k]) if f[k] * 60 < HIGH - .4 else float(f[k]) / 2  # a 160 justos, 80
-    return best, float(s[k] - s[far].max())
+    return best, float(s[k] - s[~_same(f, best, .03)].max())
 
 
 class _Line:
@@ -132,23 +138,26 @@ class _Line:
         c, best = (np.arange(n) + .5) * BLOCK * STEP, {}
         near = np.hanning(11)[1:-1]
         away = near * (np.arange(9) != 4)
+        loud = o[: n * BLOCK].reshape(n, BLOCK).sum(1)
+        heard = loud >= .25 * np.median(loud)
         for m in (4, 3, 2, 1):
             z = ((o[: n * BLOCK] - o.mean()) * np.exp(-2j * np.pi * m * f * STEP * np.arange(n * BLOCK))).reshape(n, BLOCK).mean(1)
             size = sfft.next_fast_len(32 * n)
             d = sfft.fftfreq(size, BLOCK * STEP)
             d = float(d[int(np.argmax(np.where(np.abs(d) <= loose * m * f, np.abs(sfft.fft(z, size)), 0)))]) / m   # lo que le falta al tempo
             z = z * np.exp(-2j * np.pi * m * d * c)
-            # ¿Cae donde dicen los trozos de los lados? Con pulso, casi siempre; sin él, al azar.
-            side, soft = np.convolve(z, away, "same"), np.convolve(z, near, "same")
-            own = float((z * np.conj(side) / (np.abs(side) + 1e-9)).real.sum() / (np.abs(z).sum() + 1e-9))
-            best[m] = own * float(np.abs(z).mean()), own, d, soft
+            # ¿Cae donde dicen los trozos de los lados? Con pulso, casi siempre; sin él, al azar. Todos los trozos en los que suena algo cuentan igual: si no,
+            # en dos canciones pegadas solo se miraría la que va a ese tempo.
+            side = np.convolve(z, away, "same")
+            own = float(((z * np.conj(side)).real / (np.abs(z * side) + 1e-12))[heard].mean())
+            best[m] = own * float(np.abs(z).mean()), own, d, np.convolve(z, near, "same")
         self.div = 3 if best[3][0] > max(best[4][0], .8 * best[2][0]) else 4
         m = 3 if self.div == 3 else 4 if best[4][0] > .5 * best[2][0] else 2
         _, _, d, z = best[m]
         w = np.abs(z)
         self.hold = max(best[m][1], best[2][1], best[1][1])  # lo que aguanta el pulso de un trozo a otro (0..1)
         self.straight = float(abs(z.sum()) / (w.sum() + 1e-9))  # y si toda la canción va en la misma recta
-        good = w > .25 * np.percentile(w, 90)
+        good = w >= .25 * np.percentile(w, 90)
         turn = np.unwrap(np.angle(z)) / (2 * np.pi * m)
         self.f, self.c, self.u = f + d, c, (f + d) * c + np.interp(c, c[good], turn[good])
 
@@ -240,9 +249,13 @@ def grid(heard, onsets=None):
     if len(env) < 9 * BLOCK:
         return None
     o = _clean(env)
-    line = _Line(o, _tempo(o)[0])
-    if line.hold < .72:
+    line = _Line(o, _best(*_tempos(o))[0])
+    if line.hold < .6:  # alguien hablando, ruido: por debajo de .5
         return None
+    for half in np.array_split(o, 2):  # si en una mitad va mucho mejor otro tempo, son dos canciones pegadas, o una que cambia de ritmo
+        f, s = _tempos(half / (half.std() + 1e-9))
+        if s.max() - s[_same(f, line.f)].max() > 3:
+            return None
     end, div = len(env) * STEP, line.div
     k = np.arange(int(np.ceil(line.at(.3) * div)), int(line.at(end - .3) * div) + 1)
     t = line(k / div)
@@ -322,7 +335,8 @@ def grid_by_voice(onsets, weights=None, hint=None):
     i = at.astype(int)
     o = np.bincount(i, 1 - at + i, i[-1] + 300) + np.bincount(i + 1, at - i, i[-1] + 300)
     o *= len(o) / len(t)
-    f, gap = _tempo(o, VOICE, np.ones(len(o)), hint)
+    f, s = _tempos(o, VOICE, np.ones(len(o)))
+    f, gap = _best(f, s + 2 * _same(f * 60, hint, .004) if hint else s)
     line = _Line(o, f, .001)
     if gap < 1.3 or line.straight < .78:  # sin metrónomo, o pegada a trozos: no hay rejilla que valga
         return None
