@@ -20,6 +20,7 @@ import sys
 RATE = 48000
 HOP = 1920  # muestras por paso de la red: 25 pasos por segundo
 STEPS, SHIFT = 8, 3.0
+LOOK = 3  # pasos que da antes de mirar a que tempo va lo que ha compuesto
 WINDOW, EDGE = 256, 24  # trozos de unos 10 segundos con uno de margen a cada lado
 LONG_TEXT, LONG_LYRICS = 256, 2048  # fichas que lee: lo que pase de ahi se corta, y los datos (tempo, tono) van al final de la peticion
 # Las cabezas de la red que, mientras toca, miran la palabra que se canta en ese momento (del programa oficial de ACE-Step; en la grande son otras).
@@ -300,12 +301,13 @@ class Engine:
                 h.remove()
         return torch.stack(seen).numpy()
 
-    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None, fix=False, heed=None):
+    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None, fix=False, heed=None, look=None):
         """Los pasos de ruido a musica. Devuelve una pieza por semilla.
         start: el audio de partida; like: un audio al que parecerse en el timbre; scores: la partitura que tiene que seguir (de 'score'), una para
         todas o una por semilla; lead: en cuantos pasos la sigue (0: en todos; en los demas va suelta, con la ultima de 'texts'); part: (desde, hasta)
         en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar; fix: con la correccion del programa oficial;
-        heed: una lista donde dejar, por pieza, a que palabra atiende en cada momento (ver verses.py)."""
+        heed: una lista donde dejar, por pieza, a que palabra atiende en cada momento (ver verses.py); look: a los tres pasos se le ensena cada pieza y su
+        partitura y, si devuelve otra, la pieza empieza de nuevo con ella (ver rhythm.py)."""
         torch, dev, dt = self.torch, self.device, self.dtype
         quiet, net = self._silence(), self._words_net()
         timbre = (like if like is not None else quiet)[:, :750].to(dev, dt)
@@ -325,24 +327,32 @@ class Engine:
         net, grid, out = self._music_net(), steps_from(1.0 if start is None else strength), []
         around = lambda g: torch.cat([torch.where(make > 0.5, g, old[:, :length]) if part else g, make.expand(-1, -1, 64)], -1).to(dev, dt)
         alone = around(ground)
+        whole, done = len(grid) + (LOOK if look and scores else 0), 0
         for n, seed in enumerate(seeds):
-            guided = None
-            if scores:
-                follow, g = scores[min(n, len(scores) - 1)][:, :length], ground.clone()
-                g[:, :follow.shape[1]] = follow
-                guided = around(g)
             noise = torch.randn((1, length, 64), generator=torch.Generator().manual_seed(int(seed)))
-            x = noise if grid[0] >= 1 else grid[0] * noise + (1 - grid[0]) * start[:, :length]
-            x = x.to(dev, dt)
-            for i, t in enumerate(grid):
-                when, led = torch.full((1,), t, device=dev, dtype=dt), guided is not None and (not lead or i < lead)
-                v = net(hidden_states=x, timestep=when, timestep_r=when, encoder_hidden_states=known[0 if led or guided is None else -1],
-                        context_latents=guided if led else alone, return_dict=False)[0].float()
-                x = x.float()
-                y = x + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v
-                x = (correct(y, x - t * v, t) if fix else y).to(dt)
-                if told:
-                    told((n + (i + 1) / len(grid)) / len(seeds))
+            score, again = scores[min(n, len(scores) - 1)] if scores else None, True
+            while again:
+                guided, again = None, False
+                if score is not None:
+                    follow, g = score[:, :length], ground.clone()
+                    g[:, :follow.shape[1]] = follow
+                    guided = around(g)
+                x = noise if grid[0] >= 1 else grid[0] * noise + (1 - grid[0]) * start[:, :length]
+                x = x.to(dev, dt)
+                for i, t in enumerate(grid):
+                    when, led = torch.full((1,), t, device=dev, dtype=dt), guided is not None and (not lead or i < lead)
+                    v = net(hidden_states=x, timestep=when, timestep_r=when, encoder_hidden_states=known[0 if led or guided is None else -1],
+                            context_latents=guided if led else alone, return_dict=False)[0].float()
+                    x = x.float()
+                    y, clean = x + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v, x - t * v
+                    x = (correct(y, clean, t) if fix else y).to(dt)
+                    done += 1
+                    if told:
+                        told(done / whole / len(seeds))
+                    if look and guided is not None and i + 1 == LOOK and (other := look(n, clean[0].cpu().numpy(), score)) is not None:
+                        score, again = other, True
+                        break
+            done = whole * (n + 1)
             if not torch.isfinite(x).all():
                 raise ValueError("La tarjeta ha dado números que no valen. Prueba otra vez o elige «Procesador».")
             out.append(x.float().cpu())

@@ -20,7 +20,7 @@ WORKER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, WORKER)
 
 import voice_worker  # noqa: E402
-from surge_music import commands, engine, planner, verses, weights  # noqa: E402
+from surge_music import commands, engine, planner, rhythm, verses, weights  # noqa: E402
 
 try:
     import diffusers  # noqa: F401
@@ -256,6 +256,142 @@ class VersesTest(unittest.TestCase):
         self.assertEqual(verses.where(self.attention("[Intro]", {}, 40), [ord(c) for c in "[Intro]"], self.Tok()), [])
 
 
+@unittest.skipIf(torch is None, "sin PyTorch")
+class RhythmTest(unittest.TestCase):
+    """Poner lo que compone la IA al tempo pedido y con cada parte en su sitio. Sin la red: se inventan los numeros que ella daria, al reves que se leen."""
+
+    FORM = [(0, 4), (1, 8), (3, 8), (5, 4)]
+    BEAT = {0: (1.0, 0.1, 0.1, 0.4), 4: (0.1, 0.8, 1.0, 0.8), 8: (0.2, 0.1, 0.1, 0.4), 10: (0.9, 0.1, 0.1, 0.2), 12: (0.1, 0.8, 1.0, 0.8), 14: (0.1, 0.1, 0.1, 0.5)}
+
+    def played(self, bpm, bars, one=0.0, loud=(), empty=(), beat=None, seed=1):
+        """Los numeros de una pieza con ese dibujo de bateria. empty: compases sin bateria; loud: los que suenan mas. El 'uno' cae en el segundo 'one'."""
+        bar = 240 / bpm
+        n = int(round((bars * bar + one) * 25))
+        hits, sound = np.zeros((n * 4, 4)), np.zeros((n, 4))
+        for k in range(-1, bars):
+            for i, zones in (beat or self.BEAT).items():
+                at = int(round((one + (k + i / 16) * bar) * 100))
+                if k not in empty and 0 <= at < len(hits):
+                    hits[at] = zones
+            a, b = (int(round(max(0, one + x * bar) * 25)) for x in (k, k + 1))
+            sound[a:b] = -45 if k in empty else (-8, -12, -14, -14) if k in loud else (-14, -18, -20, -20)
+        # De lo que se quiere leer a los numeros que lo dan: la misma cuenta del reves, por minimos cuadrados.
+        still = np.zeros((n, 64), np.float32)
+        got = [rhythm._read(still, what).reshape(n, -1) for what in ("hits", "levels")]
+        want = np.concatenate([(hits.reshape(n, 16) - got[0]) * 20, sound - got[1]], 1)
+        table = np.concatenate([rhythm._table["hits"][0][:576] * 20, rhythm._table["levels"][0][:576]], 1).reshape(9, 64, 20)
+        there = lambda z: sum(np.pad(z, ((4, 4), (0, 0)))[j:j + n] @ table[j] for j in range(9))
+        back = lambda r: sum(np.pad(r, ((4, 4), (0, 0)))[8 - j:8 - j + n] @ table[j].T for j in range(9))
+        z, r = np.zeros((n, 64)), back(want)
+        p, size = r, (r ** 2).sum()
+        for _ in range(25):
+            q = back(there(p)) + p
+            step = size / (p * q).sum()
+            z, r, old = z + step * p, r - step * q, size
+            size = (r ** 2).sum()
+            p = r + size / old * p
+        return (z + np.random.RandomState(seed).normal(0, 0.02, z.shape)).astype(np.float32)
+
+    def test_reads_the_tempo(self):
+        for bpm, asked in ((90.0, 92), (92.3, 92), (87.4, 97), (139.2, 140), (150.0, 140), (133.0, 133)):
+            got, clear = rhythm.tempo(self.played(bpm, 24, 0.3), asked)
+            self.assertAlmostEqual(got, bpm, delta=0.05)
+            self.assertGreater(clear, rhythm.CLEAR)
+        self.assertLess(rhythm.tempo(np.random.RandomState(1).normal(0, 1, (1500, 64)), 92)[1], rhythm.CLEAR)  # sin pulso no se fia
+        self.assertEqual(rhythm.tempo(self.played(92, 1), 92)[1], 0)  # ni con un compas: no da para distinguirlo de otro
+        self.assertIsNone(rhythm.Fit(92, 4, self.FORM)(0, self.played(90, 2), torch.zeros(1, 133, 64)))
+
+    def test_finds_where_the_bar_starts(self):
+        rate, bar = 48000, 240 / 120
+        mix = np.zeros(int(8 * bar * rate), np.float32)
+        noise = np.random.RandomState(3).normal(0, 1, rate // 20).astype(np.float32) * np.linspace(1, 0, rate // 20) ** 3
+        kick = np.sin(2 * np.pi * 60 * np.arange(rate // 8) / rate).astype(np.float32) * np.linspace(1, 0, rate // 8) ** 2
+        for k in range(8):
+            for i, x in ((0, kick), (10, kick), (4, noise), (12, noise)):
+                at = int((k + i / 16) * bar * rate)
+                mix[at:at + len(x)] += x[:len(mix) - at]
+        pattern = rhythm.groove(mix, rate, 120)
+        self.assertEqual(pattern.shape, (16, 4))
+        self.assertEqual({int(i) for i in np.argsort(-pattern[:, 0])[:2]}, {0, 10})
+        self.assertEqual({int(i) for i in np.argsort(-pattern[:, 3])[:2]}, {4, 12})
+        beat = {0: (1, 0, 0, 0.1), 10: (1, 0, 0, 0.1), 4: (0, 1, 1, 1), 12: (0, 1, 1, 1)}
+        for one in (0.0, 0.26, -0.21, 0.5):
+            self.assertAlmostEqual(rhythm.first(self.played(118.0, 24, one, beat=beat), 118.0, 4, pattern), one, delta=0.03)
+        self.assertEqual(rhythm.first(self.played(118.0, 24, 0.3), 118.0), 0.0)  # sin con que comparar, el principio
+
+    def test_reads_each_bar(self):
+        z = self.played(92, 20, 0.2, loud=range(10, 14), empty=[0, 1, 2, 3, 18, 19])
+        level, highs = rhythm.bars(z, 92, 4, 0.2)
+        self.assertEqual(len(level), 20)
+        self.assertGreater(highs[4:18].min(), highs[[0, 1, 2, 3, 18, 19]].max() + 10)
+        self.assertGreater(level[10:14].min(), level[[4, 5, 6, 7, 8, 9, 14, 15, 16]].max() + 2)
+
+    def test_every_part_in_its_place(self):
+        """Seis compases de entrada, base, un estribillo mas fuerte y tres para acabar: sale la forma pedida, y no la suya."""
+        level = np.array([-30.0] * 6 + [-12] * 12 + [-7] * 8 + [-12] * 6 + [-28] * 3)
+        highs = np.array([-60.0] * 6 + [-20] * 12 + [-16] * 8 + [-20] * 6 + [-60] * 3)
+        order = rhythm.arrange(level, highs, [(0, 4), (3, 8), (1, 12), (3, 12), (5, 4)])
+        self.assertEqual(len(order), 40)
+        self.assertEqual(order[:4], [2, 3, 4, 5])  # lo de justo antes de que entre la base
+        self.assertEqual(order[4:12], list(range(18, 26)))
+        self.assertEqual(order[24:32], order[4:12])  # el estribillo es siempre el mismo
+        self.assertEqual(order[12:24], list(range(6, 18)))
+        self.assertEqual(order[-4:], [31, 32, 33, 34])
+        for form in ([(1, 16)], [(0, 2), (2, 4), (3, 16), (4, 8), (1, 24), (5, 6)], [(4, 4), (0, 12), (5, 50)]):
+            order = rhythm.arrange(level, highs, form)
+            self.assertEqual(len(order), sum(n for _, n in form))
+            self.assertTrue(all(0 <= k < 35 for k in order))
+        self.assertEqual(rhythm.arrange(level[3:], highs[3:], [(0, 4), (3, 8)])[:4], [2, 0, 1, 2])  # con poca entrada se repite, pero acaba donde debe
+        self.assertIsNone(rhythm.arrange(level[:6], highs[:6], [(0, 4), (3, 8)]))  # sin base no hay de donde sacarla
+        flat = rhythm.arrange(np.full(30, -10.0), np.full(30, -20.0), [(0, 4), (1, 8), (3, 8), (5, 4)])  # base de principio a fin
+        self.assertEqual((len(flat), flat[-4:]), (24, [26, 27, 28, 29]))
+
+    def test_without_a_form_both_ends_stay(self):
+        self.assertEqual(rhythm.same(20, 20), list(range(20)))
+        more, less = rhythm.same(20, 23), rhythm.same(20, 17)
+        self.assertEqual((len(more), more[:16], more[-4:]), (23, list(range(16)), [16, 17, 18, 19]))
+        self.assertEqual(less, list(range(13)) + [16, 17, 18, 19])
+        self.assertEqual([len(rhythm.same(n, m)) for n, m in ((1, 3), (3, 2), (9, 40), (50, 4))], [1, 2, 40, 4])
+
+    def test_reads_the_score_at_another_pace(self):
+        """Cada numero de la partitura dice de que momento salio: se ve si el compas 5 de la cancion es de verdad el 12 de la escrita."""
+        score = torch.arange(2500, dtype=torch.float32).view(1, -1, 1).expand(1, 2500, 64) / 25  # segundos
+        order = [3, 12, 12, 0, 20]
+        got = rhythm.reread(score, order, 90, 92, 4, 0.25)[0, :, 0].numpy()
+        old, new = 240 / 90, 240 / 92
+        self.assertEqual(len(got), round(5 * new * 25))
+        for i, k in enumerate(order):
+            for part in (0.1, 0.5, 0.9):
+                t = (i + part) * new
+                self.assertAlmostEqual(got[int(t * 25)], 0.25 + (k + (int(t * 25) / 25 - i * new) / new) * old, delta=0.002)
+        self.assertTrue(torch.equal(rhythm.reread(score, range(10), 92, 92), score[:, :round(10 * new * 25)]))
+        early = rhythm.reread(score, [0, 36, 60], 90, 92, 4, -0.3)  # ni antes del principio ni despues del final
+        self.assertTrue(0 <= float(early.min()) and float(early.max()) <= 99.96)
+
+    def test_puts_a_song_in_shape(self):
+        """De punta a punta: escrita a 90, con seis compases de entrada y sin final, y se pide a 92 con cuatro y un final."""
+        z = self.played(90, 36, 0.2, loud=range(18, 26), empty=[0, 1, 2, 3, 4, 5, 33, 34, 35])
+        score = torch.arange(len(z), dtype=torch.float32).view(1, -1, 1).expand(1, len(z), 64) / 25
+        fit = rhythm.Fit(92, 4, self.FORM)
+        with mock.patch.object(rhythm, "first", return_value=0.2):
+            new = fit(0, z, score)
+        self.assertEqual(new.shape, (1, round(24 * 240 / 92 * 25), 64))
+        note = fit.notes[0]
+        self.assertAlmostEqual(note["written"], 90, delta=0.05)
+        self.assertTrue(note["again"] and note["form"])
+        bar = lambda i: (float(new[0, int((i + 0.5) * 240 / 92 * 25), 0]) - 0.2) / (240 / 90)
+        self.assertEqual([int(bar(i)) for i in (0, 3, 4, 11, 12, 19, 20, 23)], [2, 5, 6, 13, 18, 25, 32, 35])
+        # La segunda vez solo se apunta como ha quedado.
+        self.assertIsNone(fit(0, self.played(92, 24, 0, empty=[0, 1, 2, 3, 23]), new))
+        self.assertAlmostEqual(fit.notes[0]["bpm"], 92, delta=0.05)
+        # Sin forma, y ya a tempo, no se toca; y si no se oye el pulso, tampoco.
+        fit = rhythm.Fit(92)
+        self.assertIsNone(fit(0, self.played(92, 24), score))
+        self.assertIsNone(fit(1, np.random.RandomState(1).normal(0, 1, (1500, 64)), score))
+        self.assertFalse(fit.notes[0]["again"] or fit.notes[1]["again"])
+        self.assertIsNotNone(fit(2, self.played(90, 24), score))
+
+
 TINY = {"attention_bias": False, "attention_dropout": 0.0, "head_dim": 8, "hidden_size": 32, "intermediate_size": 48, "num_attention_heads": 4,
         "num_key_value_heads": 2, "rms_norm_eps": 1e-6, "rope_theta": 1000000, "sliding_window": 16}
 
@@ -444,6 +580,39 @@ class WholeTest(unittest.TestCase):
             self.make(write=True, seconds=3)
         self.assertEqual(len(seen), 15)
         self.assertTrue(all(0 <= c < planner.CODES for c in seen))
+
+    def test_starts_again_with_another_score(self):
+        """Si a los tres pasos se le da otra partitura, sale lo mismo que si la hubiera tenido desde el principio, y las demas piezas no se enteran."""
+        box = engine.Engine(self.dir)
+        with torch.no_grad():
+            texts, words = box.read(["Trap"], "[Intro]")
+            one, two = (torch.randn(1, 60, 64, generator=torch.Generator().manual_seed(k)) for k in (1, 2))
+            seen, bar = [], []
+
+            def look(n, z, score):
+                seen.append((n, z.shape, torch.equal(score, two)))
+                return two if n == 1 and len([x for x in seen if x[0] == 1]) == 1 else None
+
+            got = box.compose(texts, words, 60, [5, 6, 7], scores=[one], look=look, told=bar.append)
+            plain, other = box.compose(texts, words, 60, [5, 6, 7], scores=[one]), box.compose(texts, words, 60, [6], scores=[two])
+        self.assertEqual(seen, [(0, (60, 64), False), (1, (60, 64), False), (1, (60, 64), True), (2, (60, 64), False)])
+        for a, b in zip(got, (plain[0], other[0], plain[2])):
+            self.assertLess(float((a - b).abs().max()), 1e-4)
+        self.assertGreater(float((got[1] - plain[1]).abs().max()), 1e-4)
+        self.assertEqual(bar, sorted(bar))
+        self.assertLessEqual(bar[-1], 1)
+
+    def test_what_it_writes_goes_at_the_asked_tempo(self):
+        reads = iter([(108.0, 5.0), (120.01, 6.0), (120.0, 1.2)])
+        with mock.patch.object(rhythm, "tempo", side_effect=lambda z, asked: next(reads)):
+            r, (x, y) = self.make(write=True, seconds=3, seeds=[3, 4], form=[[0, 1], [3, 1]], groove=self.base)
+        self.assertEqual(r["files"][0]["tempo"], {"written": 108.0, "bpm": 120.01, "clear": 6.0, "again": True, "form": False, "one": r["files"][0]["tempo"]["one"]})
+        self.assertEqual(r["files"][1]["tempo"], {"written": 120.0, "bpm": 120.0, "clear": 1.2, "again": False, "form": False})  # no se oye el pulso: se queda como esta
+        self.assertEqual([x.shape, y.shape], [(144000, 2)] * 2)
+        with mock.patch.object(rhythm, "Fit", side_effect=AssertionError("aqui no se compone nada")):
+            self.assertNotIn("tempo", self.make()[0]["files"][0])
+            self.make(base={"path": self.base, "strength": 0.9, "follow": True})
+            self.make(write=True, seconds=3, bpm=0)
 
     def test_writes_several_at_once(self):
         """Varias a la vez dan lo mismo que de una en una, y no falta el ultimo trozo de segundo."""

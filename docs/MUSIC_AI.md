@@ -42,10 +42,12 @@ Son dos redes. Una **compone**: lee lo que se pide y escribe la partitura entera
 2. **Componerla** (`planner.py`). Los datos van escritos como los vio al aprender (YAML, con las líneas partidas en el mismo sitio). No es un detalle: con otro formato, pidiendo 92 salía a 95,1 y sin tempo constante;
    con el suyo, a 92,00. Las versiones se escriben de dos en dos.
 3. **Tocarla**: ocho pasos desde ruido puro, con esa partitura en todos y la corrección del programa oficial (DCW, con su fuerza de fábrica).
+   A los tres pasos se mira a qué tempo va (`rhythm.py`) y, si no es el pedido, **se le vuelve a dar la misma partitura con cada compás al paso que toca** y empieza de nuevo. Ver «Que vaya al tempo pedido».
 4. **Escucharla** (`music_free.cpp`), que no hay una base con la que compararla: su tempo exacto, cuánto se adelanta o se atrasa, si está en el tono, si se calla, qué acordes suenan y si lleva melodía.
 5. **Si ninguna vale**, y hay tarjeta, otra tanda a partir de la de SURGE (`looseOrder`): los mismos acordes y la misma melodía, con libertades. Esa sale siempre. Sin tarjeta no se repite sola, que son minutos: se dice,
    y se elige.
-6. **Cuadrarla**: se estira hasta el tempo pedido (`square`) y se pone el primer compás en la muestra cero. Si es menos de un 0,3 %, como una cinta: el tono se mueve menos de cinco centésimas de semitono y el sonido no se
+6. **Cuadrarla**: se estira hasta el tempo pedido (`square`) y se pone el primer compás en la muestra cero. Dónde empieza ese compás se busca a un pulso y medio del principio (`firstBar`), por los acordes, el bajo, el
+   bombo y donde cambian las partes: de diez piezas suyas, nueve empiezan en el pulso más cercano y una, casi un pulso después. Si es menos de un 0,3 %, como una cinta: el tono se mueve menos de cinco centésimas de semitono y el sonido no se
    toca. De un bucle se piden tres vueltas y se coge la de en medio (`loopMiddle`).
 
 Trozos de 27 segundos, dos semillas de cada uno, sin elegir:
@@ -71,6 +73,20 @@ Los acordes son suyos, no los que escribe SURGE: se enseñan los que suenan (`ha
 melodía de la voz está escrita sobre los acordes de SURGE, se usa «SURGE + IA».
 
 La que compone son 3,7 GB más. Quien ya tuviera la IA instalada puede bajarla sola; mientras no la tiene, «La IA» hace su versión de la de SURGE.
+
+### Que vaya al tempo pedido
+
+La que compone acierta el género y el tono, pero el tempo lo pone a su manera: pidiendo 92 escribe casi siempre a 90, y pidiendo 142, a 140. La que toca, además, a veces se agarra a otro (la misma partitura de trap sale a
+140 o a 150 según la semilla). Lo decide todo en los tres primeros pasos y después no se mueve, así que ahí se mira.
+
+- **Leer el tempo sin sonido.** De los números de la red (25 por segundo) a cuánto sube el sonido cada 10 ms en cuatro zonas hay una cuenta lineal (`rhythm_table.py`, mínimos cuadrados sobre piezas propias). En piezas que no
+  ha visto, el tempo sale a menos de 0,05 BPM del que se mide después en el audio. Pasarla a sonido para medirla costaría más que tocarla.
+- **Releer.** Si va a 90 y se pidió 92, la partitura se lee un 2,2 % más deprisa y se vuelve a empezar. No se estira ningún sonido, porque todavía no lo hay: el tono y el timbre se quedan igual.
+- **Con las partes en su sitio.** Se sabe también qué compases llevan batería y cuánto suenan. Con la forma de la canción (`form`), cada compás se lee del que le toca: la entrada son los de antes de la batería; el estribillo, los
+  ocho con más fuerza, y siempre los mismos; el final, los últimos. Sin forma se repite o se quita una frase antes del final, para que ni falte ni sobre.
+- **Dónde está el uno.** Se gira el dibujo de la batería hasta que casa con el de la mezcla de SURGE (`groove`). Acierta en 27 de 30 casos conocidos; los tres que falla son de un compás de tres.
+
+Cuesta tres pasos más de los ocho en cada pieza que haya que releer.
 
 ### La red toca lo que oye en la partitura
 
@@ -160,7 +176,7 @@ mismas, y la red grande pide menos de 1 GB en vez de unos 7. Lo que más pide es
 
 ## Archivos
 
-- `ai/worker/music_worker.py` (proceso), `ai/worker/surge_music/`: `weights` (archivos y huellas), `engine` (etapas), `planner`, `commands`.
+- `ai/worker/music_worker.py` (proceso), `ai/worker/surge_music/`: `weights` (archivos y huellas), `engine` (etapas), `planner`, `rhythm` (tempo y partes), `commands`.
 - `services/music_ai/`: `music_engine` (instalar y pedir), `music_prompt`, `music_judge` (contra la base) y `music_free` (sin base).
   `services/beat/`: `skeleton` en `beat_project.cpp`, y `beat_ai.cpp`, su sitio en el proyecto.
 - `ui/beat/beat_ai_panel.cpp`: ventana «IA de música», fila de versiones de cada idea y «Tocada por la IA».

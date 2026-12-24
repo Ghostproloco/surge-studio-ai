@@ -95,6 +95,8 @@ def make(worker, req):
     part: {"path", "from", "to"}: rehace solo ese trozo de ese audio, que es la version que ya hay. Sin 'base', se guia por lo de alrededor.
     like: un audio al que parecerse en el timbre. write: que la escriba el planificador. fix: con la correccion del programa oficial, que es como se ha
     medido lo que inventa ella; tocando sobre una base, no: sus medidas son sin ella.
+    form: [[parte, compases], ...] de la cancion, con los numeros de SURGE, y groove: el audio de su mezcla, que empieza en el uno. Con 'write' y 'bpm', lo que
+    escribe el planificador se pone al tempo pedido y, si se le da la forma, con cada parte en su sitio (ver rhythm.py); cada archivo dice lo que se ha hecho ('tempo').
     language: el idioma de la letra ("es") si 'tags' lleva versos que cantar; cada archivo dice entonces donde cae cada uno ('verses')."""
     from surge_voice.audio_io import write_wav_float
 
@@ -139,6 +141,14 @@ def make(worker, req):
             written = write(box, req["caption"], req.get("tags", ""), seconds, seeds, *facts, language=language, told=lambda v: _say(worker, "Componiendo", 0.02 + 0.3 * v))
             scores = [box.score(codes=codes) for codes in written]
             lap("write")
+        look = None
+        if plan and facts[0]:
+            from . import rhythm
+
+            beats, pattern = int((facts[2] or "4").split("/")[0]), None
+            if req.get("groove"):
+                pattern = rhythm.groove(_wav(req["groove"], seconds).mean(0), e.RATE, float(facts[0]), beats)
+            look = rhythm.Fit(facts[0], beats, req.get("form") or (), pattern)
         _say(worker, "Leyendo lo que pides", 0.33 if plan else 0.02)
         follow, lead = plan or bool(base and base.get("follow")), max(0, int(base.get("lead", 0))) if base else 0
         ways = ["part" if part else "score" if follow else "make"] + (["make"] if follow and lead and not part else [])
@@ -156,7 +166,7 @@ def make(worker, req):
         what, lo = "Tocando" if len(seeds) == 1 else "Tocando %d versiones" % len(seeds), 0.35 if plan else 0.2
         strength, heed = float(base.get("strength", 0.8)) if base else 1.0, [] if language and name == "normal" else None
         pieces = box.compose(texts, words, length, seeds, start if strength < 1 or part else None, strength, span, old, like, scores, lead,
-                             lambda v: _say(worker, what, lo + (0.7 - lo) * v), bool(req.get("fix")), **({} if heed is None else {"heed": heed}))
+                             lambda v: _say(worker, what, lo + (0.7 - lo) * v), bool(req.get("fix")), **({} if heed is None else {"heed": heed}), **({"look": look} if look else {}))
         lap("play")
         audios = box.play(pieces, lambda v: _say(worker, "Pasándolo a sonido", 0.7 + 0.29 * v))
         lap("sound")
@@ -172,6 +182,8 @@ def make(worker, req):
         path = os.path.join(req["out"], "%s-%d.wav" % (req.get("name", "musica"), seed))
         write_wav_float(path, x.T, e.RATE)
         files.append({"path": path, "seed": seed, "peak": round(peak, 4)})
+        if look and i in look.notes:
+            files[-1]["tempo"] = look.notes[i]
         if heed:
             from .verses import where
 
