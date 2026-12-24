@@ -39,6 +39,7 @@ void matchLevel(AudioBuffer& heard, const AudioBuffer& base, double ceilingDb = 
 
 // Un bucle se le da dos veces seguidas: asi la red sabe como sigue al volver a empezar...
 std::shared_ptr<AudioBuffer> loopTwice(const AudioBuffer& lap, int laps = 2);
+void loopMiddle(AudioBuffer& laps, int64_t frames);   // de uno que ha compuesto ella: la segunda vuelta entera, enlazada con lo que sonaba antes de empezar
 int lapsFor(double seconds);   // cuantas vueltas de un bucle hay que pedirle: dos, o mas si es tan corto que la red no llega a su minimo
 // ...y de las dos vueltas que devuelve sale una de 'frames' muestras que no salta al repetirse: empieza donde acaba la primera y a la mitad pasa a ella, en 30 ms.
 void loopOnce(AudioBuffer& laps, int64_t frames);

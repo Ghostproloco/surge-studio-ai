@@ -21,6 +21,9 @@ RATE = 48000
 HOP = 1920  # muestras por paso de la red: 25 pasos por segundo
 STEPS, SHIFT = 8, 3.0
 WINDOW, EDGE = 256, 24  # trozos de unos 10 segundos con uno de margen a cada lado
+LONG_TEXT, LONG_LYRICS = 256, 2048  # fichas que lee: lo que pase de ahi se corta, y los datos (tempo, tono) van al final de la peticion
+# Las cabezas de la red que, mientras toca, miran la palabra que se canta en ese momento (del programa oficial de ACE-Step; en la grande son otras).
+HEEDS = {2: (6,), 3: (10, 11), 4: (3,), 5: (8, 9), 6: (8,)}
 SHORTEST, LONGEST = 5.0, 600.0
 
 # Asi son las piezas (los config.json oficiales, sin tener que bajarlos).
@@ -125,8 +128,9 @@ def asked(order, caption, seconds, bpm=0, key="", meter=""):
     return "# Instruction\n%s\n\n# Caption\n%s\n\n# Metas\n%s<|endoftext|>\n" % (order, caption, data)
 
 
-def sung(tags):
-    return "# Languages\nunknown\n\n# Lyric\n%s<|endoftext|>" % (tags or "[Instrumental]")
+def sung(tags, language=""):
+    """Las partes de la cancion y, si se canta, su letra con el idioma en que esta ("es")."""
+    return "# Languages\n%s\n\n# Lyric\n%s<|endoftext|>" % (language or "unknown", tags or "[Instrumental]")
 
 
 def windows(n):
@@ -220,15 +224,21 @@ class Engine:
         return self.fill(lambda: m.AceStepAudioTokenDetokenizer(**TOKENS), files, prefix)
 
     # ------------------------------------------------------------ etapas
-    def read(self, prompts, tags):
-        """Lee la peticion y las partes de la cancion. prompts: una o varias peticiones para las mismas partes. Devuelve una lectura de cada una y la de las partes."""
+    def read(self, prompts, tags, language=""):
+        """Lee la peticion y las partes de la cancion, con su letra si se canta. prompts: una o varias peticiones para las mismas partes. Devuelve una lectura de cada una
+        y la de las partes."""
         torch = self.torch
         from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3Model
 
         net = self.fill(lambda: Qwen3Model(Qwen3Config(rope_theta=1000000, **TEXT)), "text/model.safetensors")
         tok = PreTrainedTokenizerFast(tokenizer_file=self.path("text/tokenizer.json"))
-        ids = [tok(p, truncation=True, max_length=256, return_tensors="pt").input_ids.to(self.device) for p in prompts]
-        b = tok(sung(tags), truncation=True, max_length=2048, return_tensors="pt").input_ids.to(self.device)
+        ids = [tok(p, truncation=True, max_length=LONG_TEXT, return_tensors="pt").input_ids.to(self.device) for p in prompts]
+        b = tok(sung(tags, language), return_tensors="pt").input_ids.to(self.device)
+        if b.shape[1] > LONG_LYRICS:
+            raise ValueError("La letra es demasiado larga para cantarla de una vez. Divídela en dos canciones.")
+        size = lambda text: len(tok(text, add_special_tokens=False).input_ids)
+        head, end = size(sung(" ", language).split(" <|")[0]), size(sung(tags, language).split("<|endoftext|>")[0])
+        self.lyrics = {"ids": b[0, head:end].tolist(), "span": (head, end), "tok": tok}  # que fichas son la letra, para saber despues donde cae
         texts, words = [net(input_ids=a).last_hidden_state.cpu() for a in ids], net.get_input_embeddings()(b).cpu()
         del net
         self.free()
@@ -262,11 +272,40 @@ class Engine:
         self.free()
         return out
 
-    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None, fix=False):
+    def _heed(self, net, z, known, context):
+        """Con la pieza ya hecha, a que ficha de la letra mira la red en cada momento: (cabezas, fichas, trozos de 80 ms). Un cuarto de paso."""
+        torch, seen, hooks, layers = self.torch, [], [], net.layers
+
+        def look(heads):
+            def hook(m, args, kw):
+                q = m.norm_q(m.to_q(kw["hidden_states"]).unflatten(-1, (m.heads, m.head_dim)))[0]
+                k = m.norm_k(m.to_k(kw["encoder_hidden_states"]).unflatten(-1, (m.kv_heads, m.head_dim)))[0]
+                a, b = self.lyrics["span"]
+                for h in heads:
+                    seen.append(torch.softmax((q[:, h] @ k[:, h * m.kv_heads // m.heads].T) * m.scaling, -1)[:, a:b].T.float().cpu())
+            return hook
+
+        try:
+            for i, heads in HEEDS.items():
+                hooks.append(layers[i].cross_attn.register_forward_pre_hook(look(heads), with_kwargs=True))
+            net.layers = layers[:max(HEEDS) + 1]  # las demas capas no hacen falta
+            t = 1 / STEPS
+            noise = torch.randn(z.shape, generator=torch.Generator().manual_seed(42))
+            when = torch.full((1,), t, device=self.device, dtype=self.dtype)
+            net(hidden_states=(t * noise + (1 - t) * z).to(self.device, self.dtype), timestep=when, timestep_r=when, encoder_hidden_states=known, context_latents=context,
+                return_dict=False)
+        finally:
+            net.layers = layers
+            for h in hooks:
+                h.remove()
+        return torch.stack(seen).numpy()
+
+    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None, fix=False, heed=None):
         """Los pasos de ruido a musica. Devuelve una pieza por semilla.
         start: el audio de partida; like: un audio al que parecerse en el timbre; scores: la partitura que tiene que seguir (de 'score'), una para
         todas o una por semilla; lead: en cuantos pasos la sigue (0: en todos; en los demas va suelta, con la ultima de 'texts'); part: (desde, hasta)
-        en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar; fix: con la correccion del programa oficial."""
+        en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar; fix: con la correccion del programa oficial;
+        heed: una lista donde dejar, por pieza, a que palabra atiende en cada momento (ver verses.py)."""
         torch, dev, dt = self.torch, self.device, self.dtype
         quiet, net = self._silence(), self._words_net()
         timbre = (like if like is not None else quiet)[:, :750].to(dev, dt)
@@ -307,6 +346,9 @@ class Engine:
             if not torch.isfinite(x).all():
                 raise ValueError("La tarjeta ha dado números que no valen. Prueba otra vez o elige «Procesador».")
             out.append(x.float().cpu())
+            if heed is not None:
+                last = guided is not None and (not lead or lead >= len(grid))  # como en el ultimo paso
+                heed.append(self._heed(net, out[-1], known[0 if last or guided is None else -1], guided if last else alone))
         del net
         self.free()
         return out

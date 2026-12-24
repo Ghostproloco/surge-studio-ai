@@ -288,9 +288,7 @@ struct BeatPlan {
 // Compone (milisegundos). Funcion pura.
 BeatPlan compose(const BeatRequest& r);
 
-// Lo minimo de un plan para que otra persona (o la IA de musica) invente encima: la bateria (tempo, golpes, partes y cortes) y un colchon que sostiene todos los
-// acordes en todos los compases. Sin melodia, contramelodia, arpegios, bajo ni efectos.
-BeatPlan skeleton(const BeatPlan& p);
+bool hasTune(const BeatPlan& p);    // lleva melodía o arpegio: algo que se mueva por encima de los acordes
 bool hasNotes(const BeatPlan& p);   // lleva algo con tono: con solo batería, no se puede hablar de su tono ni de sus acordes
 
 // ---- Al proyecto ----

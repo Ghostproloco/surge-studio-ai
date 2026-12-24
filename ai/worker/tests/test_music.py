@@ -20,7 +20,7 @@ WORKER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, WORKER)
 
 import voice_worker  # noqa: E402
-from surge_music import commands, engine, planner, weights  # noqa: E402
+from surge_music import commands, engine, planner, verses, weights  # noqa: E402
 
 try:
     import diffusers  # noqa: F401
@@ -144,6 +144,7 @@ class AskTest(unittest.TestCase):
                          "# Instruction\nHaz esto:\n\n# Caption\nDark trap\n\n# Metas\n- bpm: 140\n- timesignature: 4\n- keyscale: G# minor\n- duration: 34 seconds\n<|endoftext|>\n")
         self.assertIn("- bpm: N/A\n- timesignature: N/A\n- keyscale: N/A\n", engine.asked("x", "y", 10))
         self.assertIn("[Instrumental]<|endoftext|>", engine.sung(""))
+        self.assertEqual(engine.sung("[Verse]\nHola", "es"), "# Languages\nes\n\n# Lyric\n[Verse]\nHola<|endoftext|>")
 
     def test_same_words_as_the_official_program(self):
         if torch is None:
@@ -155,12 +156,26 @@ class AskTest(unittest.TestCase):
             text, words = pipe._format_prompt(facts[0], "[Intro]", "unknown", facts[1], engine.ORDER["make"], *facts[2:])
             self.assertEqual(engine.asked(engine.ORDER["make"], *facts), text)
             self.assertEqual(engine.sung("[Intro]"), words)
+            self.assertEqual(engine.sung("[Verse]\nCuento las luces", "es"), pipe._format_prompt("x", "[Verse]\nCuento las luces", "es", 30)[1])
 
     def test_script(self):
         t = planner.script("Dark trap", "[Intro]", 30, 140, "A minor", "4")
         self.assertTrue(t.startswith("<|im_start|>system\n# Instruction\nGenerate audio semantic tokens"))
-        self.assertTrue(t.endswith("<think>\nbpm: 140\ncaption: Dark trap\nduration: 30\nkeyscale: A minor\nlanguage: unknown\ntimesignature: '4'\n</think>\n\n"))
+        self.assertTrue(t.endswith("<think>\nbpm: 140\ncaption: Dark trap\nduration: 30\nkeyscale: A minor\nlanguage: unknown\ntimesignature: 4\n</think>\n\n"))
         self.assertNotIn("bpm", planner.script("x", "", 30))
+        self.assertIn("\nlanguage: es\n", planner.script("Trap", "[Verse]\nHola", 30, language="es"))
+        self.assertIn("# Lyric\n[Verse]\nHola\n<|im_end|>", planner.script("Trap", "[Verse]\nHola", 30, language="es"))
+        # La peticion vacia no lleva ni descripcion ni letra ni datos: por eso exagerar la diferencia tambien exagera la letra.
+        self.assertTrue(planner.NOTHING.endswith("<|im_start|>user\nNO USER INPUT<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"))
+
+    def test_long_facts_fold_like_yaml(self):
+        """Los datos van escritos como los escribe YAML, que es como los vio al aprender."""
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("sin PyYAML")
+        for text in ("Trap", "Dark modern trap song, male vocal singing in Spanish, melodic rap, clear upfront lead voice, glass bell melody, deep booming 808 bass, hard drums " * 2):
+            self.assertEqual(planner.fold("caption", text.strip()), yaml.dump({"caption": text.strip()}, allow_unicode=True).strip())
 
     def test_steps(self):
         whole = engine.steps_from(1)
@@ -203,6 +218,44 @@ class AskTest(unittest.TestCase):
         self.assertEqual(engine.rename("time_embed.linear_1.weight"), "time_embed.linear_1.weight")
 
 
+@unittest.skipIf(torch is None, "sin NumPy")
+class VersesTest(unittest.TestCase):
+    """Donde cae cada verso, con una atencion inventada: cada ficha mira su sitio y hay rayas y ruido por encima."""
+
+    class Tok:
+        def decode(self, ids, skip_special_tokens=False):
+            return "".join(chr(i) for i in ids)
+
+    def attention(self, text, places, columns, seed=1):
+        r = np.random.RandomState(seed)
+        w = r.uniform(0, 0.02, (7, len(text), columns))
+        w[:, :, 5] += 0.2  # un momento que miran todas
+        w[:, 3] += 0.05  # una ficha que mira todo
+        for i, at in places.items():
+            w[:, i, at:at + 3] += 0.8
+        return w
+
+    def test_each_verse_in_its_place(self):
+        text = "[Verse]\nhola que tal\nadios amor\n\n[Chorus]\nsube y baja"
+        at, places = {"hola": 30, "adios": 90, "sube": 160}, {}
+        for word, line in (("hola", "hola que tal"), ("adios", "adios amor"), ("sube", "sube y baja")):
+            for k in range(len(line)):
+                places[text.index(line) + k] = at[word] + 3 * k
+        out = verses.where(self.attention(text, places, 260), [ord(c) for c in text], self.Tok())
+        self.assertEqual([v["text"] for v in out], ["hola que tal", "adios amor", "sube y baja"])
+        for v, start in zip(out, at.values()):
+            self.assertAlmostEqual(v["from"], start * verses.STEP, delta=0.5)
+            self.assertGreater(v["seen"], 0.5)
+
+    def test_a_missing_verse_is_not_seen(self):
+        text = "hola que tal\nadios amor\nsube y baja"
+        places = {i: 20 + 3 * i for i in range(12)}
+        places.update({text.index("sube") + k: 150 + 3 * k for k in range(11)})
+        out = verses.where(self.attention(text, places, 260), [ord(c) for c in text], self.Tok())
+        self.assertLess(out[1]["seen"], 0.4 * min(out[0]["seen"], out[2]["seen"]))
+        self.assertEqual(verses.where(self.attention("[Intro]", {}, 40), [ord(c) for c in "[Intro]"], self.Tok()), [])
+
+
 TINY = {"attention_bias": False, "attention_dropout": 0.0, "head_dim": 8, "hidden_size": 32, "intermediate_size": 48, "num_attention_heads": 4,
         "num_key_value_heads": 2, "rms_norm_eps": 1e-6, "rope_theta": 1000000, "sliding_window": 16}
 
@@ -231,6 +284,7 @@ class WholeTest(unittest.TestCase):
             mock.patch.object(p, "CONFIG", dict(p.CONFIG, hidden_size=16, intermediate_size=16, num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1, head_dim=8,
                                                 vocab_size=300 + p.CODES)),
             mock.patch.object(p, "FIRST", 300),
+            mock.patch.object(e, "HEEDS", {0: (1,), 1: (2, 3)}),
             mock.patch.object(e, "WINDOW", 80), mock.patch.object(e, "SHORTEST", 2.0)]  # corto y, aun asi, en mas de un trozo
         for x in cls.patches:
             x.start()
@@ -390,6 +444,35 @@ class WholeTest(unittest.TestCase):
             self.make(write=True, seconds=3)
         self.assertEqual(len(seen), 15)
         self.assertTrue(all(0 <= c < planner.CODES for c in seen))
+
+    def test_writes_several_at_once(self):
+        """Varias a la vez dan lo mismo que de una en una, y no falta el ultimo trozo de segundo."""
+        box = engine.Engine(self.dir)
+        three = planner.write(box, "Trap", "[Verse]", 2.4, [5, 6, 7], 140, "A minor")
+        self.assertEqual([len(x) for x in three], [15, 15, 15])
+        self.assertEqual(len({tuple(x) for x in three}), 3)
+        for seed, codes in zip((5, 6, 7), three):
+            self.assertEqual(planner.write(box, "Trap", "[Verse]", 2.4, [seed], 140, "A minor"), [codes])
+        # Un principio ya escrito se queda como esta, y sigue desde ahi; con otro principio, otra cancion.
+        w = planner.Writer(box, "Trap", "[Verse]", 2.4, 140, "A minor")
+        begun = w.write([5, 6], until=6)
+        self.assertEqual(begun, [three[0][:6], three[1][:6]])
+        rest = w.write([5, 6], begun)
+        self.assertEqual([x[:6] for x in rest], begun)
+        self.assertEqual([len(x) for x in rest], [15, 15])
+        self.assertEqual(w.write([5, 6], rest), rest)  # ya esta entera
+        self.assertNotEqual(w.write([5], [[1, 2, 3]])[0][3:], rest[0][3:])
+        w.close()
+
+    def test_says_where_each_verse_is(self):
+        r, _ = self.make(tags="[Verse]\nhola que tal\nadios amor", language="es", seeds=[3, 4], write=True, seconds=3)
+        for f in r["files"]:
+            self.assertEqual([v["text"].replace(" ", "") for v in f["verses"]], ["holaquetal", "adiosamor"])  # el lector de juguete separa las letras
+            self.assertTrue(all(0 <= v["from"] < v["to"] <= 3.1 for v in f["verses"]))
+        self.assertNotIn("verses", self.make()[0]["files"][0])  # sin letra no hay nada que decir
+        with mock.patch.object(engine, "LONG_LYRICS", 20):
+            with self.assertRaisesRegex(ValueError, "demasiado larga"):
+                self.make(tags="[Verse]\nhola que tal", language="es")
 
     def test_joins_are_not_heard(self):
         """Por trozos sale lo mismo que entero: en las uniones no hay ni un salto."""

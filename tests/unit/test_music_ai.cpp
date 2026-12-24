@@ -240,6 +240,7 @@ struct Computer {
         if (in) marks = json::parse(in, nullptr, false);
         std::vector<std::string> files = {"text/model.safetensors", "text/tokenizer.json", "sound.safetensors", "silence.pt", "normal.safetensors"};
         if (model == "large") files = {"text/model.safetensors", "text/tokenizer.json", "sound.safetensors", "silence.pt", "large-1.safetensors", "large-2.safetensors", "large-words.safetensors", "large-tokenizer.safetensors", "large-detokenizer.safetensors"};
+        if (model == "planner") files = {"planner/model.safetensors", "planner/tokenizer.json"};
         for (const std::string& f : files) write(p.base / f, "peso"), marks[f] = "4:123";
         write(p.base / "comprobado.json", marks.dump());
     }
@@ -276,7 +277,7 @@ TEST(ia_musica_se_instala_aparte) {
     std::vector<std::string> said;
     std::vector<double> at;
     std::string error;
-    CHECK(musicai::install(pc.p, kPython, pc.run(), "normal", [&](int, const std::string& t, double f, const std::string&) { said.push_back(t), at.push_back(f); }, nullptr, error));
+    CHECK(musicai::install(pc.p, kPython, pc.run(), {"normal", "planner"}, [&](int, const std::string& t, double f, const std::string&) { said.push_back(t), at.push_back(f); }, nullptr, error));
     CHECK(error.empty());
     CHECK(std::is_sorted(at.begin(), at.end()));
     CHECK(at.back() == 1.0);
@@ -289,7 +290,7 @@ TEST(ia_musica_se_instala_aparte) {
     const musicai::State s = musicai::readState(pc.p);
     CHECK(s.installed && !s.outdated);
     CHECK(s.device == "cuda" && s.gpu == "GeForce RTX 3060");
-    CHECK(s.has("normal") && !s.has("large"));
+    CHECK(s.has("normal") && s.has("planner") && !s.has("large"));   // la que toca y la que compone
     CHECK(musicai::bestModel(s) == "normal");
     // La grande se baja aparte, y con 12 GB de tarjeta es la que se usa.
     CHECK(musicai::addModel(pc.p, pc.run(), "large", nullptr, nullptr, error));
@@ -312,7 +313,7 @@ TEST(ia_musica_se_instala_sin_python) {
     voice::PythonFound none;
     none.error = "No se encontró Python en este equipo.";
     std::string error;
-    CHECK(!musicai::install(pc.p, none, pc.run(), "normal", nullptr, nullptr, error) && error == none.error);
+    CHECK(!musicai::install(pc.p, none, pc.run(), {"normal"}, nullptr, nullptr, error) && error == none.error);
     int brought = 0;
     none.fetch = [&](const voice::LineSink& line, const std::atomic<bool>*, std::string&, fs::path& exe) {
         ++brought;
@@ -322,7 +323,7 @@ TEST(ia_musica_se_instala_sin_python) {
     };
     std::vector<std::string> lines;
     error.clear();
-    CHECK(musicai::install(pc.p, none, pc.run(), "normal", [&](int, const std::string&, double, const std::string& l) { lines.push_back(l); }, nullptr, error) && error.empty());
+    CHECK(musicai::install(pc.p, none, pc.run(), {"normal"}, [&](int, const std::string&, double, const std::string& l) { lines.push_back(l); }, nullptr, error) && error.empty());
     CHECK(brought == 1 && musicai::readState(pc.p).installed);
     CHECK(std::any_of(lines.begin(), lines.end(), [](const std::string& l) { return holds(l, "Trayendo Python"); }));
 }
@@ -345,13 +346,13 @@ TEST(ia_musica_si_falla_no_queda_a_medias) {
         Computer pc("ia_falla");
         pc.failAt = step;
         std::string error;
-        CHECK(!musicai::install(pc.p, kPython, pc.run(), "normal", nullptr, nullptr, error));
+        CHECK(!musicai::install(pc.p, kPython, pc.run(), {"normal"}, nullptr, nullptr, error));
         CHECK(!error.empty());
         CHECK(!musicai::readState(pc.p).installed);
     }
     Computer pc("ia_sin_python");
     std::string error;
-    CHECK(!musicai::install(pc.p, {false, {}, "", "No se encontró Python en este equipo.", {}}, pc.run(), "normal", nullptr, nullptr, error));
+    CHECK(!musicai::install(pc.p, {false, {}, "", "No se encontró Python en este equipo.", {}}, pc.run(), {"normal"}, nullptr, nullptr, error));
     CHECK(holds(error, "Python"));
     CHECK(pc.calls.empty());
 }

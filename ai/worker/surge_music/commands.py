@@ -90,11 +90,12 @@ def _wav(path, seconds, start=0.0):
 
 def make(worker, req):
     """Hace la musica pedida, una version por semilla.
-    base: {"path", "from", "strength", "follow", "lead"}: la instrumental de SURGE, o su esqueleto; cuanto se aleja de ella y si ademas se le da su
+    base: {"path", "from", "strength", "follow", "lead"}: la instrumental de SURGE; cuanto se aleja de ella y si ademas se le da su
     partitura, y en cuantos pasos (0: en todos). Con strength 1 se parte de ruido: de la base solo queda lo que diga la partitura.
     part: {"path", "from", "to"}: rehace solo ese trozo de ese audio, que es la version que ya hay. Sin 'base', se guia por lo de alrededor.
     like: un audio al que parecerse en el timbre. write: que la escriba el planificador. fix: con la correccion del programa oficial, que es como se ha
-    medido lo que inventa ella; tocando sobre una base, no: sus medidas son sin ella."""
+    medido lo que inventa ella; tocando sobre una base, no: sus medidas son sin ella.
+    language: el idioma de la letra ("es") si 'tags' lleva versos que cantar; cada archivo dice entonces donde cae cada uno ('verses')."""
     from surge_voice.audio_io import write_wav_float
 
     from . import engine as e
@@ -129,21 +130,18 @@ def make(worker, req):
             span = (max(0, int(part["from"] * e.RATE / e.HOP)), min(length, int(np.ceil(part["to"] * e.RATE / e.HOP))))
             if not part.get("path") or span[1] - span[0] < 12:
                 raise ValueError("Para rehacer un trozo hace falta el audio y un trozo de medio segundo o más.")
-        facts = (req.get("bpm", 0), req.get("key", ""), str(req.get("meter", "")))
+        facts, language = (req.get("bpm", 0), req.get("key", ""), str(req.get("meter", ""))), req.get("language", "")
         lap("start")
-        scores = []
         if plan:
             from .planner import write
 
-            for i, seed in enumerate(seeds):
-                codes = write(box, req["caption"], req.get("tags", ""), seconds, seed, *facts,
-                              told=lambda v: _say(worker, "Escribiendo la canción", 0.02 + 0.3 * (i + v) / len(seeds)))
-                scores.append(box.score(codes=codes))
+            written = write(box, req["caption"], req.get("tags", ""), seconds, seeds, *facts, language=language, told=lambda v: _say(worker, "Componiendo", 0.02 + 0.3 * v))
+            scores = [box.score(codes=codes) for codes in written]
             lap("write")
         _say(worker, "Leyendo lo que pides", 0.33 if plan else 0.02)
         follow, lead = plan or bool(base and base.get("follow")), max(0, int(base.get("lead", 0))) if base else 0
         ways = ["part" if part else "score" if follow else "make"] + (["make"] if follow and lead and not part else [])
-        texts, words = box.read([e.asked(e.ORDER[w], req["caption"], seconds, *facts) for w in ways], req.get("tags", ""))
+        texts, words = box.read([e.asked(e.ORDER[w], req["caption"], seconds, *facts) for w in ways], req.get("tags", ""), **({"language": language} if language else {}))
         lap("read")
         start = like = old = None
         if base:
@@ -155,15 +153,15 @@ def make(worker, req):
             like = box.listen(_wav(req["like"], 30))
         lap("listen")
         what, lo = "Tocando" if len(seeds) == 1 else "Tocando %d versiones" % len(seeds), 0.35 if plan else 0.2
-        strength = float(base.get("strength", 0.8)) if base else 1.0
+        strength, heed = float(base.get("strength", 0.8)) if base else 1.0, [] if language and name == "normal" else None
         pieces = box.compose(texts, words, length, seeds, start if strength < 1 or part else None, strength, span, old, like, scores, lead,
-                             lambda v: _say(worker, what, lo + (0.7 - lo) * v), bool(req.get("fix")))
+                             lambda v: _say(worker, what, lo + (0.7 - lo) * v), bool(req.get("fix")), **({} if heed is None else {"heed": heed}))
         lap("play")
         audios = box.play(pieces, lambda v: _say(worker, "Pasándolo a sonido", 0.7 + 0.29 * v))
         lap("sound")
     files, n = [], int(round(seconds * e.RATE))
     os.makedirs(req["out"], exist_ok=True)
-    for seed, x in zip(seeds, audios):
+    for i, (seed, x) in enumerate(zip(seeds, audios)):
         x = x[:, :n]
         if part:  # fuera del trozo, el audio de antes tal cual: la red lo ha oido, pero no lo devuelve identico
             x = _patch(_wav(part["path"], seconds)[:, :n], x, span[0] * e.HOP, span[1] * e.HOP)
@@ -173,6 +171,10 @@ def make(worker, req):
         path = os.path.join(req["out"], "%s-%d.wav" % (req.get("name", "musica"), seed))
         write_wav_float(path, x.T, e.RATE)
         files.append({"path": path, "seed": seed, "peak": round(peak, 4)})
+        if heed:
+            from .verses import where
+
+            files[-1]["verses"] = where(heed[i], box.lyrics["ids"], box.lyrics["tok"])
     worker.emit(event="result", files=files, model=name, device=device, seconds=round(n / e.RATE, 3), took=round(time.time() - t0, 1), stages=took)
 
 

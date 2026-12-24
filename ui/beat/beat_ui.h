@@ -22,7 +22,8 @@ struct AiTake {
     int freedom = 1;                     // musicai::freedoms()
     std::string model;
     musicai::Verdict verdict;
-    bool good = true;                    // la inventada: va a tempo, está en su tono y no se calla (musicai::FreeVerdict::usable)
+    bool good = true;                    // la inventada: va a tempo, está en su tono, no se calla y lleva melodía (musicai::FreeVerdict::usable)
+    bool tune = false;                   // y la melodía es la de SURGE, con libertades: la suya no salía, o no la podía inventar
     struct Piece {
         std::string part;                // "ia", o una por familia: "ia_bateria", "ia_bajo", "ia_musica"
         std::string file;                // WAV al nivel de la mezcla de SURGE, lista para la cancion

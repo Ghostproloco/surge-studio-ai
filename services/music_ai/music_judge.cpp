@@ -156,7 +156,7 @@ const std::vector<Freedom>& freedoms() {
         {"fiel", "Fiel", "Las mismas notas y los mismos golpes, con mejor sonido.", 0.65},
         {"equilibrada", "Equilibrada", "La misma canción tocada de nuevo: cambia detalles y sonidos.", 0.8},
         {"libre", "Libre", "Se queda con el ritmo y los acordes, y lo demás lo inventa.", 0.9},
-        {"inventada", "La inventa ella", "SURGE solo le da el tempo, el tono y las partes: la melodía, los acordes y el sonido son de la IA. Es lo que más suena a producción.", 1.0},
+        {"inventada", "La inventa ella", "Inventa la suya con el tempo, el tono y las partes que pides: su melodía, sus acordes y su sonido.", 1.0},
     };
     return k;
 }
@@ -265,6 +265,21 @@ void loopOnce(AudioBuffer& laps, int64_t frames) {
             ch[size_t(i)] = ch[size_t(i + frames)] * std::sqrt(1 - k) + ch[size_t(i)] * std::sqrt(k);
         }
         ch.resize(size_t(frames));
+    }
+    laps.frames = frames;
+}
+
+void loopMiddle(AudioBuffer& laps, int64_t frames) {
+    const int64_t fade = std::min<int64_t>(frames / 4, laps.sampleRate * 3 / 100);
+    for (auto& ch : laps.channels) {
+        ch.resize(size_t(std::max<int64_t>(int64_t(ch.size()), frames * 2)), 0.0f);
+        std::vector<float> y(ch.begin() + frames, ch.begin() + frames * 2);
+        for (int64_t i = 0; i < fade; ++i) {   // al volver a empezar viene lo que venía: el final acaba como acababa la vuelta de antes
+            const float k = float(i + 1) / float(fade);
+            float& end = y[size_t(frames - fade + i)];
+            end = end * std::sqrt(1 - k) + ch[size_t(frames - fade + i)] * std::sqrt(k);
+        }
+        ch = std::move(y);
     }
     laps.frames = frames;
 }

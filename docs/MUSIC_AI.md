@@ -36,56 +36,57 @@ use. PyTorch necesita además las librerías de Visual C++ de Microsoft, que no 
 
 ## Cuando la inventa ella
 
-Solo con texto, la red se va del tempo y del tono que se le piden, y en medio minuto mete una canción entera en miniatura. Por eso no parte de cero:
+Son dos redes. Una **compone**: lee lo que se pide y escribe la partitura entera, cinco códigos por segundo que dicen qué suena en cada momento. La otra la **toca**. Es como la usan sus autores.
 
-1. **El esqueleto** (`beat::skeleton`): de lo que compone SURGE se queda la batería y un colchón que toca el acorde de cada compás. Sin melodía, bajo,
-   arpegios ni efectos. Si el estilo no lleva batería (un corrido), se le da entera: con el bajo y los acordes solos salía a 133,45 pidiendo 134, y con todo, a 134,03. El colchón lleva un sonido que se sostiene: en los estilos sin colchón propio (dembow) el acorde se oía solo en la mitad de
-   los compases. Donde pasan más de 12 segundos sin un golpe (una balada tarda casi un minuto en meter la batería) el acorde se toca además en cada tiempo. Y si no se han pedido acordes («solo batería», «sin
-   melodía»), no los lleva.
-2. **La petición** (`music_prompt.cpp`, `story` y `shots`): un párrafo en inglés, como los que oyó al aprender. El tempo y el tono van en su sitio.
-3. **Seis pasos.** Se parte del esqueleto con un 90 % de ruido. En los cuatro primeros la red lee además su partitura, y ahí quedan puestos el tempo, los
-   acordes y las partes. En los dos últimos va sola, con la orden de inventar.
-4. **Escucharla sin base** (`music_free.cpp`): su tempo exacto, cuánto se adelanta o se atrasa, si está en el tono, si se calla, qué acordes suenan. Con
-   eso se ordenan las versiones.
-5. **Cuadrarla**: se estira lo justo (menos de un 0,1 %) para que el primer compás empiece en la muestra cero y todo caiga en la rejilla. Tan poco se corrige como una cinta: el tono se mueve menos de cinco
-   centésimas de semitono y el sonido no se toca.
+1. **La petición** (`music_prompt.cpp`, `story` y `shots`): un párrafo en inglés, como los que oyó al aprender, y las partes. El tempo, el tono, el compás y lo que dura van en su sitio.
+2. **Componerla** (`planner.py`). Los datos van escritos como los vio al aprender (YAML, con las líneas partidas en el mismo sitio). No es un detalle: con otro formato, pidiendo 92 salía a 95,1 y sin tempo constante;
+   con el suyo, a 92,00. Las versiones se escriben de dos en dos.
+3. **Tocarla**: ocho pasos desde ruido puro, con esa partitura en todos y la corrección del programa oficial (DCW, con su fuerza de fábrica).
+4. **Escucharla** (`music_free.cpp`), que no hay una base con la que compararla: su tempo exacto, cuánto se adelanta o se atrasa, si está en el tono, si se calla, qué acordes suenan y si lleva melodía.
+5. **Si ninguna vale**, y hay tarjeta, otra tanda a partir de la de SURGE (`looseOrder`): los mismos acordes y la misma melodía, con libertades. Esa sale siempre. Sin tarjeta no se repite sola, que son minutos: se dice,
+   y se elige.
+6. **Cuadrarla**: se estira hasta el tempo pedido (`square`) y se pone el primer compás en la muestra cero. Si es menos de un 0,3 %, como una cinta: el tono se mueve menos de cinco centésimas de semitono y el sonido no se
+   toca. De un bucle se piden tres vueltas y se coge la de en medio (`loopMiddle`).
 
-| Pidiendo 140 BPM y fa# menor (trap, 27 s) | BPM | Deriva | Tono | Compases con su acorde | Agudos contra SURGE | Callada al final |
-|---|---|---|---|---|---|---|
-| Solo texto | 140,00 | 2 ms | otro | 7 % | −6,8 dB | 3,4 s |
-| Esqueleto como audio | 139,99 | 1 ms | el pedido o su relativo | 40 % | −1,8 dB | 3,2 s |
-| Su partitura en cuatro pasos | 140,01 | 2 ms | el pedido | 40 % | −3,3 dB | 2,0 s |
-| **Las dos cosas** | 140,01 | 1 ms | el pedido o su relativo | 75 % | −0,8 dB | 0,8 s |
+Trozos de 27 segundos, dos semillas de cada uno, sin elegir:
 
-Una canción entera sale mejor que los trozos. Un reggaetón de 1:39 pedido a 92 en la menor:
+| | BPM pedido → oído | Deriva | Tono | Melodía, contra la de SURGE | La copia | Se repite a los 4 compases | Puntos |
+|---|---|---|---|---|---|---|---|
+| Trap, fa# menor | 140 → 139,98 | 3 ms | el suyo | 0,69 | no | 0,82 | 96 |
+| | 140 → 140,00 | 3 ms | el suyo | 1,51 | no | 0,55 | 98 |
+| Reguetón, la menor | 92 → 92,00 | 3 ms | el suyo | 0,39, una guitarra grave | no | 0,52 | 85 |
+| | 92 → 90,01, constante | 7 ms | el suyo | 0,60 | no | 0,30 | 75 |
 
-| | BPM | Deriva | Compases con su acorde | La base entra | Callada por dentro / al final |
-|---|---|---|---|---|---|
-| Solo texto | 90,00 | 3 ms | 14 % | compás 9 | 3,5 s / 5,5 s |
-| **Con el esqueleto** | 92,00 | 2 ms | 100 % | compás 5, donde se pidió | 0 / 0,8 s |
-| SURGE | 92,00 | 2 ms | 100 % | compás 5 | 0 / 1,4 s |
+@CANCIONES@
 
-Un trozo de cada género, a la primera (una sola semilla, unos 30 s):
+Los acordes son suyos, no los que escribe SURGE: se enseñan los que suenan (`harmonyOf`). Y las partes también: van en el orden pedido, pero cada una dura lo que ella quiere. Por eso, en una canción con letra, donde la
+melodía de la voz está escrita sobre los acordes de SURGE, se usa «SURGE + IA».
 
-| | BPM pedido → oído | Compases con su acorde |
-|---|---|---|
-| Trap | 140 → 140,01 | 75 % |
-| Reguetón | 92 → 91,99 | 50 % |
-| R&B | 80 → 80,00 | 60 % |
-| Drill | 142 → 141,99 | 75 % |
-| Boom bap | 90 → 90,00 | 92 % |
-| Afrobeat | 104 → 104,00 | 92 % |
-| House | 124 → 124,01 | 100 % |
-| Balada | 72 → 72,00 | 100 % |
-| Corrido tumbado, sin batería | 134 → 134,03 | 100 % |
+La que compone son 3,7 GB más. Quien ya tuviera la IA instalada puede bajarla sola; mientras no la tiene, «La IA» hace su versión de la de SURGE.
 
-Otra canción entera, un trap de 1:29 a 140 en fa# menor: 140,00 y el 100 % de los compases con su acorde. Donde no se le puede oír el pulso (ataques blandos: acordeón, metales, cuerdas), si cada acorde cae en su
-compás de principio a fin se da por buena.
+### La red toca lo que oye en la partitura
 
-Los pasos llevan la corrección del programa oficial de la red (DCW, con su fuerza de fábrica): en el trap subió de 67 a 75 % los compases con su acorde, y en el reggaetón no cambió nada. Tocando sobre una base no se
-usa, porque aquello se midió sin ella.
+Es lo que más costó ver. En la 1.17.0-alpha.1 la partitura no la escribía ella: se sacaba de lo que compone SURGE, quitándole la melodía para que pusiera la suya. Salía clavada al tempo y al tono, y el juez le ponía 95
+puntos. Pero las canciones enteras no llevaban nada encima: la partitura decía «aquí suenan una batería y un colchón», y eso tocaba. Con trozos de 27 s de una semilla:
 
-La red cambia a veces algún acorde. Por eso, en una canción con letra, donde la melodía de la voz está escrita sobre los de SURGE, se usa «SURGE + IA».
+| Partitura | Trap: melodía | Trap: copia a SURGE | Reguetón: melodía | Reguetón: copia a SURGE |
+|---|---|---|---|---|
+| De la batería y los acordes de SURGE | 0,24, plana | no | 0,16, plana | no |
+| De la de SURGE sin melodía | 0,35, plana | no | 0,35, plana | no |
+| De la de SURGE entera | 1,46 | casi entera | 0,81 | a medias |
+| **La escribe ella** | **0,69 y 1,51** | **no** | **0,39 y 0,60** | **no** |
+
+### Cómo se oye si lleva melodía
+
+Dos cuentas, las dos contra la de SURGE, que la lleva. Lo primero es quitar los golpes (la mediana en el tiempo y en las frecuencias separa una nota de un golpe).
+
+- `movement`: cuánto cambian las notas de una corchea a la siguiente, dentro del compás. Un acorde sostenido no se mueve.
+- `tuneByBar`: qué parte de lo que suena se mueve de do5 para arriba, compás a compás. Un arpegio o unos acordes a golpes se mueven tanto como una melodía, pero más abajo.
+
+Es plana si se mueve menos de 0,6 de lo que se mueve la de SURGE, o si su melodía no llega a 0,4 de la suya (en la canción entera o en algún estribillo) y además se mueve menos que ella. En 45 piezas, las que no llevaban
+melodía daban 0,35 o menos; las que sí, 0,50 o más, menos una guitarra que canta grave, que da 0,39 y se mueve más que la de SURGE. Los topes salen de esas mismas piezas.
+
+### El tono
 
 El tono lo dice el mismo detector que mira las canciones que se importan (`dsp/analysis/tempo_key.h`). Contar qué parte de las notas es de la escala, que es lo que se hacía al principio, daba «otro tono» a un trap que
 estaba en el suyo: el ruido y los glides del 808 cuentan como notas de fuera.
@@ -94,13 +95,15 @@ Pero el detector también se confunde: con 60 instrumentales de SURGE, que está
 el otro). Por eso se miran además los acordes que se le dieron: si suenan en la mitad de los compases o más, está en su tono. Con los
 acordes solos, de 6 falsos queda 1, y para ese se compara con lo que el detector oye en la de SURGE: si es lo mismo, van en el mismo.
 
+Donde no se le puede oír el pulso (ataques blandos: acordeón, metales, cuerdas), si se parte de la de SURGE y cada acorde cae en su compás de principio a fin, se da por buena.
+
 ## Quién manda en cada momento
 
 - **La tarjeta es de una en una** (`beatui::ai::waitsFor`, `makeWay`). Mientras se canta, se convierte, se separan pistas o se entrena una voz, la IA espera en su cola. Si es la voz la que llega después, la IA para,
   suelta la tarjeta y vuelve a empezar detrás. Con el procesador solo espera al entrenamiento.
 - **Lo pedido es para una canción** (`MusicAiUi::Ask::project`): al abrir otra, se olvida.
 - **Un cambio a medias** (`beatui::ai::hers`, `forget`): si se pide algo mientras toca, se cancela lo que lleva y se pone con la nueva, con la misma manera.
-- **No entra sola** si se está grabando, si se han cambiado notas mientras tocaba, si se ha puesto algo encima de la de SURGE o si ha salido en otro tono que lo grabado: avisa, y se pone con un botón.
+- **No entra sola** si no ha salido bien, si se está grabando, si se han cambiado notas mientras tocaba, si se ha puesto algo encima de la de SURGE o si ha salido en otro tono que lo grabado: avisa, y se pone con un botón.
 - **El tono de la canción es el de la que suena** (`Project::beat.aiKey`): si una versión sale en otro, cambia con ella y vuelve al dejarla.
 
 ## Cuando toca la de SURGE, paso a paso

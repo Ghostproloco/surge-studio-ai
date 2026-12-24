@@ -12,8 +12,10 @@
 - Al cambiar el tono, el audio de la IA sube o baja con la canción. Es el mismo audio: cuanto más se mueve, más se le nota. De menor a mayor, o al revés, no puede ir: la vuelve a tocar, si es ella quien las hace,
   o suenan las pistas de SURGE. Las otras versiones que hubiera hecho («IA 2») son del tono de antes y dejan de salir en la lista: vuelven al deshacer.
 - «Cada familia en su pista» se ha probado poco; tocándolo todo junto suena más a grupo.
-- **Lo que inventa (1.17) está medido, no escuchado**: tempo, tono, partes, silencios y agudos, con trozos de medio minuto y con el procesador. Si gusta más que lo de SURGE lo tiene que decir quien lo oiga.
-- Cuando la inventa ella cambia algún acorde: en trozos de medio minuto coincidían entre la mitad y tres de cada cuatro compases, y en la única canción entera que se ha hecho, todos. SURGE sigue enseñando los que le pidió. Para poner encima una melodía hecha con esos acordes, usa «SURGE + IA».
+- **Lo que inventa está medido, no escuchado**: tempo, tono, silencios, agudos y si lleva melodía, con el procesador y pocas piezas. Si gusta más que lo de SURGE lo tiene que decir quien lo oiga.
+- **Lo que compone ella tiene sus propios acordes y sus propias partes.** Van en el orden que pides, pero cada una dura lo que ella quiere, y los nombres de las partes que enseña SURGE son los de la suya. Para poner encima
+  una melodía hecha con los acordes de SURGE, usa «SURGE + IA».
+- La que compone son 3,7 GB más. Sin tarjeta, pide 7 GB de memoria (o la mitad y más tiempo) y añade varios minutos por canción.
 
 ## Desde la 1.0
 

@@ -67,6 +67,11 @@ const Model* findModel(const std::string& key) {
     return nullptr;
 }
 
+double gigabytes(const std::string& net) {
+    const Model* const m = findModel(net);
+    return m ? m->gigabytes : kPlannerGb;
+}
+
 voice::Paths makePaths(const fs::path& dataRoot, const fs::path& appDir) {
     voice::Paths p = voice::makePaths(dataRoot, appDir);
     p.base = dataRoot / "pesos";
@@ -103,17 +108,17 @@ std::string bestModel(const State& s) {
     return "normal";
 }
 
-bool addModel(const voice::Paths& p, const voice::ProcessRunner& run, const std::string& model, const StepSink& onStep, const std::atomic<bool>* cancel, std::string& error) {
+bool addModel(const voice::Paths& p, const voice::ProcessRunner& run, const std::string& model, const StepSink& onStep, const std::atomic<bool>* cancel, std::string& error, double from, double to) {
     const auto res = voice::runWorker(p, run, "get", {{"folder", pathToUtf8(p.base)}, {"model", model}}, [&](const voice::WorkerEvent& ev) {
         if (!onStep || ev.event != "progress") return;
         const int left = int(number(ev.data, "left"));
-        onStep(3, ev.stage + (left > 90 ? " · quedan unos " + std::to_string((left + 59) / 60) + " min" : left > 0 ? " · queda menos de dos minutos" : ""), 0.3 + 0.65 * ev.value, "");
+        onStep(3, ev.stage + (left > 90 ? " · quedan unos " + std::to_string((left + 59) / 60) + " min" : left > 0 ? " · queda menos de dos minutos" : ""), from + (to - from) * ev.value, "");
     }, cancel);
     if (!res.ok) error = res.cancelled ? "Cancelado" : res.error;
     return res.ok;
 }
 
-bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::ProcessRunner& run, const std::string& model, const StepSink& onStep, const std::atomic<bool>* cancel,
+bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::ProcessRunner& run, const std::vector<std::string>& nets, const StepSink& onStep, const std::atomic<bool>* cancel,
              std::string& error, const std::string& flavorName) {
     std::error_code ec;
     const voice::Flavor flavor = voice::flavorFromKey(flavorName);
@@ -154,7 +159,12 @@ bool install(const voice::Paths& p, const voice::PythonFound& py, const voice::P
     if (!packages(torch, false, card ? "Instalando PyTorch para tarjetas NVIDIA (unos 3 GB)" : "Instalando PyTorch", 0.02, 0.25, card ? 2.4e9 : 0.2e9)) return false;
     if (!packages(p.requirements, true, "Instalando lo que necesita la IA de música", 0.26, 0.29, 0.06e9)) return false;
     say(3, "Bajando la IA de música", 0.3);
-    if (!addModel(p, run, model, onStep, cancel, error)) return false;
+    double all = 0, done = 0;
+    for (const std::string& n : nets) all += gigabytes(n);
+    for (const std::string& n : nets) {
+        const double from = done / all, to = (done += gigabytes(n)) / all;
+        if (!addModel(p, run, n, onStep, cancel, error, 0.3 + 0.65 * from, 0.3 + 0.65 * to)) return false;
+    }
 
     say(4, "Comprobando el motor", 0.97);
     const auto chk = voice::runWorker(p, run, "check", {{"folder", pathToUtf8(p.base)}}, nullptr, cancel, 5 * 60 * 1000);
@@ -213,17 +223,24 @@ std::vector<std::vector<std::string>> chordsOf(const beat::BeatPlan& plan) {
     return out;
 }
 
-Order freeOrder(const beat::BeatPlan& plan, const std::string& shape) {
+Order ownOrder(const beat::BeatPlan& plan) {
+    // No se le da nada de SURGE. Lo que oye en una partitura es lo que toca: con la de SURGE sin su melodía, no pone ninguna (docs/MUSIC_AI.md).
     Order o = orderFor(plan);
     o.caption = story(plan);
     o.tags = shots(plan);
-    o.base = shape;
-    // Se parte de su esqueleto casi hecho ruido, y la partitura solo manda en los primeros pasos. Medido: con dos no coge el tempo; con cuatro va clavada
-    // (menos de un 0,02 % de diferencia), con los acordes pedidos en tres de cada cuatro compases, y la melodía es suya.
+    o.write = true;
+    o.fix = true;
+    return o;
+}
+
+Order looseOrder(const beat::BeatPlan& plan, const std::string& base) {
+    Order o = ownOrder(plan);
+    o.write = false;
+    // Se parte de la de SURGE casi hecha ruido, y su partitura manda en los cuatro primeros pasos: ahí quedan puestos el tempo, los acordes y la melodía. En los demás va suelta.
+    o.base = base;
     o.strength = 0.9;
     o.follow = true;
     o.lead = 4;
-    o.fix = true;
     return o;
 }
 
@@ -252,7 +269,7 @@ bool parseMade(const json& result, std::vector<Made>& out) {
 
 double estimate(const Order& o, bool gpu, double perSecond) {
     // Sin haberlo probado aun: en una tarjeta, lo que tarda en cargar; sin ella, medido en cuatro nucleos.
-    const double each = perSecond > 0 ? perSecond : gpu ? 0.15 : 3.2, load = gpu ? 25 : 45;
+    const double each = perSecond > 0 ? perSecond : (gpu ? 0.15 : 3.2) + (o.write ? gpu ? 0.15 : 4.5 : 0), load = (gpu ? 25 : 45) + (o.write ? gpu ? 10 : 80 : 0);
     return load + each * o.seconds * double(std::max<size_t>(1, o.seeds.size()));
 }
 
