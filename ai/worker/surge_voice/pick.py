@@ -27,6 +27,7 @@ PRE, POST = 0.15, 0.20              # aire a cada lado: ahi estan el ataque de l
 MIN_SECONDS = 1.0                   # el preparador del dataset tira los trozos con menos de 0,6 s de sonido
 Q = vf.N_CEPS
 
+HURT_FROM, HURT_BAD, HURT_COST, HURT_MOST = 2.5, 5.5, 10.0, 55.0  # lo que resta cada dB de error que se espera en lo separado (mend.hurt)
 SONG_DB = -12.0  # con la musica por encima de esto respecto a la voz es una cancion, y no alguien hablando con musica de fondo
 F0_BINS = 25  # histograma de tonos cada 2 semitonos desde 60 Hz, para elegir con variedad
 
@@ -172,7 +173,8 @@ def judge(p):
         return 0, OUT, "Casi no hay voz."
     m = p.get("music_db")
     song = bool(p.get("song"))
-    wet = 0.5 if song else 1.0  # lo que pesan el eco y los dobles
+    h = p.get("hurt")
+    wet = (0.5 if h is None else 0.25) if song else 1.0  # lo que pesan el eco y los dobles: el separador bueno ya los ha quitado casi siempre
     if m is not None and m > 12:
         return 0, OUT, "Es música, no voz."
     if p["seconds"] < MIN_SECONDS or p["active"] < 0.6:
@@ -189,10 +191,16 @@ def judge(p):
         c = max(0.0, (28.0 - snr) * 2.0)
         if c > 0:
             cuts.append((min(60.0, c), "Tenía demasiado ruido de fondo." if c > 30 else "Tenía algo de ruido de fondo."))
-    if m is not None and m > -22:
-        c = (m + 22) * (0.8 if song else 1.7)
-        what = ("Había mucho ruido debajo.", "El ruido tapa la voz.") if p.get("noisy") else ("Tenía música debajo.", "La música tapa la voz.")
-        cuts.append((min(65.0, c), what[1] if m > -2 else what[0]))
+    c = lost = 0.0
+    if h is not None:  # y se sabe, banda a banda, cuanto la tapaba lo que se ha quitado: eso dice donde ha salido mal, y el volumen de la musica no
+        c = lost = min(HURT_MOST, max(0.0, h - HURT_FROM) * HURT_COST)
+        buried = h > HURT_BAD
+    elif m is not None and m > -22:
+        c, buried = min(65.0, (m + 22) * (0.8 if song else 1.7)), m > -2
+    if c > 0:
+        what = ("Suena con eco.", "Suena con mucho eco.") if m is None else ("Había mucho ruido debajo.", "El ruido tapa la voz.") if p.get("noisy") else \
+            ("Tenía música debajo.", "La música tapa la voz.")
+        cuts.append((c, what[buried]))
     if p.get("clip", 0.0) > 0.05:
         # En una cancion lo recortado es el master, y casi siempre donde pega el bombo.
         cuts.append(((60 if p["clip"] > 0.12 else 35) * (0.4 if song else 1.0), "Está saturada: el volumen se pasó al grabar."))
@@ -208,7 +216,10 @@ def judge(p):
         cuts.append((35 * wet, "Puede que suenen dos voces a la vez."))
     if p.get("shout"):
         cuts.append((35, "Es un grito."))
-    score = int(round(max(0.0, 100.0 - sum(c for c, _ in cuts))))
+    score = 100.0 - sum(c for c, _ in cuts)
+    if score < REGULAR_AT <= score + lost:
+        score = REGULAR_AT  # lo que ha estropeado la separacion ordena, pero no tira ninguna: a quien da pocas canciones le hacen falta
+    score = int(round(max(0.0, score)))
     label = GOOD if score >= GOOD_AT else (REGULAR if score >= REGULAR_AT else OUT)
     if not cuts:
         return score, label, "Se oye clara."
@@ -249,6 +260,17 @@ def phrases_of_block(y, sr, start, snr_db=None, music_env=None, clip_env=None, e
         p["song"] = song
         p["score"], p["label"], p["why"] = judge(p)
     return out
+
+
+def mark_hurt(phrases, hurt, start):
+    """Apunta en cada frase cuanto se espera que haya estropeado la voz quitarle la musica, y le pone la nota con eso. hurt: mend.hurt del bloque
+    que empieza en el segundo 'start' (None: no se ha separado con las redes buenas, y vale lo fuerte que sonaba la musica)."""
+    for p in phrases if hurt is not None else ():
+        seg = hurt[int((p["start"] - start) / 0.05) : int(math.ceil((p["end"] - start) / 0.05))]
+        seg = seg[np.isfinite(seg)]
+        if len(seg):
+            p["hurt"] = round(float(seg.mean()), 2)
+            p["score"], p["label"], p["why"] = judge(p)
 
 
 def mark_shouts(phrases):
@@ -471,11 +493,11 @@ def sample_phrases(phrases, speaker, count=3):
 def choose(phrases, seconds, min_seconds=0.0):
     """Elige hasta 'seconds' de voz. Primero las buenas; las regulares solo entran si no se llega a min_seconds.
 
-    A igual nota gana la que aporta algo: una zona del tono que aun falta o una fuente poco usada."""
+    Manda la nota, que dice lo bien que ha salido; entre las parecidas gana la que aporta algo: una zona del tono que aun falta o una fuente poco usada."""
     pool = [p for p in phrases if p["label"] == GOOD]
     have = sum(p["seconds"] for p in pool)
     if have < min(seconds, min_seconds):
-        extra = sorted((p for p in phrases if p["label"] == REGULAR), key=lambda p: -p["score"])
+        extra = sorted((p for p in phrases if p["label"] == REGULAR), key=lambda p: (-p["score"], p.get("hurt", 0.0)))
         for p in extra:
             if have >= min(seconds, min_seconds):
                 break
@@ -504,7 +526,7 @@ def choose(phrases, seconds, min_seconds=0.0):
     while total < seconds and left.any():
         need = np.clip(1.0 - got / want, 0.0, 1.0)
         need_src = np.clip(1.0 - got_src / want_src, 0.0, 1.0)
-        gain = score + 0.6 * (H @ need) / np.maximum(H.sum(axis=1), 0.1) + 0.4 * need_src[src]
+        gain = 2.0 * score + 0.6 * (H @ need) / np.maximum(H.sum(axis=1), 0.1) + 0.4 * need_src[src]
         gain[~left] = -np.inf
         i = int(np.argmax(gain))
         left[i] = False

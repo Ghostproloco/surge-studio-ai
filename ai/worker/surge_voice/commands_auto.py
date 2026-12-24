@@ -56,17 +56,14 @@ class _Separator:
 
 
 class _BestSeparator(_Separator):
-    """El bueno: ademas de la voz, sabe dejar solo la principal (clean.can_dry)."""
+    """El bueno: ademas de la voz, sabe dejar solo la principal (clean.can_dry). Lo que dejan las dos redes lo repasa mend.py."""
 
     def separate(self, x, sr):
         voc = self.tools.roformer("voz", x, sr, self._half(0.0))
         return {"vocals": voc if len(x) == 2 else voc.mean(axis=0, keepdims=True), "other": x - (voc if len(x) == 2 else voc.mean(axis=0, keepdims=True))}
 
     def dry(self, x, sr):
-        # Se deja una decima parte de lo que quita (20 dB menos): no se oye, y tapa los agujeros de silencio digital que la red hace en
-        # los agudos. Medido con canciones de voz conocida: error 1,57 dB en vez de 1,63 (y 2,91 con el separador ligero).
-        y = self.tools.roformer("seca", x, sr, self._half(0.5))
-        return y + 0.1 * (x - y)
+        return self.tools.roformer("seca", x, sr, self._half(0.5))
 
     def _half(self, start):  # son dos pasadas y una sola barra
         return (lambda v: self.progress(start + 0.5 * v)) if self.progress else None
@@ -362,10 +359,12 @@ class WorkerTools:
         import numpy as np
 
         x = np.random.RandomState(1).standard_normal((2, 4 * 44100)).astype(np.float32) * 0.05
-        if self.best:  # dos redes, y cada trozo suyo adelanta 6 s
+        if self.best:  # dos redes y el repaso, y cada trozo suyo adelanta 6 s
+            from . import clean
+
             for n in ("voz", "seca"):
                 self._load_net(n)
-            return self._timed(lambda: (self.roformer("voz", x, 44100), self.roformer("seca", x, 44100))) * 5.85 / 6.0
+            return self._timed(lambda: clean.clean_block(x, 44100, {}, separator=_BestSeparator(self, None))) * 5.85 / 6.0
         self._load_stems()  # cargar el modelo no cuenta como separar
         return self._timed(lambda: self.separate(x, 44100))
 

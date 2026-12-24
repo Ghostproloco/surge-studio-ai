@@ -943,28 +943,35 @@ def merge_voice(voc, rest, sr):
     return voc + gs * rest
 
 
+def _quiet(y, sr):
+    """Cuanto mas calladas estan las pausas que la voz, en dB."""
+    e = envelope(y, sr)
+    return db(active_power(e) / max(floor_power(e), 1e-20))
+
+
 def clean_block(x, sr, plan, lead=0, count=None, separator=None, separate=True, cancelled=lambda: False):
     """x [canales, muestras], con 'lead' muestras de contexto delante y 'count' utiles.
     Devuelve (voz limpia en mono, informe del bloque, energia de la musica quitada cada 50 ms o None)."""
+    from .mend import STEP, hurt, mend
+
     count = x.shape[1] - lead if count is None else count
     info = {"separated": False, "echo_db": None, "dry": False}
-    accomp = None
+    accomp, noise = None, plan.get("noise", "auto")
     if plan.get("hum"):
         x = np.stack([remove_hum(c, sr, plan["hum"]) for c in x])
-    if separate and separator is not None:
-        if can_dry(separator):  # en estereo hasta el final: lo que esta a los lados es justo lo que sobra
-            voc = separator.separate(x, sr)["vocals"]
-            accomp = envelope((x - voc).mean(axis=0)[lead : lead + count], sr)
-            if cancelled():
-                raise Cancelled()
-            y, info["dry"] = separator.dry(voc, sr).mean(axis=0), True
-        else:
-            voc, acc, rest = split_voice(x, sr, separator)
-            accomp = envelope(acc[lead : lead + count], sr)
-            y = merge_voice(voc, rest, sr)
-        info["separated"] = True
-    elif plan.get("echo") and can_dry(separator):
-        y, info["dry"] = separator.dry(x, sr).mean(axis=0), True
+    if can_dry(separator) and (separate or plan.get("echo")):  # en estereo hasta el final: lo que esta a los lados es justo lo que sobra
+        voc = separator.separate(x, sr)["vocals"] if separate else x
+        if separate:
+            info["separated"], accomp = True, envelope((x - voc).mean(axis=0)[lead : lead + count], sr)
+        if cancelled():
+            raise Cancelled()
+        song = x.mean(axis=0)
+        y, info["dry"] = mend(song, voc.mean(axis=0), separator.dry(voc, sr).mean(axis=0), sr), True
+        info["hurt"] = hurt(song, y, sr)[int(round(lead / sr / STEP)) :]
+    elif separate and separator is not None:
+        voc, acc, rest = split_voice(x, sr, separator)
+        accomp = envelope(acc[lead : lead + count], sr)
+        y, info["separated"] = merge_voice(voc, rest, sr), True
     else:
         y = x.mean(axis=0)
     if cancelled():
@@ -974,7 +981,11 @@ def clean_block(x, sr, plan, lead=0, count=None, separator=None, separate=True, 
         info["echo_db"] = round(left, 1)
         if cancelled():
             raise Cancelled()
-    y, n = reduce_noise(y, sr, plan.get("noise", "auto"))
+    # Lo que no es voz ya se ha ido con la musica. El reductor tomaba por ruido la cola de cada silaba y se comia la voz: medido, un 15 % mas de error.
+    # Si solo se ha quitado la reverb puede quedar ruido de verdad, y eso se ve en las pausas.
+    if noise == "auto" and info["dry"] and (separate or _quiet(y, sr) > TARGET_SNR):
+        noise = "no"
+    y, n = reduce_noise(y, sr, noise)
     info.update(n)
     return y[lead : lead + count].astype(np.float32), info, accomp
 

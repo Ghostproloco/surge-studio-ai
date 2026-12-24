@@ -212,7 +212,7 @@ class SeparadorTest(unittest.TestCase):
             self.assertGreater(t.download_bytes(), 2.5e9)
             self.assertEqual(t.download_bytes(False), 5)
 
-    def test_las_dos_pasadas_y_lo_que_se_deja(self):
+    def test_las_dos_pasadas(self):
         t, visto = self.tools(separator="best"), []
         self.pon("voz", "seca")
         redes = {"voz": lambda x: 0.8 * x, "seca": lambda x: 0.5 * x}
@@ -222,7 +222,7 @@ class SeparadorTest(unittest.TestCase):
             x = np.ones((2, 100), np.float32)
             s = sep.separate(x, 44100)
             self.assertTrue(np.allclose(s["vocals"], 0.8) and np.allclose(s["other"], 0.2))
-            self.assertTrue(np.allclose(sep.dry(s["vocals"], 44100), 0.4 + 0.1 * 0.4))  # la decima parte de lo que quita
+            self.assertTrue(np.allclose(sep.dry(s["vocals"], 44100), 0.4))  # lo que se le devuelve lo decide mend.py
             self.assertEqual(visto, [0.5, 1.0])
 
 

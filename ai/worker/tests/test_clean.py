@@ -412,12 +412,38 @@ class FuenteTest(Temporal):
             y, info, musica = clean.clean_block(x.astype(np.float32), SR, plan, separator=Bueno())
             self.assertEqual(pasos, ["voz", ("seca", x.shape)])
             self.assertTrue(info["separated"] and info["dry"])
-            self.assertLess(np.abs(y - voz).max(), 1e-4)
+            self.assertGreater(sa.si_sdr(y, voz), 25.0)  # solo le ha repasado los agudos que tapaba el ruido (mend.py)
             self.assertGreater(musica.mean(), 0)
+            self.assertTrue(np.nanmean(info["hurt"]) > 2.0 and np.isnan(info["hurt"]).any())  # y dice donde ha salido peor
             # Sin musica pero con eco de habitacion tambien sirve: solo la segunda red.
             pasos.clear()
             _, info, musica = clean.clean_block(x.astype(np.float32), SR, plan, separator=Bueno(), separate=False)
             self.assertEqual((pasos, info["separated"], info["dry"], musica), ([("seca", x.shape)], False, True, None))
+            # Lo que se devuelve es solo lo pedido, sin el contexto de los lados, y lo que se dice de cada momento tambien.
+            y, info, _ = clean.clean_block(x.astype(np.float32), SR, plan, 3 * SR, 6 * SR, Bueno())
+            self.assertEqual((len(y), len(info["hurt"]) >= 120), (6 * SR, True))
+            self.assertLess(np.abs(y - clean.clean_block(x.astype(np.float32), SR, plan, separator=Bueno())[0][3 * SR : 9 * SR]).max(), 1e-3)
+
+    def test_a_la_voz_ya_separada_no_se_le_pasa_el_reductor_de_ruido(self):
+        """Tomaba por ruido la cola de cada silaba y se la comia: un 15 % mas de error, y agujeros. Si solo se ha quitado la reverb puede quedar
+        ruido de verdad; y si se pide, se pasa siempre."""
+        r = np.random.RandomState(0)
+        voz = sa.voz(12, SR, semilla=1)[0]
+
+        class Bueno:
+            def separate(self, x, sr):
+                return {"vocals": x, "other": 0 * x}
+
+            def dry(self, v, sr):
+                return v
+
+        def corte(ruido, separa, noise="auto"):
+            x = np.repeat((voz + ruido * r.normal(size=len(voz)).astype(np.float32))[None], 2, axis=0)
+            return clean.clean_block(x, SR, {"noise": noise, "echo": True}, separator=Bueno(), separate=separa)[1]["cut_db"]
+
+        self.assertEqual([corte(0.01, True), corte(1e-5, False), corte(0.01, False, "no")], [0.0, 0.0, 0.0])
+        self.assertGreater(corte(0.01, False), 5.0)
+        self.assertGreater(corte(0.01, True, "yes"), 5.0)
 
     def test_no_carga_el_archivo_entero(self):
         """Un audio de 20 minutos: nunca se piden mas de 70 s de una vez."""

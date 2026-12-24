@@ -961,6 +961,7 @@ class FallosTest(Base):
         self.assertEqual({k[0] for k in self.cuenta_bloques}, {"ana", "ana con musica"})
         self.assertEqual({s["clean"] for s in self.estado()["sources"]}, {autovoice.CLEAN_VERSION})
 
+    @mock.patch.object(autovoice, "SPARE_QUICK", autovoice.SPARE)  # sin limpiar de mas por tener una tarjeta: aqui se cuentan los bloques
     def test_con_el_separador_nuevo_se_limpia_otra_vez(self):
         """Lo que se limpio con el ligero no se mezcla con lo del bueno: a medio limpiar se rehace; una voz terminada, al mejorarla; una que se
         esta entrenando se acaba como empezo."""
@@ -1140,6 +1141,26 @@ class DeAntesTest(Base):
                 self.corre(self.corta(**voz), self.bueno())
                 self.assertEqual((sum(self.cuenta_bloques.values()), self.h.cuenta["pasos"]), (0, 0))
 
+    def test_lo_que_se_separo_antes_de_repasarlo_se_rehace_al_mejorarla(self):
+        """Voz terminada con la limpieza de la 1.15 a la 1.17, que ya usaba las dos redes: al mejorarla se vuelve a sacar de las canciones, que ahora sale con
+        bastantes menos agujeros. Lo que no paso por las redes vale igual, y una a medias se acaba como estaba."""
+        antes = mock.patch.object(autovoice, "CLEAN_VERSION", 3)
+        with antes:
+            self.corre(self.corta(), self.bueno())
+        self.corre(self.corta())  # con el separador ligero no se cambia por algo peor
+        self.assertEqual((sum(self.cuenta_bloques.values()), self.limpios()["ana con musica"]), (0, (3, "roformer")))
+        r = self.corre(self.corta(), self.bueno())
+        self.assertEqual((r["status"], {k[0] for k in self.cuenta_bloques}), ("done", {"ana con musica"}))
+        self.assertEqual(self.limpios(), {"ana con musica": (autovoice.CLEAN_VERSION, "roformer"), "ana": (3, "roformer")})
+        self.assertGreater(self.h.cuenta["pasos"], 0)
+        self.corre(self.corta(), self.bueno())
+        self.assertEqual((sum(self.cuenta_bloques.values()), self.h.cuenta["pasos"]), (0, 0))
+        shutil.rmtree(self.d)
+        with antes:
+            self.a_medias(("ana con musica",), self.bueno)
+        self.assertEqual(self.corre(self.pide(("ana con musica",), minutes=0.6, epochs=4), self.bueno())["status"], "done")
+        self.assertEqual(sum(self.cuenta_bloques.values()), 0)
+
     def test_quitar_un_audio_de_la_lista_a_medias(self):
         """Lo que ya se esta entrenando lleva sus frases: se acaba, y no se pierde el resultado por no encontrarlo en la lista."""
         self.a_medias(self.DOS)
@@ -1282,6 +1303,30 @@ class DeAntesTest(Base):
                 h.nombre_separador, h.separator = nombre, separator if usada else h.separator
                 self.assertEqual(self.corre(self.pide(sources=fuente, minutes=0.6), h)["status"], "done")
                 self.assertEqual(bool(secas), usada)
+
+    def test_si_separar_es_rapido_se_limpia_mas_para_elegir(self):
+        """Lo que se queda es lo que mejor ha salido, asi que cuanto mas haya de donde elegir, mejor. Con el procesador no: son horas."""
+        v = autovoice.AutoVoice(self.pide(), self.bueno())
+        for cual, tarda, sobra in (("roformer", 0.4, autovoice.SPARE_QUICK), ("roformer", 25.0, autovoice.SPARE), ("roformer", 0.0, autovoice.SPARE), ("htdemucs", 0.4, autovoice.SPARE)):
+            v.s = {"separator": cual, "speed": {"segment": tarda}}
+            self.assertEqual(v.spare(), sobra)
+        bloques = {}
+        for tarda in (0.02, 25.0):
+            shutil.rmtree(self.d, ignore_errors=True)
+            h = self.bueno()
+            h.time_separation = lambda tarda=tarda: tarda
+            self.assertEqual(self.corre(self.pide(("ana con musica", "ana", "corta"), minutes=0.6), h)["status"], "done")
+            bloques[tarda] = sum(self.cuenta_bloques.values())
+        self.assertGreater(bloques[0.02], bloques[25.0])
+
+    def test_cada_frase_lleva_lo_que_se_ha_estropeado(self):
+        """Con las redes buenas, la nota de una frase sale de cuanto la tapaba lo que se le ha quitado (mend.hurt). Se guarda con ella."""
+        h = self.bueno()
+        h.separator = lambda progress=None: types.SimpleNamespace(separate=h.sep.separate, dry=lambda x, sr: x)
+        self.assertEqual(self.corre(self.pide(("ana con musica",), minutes=0.6), h)["status"], "done")
+        d = [autobase.read_json(os.path.join(self.d, "auto", "frases", f)) for f in os.listdir(os.path.join(self.d, "auto", "frases"))]
+        self.assertTrue(d and all("hurt" not in b["info"] for b in d))
+        self.assertTrue(all(1.0 < p["hurt"] < 15.0 for b in d for p in b["phrases"] if p["label"] != pick.OUT))
 
     def test_el_eco_que_ya_no_esta_no_resta_nota(self):
         v = autovoice.AutoVoice(self.pide(("ana",)), self.bueno())
@@ -1565,7 +1610,7 @@ class PiezasTest(unittest.TestCase):
 
     def test_la_nota_no_cambia_sin_subir_la_version(self):
         """Los bloques guardados llevan la nota dentro: si se cambian los umbrales hay que subir CLEAN_VERSION."""
-        self.assertEqual((autovoice.CLEAN_VERSION, pick.GOOD_AT, pick.REGULAR_AT), (3, 70, 45))
+        self.assertEqual((autovoice.CLEAN_VERSION, pick.GOOD_AT, pick.REGULAR_AT, pick.HURT_FROM, pick.HURT_COST, pick.HURT_MOST), (4, 70, 45, 2.5, 10.0, 55.0))
 
 
 if __name__ == "__main__":

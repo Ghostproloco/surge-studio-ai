@@ -40,8 +40,9 @@ from .autobase import (card_failed, EngineError, Need, Paused, Stop, UserError, 
 from .wavstream import WavError, WavReader, WavWriter, wav_info
 
 FORMAT = 1         # de auto.json
-CLEAN_VERSION = 3  # subirla si cambia la limpieza o la nota de las frases: obliga a rehacer los bloques. 2: las canciones se puntuan como canciones. 3: en ellas,
-# lo recortado resta menos, que suele ser el bombo
+CLEAN_VERSION = 4  # subirla si cambia la limpieza o la nota de las frases: obliga a rehacer los bloques. 2: las canciones se puntuan como canciones. 3: en ellas,
+# lo recortado resta menos, que suele ser el bombo. 4: se repasa lo que dejan las dos redes (mend.py) y la nota dice cuanto se ha estropeado
+MENDED = 4         # lo que se separo con las dos redes antes de esta version sale ahora bastante mejor: se rehace al mejorar la voz
 STILL_GOOD = 2     # lo limpiado desde esta version sigue valiendo: rehacerlo por una nota algo mejor serian horas con el procesador
 DEAD_CARD = ("La tarjeta gráfica ha dejado de responder. Reinicia el ordenador y dale a seguir: lo hecho no se pierde. Si se repite, actualiza su "
              "controlador o elige «CPU» en Voice Lab, pestaña Motor.")
@@ -71,7 +72,8 @@ _QUALITY_NAMES = {"rapida": "fast", "rápida": "fast", "buena": "good", "la mejo
 MIN_SECONDS = 60.0           # por debajo no hay entrenamiento posible (el mismo minimo que ya usa la app)
 ASK_SECONDS = 180.0          # por debajo se pregunta si seguir
 RECOMMENDED_SECONDS = 600.0
-SPARE = 1.25                 # se limpia un cuarto mas de lo que hace falta, para poder elegir
+SPARE = 1.25                 # se limpia un cuarto mas de lo que hace falta, para poder elegir...
+QUICK, SPARE_QUICK = 2.0, 2.5  # ... y mas del doble si separar un tramo tarda menos de estos segundos (con una tarjeta): lo elegido sale mejor
 REGULAR_WORTH = 0.35         # un segundo de frase regular cuenta como un tercio de una buena
 LOOK_SOURCES, LOOK_SECONDS = 8, 120.0  # con esto se mira por primera vez cuanta gente habla
 NEW_VOICE_SHARE = 0.25       # una voz que aparece despues y pesa esto se pregunta aunque ya haya bastante
@@ -314,8 +316,9 @@ class AutoVoice:
                 s.setdefault("owed", share)  # nuevo o cambiado: le toca su parte aunque ya hubiera voz de sobra
 
     def _could_be_cleaner(self, s):
-        """Se limpio con el separador ligero algo que el bueno deja mucho mejor."""
-        return self.s["separator"] == "roformer" != s.get("with") and bool(s.get("plan")) and (any(s["sep"]) or bool(s["plan"].get("echo")))
+        """Se limpio con el separador ligero, o con el bueno antes de repasar lo que deja, algo que ahora sale mucho mejor."""
+        old = s.get("with") != "roformer" or s.get("clean", 1) < MENDED
+        return self.s["separator"] == "roformer" and old and bool(s.get("plan")) and (any(s["sep"]) or bool(s["plan"].get("echo")))
 
     def _made_of(self):
         """Lo que decide que frases salen elegidas, aparte de cuantas: que audios, como se tratan y quien habla."""
@@ -462,6 +465,10 @@ class AutoVoice:
         heard = [s.get("alone") or _sung(s["report"].get("music")) for s in self._alive() if s.get("report")]
         return len(heard) > 0 and sum(heard) * 2 > len(heard)
 
+    def spare(self):
+        """Cuanto se limpia de mas para poder elegir. Con el procesador son horas; con una tarjeta, minutos."""
+        return SPARE_QUICK if self.s.get("separator") == "roformer" and 0.0 < (self.s.get("speed") or {}).get("segment", 0.0) < QUICK else SPARE
+
     def _wanted(self):
         """Segundos que cuentan para saber si hay bastante: los de la persona elegida, y los regulares valen menos."""
         t = 0.0
@@ -503,14 +510,14 @@ class AutoVoice:
         rate = min(0.95, max(0.1, (got + 30.0) / (heard + 60.0)))  # voz util por segundo de audio, segun lo visto
         owes = self._owes()
         for s, b in self._order():
-            if got >= goal * SPARE and not any(k > 0 for k in owes.values()):
+            if got >= goal * self.spare() and not any(k > 0 for k in owes.values()):
                 break
             t += self._block_time(s, b)
             got += rate * (s["blocks"][b][1] - s["blocks"][b][0])
             owes[s["n"]] = owes.get(s["n"], 0) - 1
         for s in self._alive():
-            if not s.get("plan") and (got < goal * SPARE or s.get("owed")):  # aun no se ha escuchado: se cuenta como si llevara musica
-                d = min(s.get("seconds", 60.0), max(60.0 * s.get("owed", 0), (goal * SPARE - got) / rate))
+            if not s.get("plan") and (got < goal * self.spare() or s.get("owed")):  # aun no se ha escuchado: se cuenta como si llevara musica
+                d = min(s.get("seconds", 60.0), max(60.0 * s.get("owed", 0), (goal * self.spare() - got) / rate))
                 one = sp["dsp"] + (sp["segment"] / SEGMENT_SECONDS if s["opts"]["music"] != "no" and self.tools.can_separate() else 0.0)
                 t += 1.1 * d * one * sp.get("clean_scale", 1.0)
                 got += rate * d
@@ -1001,7 +1008,7 @@ class AutoVoice:
         if self._owes():
             return False
         got = self._wanted()
-        if got >= self.goal() * SPARE:
+        if got >= self.goal() * self.spare():
             return True
         seen = sum(1 for s in self._alive() if s.get("done"))
         return look and got >= LOOK_SECONDS and seen >= min(LOOK_SOURCES, len(self._alive()))
@@ -1018,7 +1025,7 @@ class AutoVoice:
 
         def part(t):
             """Cuanto va de la fase: la voz que hay frente a la que se busca o, antes, lo que se debe a los audios nuevos."""
-            v = max(self._wanted() / (self.goal() * SPARE), t / total)
+            v = max(self._wanted() / (self.goal() * self.spare()), t / total)
             return min(v, t / due) if due else v
 
         for s, b in order:
@@ -1077,7 +1084,7 @@ class AutoVoice:
             sep = self.tools.separator(lambda v: step(0.9 * v)) if s["sep"][b] or s["plan"].get("echo") else None
             y, info, music = clean.clean_block(x, sr, s["plan"], lead, count, sep, s["sep"][b], self.stop.paused)
             self.stop.check()
-            snr = info["snr_before"] if info["snr_before"] is not None else s["report"].get("snr_db")
+            snr = info["snr_before"] if info["snr_before"] is not None or info.get("dry") else s["report"].get("snr_db")
             # Si la red la ha dejado seca, el eco que se midio al escuchar ya no esta: restarle nota tiraba voz buena.
             echo = info["echo_db"] if info["echo_db"] is not None else None if info.get("dry") else s["report"].get("echo_db")
             if info.get("separated") or info.get("dry"):
@@ -1086,6 +1093,7 @@ class AutoVoice:
                     s["with"] = "htdemucs"  # una parte con cada uno: cuando se pueda, se rehace con el bueno
             # Una voz sola suele ser la de una cancion, con su reverb y sus dobles: con las cuentas de una entrevista se tiraba mas de la mitad.
             out = pick.phrases_of_block(y, sr, a, snr, music, clip, echo, noisy=not s["report"].get("music"), song=s.get("alone") or None)
+            pick.mark_hurt(out, info.pop("hurt", None), a)
             for p in out:
                 if any(p["start"] < j and p["end"] > i for i, j in music_at):
                     p.update(score=0, label=pick.OUT, why=WITH_MUSIC)

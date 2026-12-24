@@ -110,6 +110,35 @@ class FrasesTest(unittest.TestCase):
         n = [frase(song=True, music_db=m, echo_db=e, overlap=o)["score"] for m, e, o in ((-10.0, None, 0.1), (3.0, None, 0.1), (3.0, -14.0, 0.1), (3.0, -14.0, 0.95))]
         self.assertEqual(n, sorted(n, reverse=True))
 
+    def test_manda_lo_que_se_ha_estropeado_y_no_lo_fuerte_que_sonaba_la_musica(self):
+        """Con el separador bueno se sabe, banda a banda, donde la musica tapaba la voz. En ocho canciones de voz conocida el volumen de la musica no
+        decia nada (todas las frases sacaban 80 puntos) y esto acierta."""
+        n = [frase(song=True, music_db=2.0, hurt=h)["score"] for h in (2.0, 3.0, 4.5, 6.0, 9.0)]
+        self.assertEqual(n, sorted(n, reverse=True))
+        self.assertGreater(n[0] - n[3], 25)
+        self.assertEqual(frase(song=True, music_db=5.0, hurt=2.5)["why"], "Se oye clara.")
+        # No tira ninguna que sin eso valiera: a quien da pocas canciones le hacen falta. Pero entre las regulares van antes las que han salido mejor.
+        self.assertEqual({frase(song=True, music_db=5.0, hurt=h, clip=c)["label"] for h in (6.5, 9.0, 40.0) for c in (0.0, 0.2)}, {pick.REGULAR})
+        self.assertEqual(frase(song=True, music_db=5.0, hurt=9.0, clip=0.2, snr_db=8.0)["label"], pick.OUT)  # a esta ya la tiraban el ruido y lo saturado
+        ps = [frase(song=True, music_db=5.0, hurt=h, start=10.0 * i) for i, h in enumerate((20.0, 9.0, 30.0, 8.5))]
+        self.assertEqual({p["hurt"] for p in pick.choose(ps, 600.0, 8.0)}, {8.5, 9.0})
+        self.assertEqual([frase(song=True, music_db=2.0, hurt=h)["why"] for h in (4.0, 7.0)], ["Tenía música debajo.", "La música tapa la voz."])
+        self.assertEqual([frase(music_db=2.0, noisy=True, hurt=7.0)["why"], frase(echo_db=None, hurt=7.0)["why"]], ["El ruido tapa la voz.", "Suena con mucho eco."])
+
+    def test_a_cada_frase_lo_suyo(self):
+        """La medida va cada 50 ms desde el principio del bloque; donde no hay voz no hay numero."""
+        ps = [frase(start=101.0, end=103.0, song=True, music_db=2.0), frase(start=104.0, end=106.0, song=True, music_db=2.0), frase(start=108.0, end=109.5)]
+        antes = [dict(p) for p in ps]
+        h = np.full(200, np.nan)
+        h[20:60], h[80:120] = 3.0, 8.0
+        h[30:35] = np.nan
+        pick.mark_hurt(ps, h, 100.0)
+        self.assertEqual([p.get("hurt") for p in ps], [3.0, 8.0, None])
+        self.assertGreater(ps[0]["score"], ps[1]["score"] + 30)
+        self.assertEqual(ps[2], antes[2])
+        pick.mark_hurt(antes, None, 100.0)  # el separador ligero no lo sabe: la nota de siempre
+        self.assertEqual(antes[0]["score"], frase(song=True, music_db=2.0)["score"])
+
     def test_motivos_con_palabras(self):
         self.assertEqual(frase()["label"], pick.GOOD)
         self.assertEqual(frase(seconds=0.6, active=0.4, voiced=0.3)["why"], "Es demasiado corta.")
