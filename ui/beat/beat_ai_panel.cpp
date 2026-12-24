@@ -126,6 +126,24 @@ musicai::FreeVerdict settle(const Turn& t, AudioBuffer& x, const AudioBuffer& mi
     return v;
 }
 
+// "Fam Reb Lab Mib": los que se le han oído, que no siempre son los que se le dieron. Vacío si no se repiten claros.
+std::string chordsHeard(const musicai::FreeVerdict& v, const BeatPlan& p) {
+    std::vector<int> bars;
+    for (const beat::SectionPlan& x : p.sections) bars.push_back(x.bars);
+    const musicai::Harmony h = musicai::harmonyOf(v.chords, bars);
+    if (h.agree < 0.6) return {};
+    constexpr const char* from[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    constexpr const char* to[] = {"Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si"};
+    std::string out;
+    for (const std::string& c : h.loop) {
+        const bool minor = !c.empty() && c.back() == 'm';
+        const std::string root = minor ? c.substr(0, c.size() - 1) : c;
+        for (int k = 0; k < 12; ++k)
+            if (root == from[k]) out += (out.empty() ? "" : " ") + std::string(to[k]) + (minor ? "m" : "");
+    }
+    return out;
+}
+
 // Lo que tarda: la base, la red y volver a dejarla al nivel de la canción.
 void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std::string&, double)>& told) {
     const auto fail = [&](const std::string& why) { t.error = cancel.load() ? "Cancelado" : why; };
@@ -233,7 +251,10 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
                 if (!part) musicai::matchLevel(*raw, parts[k].first == Stem::All ? *mix : *parts[k].second, 0.0);   // un trozo ya viene al nivel de lo demás
                 if (!part && !loop) quietEnd(*raw, t.bars);
             }
-            if (hers) take.verdict.score = free.score, take.verdict.notes = free.notes;
+            if (hers) {
+                take.verdict.score = free.score, take.verdict.notes = free.notes;
+                if (const std::string heard = chordsHeard(free, t.plan); !heard.empty()) take.verdict.notes.push_back("Acordes que suenan: " + heard);
+            }
             const std::string name = hers ? kHers : partOf(parts[k].first);
             for (size_t c = 0; c < 2; ++c)
                 for (int64_t i = 0; i < std::min(t.frames, raw->frames); ++i) sum.channels[c][size_t(i)] += raw->channels[c][size_t(i)];
@@ -558,7 +579,7 @@ void setMaker(App& app, Maker m) {
     Settings& st = app.settings_;
     st.musicAuto = m != Maker::Surge;
     if (m == Maker::Ai) st.musicFreedom = musicai::kInvented;
-    else if (m == Maker::Both) st.musicFreedom = std::min(st.musicFreedom, 1);
+    else if (m == Maker::Both && st.musicFreedom == musicai::kInvented) st.musicFreedom = 1;
     if (m == Maker::Surge) app.bt_->ai.waiting.clear();
     std::string err;
     saveSettings(st, err);

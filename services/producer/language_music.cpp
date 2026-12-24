@@ -373,7 +373,7 @@ bool Reader::aiMusic(Clause& c) {
     if (back || (ai && out)) step("music_ai.switch", "surge", "Que suenen los instrumentos de SURGE");
     else if (ai && c.verb({Do::Hear}) && !c.verb({Do::Make})) step("music_ai.switch", "ia", "Que suene la versión de la IA");
     else {
-        const auto way = [](const Clause& x) { return x.any({"la invente", "lo invente", "que invente", "inventada", "inventado", "la cree", "lo cree", "desde cero", "de cero", "a su bola"}) ? "inventada" : x.any({"fiel", "igual", "parecida", "parecido", "casi igual"}) ? "fiel" : x.any({"libre", "diferente", "distinta", "distinto"}) ? "libre" : ""; };
+        const auto way = [](const Clause& x) { return x.any({"la invente", "lo invente", "que invente", "inventada", "inventado", "la cree", "lo cree", "desde cero", "de cero", "desde 0", "de 0", "a su bola"}) ? "inventada" : x.any({"fiel", "igual", "parecida", "parecido", "casi igual"}) ? "fiel" : x.any({"libre", "diferente", "distinta", "distinto"}) ? "libre" : ""; };
         const char* how = way(c);
         if (!*how && next() && next()->size() <= 3 && *way(*next())) how = way(*next()), ++i_, cl_[i_].done();   // "..., pero más fiel"
         step("music_ai.play", how, "Que la IA de música toque la instrumental");

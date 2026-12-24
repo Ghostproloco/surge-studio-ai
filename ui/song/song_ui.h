@@ -21,6 +21,7 @@
 namespace surge {
 
 struct SongUi {
+    bool band = false;                   // en cuanto acabe de cantar, que la IA toque la música
     // ---- Lo que se escribe ----
     std::string lyrics, style;           // la letra, y la frase del estilo: los botones escriben en ella
     bool mine = false;                   // ha dicho que la letra es suya o que puede usarla

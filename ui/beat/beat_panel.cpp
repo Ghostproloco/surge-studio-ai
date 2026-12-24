@@ -1529,7 +1529,7 @@ void order(App& app, const std::string& text, bool tell) {
     working(bt, has ? "Cambiando la instrumental" : "Creando la instrumental");
     const auto cancel = bt.changeCancel;
     const std::string projectId = P.id;
-    const bool fresh = q.kind != RequestKind::Change;
+    const bool fresh = q.kind != RequestKind::Change, hers = beat::hasAi(P) && beat::aiSounds(P);
     heavy::beat(app, bt.changingWhat, r, bo, 0, cancel, bt.changeProgress, [=, &app](std::shared_ptr<remote::Beat> made) mutable {
         const BeatBuild& b = made->build;
         app.bt_->changing = false;
@@ -1544,8 +1544,8 @@ void order(App& app, const std::string& text, bool tell) {
             return;
         }
         app.backupSoon();
-        // Si las hace la IA, también esta; y si ya sonaba la suya, el cambio se lo lleva.
-        if (beatui::ai::alone(app) && app.bt_->ai.after.empty() && (fresh || beat::hasAi(app.project_))) {
+        // Si las hace la IA, también esta. Y si la que sonaba era la suya, el cambio es para ella.
+        if (beatui::ai::alone(app) && app.bt_->ai.after.empty() && (fresh || hers)) {
             MusicAiUi::Ask a;
             a.freedom = -1, a.count = 0, a.tell = tell;
             app.bt_->ai.after = {a};
@@ -1703,7 +1703,7 @@ void beatui::window(App& app) {
     const float s = app.uiScale();
     next(app);   // las que se quedaron en la cola al cerrarse la página
     if (const double t = ImGui::GetTime(); t > bt.saveAt) bt.saveAt = t + 2, saveDraft(app);
-    if (!beginTool("Crear una instrumental", &app.showBeat_, ImVec2(1040 * s, 700 * s), Icon::Keys)) {
+    if (!beginTool("Crear una instrumental", &app.showBeat_, ImVec2(1040 * s, 740 * s), Icon::Keys)) {
         ImGui::End();
         return;
     }

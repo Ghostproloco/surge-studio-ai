@@ -201,9 +201,10 @@ bool put(App& app, Song s, const beat::BeatBuild* b, const std::vector<beat::Par
 beat::BeatRequest inTone(const beat::BeatRequest& r, const song::KeyMove& k) { return k.any() ? beat::inKey(r, k.key, k.major ? 1 : 2) : r; }
 
 // Hace la instrumental que pide la canción y lo mete todo. Sin 'music', la música se queda como está y es al momento.
-// La música de una canción nueva la toca la IA, si es quien hace las instrumentales: con las notas de SURGE, que son las de la melodía de la voz.
+// La música de una canción nueva la toca la IA, si es quien hace las instrumentales: con las notas de SURGE, que son las de la melodía de la voz. Y la vuelve a tocar si
+// sonaba ella y la música ha cambiado. Cuando ya se ha cantado: las dos redes a la vez no caben en la tarjeta.
 void band(App& app) {
-    if (!beatui::ai::alone(app) || beat::hasAi(app.project_) || !app.bt_->ai.after.empty()) return;
+    if (!std::exchange(app.sg_->band, false) || !beatui::ai::alone(app) || !app.bt_->ai.after.empty()) return;
     MusicAiUi::Ask a;
     a.freedom = -1, a.count = 1;   // con una basta: se puede pedir otra
     app.bt_->ai.after = {a};
@@ -233,6 +234,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
     const auto cancel = sg.cancel;
     const auto progress = sg.progress;
     const std::string projectId = app.project_.id;
+    const bool hers = !fresh && beat::hasAi(app.project_) && beat::aiSounds(app.project_);
     heavy::beat(app, "Creando «" + s.title + "»", s.beat, o, 0, cancel, progress, [=, &app](std::shared_ptr<remote::Beat> made) {
         const beat::BeatBuild* const b = &made->build;
         auto& sg = *app.sg_;
@@ -259,6 +261,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
         const bool playing = app.engine_.isPlaying();
         if (!put(app, next, b, o.only, label, fresh, follow, said)) return;
         app.backupSoon();
+        sg.band = fresh || hers;
         sg.tab = 0;
         if (fresh) {
             app.selectedClip_.clear();
@@ -268,7 +271,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
         }
         if (thenSing) return songui::sing(app);
         tellBack(app, done);
-        if (fresh) band(app);
+        band(app);
         if (fresh)
             app.offer("«" + s.title + "» ya está en tu proyecto, con cada instrumento en su pista y la melodía de la voz con su letra.",
                       {{"Oírla", [&app] { app.seek(app.sg_->now.start), app.play(); }}}, kGreen);
@@ -435,7 +438,7 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
     for (const song::SungFile& f : t->files) app.pool_.add(f.media);
     if (plan) song::setSongMaster(copy, *plan);
     const bool first = t->have.empty();
-    if (first && t->whole) band(app);
+    band(app);
     app.beginEdit(t->label);
     app.project_ = std::move(copy);
     app.endEdit();
