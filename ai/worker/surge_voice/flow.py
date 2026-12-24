@@ -19,6 +19,7 @@ MOST, EACH = 96, 48              # frases que se guardan, y de cada manera de de
 FEW, MANY, SPAN = 3, 18, 4       # sílabas de una frase, y los compases que puede durar
 VOICE, LINES, TIGHT = 120.0, 8, .30  # s de voz, frases buenas y lo pegadas que han de ir para decir algo
 EARLY, REST = 1.5, 2.5           # pulsos: lo que puede adelantarse al «uno» la entrada de una frase, y el descanso tras el que la siguiente ya no va seguida
+SURE = .9                        # con la voz sola, lo seguro que ha de estar el uno para creérselo: con .8 se ha visto fallar dos veces de tres
 APART = .45                      # s de silencio tras los que lo que viene ya es otra cosa
 JITTER, DRIFT = .028, .012       # s: lo que baila cada sílaba, y lo que se adelanta o se atrasa una frase entera
 RISK = .10                       # parte de las sílabas de una frase que puede estar en otro sitio sin que se tire la frase entera
@@ -67,6 +68,8 @@ def grids(ts, heard):
         except (ArithmeticError, IndexError, KeyError, TypeError, ValueError):  # una canción que no se deja contar no quita las demás
             pass
         if g is not None:
+            if g.by == "voice" and g.sure < SURE:
+                g.one = None
             out[src] = g
     return out
 
@@ -254,12 +257,12 @@ def _lines(ts, src, grid):
         return []
     spot = lambda seconds: np.asarray(grid.step(np.asarray(seconds, np.float64), 4), np.float64) / 4
     every = [spot(_starts(t, [s for s, _p in row])) for t, row in runs]
-    feel, told = _Feel(np.concatenate(every), 60 / grid.bpm), []
+    feel, rests = _Feel(np.concatenate(every), 60 / grid.bpm), []
     for t, row in runs:
         quiet = [float((t.soft[int(a[1]): int(b[0]) + 1] < t.loud - 20).sum()) * STEP for (a, _p), (b, _q) in zip(row, row[1:])]
-        told.append((np.array(quiet), np.array([p is not q for (_a, p), (_b, q) in zip(row, row[1:])])))
+        rests.append((np.array(quiet), np.array([p is not q for (_a, p), (_b, q) in zip(row, row[1:])])))
     out = []
-    for (t, row), x, cuts in zip(runs, every, _cut([(x - feel.lag, *k) for x, k in zip(every, told)], num, known)):
+    for (t, row), x, cuts in zip(runs, every, _cut([(x - feel.lag, *k) for x, k in zip(every, rests)], num, known)):
         for a, b in cuts:
             says = [p["kind"] for _s, p in row[a:b] if p.get("kind")]
             if b - a < FEW or not says:
@@ -272,7 +275,7 @@ def _lines(ts, src, grid):
     for _ in range(5 if out else 0):
         feel.read(out)
     for q in out:
-        d = q["grid"] = 3 if q["three"] > .7 else 4
+        d = q["grid"] = 3 if q["three"] > .9 else 4
         q["k"], q["risk"] = feel.place(q["y"][d], d)
         first = int(q["k"][0])
         q["ref"] = math.floor((first / d + EARLY) / num) * num if known else first // d  # el pulso desde el que se cuenta
@@ -281,15 +284,13 @@ def _lines(ts, src, grid):
         q["bpm"], q["num"], q["one"], q["src"] = grid.bpm, num, known, src
         q["on"] = _leans(_stand_out(q["t"], q["syl"], np.append(np.diff(q["k"]), max(1, q["end"] - q["at"][-1])) * 4 / d))
         q["tight"] = feel.tight(q["x"], d)
-        if q["tight"].mean() < LOOSE or .3 < q["three"] <= .7:  # no va con el compás, o no está claro si son tresillos: a saber dónde quería caer
+        if q["tight"].mean() < LOOSE or .15 < q["three"] <= .9:  # no va con el compás, o no está claro si son tresillos: a saber dónde quería caer
             q["risk"] = 1.0
     for q, r in zip(out, out[1:]):
         # Dónde empieza el compás, o la mitad del compás, en el que entra cada una: la distancia es lo que dura la primera con su descanso.
         a, b = (v["ref"] + (num / 2 if num == 4 and v["at"][0] >= EARLY * v["grid"] else 0) for v in (q, r))
         if known and r["x"][0] - q["quiet"] < REST and 0 < b - a <= SPAN * num:
             q["bars"] = (b - a) / num
-    if out:
-        out[0]["feel"] = feel
     return out
 
 
