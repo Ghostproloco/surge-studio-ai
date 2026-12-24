@@ -68,14 +68,16 @@ const FlowDef& flowDef(Genre g) {
 FlowDef flowFor(const SongRequest& r) {
     FlowDef f = flowDef(r.beat.genre);
     const voice::SingerHabits& s = r.singer;
-    if (!s.known()) return f;
     // Cómo lo dice: a quien solo se le ha oído rapear no se le pone a cantar el verso, ni al revés.
-    if (s.seconds >= 40) {
+    if (s.known() && s.seconds >= 40) {
         if (s.spoken >= 0.75) {
             if (f.verse == Melodic) f.verse = Spoken;
             if (f.chorus == Sung && f.verse != Sung) f.chorus = Melodic;
         } else if (s.spoken <= 0.15 && f.verse == Spoken) f.verse = Melodic;
     }
+    if (r.heldVerse != Delivery::Auto) f.verse = r.heldVerse;
+    if (r.heldChorus != Delivery::Auto) f.chorus = r.heldChorus;
+    if (!s.known()) return f;
     // Lo deprisa que va, con esa manera de decir. Sin salirse mucho del género.
     const auto pace = [&](Delivery d) -> const voice::SingerHabits::Pace& { return d == Spoken ? s.rap : d == Melodic ? s.melodic : s.sung; };
     const auto toward = [](float rule, double own, double seen, double half, double least, double most) {

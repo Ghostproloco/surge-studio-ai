@@ -254,3 +254,4 @@
 176. Si las canciones con las que se entrenó llevan mucha reverb, los finales que caen y lo que tarda en coger las notas salen más flojos de lo que son.
 177. El vibrato tiene un tope por género: el de quien canta baladas, en un trap va más recogido. No se copia desafinar mucho ni ir muy por detrás del pulso.
 178. Con menos de un minuto cantado pesa más la manera del estilo que la suya. De quien solo rapea no se sabe cómo canta: se usan su altura, su velocidad y cómo mueve la voz al hablar.
+179. Una canción hecha con la 1.16 y guardada después con una versión anterior pierde la manera de cantar de esa persona. Sus notas y lo cantado siguen ahí.

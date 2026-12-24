@@ -58,6 +58,7 @@ std::string App::voiceAutoBlocked() const {
     if (vl_.converting || vl_.trying) return "Espera a que termine la conversión";
     if (!vt_.busy.empty()) return "Hay otro entrenamiento en marcha";
     if (bt_ && bt_->ai.busy >= 0) return "La IA de música está usando el ordenador: espera a que acabe";
+    if (!vl_.manner.model.empty()) return "Estoy mirando cómo canta una voz: es un momento";
     return {};
 }
 
@@ -433,15 +434,6 @@ void ended(App& app, const voice::WorkerResult& r, bool planOnly) {
     va.pauseAt = -1;
     json& m = va.cur.meta;
     const std::string st = r.ok ? r.result.value("status", std::string()) : std::string();
-    const bool onlyManner = std::exchange(va.onlyManner, false);
-    if (onlyManner && st != "done" && voice::parseDone(m.value("result", json()), va.done)) {   // la voz sigue hecha y como estaba
-        va.finished = true;
-        m["status"] = "trained";
-        if (!r.cancelled && st != "cancelled") app.toast("No se le ha podido mirar cómo canta. La voz está como estaba. " + r.error, kYellow, 10);
-        app.voiceAutoLook();
-        app.voiceAutoSave();
-        return;
-    }
     if (st == "plan") {
         voice::readQualityTimes(r.result, va.times);
         m["times"] = {{"qualities", r.result["qualities"]}};
@@ -452,8 +444,7 @@ void ended(App& app, const voice::WorkerResult& r, bool planOnly) {
         m["status"] = "trained";
         m["result"] = r.result;
         app.voiceKeep(pathFromUtf8(va.done.output), va.cur, va.draft.rights, pathFromUtf8(va.done.preview));
-        if (onlyManner) app.toast(va.done.words.empty() ? "En sus frases no se distingue una manera de cantar: canta con la del estilo." : "Ya sé cómo canta «" + printable(va.draft.name) + "». Las canciones que le hagas las cantará así.", kGreen, 8);
-        else callForYou(app, "Tu voz «" + va.draft.name + "» está lista.", "Oírla", kGreen);
+        callForYou(app, "Tu voz «" + va.draft.name + "» está lista.", "Oírla", kGreen);
     } else if (st == "need" && va.ask) {
         m["status"] = "question";
         callForYou(app, va.ask.what == "speaker" ? "Para seguir con la voz tienes que decir cuáles son suyas." : "Para seguir con la voz tienes que decidir una cosa.", "Contestar", kYellow);
@@ -494,7 +485,7 @@ void launch(App& app, bool planOnly) {
     fs::remove(voice::autoCancelFile(va.cur), ec);
     app.dropToasts("voz");
     keepStems(app, va.answer);   // contestado antes de que hubiera carpeta
-    const bool restart = std::exchange(va.restart, false), goBack = std::exchange(va.goBack, false) && va.disk.again, onlyManner = va.onlyManner;
+    const bool restart = std::exchange(va.restart, false), goBack = std::exchange(va.goBack, false) && va.disk.again;
     va.withoutLinks = false;
     for (auto& s : va.draft.sources) s.state.clear(), s.stateText.clear(), s.note.clear(), s.value = 0;
     va.run = va.next = planOnly ? Run::Plan : Run::Train;
@@ -509,7 +500,7 @@ void launch(App& app, bool planOnly) {
     const fs::path out = voice::autoOutput(va.cur, voiceui::modelsDirectory());
     va.statusWas = va.cur.meta.value("status", std::string());
     va.cur.meta["status"] = "running";
-    if (!planOnly && !onlyManner) va.cur.meta.erase("result");
+    if (!planOnly) va.cur.meta.erase("result");
     if (!app.voiceAutoSave()) {
         va.run = Run::None;
         return;
@@ -527,22 +518,21 @@ void launch(App& app, bool planOnly) {
     const voice::ComputePrefs compute = app.voiceCompute();
     voice::AutoDraft draft = va.draft;  // la copia del trabajo: al preparar los audios apunta dónde está cada WAV
     const json answer = std::exchange(va.answer, json());
-    app.jobs_.submit(planOnly ? "Calculando cuánto tarda la voz" : (onlyManner ? "Mirando cómo canta «" : "Entrenando la voz «") + draft.name + "»",
-                     [&app, prep, stop, alive, compute, draft, answer, out, planOnly, restart, goBack, onlyManner, best = app.voiceBestSeparator()](Job& job) mutable -> std::function<void()> {
+    app.jobs_.submit(planOnly ? "Calculando cuánto tarda la voz" : "Entrenando la voz «" + draft.name + "»",
+                     [&app, prep, stop, alive, compute, draft, answer, out, planOnly, restart, goBack, best = app.voiceBestSeparator()](Job& job) mutable -> std::function<void()> {
         prep.cancel = stop.get();
         fs::create_directories(out.parent_path());
         voice::WorkerResult r;
         json consent;
-        if (!onlyManner && !prep.all(draft)) {
+        if (!prep.all(draft)) {
             r.cancelled = true;
         } else if (voice::autoConsent(draft, prep.training.dir, consent, r.error)) {
             json req = voice::makeAutoRequest(prep.paths, prep.training, draft, consent, out, SURGE_VERSION_STRING, answer, planOnly, restart);
             voice::applyCompute(req, compute, true);
             req["separator"] = best ? "best" : "light";
             if (goBack) req["restart"] = false;   // dicho a tiempo: lo de antes sigue entero
-            if (onlyManner) req["only"] = "manner";
             bool asked = false;
-            if (req["sources"].empty() && !onlyManner) {
+            if (req["sources"].empty()) {
                 r.error = "No se ha podido abrir ningún audio. Mira el motivo al lado de cada uno.";
             } else {
                 r = voice::runWorker(prep.paths, voiceui::processRunner(), "auto", req,
@@ -571,27 +561,75 @@ void launch(App& app, bool planOnly) {
 
 }  // namespace
 
-void App::voiceLearnManner() {
-    va_.onlyManner = true;
-    voiceAutoStart(false);
-    if (va_.run == Run::None) va_.onlyManner = false, va_.finished = true;   // no ha podido empezar: sigue como estaba
+// El entrenamiento terminado del que salió esa voz, si se hizo aquí.
+static const voice::Training* trainingOf(App& app, const std::string& model) {
+    if (model.empty() || platform::kIsWeb) return nullptr;
+    if (!app.vt_.listed) app.voiceTrainRefresh();
+    for (const auto& t : app.vt_.list)
+        if (voice::isGuided(t) && t.meta.contains("result") && t.meta["result"].is_object() && t.meta["result"].value("output", std::string()) == model) return &t;
+    return nullptr;
 }
 
-bool App::voiceLearnManner(const std::string& model, bool ask) {
-    if (model.empty() || platform::kIsWeb) return false;
-    if (!vt_.listed) voiceTrainRefresh();
-    for (const auto& t : vt_.list) {
-        if (!voice::isGuided(t) || t.meta.value("status", std::string()) != "trained" || !t.meta.contains("result") || !t.meta["result"].is_object()) continue;
-        const json& r = t.meta["result"];
-        if (r.value("output", std::string()) != model || r.contains("manner")) continue;
-        if (ask) return true;
-        if (va_.run != Run::None) return toast("Se está entrenando una voz: cuando acabe, prueba otra vez.", kYellow, 6), false;
-        voiceAutoOpen(pathToUtf8(t.dir));
-        openVoiceLab("entrenar");
-        if (va_.finished) voiceLearnManner();
-        return true;
-    }
-    return false;
+bool App::voiceCanLearnManner(const std::string& model) {
+    const voice::Training* const t = trainingOf(*this, model);
+    return t && !t->meta["result"].contains("manner");
+}
+
+void App::voiceLearnManner(const std::string& model) {
+    const voice::Training* const found = trainingOf(*this, model);
+    if (!found || !vl_.manner.model.empty()) return;
+    const voice::Training t = *found;
+    const voice::AutoDraft draft = voice::draftFromJson(t.meta.value("auto", json::object()));
+    std::string why = va_.run != Run::None ? "Se está entrenando una voz: cuando acabe, prueba otra vez" : voiceAutoBlocked();
+    json consent;
+    if (why.empty()) voice::autoConsent(draft, t.dir, consent, why);
+    if (!why.empty()) return toast(why + (why.back() == '.' ? "" : "."), kYellow, 7);
+    voiceEnsurePaths();
+    const voice::Paths paths = vl_.paths;
+    json req = voice::makeAutoRequest(paths, t, draft, consent, pathFromUtf8(model), SURGE_VERSION_STRING, nullptr, false, false);
+    voice::applyCompute(req, voiceCompute(), true);
+    req["only"] = "manner";
+    req.erase("pause_file");
+    req.erase("cancel_file");
+    vl_.manner = {model, std::make_shared<std::atomic<double>>(0.0)};
+    const auto value = vl_.manner.value;
+    const std::string name = printable(draft.name);
+    const auto done = [this, t, model, name](const voice::WorkerResult& r) {
+        vl_.manner = {};
+        voice::AutoDone d;
+        if (!r.ok || !voice::parseDone(r.result, d) || !d.learned) {
+            if (!r.cancelled) toast("No se ha podido mirar cómo canta «" + name + "». La voz está como estaba. " + r.error, kYellow, 10);
+            return;
+        }
+        voice::Training now;   // como esté ahora en el disco: solo cambia lo que se sabe de ella
+        std::string err;
+        if (voice::loadTraining(t.dir, now, err)) {
+            now.meta["result"] = r.result;
+            voice::saveTraining(now, err);
+            if (va_.hasCur && va_.cur.dir == t.dir && va_.run == Run::None) {
+                va_.cur.meta["result"] = r.result;
+                if (va_.finished) va_.done = d;
+            }
+            voiceKeep(pathFromUtf8(model), now, voice::draftFromJson(now.meta.value("auto", json::object())).rights, {}, false);
+        }
+        vt_.listed = false;
+        toast(d.words.empty() ? "En las frases de «" + name + "» no se distingue una manera de cantar: canta con la del estilo." : "Ya sé cómo canta «" + name + "». Las canciones que le hagas las cantará así.", kGreen, 8);
+    };
+    jobs_.submit("Mirando cómo canta «" + name + "»", [=, this](Job& job) -> std::function<void()> {
+        std::atomic<bool> stop{false};
+        const ProgressMirror mirror([&] { if (job.cancel.load()) stop.store(true); });
+        const auto r = voice::runWorker(paths, voiceui::processRunner(), "auto", req, [&](const voice::WorkerEvent& ev) {
+            if (ev.event != "auto") return;
+            const double v = ev.data.value("phase_value", 0.0);
+            value->store(v);
+            job.progress.store(v);
+        }, &stop);
+        return [done, r] { done(r); };
+    }, [done](const std::string& why) {
+        voice::WorkerResult r;
+        r.error = why;
+        done(r);
+    });
 }
 
 void App::voiceAutoStart(bool planOnly) {
@@ -599,7 +637,7 @@ void App::voiceAutoStart(bool planOnly) {
     if (va.run != Run::None) return;
     voiceEnsurePaths();
     // A medias se sigue con lo que ya tenía: bajar o añadir algo ahora obligaría a empezar de cero, y eso solo lo decide la persona.
-    const bool carry = !planOnly && ((va.disk.half && !va.restart) || (va.disk.again && va.goBack) || va.onlyManner);
+    const bool carry = !planOnly && ((va.disk.half && !va.restart) || (va.disk.again && va.goBack));
     if (!carry) {   // los vídeos marcados de una lista cuentan, aunque no se haya dado a «Añadir»
         std::vector<std::string> lists;
         for (const auto& l : va.links.list.links)
@@ -854,6 +892,8 @@ static void picker(App& app) {
     const float s = app.uiScale();
     if (!vt.listed) {
         app.voiceTrainRefresh();
+    }
+    if (!std::exchange(va.offered, true)) {
         // Uno a medias (se paró, preguntó algo o el programa se cerró) se abre solo: el más reciente.
         if (!va.hasCur && va.draft.name.empty() && va.draft.sources.empty() && va.links.text.empty() && va.links.list.links.empty())
             for (const auto& t : vt.list) {
@@ -1267,7 +1307,7 @@ static void running(App& app) {
     ImGui::BeginGroup();
     ImGui::PushFont(fonts().title);
     const float tw = w - 2 * r - 24 * s;
-    std::string head = links ? "Bajando los vídeos" : plan ? "Midiendo cuánto tarda" : (va.onlyManner ? "Mirando cómo canta «" : "Entrenando «") + printable(va.draft.name) + "»";
+    std::string head = links ? "Bajando los vídeos" : plan ? "Midiendo cuánto tarda" : "Entrenando «" + printable(va.draft.name) + "»";
     if (va.pauseAt >= 0) head = "Guardando para poder seguir";
     ImGui::TextUnformatted(fitText(head.c_str(), tw).c_str());
     ImGui::PopFont();
@@ -1281,8 +1321,8 @@ static void running(App& app) {
     ImGui::EndGroup();
     ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + 2 * r + 12 * s));
     ImGui::Dummy(ImVec2(0, 0));
-    if (app.voiceOnlyCpu() && va.pauseAt < 0 && !va.onlyManner) cardNote(app, "Va con el procesador, y son horas. Con tu NVIDIA son minutos: se pausa, se instala su motor y sigue solo donde estaba.");
-    if (!links && !va.onlyManner) {
+    if (app.voiceOnlyCpu() && va.pauseAt < 0) cardNote(app, "Va con el procesador, y son horas. Con tu NVIDIA son minutos: se pausa, se instala su motor y sigue solo donde estaba.");
+    if (!links) {
         phases(app, st.phase);
         if (st.goal > 0 && st.phase >= 2 && st.phase <= 5)
             progress("Voz limpia: " + minutesText(st.good) + " de " + minutesText(st.goal), std::min(1.0, st.good / st.goal));
@@ -1455,7 +1495,11 @@ static void finished(App& app) {
     ImGui::SetItemTooltip("Vuelve a entrenar con lo que ya hay y lo que añadas. La voz de ahora se guarda hasta que termine la nueva.");
     ImGui::SameLine();
     if (!va.done.learned) {   // entrenada antes de que se mirara
-        if (sideButton("Que cante a su manera")) app.voiceLearnManner();
+        const bool looking = app.vl_.manner.model == va.done.output;
+        ImGui::BeginDisabled(!app.vl_.manner.model.empty());
+        const std::string label = looking ? "Mirando cómo canta... " + std::to_string(int(100 * app.vl_.manner.value->load())) + " %###manera" : "Que cante a su manera###manera";
+        if (sideButton(label.c_str())) app.voiceLearnManner(va.done.output);
+        ImGui::EndDisabled();
         ImGui::SetItemTooltip("Mira en sus frases cómo canta: el vibrato, cómo pasa de una nota a otra, por dónde se mueve su voz.\nSe guarda con ella para cuando le hagas canciones. Son unos minutos: no la entrena otra vez.");
         ImGui::SameLine();
     }

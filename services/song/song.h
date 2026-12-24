@@ -167,6 +167,7 @@ struct SongRequest {
     voice::VoiceRange voice;                  // registro de la voz entrenada (Hz); sin él, uno medio
     voice::SingerHabits singer;               // cómo canta la persona de esa voz, si se midió al entrenarla
     bool ownWay = true;                       // cantarla a su manera; si no, con la del estilo
+    Delivery heldVerse = Delivery::Auto, heldChorus = Delivery::Auto;   // al pasarla a otra voz (forVoice), cómo se decía: rapee o no quien venga
     SongSeeds seeds;
     static constexpr int kMaxTranspose = 12;
     int transpose = 0;                        // la persona quiere la voz más arriba o más abajo (semitonos)
@@ -182,6 +183,8 @@ struct SongRequest {
 std::string readVoiceWords(const std::string& style, SongRequest& r, std::vector<std::string>& said);
 // Todo en uno: la letra y una frase con el estilo. 'summary' recibe lo que se ha entendido, para enseñarlo.
 SongRequest requestFrom(const std::string& lyrics, const std::string& style, uint32_t seed, std::string* summary = nullptr);
+// La misma canción para otra voz: su registro y su manera, y cada parte dicha como estaba (lo cantado no pasa a rapeado porque quien venga rapee).
+SongRequest forVoice(SongRequest r, const voice::VoiceRange& range, const voice::SingerHabits& habits);
 // Varias canciones distintas con la misma letra (otra idea de instrumental, otro ritmo y otra melodía).
 std::vector<SongRequest> proposals(const SongRequest& r, int count);
 
@@ -289,6 +292,7 @@ struct Song {
     std::vector<VoicePart> parts;              // la primera es la voz principal
     SingStyle style;
     std::string sungBy;                        // archivo de la voz que la cantó la última vez ("": nadie)
+    std::set<std::string> sungOwn;             // las voces que la cantaron a su manera: un verso suelto se canta igual que los demás suyos
     std::vector<Notice> notices;               // los de la letra y los de la canción
     std::vector<GoneVerse> gone;               // lo que se ha quitado, por si vuelve: la melodía de sus versos...
     std::vector<KeptVoice> kept;               // ...y dónde está la voz de la persona
@@ -518,6 +522,7 @@ struct SingOptions {
     int sampleRate = 48000;
     uint32_t seed = 1;
     std::vector<std::string> lines;            // vacío: todas; si no, solo esas (con sus dobles y coros)
+    std::set<std::string> skip;                // voces que no se cantan: sus pistas se han borrado
 };
 struct SingOutput {
     std::string part;                          // id de la parte
@@ -528,6 +533,7 @@ struct SingJob {
     std::vector<SingOutput> outputs;           // cada petición necesita una carpeta suya (SingOptions::outDir): se escriben todas o ninguna
     std::vector<std::string> lines;            // líneas que canta
     std::string voice;                         // archivo de la voz que las canta
+    bool own = false;                          // a la manera de su dueño
     double origin = 0;                         // segundo de la canción en el que empieza el WAV (0 si es entera)
     double seconds = 0;
 };
@@ -549,7 +555,8 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
 // Líneas que hay que (volver a) cantar: las que no se han cantado o han cambiado desde entonces (ellas, sus coros o sus
 // adornos). Con 'voice', todas si las cantó otra voz.
 std::vector<std::string> pendingLines(const Song& s, const std::string& voice = {});
-void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice = {});
+void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice = {}, bool own = false);
+bool sungOwnWay(const Song& s, const std::string& voice);   // lo que lleva cantado esa voz, ¿es a la manera de su dueño?
 // Ha terminado de cantar 'sent' (que salió de 'base') y mientras tanto la canción ha cambiado: 'now'. Quita del trabajo las
 // líneas que ya no casan (se han tocado, se han movido o no están) y las devuelve; las demás se pueden colocar. 'rewritten':
 // las que estrenaban melodía, que entra a la vez que su voz si nadie las ha tocado.

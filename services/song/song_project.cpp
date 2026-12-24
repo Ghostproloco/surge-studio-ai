@@ -1025,7 +1025,7 @@ bool placeVoices(Project& dst, Song& s, const SingJob& job, const std::vector<Su
     }
     // Ya hay una voz de verdad: la melodía MIDI se queda para retocarla, callada.
     if (Track* m = p.findTrack(p.song.melodyId)) m->mute = true;
-    markSung(s, job.lines, job.voice);
+    markSung(s, job.lines, job.voice, job.own);
     p.song.recipe = songToText(s);
     dst = std::move(p);
     return true;

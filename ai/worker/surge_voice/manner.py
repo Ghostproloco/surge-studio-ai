@@ -887,22 +887,38 @@ def _against(takes, pulses, division=4):
 
 
 # ------------------------------------------------------------------------------------------------ el pulso de la música
-def hits(x):
+class Hits:
     """Golpes de una música a 16 kHz: cuánto sube de pronto el espectro cada 10 ms. Vale la canción entera, con la voz puesta: mandan
-    la batería y el bajo. Ocupa un byte por trama."""
-    win = np.hanning(481)[:-1].astype(np.float32)
-    xp = np.pad(np.asarray(x, np.float32), (240, 240 + HOP))
-    fr = np.lib.stride_tricks.sliding_window_view(xp, 480)[::HOP]
-    out, last = [], None
-    for a in range(0, len(fr), 4000):
-        m = np.log1p(3000 * (np.abs(sfft.rfft(fr[a:a + 4000] * win, 512, axis=1)) ** 2 / (512 * 120)) @ _bank().T)
-        m = m if last is None else np.concatenate([last, m])
-        up = np.maximum(0, m[2:] - m[:-2]).sum(1)  # contra dos tramas antes: un golpe tarda más de 10 ms en llegar
-        out.append(up if last is not None else np.concatenate([[0, 0], up]))
-        last = m[-2:]
-    v = np.concatenate(out)
-    top = np.percentile(v, 99.5) if len(v) else 1.0
-    return np.clip(255 * v / max(top, 1e-9), 0, 255).astype(np.uint8)
+    la batería y el bajo. Se le va dando a trozos, y un concierto de tres horas ocupa lo mismo que una canción."""
+
+    def __init__(self):
+        self.win = np.hanning(481)[:-1].astype(np.float32)
+        self.rest, self.last, self.out = np.zeros(240, np.float32), None, [np.zeros(2)]
+
+    def feed(self, x):
+        x = np.concatenate([self.rest, np.asarray(x, np.float32)])
+        n = max(0, (len(x) - 480) // HOP + 1)
+        fr = np.lib.stride_tricks.sliding_window_view(x, 480)[::HOP][:n] if n else ()
+        for a in range(0, n, 4000):
+            m = np.log1p(3000 * (np.abs(sfft.rfft(fr[a:a + 4000] * self.win, 512, axis=1)) ** 2 / (512 * 120)) @ _bank().T)
+            m = m if self.last is None else np.concatenate([self.last, m])
+            self.out.append(np.maximum(0, m[2:] - m[:-2]).sum(1))  # contra dos tramas antes: un golpe tarda más de 10 ms en llegar
+            self.last = m[-2:].copy()
+        self.rest = x[n * HOP:].copy()
+
+    def done(self):
+        """Un byte por trama."""
+        self.feed(np.zeros(240 + HOP, np.float32))
+        v = np.concatenate(self.out)
+        top = np.percentile(v, 99.5) if len(v) else 1.0
+        return np.clip(255 * v / max(top, 1e-9), 0, 255).astype(np.uint8)
+
+
+def hits(x):
+    """Los golpes de una música entera."""
+    ear = Hits()
+    ear.feed(x)
+    return ear.done()
 
 
 HIT = -.0057  # s que hay entre donde hits() ve el golpe y donde empieza de verdad (medido con una batería de tiempos conocidos)
@@ -1095,7 +1111,10 @@ def places(run_dir, report):
         for src in {v[0] for v in where.values()}:
             path = os.path.join(folder, "niveles", "%03d_golpes.npy" % src)
             if os.path.isfile(path):
-                pulses[src] = pulse(np.load(path, allow_pickle=False))
+                try:
+                    pulses[src] = pulse(np.load(path, allow_pickle=False))
+                except (EOFError, OSError, ValueError, IndexError):  # vacío o a medias por un apagón: sin el pulso de esa canción, y lo demás igual
+                    continue
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return where, {}
     return where, {k: v for k, v in pulses.items() if len(v)}
@@ -1208,10 +1227,14 @@ def _apply(perfil, style, asked):
     # El corrector. Si en sus canciones ya se oye uno duro, ese es su sonido. Si canta sin él, se afina como mucho hasta ALIVE: las notas quedan en
     # su sitio y sus pasos y sus ataques se siguen oyendo. Con el valor de siempre en el trap (0,85) no quedaría nada de su manera.
     heard = heard_tune(p)
-    if heard is not None:
+    if "tune" in asked:  # lo ha elegido: ni el que ya se oía en sus grabaciones ni sus vaivenes se ponen por delante
+        own["firm"] = round(float(np.clip((style["tune"] - .35) / .65, 0, 1)), 3)
+        if heard is not None and heard - style["tune"] > .3:  # sus pasos y su afinación llevan ese corrector dentro: para mucho menos, no valen
+            for k in ("slides", "off", "still"):
+                own.pop(k, None)
+    elif heard is not None:
         own["tune"], w = heard, trust.get("tuning", 0.0)
-        if "tune" not in asked:
-            style["tune"] = round(w * (heard if heard >= HARD else min(style["tune"], ALIVE)) + (1 - w) * style["tune"], 3)
+        style["tune"] = round(w * (heard if heard >= HARD else min(style["tune"], ALIVE)) + (1 - w) * style["tune"], 3)
     if "vibrato" in asked:  # lo ha pedido con palabras: manda eso
         own.pop("longs", None)
     out["own"] = own if len(own) > 1 else None

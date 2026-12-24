@@ -41,6 +41,7 @@ class Manner:
     off: float = None          # semitonos que se aparta cada nota de su sitio, y lo que tiembla quieta
     still: float = None
     tune: float = None         # corrector de afinación que ya se oye en sus grabaciones: las listas ya lo llevan dentro
+    firm: float = None         # 0..1: lo que se recogen su vibrato, sus ataques y sus finales porque se ha pedido un autotune marcado
     lag: float = None          # segundos que va por detrás (+) o por delante (-) del pulso, y lo que se mueve alrededor
     sway: float = None
     apart: float = None        # dB que se llevan unas sílabas de otras, lo que pierde la frase y lo que gana por semitono
@@ -226,11 +227,16 @@ def _notes(syllables, pieces):
     return out
 
 
-def _sung(notes, t, style, delivery, rng):
+def _sung(notes, t, style, delivery, rng, same=None):
     """Tono de una línea cantada (semitonos), los instantes en los que cambia de nota y, aparte, lo que se copia de la persona a propósito
-    (vibrato, ataques y finales): el corrector de afinación endereza las notas, pero eso no se lo quita."""
+    (vibrato, ataques y finales): el corrector de afinación endereza las notas, pero eso no se lo quita. same: semilla con la que se elige qué se
+    copia en cada nota, la misma en todas las voces de la línea: si no, el doble acababa cayendo mientras la principal se quedaba arriba."""
     glide, me, curve, turns, free = style.glide, style.me, np.full(len(t), notes[0]["m"]), [], 0.0
     rate = rng.uniform(5.2, 5.9)  # cada toma tiene su vibrato
+
+    def dice(what):
+        return rng if same is None else np.random.default_rng([same, j, what])
+
     for j, n in enumerate(notes):
         size, up = n["b"] - n["a"], n["m"] - notes[j - 1]["m"] if j else 0.0
         start = n["voice"]
@@ -239,7 +245,7 @@ def _sung(notes, t, style, delivery, rng):
             turns.append((start - .03, n["m"]))
         elif j:
             before = notes[j - 1]["b"] - notes[j - 1]["a"]
-            own = me.like("slides", up, rng) if me.slides and abs(up) >= .8 else None
+            own = me.like("slides", up, dice(0)) if me.slides and abs(up) >= .8 else None
             slide = max(.02, min(.045 + .075 * glide + .008 * min(abs(up), 12) if own is None else own[1] / SMOOTH, .6 * before, .5 * size))
             arrive = n["a"] + (.55 * slide if n["inner"] else .012 + .03 * glide)
             start = arrive - slide
@@ -250,7 +256,7 @@ def _sung(notes, t, style, delivery, rng):
                 past = min(.3, .05 + .035 * abs(up)) * rng.uniform(.6, 1.2) if own is None else 1.6 * own[2]
                 curve += np.sign(up) * past * x * np.exp(1 - x)
         opens = n["fresh"] or (n["stress"] and not n["inner"] and up >= 0 and size > .22 and n["vel"] > .7)
-        own = me.like("starts", None, rng) if me.starts and n["fresh"] else None
+        own = me.like("starts", None, dice(1)) if me.starts and n["fresh"] else None
         if own is not None:  # como coge ella una nota tras respirar
             x = t - n["voice"]
             free = free - _whole(own, .015) * _ramp((x + .03) / .02) * np.exp(-np.maximum(x, 0) / own[1]) * (t < n["b"])
@@ -261,14 +267,14 @@ def _sung(notes, t, style, delivery, rng):
             curve -= deep * _ramp((x + .03) / .04) * np.exp(-np.maximum(x, 0) / (.04 + .03 * glide)) * (t < n["b"])
         curve += rng.normal(0, .04 + .06 * style.loose if me.off is None else me.off) * _ramp((t - start) / .05) * _ramp((n["b"] - t) / .05)
         heard = size + (HEARD if n["last"] else 0)
-        own = me.like("longs", heard, rng) if me.longs and heard >= LONG else None
+        own = me.like("longs", heard, dice(2)) if me.longs and heard >= LONG else None
         shakes = own is not None and own[2] > 0
         if own is not None:
             free = free + _own_vibrato(t, n, own, heard, style, rng)
         elif size >= LONG and style.vibrato > 0:
             curve += _vibrato(t, n, style.vibrato, rate + rng.normal(0, .12), rng)
         rows = "sinks" if shakes else "ends"
-        own = me.like(rows, None, rng) if n["last"] and getattr(me, rows) else None
+        own = me.like(rows, None, dice(3)) if n["last"] and getattr(me, rows) else None
         if own is not None:  # y como la suelta
             until = notes[j + 1]["voice"] - .03 if j + 1 < len(notes) else np.inf
             free = free - (own[0] if shakes else _whole(own, .005)) * np.exp(-np.maximum(n["b"] + HEARD - t, 0) / own[1]) * (t < until) * (t > n["a"])
@@ -376,13 +382,14 @@ def voiced(pieces, t, tail=TAIL):
     return on
 
 
-def pitch(syllables, pieces, t, style, delivery, rng, double=False, question=False):
-    """Tono (Hz) en cada instante de `t`; 0 donde no hay voz."""
+def pitch(syllables, pieces, t, style, delivery, rng, double=False, question=False, same=None):
+    """Tono (Hz) en cada instante de `t`; 0 donde no hay voz. same: la semilla que comparten las voces de una misma línea."""
     notes, free = _notes(syllables, pieces), 0.0
     if delivery == "spoken":
         curve, turns = _spoken(notes, t, style, rng, question)
     else:
-        curve, turns, free = _sung(notes, t, style, delivery, rng)
+        curve, turns, free = _sung(notes, t, style, delivery, rng, same)
+        free = free * (1 - (style.me.firm or 0.0))
     for p, a, b, _i, core in pieces:
         if not core and p in DIP:
             curve -= DIP[p] * rng.uniform(.7, 1.2) * np.exp(-.5 * ((t - (a + b) / 2) / (.35 * (b - a) + .006)) ** 2)

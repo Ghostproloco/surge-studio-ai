@@ -50,6 +50,9 @@ fuerza de cada sílaba, respiraciones, velocidad, registro y los dibujos por los
 - **Al cantar**, cada nota larga, cada paso y cada final toma como modelo uno suyo parecido (`expression.py`, `Manner`).
 - Cuanto más se le ha oído, más manda. Con unos segundos casi no cambia nada, y sin medidas se canta como siempre, muestra a muestra.
 - Lo pedido con palabras o botones manda sobre su manera. «Cómo canta», «Manera» la quita.
+- Todas las voces de una línea copian el mismo caso, y cada una lo canta con su propio pulso y su propia afinación.
+- Se apunta qué voces han cantado la canción a su manera (`sungOwn`): un verso suelto se canta como el resto de los suyos. «Cantarla a su manera» la canta entera.
+- Al pasar la canción a otra voz se queda cómo se dice cada parte (`forVoice`), y solo cambian el registro y la velocidad.
 - Las voces entrenadas antes de la 1.16 la aprenden con «Que cante a su manera», en su entrenamiento, o con «Mirar cómo canta», en la canción. No hace falta entrenar otra vez ni tener los audios originales.
 
 ### Retocar

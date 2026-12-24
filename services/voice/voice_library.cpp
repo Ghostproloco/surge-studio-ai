@@ -161,8 +161,8 @@ SingerHabits habitsFrom(const json& m) {
     if (const json r = part(m, "range"); r.is_object()) {
         h.low = num(r, "low", 0, 127), h.from = num(r, "from", 0, 127), h.to = num(r, "to", 0, 127), h.high = num(r, "high", 0, 127);
         h.top = num(r, "top", 0, 127), h.bottom = num(r, "bottom", 0, 127);
-        if (!(h.low >= 24 && h.from >= h.low && h.to >= h.from && h.high >= h.to)) h.low = h.from = h.to = h.high = h.top = h.bottom = h.sungSeconds = 0;
     }
+    if (!(h.low >= 24 && h.from >= h.low && h.to >= h.from && h.high >= h.to)) h.low = h.from = h.to = h.high = h.top = h.bottom = h.sungSeconds = 0;   // sin registro, lo cantado no cuenta
     h.talk = num(part(m, "talk"), "mid", 0, 127);
     h.spoken = num(part(m, "kind"), "spoken", 0, 1);
     const json p = part(m, "pace");

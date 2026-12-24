@@ -73,7 +73,7 @@ bool Song::operator==(const Song& o) const {
     for (size_t i = 0; i < chords.size(); ++i)
         if (chords[i].root != o.chords[i].root || chords[i].quality != o.chords[i].quality || chords[i].bass != o.chords[i].bass) return false;
     return ok == o.ok && error == o.error && request == o.request && beat == o.beat && title == o.title && bpm == o.bpm && num == o.num && den == o.den && key == o.key && scale == o.scale &&
-           chordTicks == o.chordTicks && low == o.low && high == o.high && sections == o.sections && parts == o.parts && style == o.style && sungBy == o.sungBy && notices == o.notices &&
+           chordTicks == o.chordTicks && low == o.low && high == o.high && sections == o.sections && parts == o.parts && style == o.style && sungBy == o.sungBy && sungOwn == o.sungOwn && notices == o.notices &&
            gone == o.gone && kept == o.kept && cuts == o.cuts;
 }
 
@@ -133,7 +133,8 @@ Register registerFor(const SongRequest& r, const FlowDef& f) {
     // Si se le ha oído cantar no hay que suponer nada: el verso va donde pasa más tiempo, el estribillo por encima, y no pasa de la nota más aguda en la
     // que se ha quedado de verdad.
     if (const voice::SingerHabits& s = r.singer; s.sungSeconds >= 8 && s.high > s.low) {
-        const float know = float(s.sungSeconds / (s.sungSeconds + 20.0)), up = float(t);
+        // Pesa lo que se le ha oído cantar, y qué parte es de todo lo suyo: cuatro estribillos de quien siempre rapea no son su registro.
+        const float know = float(s.sungSeconds / (s.sungSeconds + 20.0) * std::min(1.0, (1.0 - s.spoken) / 0.2)), up = float(t);
         double top = std::max(s.top, s.high), floor = std::min(std::max(s.bottom, s.low - 2.0), s.from - 1.0);
         top = std::max(top, floor + 10.0);
         const double chorus = std::min(s.to + (gentle ? -0.5 : 0.5), top - 4.0), verse = std::min(std::max(s.from + 0.35 * (s.to - s.from), floor + 3.0), chorus - 1.5);
@@ -143,6 +144,13 @@ Register registerFor(const SongRequest& r, const FlowDef& f) {
         g.verse = near(g.verse, verse);
         g.chorus = near(g.chorus, chorus);
         g.spoken = near(g.spoken, s.talk > 0 ? s.talk : verse - 2.0);
+        // Y sin alejarse de lo que ha practicado su voz: más allá, en vez de parecerse a la persona, se estropea (fitTo, con el que se avisa después).
+        if (r.voice.known()) {
+            g.lo = std::max(g.lo, midiOf(r.voice.low) - 3 + t);
+            g.hi = std::max(g.lo + 9, std::min(g.hi, midiOf(r.voice.high) + 10 + t));
+            g.verse = std::clamp(g.verse, float(g.lo) + 2, float(g.hi) - 3);
+            g.chorus = std::clamp(g.chorus, float(g.lo) + 3, float(g.hi) - 2);
+        }
     } else if (r.singer.talk > 0) g.spoken = 0.5f * (g.spoken + float(r.singer.talk) + float(t));
     return g;
 }
@@ -981,6 +989,9 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
         if (!crowd.lines.empty()) s.parts.push_back(std::move(crowd));
     }
     s.title = titleOf(lyr, s);
+    // Lo rapeado llega hasta donde habla.
+    if (r.singer.talk > 0 && std::any_of(s.parts.begin(), s.parts.end(), [](const VoicePart& p) { return std::any_of(p.lines.begin(), p.lines.end(), [](const SungLine& l) { return l.delivery == Delivery::Spoken; }); }))
+        s.low = std::min(s.low, int(g.spoken) - 5), s.high = std::max(s.high, int(g.spoken) + 6);
 
     // ---- Las melodías ----
     const Stage st(s);
@@ -1332,7 +1343,9 @@ Song recompose(const SongRequest& asked, const Song& before) {
         const voice::VoiceRange &v = r.voice, &w = before.request.voice;
         const bool same = v.low == w.low && v.mid == w.mid && v.high == w.high;
         if (same && r.seeds == before.request.seeds) r.singer = before.request.singer;
-        else if (!same && r.singer == before.request.singer) r.singer = {};
+        else if (!same && r.singer == before.request.singer) r = forVoice(r, r.voice, {});
+        // Con otra melodía o en otro género ya no hay nada que conservar.
+        if (!(r.seeds == before.request.seeds) || r.beat.genre != before.request.beat.genre) r.heldVerse = r.heldChorus = Delivery::Auto;
     }
     Song s = write(r, known ? &before : nullptr, kept, adapted);
     if (!s.ok || !known) return s;
@@ -1370,6 +1383,7 @@ Song recompose(const SongRequest& asked, const Song& before) {
         for (SungLine& l : p.lines)
             if (const auto t = twins.find(l.id); t != twins.end()) l.take = t->second->take, l.sung = p.id == "principal" || p.id == "coros" ? t->second->sung : std::string();
     s.sungBy = before.sungBy;
+    s.sungOwn = before.sungOwn;
     keepMusic(s, before, before.beat);
     // Lo que ya no está, por si vuelve.
     for (size_t i = before.sections.size(); i-- > 0;) {

@@ -6,6 +6,7 @@
 
 #include "services/song/song.h"
 #include "services/song/song_internal.h"
+#include "dsp/pitch/pitch.h"
 #include "services/voice/voice_auto.h"
 #include "services/voice/voice_library.h"
 #include "song_letras.h"
@@ -119,6 +120,7 @@ TEST(manera_quien_rapea_mas_grave_de_lo_que_canta) {
             CHECK(s.ok);
             for (const VoicePart& p : s.parts)
                 for (const SungLine& x : p.lines) CHECK(&p != &s.parts[0] || !x.empty());
+            CHECK(recompose(r, s) == s);   // pedir lo que ya es no mueve ni un verso: habría que cantarlo otra vez
             SingOptions o;
             o.outDir = "/tmp/voces", o.baseDir = "/modelos", o.guideDir = "/guia";
             SingJob job;
@@ -126,6 +128,69 @@ TEST(manera_quien_rapea_mas_grave_de_lo_que_canta) {
             CHECK(makeSingJob(s, card(j), o, job, error) && job.lines.size() == pendingLines(s).size());
         }
     }
+}
+
+TEST(manera_no_se_escribe_donde_la_voz_se_estropea) {
+    // Cuatro estribillos cantados arriba, en 40 minutos de rap, no son su registro: la canción salía casi una octava más aguda de lo que ha practicado su voz, y
+    // al acabar de cantarla el propio programa proponía bajarla.
+    json rap = rapper();
+    rap["seconds"] = 2400;
+    rap["talk"] = {{"mid", 47}, {"n", 900}};
+    rap["range"] = {{"low", 57}, {"from", 60}, {"mid", 63}, {"to", 66}, {"high", 70}, {"top", 70}, {"bottom", 57}, {"seconds", 60}};
+    const voice::VoiceRange low{pitch::midiToHz(42), pitch::midiToHz(47), pitch::midiToHz(52)};
+    for (const double sung : {25.0, 72.0, 300.0}) {
+        rap["sung_seconds"] = sung;
+        for (const songtest::Letra& l : songtest::letras()) {
+            SongRequest r = ask(l, 2);
+            r.voice = low;
+            r.singer = voice::habitsFrom(rap);
+            const Song s = song::compose(r);
+            CHECK(s.ok && fitTo(s, low).suggest == 0);
+        }
+    }
+    for (const songtest::Letra& l : songtest::letras()) {   // y a quien canta, tampoco
+        SongRequest r = ask(l, 2);
+        r.voice = {pitch::midiToHz(46), pitch::midiToHz(53), pitch::midiToHz(60)};
+        r.singer = voice::habitsFrom(baritone());
+        CHECK(fitTo(song::compose(r), r.voice).suggest == 0);
+    }
+}
+
+TEST(manera_otra_voz_no_cambia_como_se_dice) {
+    // «Ajustarla a su voz»: la melodía es la misma y solo cambia de altura, rapee o no quien la canta ahora.
+    int moved = 0, lines = 0;
+    for (const songtest::Letra& l : songtest::letras()) {
+        SongRequest r = ask(l, 1);
+        r.voice = {208, 294, 466};
+        const Song hers = song::compose(r);
+        SongRequest his = forVoice(hers.request, {pitch::midiToHz(42), pitch::midiToHz(47), pitch::midiToHz(52)}, voice::habitsFrom(rapper()));
+        const Song a = recompose(his, hers);
+        CHECK(a.ok);
+        const auto same = [](const Song& x, const Song& y) {
+            int n = 0;
+            for (const SungLine& q : x.lead()->lines)
+                if (const SungLine* const o = y.find(q.id); o && o->delivery != q.delivery) ++n;
+            return n;
+        };
+        CHECK(same(hers, a) == 0);
+        // Y sigue así al cambiar luego otra cosa, al guardarla y al volver a una voz de la que no se sabe nada.
+        SongRequest again = a.request;
+        again.pace = 1;
+        const Song b = recompose(again, a);
+        CHECK(same(hers, b) == 0);
+        Song back;
+        CHECK(songFromText(songToText(b), back) && back == b);
+        SongRequest other = b.request;
+        other.voice = {98, 139, 233};
+        CHECK(same(hers, recompose(other, b)) == 0);
+        // Con otra melodía ya se escribe para quien la canta.
+        SongRequest fresh = a.request;
+        fresh.seeds = SongSeeds::from(77);
+        const Song c = recompose(fresh, a);
+        CHECK(c.request.heldVerse == Delivery::Auto && c.request.heldChorus == Delivery::Auto);
+        lines += int(hers.lead()->lines.size()), moved += same(hers, c);
+    }
+    CHECK(lines > 0 && moved > 0);
 }
 
 TEST(manera_una_cancion_ya_escrita_no_se_mueve) {
@@ -189,6 +254,61 @@ TEST(manera_se_puede_quitar) {
     CHECK(songFromText(songToText(s), back) && !back.request.ownWay && back == s);
     s.request.ownWay = true;
     CHECK(pendingLines(s).empty() && songToText(s).find("own_way") == std::string::npos);
+}
+
+TEST(manera_un_verso_suelto_como_los_demas) {
+    SongRequest r = ask(songtest::letras()[0], 1);
+    Song s = song::compose(r);
+    SingOptions o;
+    o.outDir = "/tmp/voces", o.baseDir = "/modelos", o.guideDir = "/guia";
+    SingJob job;
+    std::string error;
+    const std::string voz = card(json()).path;
+    // Cantada antes de saber cómo canta: un verso retocado se canta como los otros, y la canción entera, ya a su manera.
+    CHECK(makeSingJob(s, card(json()), o, job, error) && !job.own);
+    markSung(s, job.lines, voz, job.own);
+    const std::string one = s.lead()->lines[2].id;
+    CHECK(anotherTake(s, one));
+    o.lines = {one};
+    CHECK(makeSingJob(s, card(baritone()), o, job, error) && !job.own && !job.request.contains("manner"));
+    markSung(s, job.lines, voz, job.own);
+    CHECK(!sungOwnWay(s, voz));
+    o.lines.clear();
+    CHECK(makeSingJob(s, card(baritone()), o, job, error) && job.own && job.request.contains("manner"));
+    markSung(s, job.lines, voz, job.own);
+    CHECK(sungOwnWay(s, voz));
+    Song back;
+    CHECK(songFromText(songToText(s), back) && sungOwnWay(back, voz) && back == s);
+    o.lines = {one};
+    CHECK(makeSingJob(s, card(baritone()), o, job, error) && job.own);
+    // Un verso con otra voz no tiene nada que ver con cómo se cantaron los demás.
+    voice::VoiceCard other = card(baritone());
+    other.path = "/voces/otra.surgevoice";
+    CHECK(makeSingJob(s, other, o, job, error) && job.own);
+    // Ni al revés: que otra voz cante un verso sin su manera no cambia lo que se sabe de la primera.
+    json none;
+    voice::VoiceCard third = card(none);
+    third.path = "/voces/tercera.surgevoice";
+    CHECK(makeSingJob(s, third, o, job, error) && !job.own);
+    markSung(s, job.lines, third.path, job.own);
+    CHECK(sungOwnWay(s, voz) && !sungOwnWay(s, third.path));
+    o.lines = {s.lead()->lines[4].id};
+    CHECK(makeSingJob(s, card(baritone()), o, job, error) && job.own);
+    // Uno suelto «como el estilo» tampoco; la canción entera, sí.
+    s.request.ownWay = false;
+    CHECK(makeSingJob(s, card(baritone()), o, job, error) && !job.own);
+    markSung(s, job.lines, voz, job.own);
+    CHECK(sungOwnWay(s, voz));
+    o.lines.clear();
+    CHECK(makeSingJob(s, card(baritone()), o, job, error) && !job.own);
+    markSung(s, job.lines, voz, job.own);
+    CHECK(!sungOwnWay(s, voz) && s.sungOwn.empty());
+    s.request.ownWay = true;
+    // Las pistas de apoyo que se han borrado no se cantan.
+    o.lines.clear();
+    for (const VoicePart& p : s.parts)
+        if (p.role != VoiceRole::Lead) o.skip.insert(p.id);
+    CHECK(!o.skip.empty() && makeSingJob(s, card(baritone()), o, job, error) && job.outputs.size() == 1 && job.outputs[0].part == "principal");
 }
 
 TEST(manera_se_pide_con_palabras) {

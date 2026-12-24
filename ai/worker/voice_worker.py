@@ -669,18 +669,20 @@ def cmd_train(req):
     emit(event="result", status=status, device=device)
 
 
-def _manner(run_dir, ds_dir, fl):
+def _manner(run_dir, ds_dir, fl, must=False):
     """Cómo canta esa persona, medido en las mismas frases con las que se ha entrenado. Si algo falla, la voz se guarda igual: canta con las
-    reglas de siempre."""
+    reglas de siempre. must: era lo único que se pedía, y entonces la voz no se toca y se dice qué ha pasado."""
     from surge_voice import manner
 
-    progress("Aprendiendo su manera de cantar", 0.6)
+    progress("Aprendiendo su manera de cantar", 0.05)
     try:
         where, pulses = manner.places(run_dir, fl.get("report") or {})
         return manner.told(manner.measure(manner.takes_of(ds_dir, fl["train"] + fl["val"], where), pulses))
     except Exception as e:  # noqa: BLE001
+        if must:
+            raise
         print("manner: %r" % e, file=sys.stderr, flush=True)
-        return None
+        return None  # ha fallado: no es que no haya nada que medir
 
 
 def cmd_manner(req):
@@ -716,7 +718,8 @@ def cmd_export(req):
     ds_dir = _run_subdir(run_dir, "dataset")
     fl = read_filelist(ds_dir)
     sr_name = fl["sample_rate"]
-    progress("Leyendo el punto de control", 0.05)
+    how = _manner(run_dir, ds_dir, fl, req.get("must") == "manner")  # lo primero: después la memoria está ocupada con el índice
+    progress("Leyendo el punto de control", 0.3)
     ck = trainer.load_checkpoint_weights(run_dir)
     best = None if req.get("which") == "last" else trainer.load_best(run_dir)
     weights = {k: v.half() if v.is_floating_point() else v for k, v in (best or ck)["G"].items() if not k.startswith("enc_q.")}
@@ -724,10 +727,11 @@ def cmd_export(req):
     hist = ck["state"]["history"]
     epochs_done = ck["state"]["epoch"] - 1
     name = str(req["name"])[:80]
-    progress("Creando el índice", 0.2)
+    progress("Creando el índice", 0.35)
     feats = [np.load(os.path.join(ds_dir, "3_feature768", pid + ".npy"), allow_pickle=False) 
              for pid in fl["train"] + fl["val"] if not pid.startswith(QUIET)]
     index, n_ivf = build_index(np.concatenate(feats, 0))
+    del feats
     ib = index_to_bytes(index)
     progress("Guardando el modelo", 0.7)
     info = "%s - %d épocas - SURGE STUDIO AI" % (name, epochs_done)
@@ -752,7 +756,7 @@ def cmd_export(req):
         "consent": req.get("consent") or {},
         "rvc": {"version": "v2", "f0": True, "sample_rate": sr_int, "sr": sr_name, "config": cfg},
         "range": voice_range(ds_dir, fl["train"] + fl["val"]),
-        "manner": _manner(run_dir, ds_dir, fl),
+        "manner": how,
         "training": {
             "epochs": epochs_done,
             "steps": ck["state"]["global_step"],
@@ -767,8 +771,8 @@ def cmd_export(req):
     write_surgevoice(req["output"], weights, manifest, ib)
     progress("Listo", 1.0)
     emit(event="result", output=req["output"], pth=pth, index=idx_path, vectors=int(index.ntotal), n_ivf=int(n_ivf),
-         epochs=epochs_done, best_epoch=best["epoch"] if best else None, range=manifest["range"], manner=(manifest["manner"] or {}).get("words") or [],
-         bytes=os.path.getsize(req["output"]))
+         epochs=epochs_done, best_epoch=best["epoch"] if best else None, range=manifest["range"],
+         bytes=os.path.getsize(req["output"]), **({} if how is None else {"manner": how.get("words") or []}))
 
 
 def cmd_separate(req):

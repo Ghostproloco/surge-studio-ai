@@ -120,9 +120,11 @@ bool voiceRows(App& app, SongRequest& r, const Song& now, bool self) {
             if (const int v = row("Autotune", "autotune", at, mine, 3, s, "Se lo pone a la pista de tu voz, en el tono de la canción"); v >= 0 && v != at) songui::tuneVoice(app, v);
     } else if (const int v = row("Autotune", "autotune", tuneStep(r.tune), tune, 4, s, "Cuánto se nota la afinación. «Natural» deja los pequeños deslices de una voz de verdad."); v >= 0) r.tune = tuneAt(v);
     if (const voice::VoiceCard* const c = self ? nullptr : songui::singer(app); c && !c->hasManner()) {
-        if (app.voiceLearnManner(c->path, true)) {   // se entrenó aquí, antes de que se mirara
+        if (app.vl_.manner.model == c->path) {
+            small("Mirando cómo canta la persona de esta voz... " + std::to_string(int(100 * app.vl_.manner.value->load())) + " %");
+        } else if (app.voiceCanLearnManner(c->path)) {
             small("Esta voz canta con la manera del estilo: aún no se le ha mirado cómo canta la persona.");
-            if (ui::smallButton("Mirar cómo canta")) app.voiceLearnManner(std::string(c->path), false);
+            if (ui::smallButton("Mirar cómo canta")) app.voiceLearnManner(std::string(c->path));
             ImGui::SetItemTooltip("Se mide en las frases con las que se entrenó. Son unos minutos y no la entrena otra vez.");
         }
     } else if (c) {
@@ -958,6 +960,11 @@ void changesColumn(App& app, Act& act) {
     heading("Cómo canta");
     SongRequest q = sg.now.song.request;
     if (voiceRows(app, q, sg.now.song, bySelf(app))) act = [&app, q] { songui::change(app, q, "Cambiar cómo canta", false); };
+    if (const voice::VoiceCard* const c = bySelf(app) ? nullptr : songui::singer(app); c && c->hasManner() && q.ownWay && sg.now.song.sungBy == c->path && !song::sungOwnWay(sg.now.song, c->path)) {
+        small("Está cantada con la manera del estilo, de antes de saber cómo canta esta persona.");   // y sus versos sueltos también, para que peguen
+        if (ui::smallButton("Cantarla a su manera")) act = [&app] { songui::againAll(app); };
+        ImGui::SetItemTooltip("Las mismas notas, cantadas otra vez de principio a fin.");
+    }
     ImGui::EndDisabled();
     ImGui::Dummy(ImVec2(0, 5 * s));
     if (!platform::kIsWeb && sg.sing && sg.own.voice.tracks.empty()) voiceProblem(app);   // a quien la canta no le hace falta el motor de voz

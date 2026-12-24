@@ -544,6 +544,10 @@ public:
         double frac = 0.0;
     };
     struct VoiceLab {
+        struct Manner {
+            std::string model;       // la voz a la que se le está mirando cómo canta; vacío: a ninguna
+            std::shared_ptr<std::atomic<double>> value = std::make_shared<std::atomic<double>>(0.0);
+        } manner;
         voice::Paths paths;
         bool pathsReady = false;
         voice::InstallState install;
@@ -617,7 +621,7 @@ public:
     // Biblioteca de voces.
     void voiceRefreshLibrary();
     // Voz recién entrenada: guarda con ella una muestra, de quién es y su permiso, y la deja elegida.
-    void voiceKeep(const fs::path& out, const voice::Training& from, voice::VoiceRights rights, const fs::path& sample);
+    void voiceKeep(const fs::path& out, const voice::Training& from, voice::VoiceRights rights, const fs::path& sample, bool choose = true);
     void voiceSelect(const std::string& model);
     void voiceAddFile(const std::string& path);
     void voiceAskRights(const std::string& model, bool thenConvert = false);
@@ -700,7 +704,7 @@ public:
         voice::AutoState disk;   // lo que hay hecho en su carpeta
         bool restart = false;    // la persona prefiere empezar otra vez, con lo añadido
         bool goBack = false;     // lo había pedido, y prefiere seguir la que estaba a medias
-        bool onlyManner = false; // solo mirarle cómo canta a la que ya está hecha
+        bool offered = false;    // ya se ha abierto sola la que estaba a medias
         bool withoutLinks = false;  // ... o seguir sin los enlaces que no se pueden bajar ahora
         bool finished = false, paused = false, confirmNew = false;
         std::string error, statusWas;   // cómo estaba antes de lanzarlo
@@ -727,8 +731,8 @@ public:
     void voiceAutoAddLinks(const std::vector<const links::Link*>& list);  // vídeos ya bajados, desde «Audio desde enlaces»
     void voiceAutoStart(bool planOnly);
     void voiceAutoAnswer(const nlohmann::json& answer);
-    void voiceLearnManner();                           // a la voz terminada que hay abierta, mirarle cómo canta
-    bool voiceLearnManner(const std::string& model, bool ask);   // a esa voz, si se entrenó aquí. ask: solo decir si se puede
+    bool voiceCanLearnManner(const std::string& model);   // se entrenó aquí, y antes de que se mirara cómo canta la persona
+    void voiceLearnManner(const std::string& model);   // mirárselo, sin entrenarla otra vez. No toca lo que haya abierto en «Entrenar»
     void voiceAutoPause();
     void voiceAutoTick();
     void voiceAutoShutdown();

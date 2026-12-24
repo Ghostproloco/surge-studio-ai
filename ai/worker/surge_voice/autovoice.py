@@ -242,9 +242,17 @@ class AutoVoice:
         if self.s.get("format") != FORMAT or not self.s.get("trained") or not self._has_files():
             raise UserError("Para mirar cómo canta hacen falta los archivos con los que se entrenó, y ya no están. Pulsa «Añadir audio y mejorarla».")
         self.s["consent"] = self.consent
-        if self.s["consents"][-1:] != [self.consent]:
-            self.s["consents"].append(self.consent)
+        said = self.s.setdefault("consents", [])
+        if said[-1:] != [self.consent]:
+            said.append(self.consent)
         self._ready = True
+        # Se guarda una voz entera al lado de la de antes, que se queda, y otra vez en el formato de RVC.
+        with contextlib.suppress(OSError):
+            out = self._output(self.s.get("export") or {})
+            for folder, times in ((self.dir, 3.0), (os.path.dirname(out), 1.1)):
+                need, free = times * os.path.getsize(out) + 50e6, shutil.disk_usage(folder).free
+                if free < need:
+                    raise UserError("No hay sitio en el disco: hacen falta %d MB y quedan %d. Libera espacio y vuelve a intentarlo." % (need / 1e6, free / 1e6))
 
     def _look_half_done(self, old):
         """Un entrenamiento a medias se acaba con las frases con las que empezo. Cambiarlas (un audio mas, otra calidad) obliga a
@@ -588,7 +596,7 @@ class AutoVoice:
                 self.tools.emit(event="need", **n.data)
                 return {"status": "need", "what": n.data["what"], "phase": self.s["phase"], "message": n.data["message"]}
             except Exception as e:
-                if self.s["restart"] and self.s["phase"] in ("measure", "analyze"):
+                if self.s.get("restart") and self.s["phase"] in ("measure", "analyze"):
                     self.s["restart"] = False  # no ha podido ni empezar (internet, disco, un audio que falta): lo que estaba a medias sigue ahi
                     self.save()
                 if no_memory(e):
@@ -843,18 +851,25 @@ class AutoVoice:
     def _beats(self, s, rep):
         """Golpes de la musica cada 10 ms, si es una cancion: con ellos se sabe si canta por delante o por detras del pulso."""
         path = self.sub("niveles", "%03d_golpes.npy" % s["n"])
-        with contextlib.suppress(OSError):
-            os.remove(path)
-        if not rep.get("music"):
-            return
-        src, out = clean.Source(s["path"]), []
         try:
-            for a in range(0, int(src.seconds), 30):
-                self.stop.check()
-                out.append(pick.to16k(src.read(src.grid(a), 30 * src.sr).mean(axis=0), src.sr))
-        finally:
-            src.close()
-        np.save(path, manner.hits(np.concatenate(out)))
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+            if not rep.get("music"):
+                return
+            src, ear = clean.Source(s["path"]), manner.Hits()
+            try:
+                for a in range(0, int(src.seconds), 30):
+                    self.stop.check()
+                    ear.feed(pick.to16k(src.read(src.grid(a), 30 * src.sr).mean(axis=0), src.sr))
+            finally:
+                src.close()
+            with open(path + ".tmp", "wb") as f:
+                np.save(f, ear.done())
+            replace(path + ".tmp", path)
+        except Paused:
+            raise
+        except Exception as e:  # noqa: BLE001 (es un extra: sin el pulso se entrena igual, y antes esto paraba el entrenamiento o dejaba fuera la cancion)
+            self.tools.log("pulso de %s: %r" % (s["title"], e))
 
     def _noise_limit(self):
         """Separar la voz quita el ruido mejor que el reductor, pero cuesta mucho mas. Con una GPU sale a cuenta
@@ -1473,7 +1488,17 @@ class AutoVoice:
         req = {"run_dir": self.dir, "name": self.name, "creator": str(self.req.get("creator") or ""), "consent": consent_for_model(self.consent),
                "app_version": str(self.req.get("app_version") or ""), "output": out,
                "export_dir": self.req.get("export_dir") or os.path.join(self.dir, "export", stem + " (RVC)")}
-        res = self.tools.export(req, lambda ev: self.tell(ev["value"], (ev.get("stage") or "Guardando la voz") + ".") if ev.get("event") == "progress" else None)
+        if self.req.get("only") == "manner":
+            req["must"] = "manner"  # si no sale, la voz se queda como esta y se dice que ha pasado
+        try:
+            res = self.tools.export(req, lambda ev: self.tell(ev["value"], (ev.get("stage") or "Guardando la voz") + ".") if ev.get("event") == "progress" else None)
+        except Exception:
+            if kept:  # la de antes sigue en su sitio
+                with contextlib.suppress(OSError):
+                    os.remove(kept)
+            raise
+        if "manner" not in res:  # no se ha podido medir como canta: la voz vale, y la proxima vez se intenta otra vez
+            key = self._export_key(out, ())
         self.s["export"] = {"key": key, "output": out, "dataset": self.s["dataset"]["key"], "result": res, "kept": kept}
         self.tell(1.0, "Voz guardada.", force=True)
         return res

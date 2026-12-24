@@ -463,7 +463,7 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
 }
 
 // Manda cantar 'sent'. Al acabar entra en el proyecto con el nombre de paso 'label'.
-void perform(App& app, const Song& base, const Song& sent, const std::vector<std::string>& lines, const std::vector<std::string>& rewritten, const std::string& label) {
+void perform(App& app, const Song& base, const Song& sent, const std::vector<std::string>& lines, const std::vector<std::string>& rewritten, const std::string& label, const std::set<std::string>& skip = {}) {
     auto& sg = *app.sg_;
     const voice::VoiceCard* const card = songui::singer(app);
     if (!card) return;
@@ -488,6 +488,7 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
     o.sampleRate = app.project_.sampleRate;
     o.seed = sent.request.seeds.melody | 1u;
     if (!t->whole) o.lines = lines;
+    o.skip = skip;
     std::string error;
     if (!song::makeSingJob(sent, *card, o, t->job, error)) return fail(app, error);
     std::error_code ec;
@@ -851,8 +852,10 @@ void forSinger(App& app, SongRequest& r, bool other) {
     const voice::VoiceCard* const c = singer(app);
     if (!c) return;
     const voice::VoiceRange v = c->range();
-    if (other && v.known()) r.voice = v;
-    if (v.low == r.voice.low && v.mid == r.voice.mid && v.high == r.voice.high) r.singer = r.ownWay ? voice::habitsFrom(c->manner()) : voice::SingerHabits{};
+    const voice::SingerHabits habits = r.ownWay ? voice::habitsFrom(c->manner()) : voice::SingerHabits{};
+    if (other) r = song::forVoice(r, v.known() ? v : r.voice, habits);
+    // La misma voz es la que la cantó, aunque se haya vuelto a entrenar y su registro ya no sea idéntico.
+    else if (app.sg_->now.song.sungBy == c->path || (v.low == r.voice.low && v.mid == r.voice.mid && v.high == r.voice.high)) r.singer = habits;
 }
 
 void change(App& app, const SongRequest& asked, const std::string& label, bool thenSing) {
@@ -1022,7 +1025,14 @@ void againAll(App& app) {
     for (const song::SungLine* l : verses(before))
         if (song::anotherTake(s, l->id)) lines.push_back(l->id);
     if (const std::set<std::string> gone = song::astray(app.project_); std::any_of(lines.begin(), lines.end(), [&](const std::string& id) { return gone.count(id) != 0; })) return askShape(app, true);
-    if (!lines.empty()) perform(app, before, s, lines, {}, "Cantarla otra vez");
+    // Las voces de apoyo que ya la cantaron y cuya pista se ha borrado no vuelven: la persona no las quería.
+    std::set<std::string> skip;
+    for (const song::VoicePart& p : before.parts) {
+        const auto t = std::find_if(app.project_.song.tracks.begin(), app.project_.song.tracks.end(), [&](const auto& x) { return x.first == p.id; });
+        const bool gone = t == app.project_.song.tracks.end() || !app.project_.findTrack(t->second);
+        if (p.role != song::VoiceRole::Lead && gone && std::any_of(before.parts[0].lines.begin(), before.parts[0].lines.end(), [&](const song::SungLine& l) { return l.sung.find("," + p.id + ",") != std::string::npos; })) skip.insert(p.id);
+    }
+    if (!lines.empty()) perform(app, before, s, lines, {}, "Cantarla otra vez", skip);
 }
 
 void again(App& app, const std::string& line, bool melody) {

@@ -88,8 +88,9 @@ class Line:
         self.frames = math.ceil((last + ex.TAIL + .15) * RATE) - self.at
         self.time = (self.at + np.arange(self.frames) + .5) / RATE
         own = self._dice("tono", part)
+        same = seed_of("parecido", seed, self.id, count, self.key[-1])  # sin la parte: las voces de la línea copian de ella lo mismo
         self.pitch = ex.pitch(self.syllables, self.pieces, self.time, calm, self.delivery, own, role == "double",
-                              self.text.rstrip().endswith("?"))
+                              self.text.rstrip().endswith("?"), same)
         self.strength = ex.strength(self.syllables, self.pieces, self.time, calm, self.delivery, own)
         self.open = self._open()
         self.audio = None

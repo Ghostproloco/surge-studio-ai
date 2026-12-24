@@ -35,7 +35,7 @@ void App::voiceRefreshLibrary() {
     if (!still) vl_.model.clear();
 }
 
-void App::voiceKeep(const fs::path& out, const voice::Training& from, voice::VoiceRights rights, const fs::path& sample) {
+void App::voiceKeep(const fs::path& out, const voice::Training& from, voice::VoiceRights rights, const fs::path& sample, bool choose) {
     std::error_code ec;
     if (!sample.empty() && fs::exists(sample, ec)) fs::copy_file(sample, voice::sampleFile(out), fs::copy_options::overwrite_existing, ec);
     voice::VoiceCard card = voice::loadCard(out);
@@ -50,7 +50,7 @@ void App::voiceKeep(const fs::path& out, const voice::Training& from, voice::Voi
     }
     if (!voice::saveCard(card, err)) toast(err, kRed, 8);
     voiceRefreshLibrary();
-    voiceSelect(pathToUtf8(out));
+    if (choose) voiceSelect(pathToUtf8(out));
     voiceInspect(pathToUtf8(out));
 }
 

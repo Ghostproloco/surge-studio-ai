@@ -129,6 +129,32 @@ class Medidas(unittest.TestCase):
         r = manner.aplicar(manner.measure(tomas(off=.2, wander=.09, depth=0)), dict(POP, tune=.85), asked=("tune",))
         self.assertEqual(r["style"]["tune"], .85)
 
+    def test_el_autotune_lo_elige_la_persona(self):
+        """En sus canciones ya se oye un corrector duro. Si se pide menos, se oye menos; si se pide mucho, las notas largas no ondulan; y cada valor suena
+        distinto. Antes los cuatro daban el mismo audio."""
+        from surge_voice import guide as gd
+        duro = manner.measure(tomas(depth=.5, share=1, scoop=.5, off=.004, wander=.006, slide=.018, lines=25))
+        self.assertGreater(manner.heard_tune(duro), .9)
+        syl, at = [], 1.0
+        for i, (size, m) in enumerate(((.3, 60), (.3, 63), (1.4, 60), (.3, 62), (.3, 58), (1.4, 62))):
+            syl.append({"text": "la", "word": i, "phones": ["l", "a"], "stress": i % 2 == 0, "core": 1, "notes": [{"t": at, "d": size, "midi": m, "vel": .75}]})
+            at += size
+        t, salen = np.arange(.5, at + .3, .01), {}
+        for tune in (.1, .35, .9, 1.0):
+            how = manner.aplicar(duro, dict(POP, tune=tune), asked=("tune",))
+            st = ex.Style.read(dict(how["style"], own=how["own"]))
+            line = ex.humanize(ex.read_syllables({"syllables": syl}), st, "sung", np.random.default_rng(5))
+            f = ex.pitch(line, gd.timing(line), t, st, "sung", np.random.default_rng(5), same=3)
+            m = np.where(f > 0, manner.to_midi(np.maximum(f, 1)), np.nan)
+            salen[tune] = m, np.nanmax(m[(t > 2.2) & (t < 2.9)]) - np.nanmin(m[(t > 2.2) & (t < 2.9)])
+        for a, b in ((.1, .35), (.35, .9), (.9, 1.0)):
+            self.assertGreater(np.nanmax(np.abs(salen[a][0] - salen[b][0])), .05, (a, b))
+        self.assertLess(salen[1.0][1], .03, "con mucho autotune, la nota larga va recta")
+        self.assertGreater(salen[.1][1], .3, "sin él, ondula como ella")
+        # A quien canta natural, pedirlo natural no le quita sus pasos.
+        suyo = manner.aplicar(manner.measure(tomas(off=.12, wander=.06, slide=.09, lines=25)), dict(POP, tune=.1), asked=("tune",))["own"]
+        self.assertTrue(suyo["slides"] and "off" in suyo and "tune" not in suyo)
+
     def test_json_sin_nan(self):
         """Con cualquier cosa que le llegue, el JSON tiene que poder leerse en otro programa."""
         rng = np.random.default_rng(3)
@@ -206,6 +232,13 @@ class Pulso(unittest.TestCase):
         self.assertLess(np.abs(off - np.round(off)).max() * beat / 2, .005)
         noise = np.convolve(r.standard_normal(40 * sr), np.ones(200) / 200, "same").astype(np.float32)
         self.assertEqual(len(manner.pulse(manner.hits(noise))), 0)
+        # A trozos, como se escucha un directo de tres horas, sale lo mismo.
+        ear, r, k = manner.Hits(), np.random.default_rng(1), 0
+        while k < len(x):
+            n = int(r.choice([1, 159, 480, 7001, 480000]))
+            ear.feed(x[k:k + n].astype(np.float32))
+            k += n
+        self.assertTrue(np.array_equal(ear.done(), manner.hits(x.astype(np.float32))))
 
 
 class Entrenamiento(unittest.TestCase):
@@ -235,12 +268,36 @@ class Entrenamiento(unittest.TestCase):
             self.assertAlmostEqual(where[1, 4][1], 40.2, delta=.01)
             self.assertAlmostEqual(np.median(np.diff(pulses[7])), .5, delta=.51)
             t = manner.takes_of(os.path.join(d, "dataset"), ids, where)
+            open(os.path.join(d, "auto", "niveles", "007_golpes.npy"), "w").close()  # un apagón lo dejó vacío: sin el pulso, y las frases siguen en su sitio
+            self.assertEqual(manner.places(d, {"chunks": {"1_4": 5.75}}), (where, {}))
         self.assertEqual(len(t), 1)
         self.assertEqual(t[0]["src"], 7)
         n = min(len(t[0]["x"]), len(x))
         self.assertGreater(n, 8.5 * 16000)
         self.assertLess(np.abs(t[0]["x"][:n] - x[:n]).max(), .002)
         self.assertLess(np.abs(t[0]["f0"][:850] - f0[:850]).max(), .01)
+
+
+class Voces(unittest.TestCase):
+    def test_las_voces_de_una_linea_copian_lo_mismo(self):
+        """El doble y los coros van juntos: si la principal deja caer el final, caen todas. Cada una por su cuenta, media canción iban separadas."""
+        from surge_voice import singer
+        perfil = manner.measure(tomas(lines=25, depth=0, scoop=1, fall=1))
+        perfil["release"].update(n=900, wave=None, like=[[3.0, .1], [0.0, .1]])
+        perfil["attack"].update(n=900, like=[[2.0, .08], [0.0, .05]])
+        lines = lambda up: [{"id": "l%d" % k, "text": "la la", "delivery": "sung", "syllables": [
+            {"text": "la", "word": i, "phones": ["l", "a"], "stress": True, "core": 1, "notes": [{"t": 1 + 4 * k + .5 * i, "d": .5, "midi": 60 + up, "vel": .75}]} for i in range(3)]} for k in range(24)]
+        req = {"seed": 4, "manner": perfil, "style": POP, "parts": [{"id": p, "role": r, "output": "/nada/%s.wav" % p, "lines": lines(up)} for p, r, up in
+                                                                    (("principal", "lead", 0), ("doble", "double", 0), ("tercera", "harmony", 4), ("quinta", "harmony", 7))]}
+        got = {}
+        for x in singer.Singer(req, lambda **k: None).lines:
+            on = np.flatnonzero(x.pitch > 0)
+            m = manner.to_midi(x.pitch[on]) - {"tercera": 64, "quinta": 67}.get(x.part, 60)
+            got.setdefault(x.part, []).append((m[-1] < -1.2, m[2] < -.8))
+        for k in (0, 1):  # el final y el ataque: unas veces de una manera y otras de otra, pero todas a la vez
+            v = [[bool(line[k]) for line in part] for part in got.values()]
+            self.assertTrue(4 <= sum(v[0]) <= 20, v[0])
+            self.assertTrue(all(q == v[0] for q in v), v)
 
 
 class Expresion(unittest.TestCase):

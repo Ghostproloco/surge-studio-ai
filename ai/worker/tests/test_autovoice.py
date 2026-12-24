@@ -1200,6 +1200,42 @@ class DeAntesTest(Base):
         with self.assertRaisesRegex(autovoice.UserError, "ya no están"):
             self.corre(self.corta(only="manner", **voz), self.bueno())
 
+    def test_el_pulso_es_un_extra(self):
+        """Saber si canta por delante o por detras del ritmo no puede parar un entrenamiento (un directo de tres horas sin memoria para el) ni dejar
+        fuera una cancion (el antivirus tenia cogido el archivo)."""
+        for falla in (mock.patch.object(autovoice.manner, "Hits", side_effect=MemoryError()), mock.patch.object(autovoice.np, "save", side_effect=PermissionError(13, "cogido"))):
+            with self.subTest(falla=str(falla)):
+                shutil.rmtree(self.d, ignore_errors=True)
+                with falla:
+                    r = self.corre(self.corta(), self.bueno())
+                self.assertEqual((r["status"], "ana con musica" in r["by_source"], {s["state"] for s in r["sources"]} & {"failed"}), ("done", True, set()))
+
+    def test_si_no_se_pudo_mirar_como_canta_se_puede_repetir(self):
+        """Sin memoria al medir: la voz se guarda y vale, y antes se quedaba sin su manera para siempre, sin que nada lo dijera."""
+        voz = dict(output=os.path.join(self.t.name, "Repetir.surgevoice"))
+        h = self.bueno()
+        bien = h.export
+        h.export = lambda req, on: {k: v for k, v in bien(req, on).items() if k != "manner"}
+        r = self.corre(self.corta(**voz), h)
+        self.assertEqual((r["status"], "manner" in r), ("done", False))
+        # Se pide sola y vuelve a fallar: la voz ni se toca, no quedan copias de mas y se dice lo que ha pasado de verdad (en las voces de la 1.14 salia «'restart'»).
+        e = self.estado()
+        for k in ("restart", "consents"):
+            e.pop(k, None)
+        with open(os.path.join(self.d, "auto.json"), "w") as f:
+            json.dump(e, f)
+        antes, h = huella(voz["output"]), self.bueno()
+        h.export = mock.Mock(side_effect=OSError(28, "No space left on device"))
+        with self.assertRaisesRegex(OSError, "No space left"):
+            self.corre(self.corta(only="manner", **voz), h)
+        self.assertEqual((huella(voz["output"]), h.export.call_args[0][0]["must"], os.listdir(os.path.join(self.d, "anteriores"))), (antes, "manner", []))
+        # Y cuando se puede, se hace una vez y queda hecho.
+        for veces in (1, 0):
+            r = self.corre(self.corta(only="manner", **voz), self.bueno())
+            self.assertEqual((r["status"], r["manner"], self.h.cuenta["exportar"], self.h.cuenta["pasos"]), ("done", ["Afinación: natural."], veces, 0))
+        with mock.patch.object(autovoice.shutil, "disk_usage", return_value=types.SimpleNamespace(free=1e6)), self.assertRaisesRegex(autobase.UserError, "No hay sitio en el disco"):
+            self.corre(self.corta(only="manner", **voz), self.bueno())
+
     def test_seguir_una_a_medias_no_reserva_sitio_para_descargar(self):
         self.a_medias(("ana con musica",))
         h = self.bueno()

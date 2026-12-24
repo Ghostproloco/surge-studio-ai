@@ -444,6 +444,7 @@ std::string convertBlocked(App& app) {
     if (!c->error().empty()) return "Esa voz no se puede usar: " + c->error();
     if (!c->rights.complete()) return "Falta decir de quién es la voz";
     if (app.voiceTrainingNow()) return "Hay un entrenamiento en marcha: pausa para convertir";
+    if (!vl.manner.model.empty()) return "Estoy mirando cómo canta una voz: es un momento";
     return {};
 }
 

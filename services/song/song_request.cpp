@@ -36,8 +36,18 @@ SongSeeds SongSeeds::from(uint32_t seed) {
 
 bool SongRequest::operator==(const SongRequest& o) const {
     return lyrics == o.lyrics && beat == o.beat && accent == o.accent && verse == o.verse && chorus == o.chorus && voice.low == o.voice.low && voice.mid == o.voice.mid &&
-           voice.high == o.voice.high && singer == o.singer && ownWay == o.ownWay && seeds == o.seeds && transpose == o.transpose && pace == o.pace && doubles == o.doubles && harmonies == o.harmonies && adlibs == o.adlibs &&
+           voice.high == o.voice.high && singer == o.singer && ownWay == o.ownWay && heldVerse == o.heldVerse && heldChorus == o.heldChorus && seeds == o.seeds && transpose == o.transpose && pace == o.pace && doubles == o.doubles && harmonies == o.harmonies && adlibs == o.adlibs &&
            tune == o.tune && repeatChorus == o.repeatChorus;
+}
+
+SongRequest forVoice(SongRequest r, const voice::VoiceRange& range, const voice::SingerHabits& habits) {
+    const FlowDef was = flowFor(r);
+    r.voice = range;
+    r.singer = habits;
+    const FlowDef now = flowFor(r);
+    if (now.verse != was.verse) r.heldVerse = was.verse;
+    if (now.chorus != was.chorus) r.heldChorus = was.chorus;
+    return r;
 }
 
 const std::vector<Singer>& singers() {
@@ -233,6 +243,7 @@ std::vector<SongRequest> proposals(const SongRequest& r, int count) {
         SongRequest x = r;
         x.beat = beats[i];
         if (i > 0) {
+            x.heldVerse = x.heldChorus = Delivery::Auto;
             x.seeds.rhythm = mixSeed(r.seeds.rhythm, 0x700 + uint32_t(i));
             x.seeds.melody = mixSeed(r.seeds.melody, 0x710 + uint32_t(i));
             x.seeds.parts = mixSeed(r.seeds.parts, 0x720 + uint32_t(i));

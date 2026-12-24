@@ -1,6 +1,6 @@
 # Cambios
 
-## 1.16.0-alpha.1 (en desarrollo)
+## 1.16.0-alpha.1 – 24-12-2026 (instalador de prueba)
 Canta como la persona.
 
 ### La voz
@@ -8,11 +8,14 @@ Canta como la persona.
   qué velocidad canta o rapea y por dónde se mueve su voz. Lo guarda con ella y te lo cuenta en palabras. Son medidas: no guarda ninguna melodía suya.
 - **Al hacerle una canción, la canta a su manera.** La melodía se escribe donde esa persona canta cómoda y a su velocidad, y cada nota larga, cada paso y cada final copian los suyos. Medido con cinco cantantes
   y canciones que no se habían usado: en trap mejora siempre, y con voces con vibrato su tono se queda a menos de la mitad de distancia del de verdad. En pop y balada, si canta recto, casi no se nota.
-- Se elige en «Cómo canta», «Manera»: la suya o la del estilo. También con palabras: «a su manera», «sin su manera de cantar». Si eliges tú el autotune, manda lo que elijas.
+- Se elige en «Cómo canta», «Manera»: la suya o la del estilo. También con palabras: «a su manera», «sin su manera de cantar». Si eliges tú el autotune, manda lo que elijas, aunque en sus canciones ya se oyera uno.
+- Los dobles y los coros cogen y sueltan las notas como la voz principal: van juntos, no cada uno por su lado.
 - **Las voces que ya tenías también pueden aprenderlo**, sin entrenarlas otra vez ni tener los audios: abre su entrenamiento y pulsa «Que cante a su manera», o «Mirar cómo canta» en la canción.
-- Una canción ya hecha conserva su melodía. Para que la cante con lo que la voz sabe ahora, «Otra versión», «Las mismas notas, cantadas otra vez».
+- Una canción ya hecha conserva su melodía, y un verso que retoques se canta como los demás. Para que la cante entera con lo que la voz sabe ahora, «Cantarla a su manera».
+- Al pasar una canción a otra voz, lo cantado sigue cantado y lo rapeado, rapeado: solo cambia de altura.
 - Si pides empezar otra vez un entrenamiento y cambias de idea antes de que entrene, puedes volver al que estaba a medias.
 - Arreglado: al cambiar de voz mientras se miraban unos enlaces pegados, podían acabar en la otra voz.
+- Arreglado: «Las mismas notas, cantadas otra vez» volvía a poner los coros cuya pista habías borrado.
 
 ## 1.15.0-alpha.1 – 24-12-2026 (instalador de prueba)
 La voz entrenada, mucho más limpia.

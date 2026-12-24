@@ -79,6 +79,8 @@ json requestOut(const SongRequest& r) {
             {"pace", r.pace}, {"doubles", r.doubles}, {"harmonies", r.harmonies}, {"adlibs", r.adlibs}, {"tune", r.tune}, {"repeat", r.repeatChorus}};
     if (r.singer.known()) j["singer"] = voice::habitsToJson(r.singer);
     if (!r.ownWay) j["own_way"] = false;
+    if (r.heldVerse != Delivery::Auto) j["held_verse"] = deliveryKey(r.heldVerse);
+    if (r.heldChorus != Delivery::Auto) j["held_chorus"] = deliveryKey(r.heldChorus);
     return j;
 }
 bool requestIn(const json& j, SongRequest& r) {
@@ -98,6 +100,8 @@ bool requestIn(const json& j, SongRequest& r) {
     r.repeatChorus = std::clamp(j.value("repeat", -1), -1, 1);
     r.singer = voice::habitsFrom(j.value("singer", json()));
     r.ownWay = j.value("own_way", true);
+    deliveryFromKey(j.value("held_verse", ""), r.heldVerse);
+    deliveryFromKey(j.value("held_chorus", ""), r.heldChorus);
     return true;
 }
 
@@ -217,6 +221,7 @@ std::string songToText(const Song& s) {
     }
     for (const Notice& n : s.notices) notices.push_back(json::array({int(n.kind), n.source, n.text, n.word, n.fix}));
     j["chords"] = chordsOut(s.chords, s.chordTicks), j["sections"] = std::move(sections), j["parts"] = std::move(parts), j["notices"] = std::move(notices);
+    if (!s.sungOwn.empty()) j["sungOwn"] = s.sungOwn;
     if (!s.gone.empty()) j["gone"] = goneOut(s.gone);
     if (!s.kept.empty()) j["kept"] = keptOut(s.kept);
     for (const VoiceCut& c : s.cuts) j["cuts"].push_back(json::array({c.media, c.at, c.to}));
@@ -239,6 +244,9 @@ bool songFromText(const std::string& text, Song& out) {
         s.low = std::clamp(j.at("range").at(0).get<int>(), 0, 127);
         s.high = std::clamp(j.at("range").at(1).get<int>(), 0, 127);
         s.sungBy = j.value("sungBy", "");
+        if (j.contains("sungOwn") && j["sungOwn"].is_array())
+            for (const json& x : j["sungOwn"])
+                if (x.is_string() && s.sungOwn.size() < 64) s.sungOwn.insert(x.get<std::string>().substr(0, 16));
         const json& st = j.at("style");
         float* to[] = {&s.style.glide, &s.style.vibrato, &s.style.tune, &s.style.energy, &s.style.breath, &s.style.loose};
         for (size_t i = 0; i < 6; ++i) *to[i] = std::clamp(st.at(i).get<float>(), 0.0f, 1.0f);

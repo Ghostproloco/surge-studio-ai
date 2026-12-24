@@ -69,6 +69,15 @@ std::string tagOf(const std::string& voice) {
     return t;
 }
 std::string tagIn(const std::string& sung) { return sung.size() > kPrint && sung[kPrint] == '@' ? sung.substr(kPrint, 9) : std::string(); }
+// ¿Hay versos suyos, además de esos?
+bool sangMore(const Song& s, const std::string& voice, const std::set<std::string>& but) {
+    const std::string tag = tagOf(voice);
+    return std::any_of(s.parts.begin(), s.parts.end(), [&](const VoicePart& p) {
+        return std::any_of(p.lines.begin(), p.lines.end(), [&](const SungLine& l) {
+            return !but.count(l.id) && l.sung.size() > kPrint && (tagIn(l.sung).empty() ? s.sungBy == voice : tagIn(l.sung) == tag);
+        });
+    });
+}
 
 // La voz, un poco por encima o por debajo de la música según lo que se lleva en cada género (LU).
 float aboveMusic(Genre g) {
@@ -187,6 +196,8 @@ bool sungAlike(const Song& a, const std::string& lineA, const Song& b, const std
     return true;
 }
 
+bool sungOwnWay(const Song& s, const std::string& voice) { return s.sungOwn.count(tagOf(voice)) != 0; }
+
 std::vector<std::string> pendingLines(const Song& s, const std::string& voice) {
     std::vector<std::string> out;
     if (!s.ok || s.parts.empty()) return out;
@@ -207,12 +218,14 @@ std::vector<std::string> pendingLines(const Song& s, const std::string& voice) {
     return out;
 }
 
-void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice) {
+void markSung(Song& s, const std::vector<std::string>& lines, const std::string& voice, bool own) {
     // En las canciones de antes la voz solo consta en 'sungBy': se apunta en cada línea antes de que la cambie otra.
     if (!voice.empty() && !s.sungBy.empty() && voice != s.sungBy)
         for (VoicePart& p : s.parts)
             for (SungLine& l : p.lines)
                 if (l.sung.size() > kPrint && tagIn(l.sung).empty()) l.sung.insert(kPrint, tagOf(s.sungBy));
+    if (own) s.sungOwn.insert(tagOf(voice));
+    else if (!voice.empty() && !sangMore(s, voice, {lines.begin(), lines.end()})) s.sungOwn.erase(tagOf(voice));
     if (!voice.empty()) s.sungBy = voice;
     for (const std::string& id : lines) {
         // Detrás de la huella, las pistas que la cantaron: si luego sobra una, se sabe cuál hay que callar.
@@ -303,6 +316,7 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
     std::set<std::string> lines;
     for (size_t k = 0; k < s.parts.size(); ++k) {
         const VoicePart& p = s.parts[k];
+        if (o.skip.count(p.id)) continue;
         json jl = json::array();
         std::vector<const SungLine*> order;
         for (const SungLine& l : p.lines)
@@ -341,6 +355,10 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
     for (const VoicePart& p : s.parts)
         for (const SungLine& l : p.lines)
             if (lines.erase(l.id)) out.lines.push_back(l.id);
+    if (out.outputs.empty()) {
+        error = "En esos versos no hay ninguna nota que cantar. Pide otra melodía para ellos.";
+        return false;
+    }
     json& j = out.request;
     j = {{"model", voice.path},
          {"index", voice.index},
@@ -360,8 +378,10 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
          {"style", {{"glide", r3(s.style.glide)}, {"vibrato", r3(s.style.vibrato)}, {"tune", r3(s.style.tune)}, {"energy", r3(s.style.energy)}, {"breath", r3(s.style.breath)}, {"loose", r3(s.style.loose)}}},
          {"parts", std::move(parts)}};
     if (const voice::VoiceRange range = voice.range(); range.known()) j["voice_range"] = voice::rangeToJson(range);
-    // Cómo canta ella, para que quien canta lo haga a su manera. Lo que se ha pedido con palabras o botones manda sobre eso.
-    if (json m = voice.manner(); m.is_object() && s.request.ownWay) {
+    // Cómo canta ella, para que quien canta lo haga a su manera. Lo que se ha pedido con palabras o botones manda sobre eso. Unos versos sueltos, como los que ya
+    // cantó: retocar uno en una canción de antes de saberlo no puede desentonar del resto.
+    if (json m = voice.manner(); m.is_object() && s.request.ownWay && (only.empty() || sungOwnWay(s, voice.path) || !sangMore(s, voice.path, only))) {
+        out.own = true;
         j["manner"] = std::move(m);
         j["asked"] = s.request.tune >= 0 ? json::array({"tune"}) : json::array();
     }
