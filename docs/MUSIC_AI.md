@@ -148,6 +148,36 @@ También puede tocar **cada familia en su pista** (batería, bajo y música) y *
 alrededor para enlazar y deja lo demás intacto, muestra a muestra. Los **bucles** se le dan dos veces seguidas, y de las dos vueltas sale una que no
 salta al repetirse.
 
+## Cuando repasa la voz
+
+«Que suene más natural (IA)», en «Canción desde la letra» (1.18). La red vuelve a cantar encima de lo que ya ha cantado la voz entrenada: misma melodía, misma letra y misma voz, sin lo que suena a robot. El servicio es
+`services/song/song_polish.*`; el botón, la cola y el turno de la tarjeta, `ui/song/song_polish.cpp`.
+
+1. **Lo que se le da.** La voz principal sola, a −18 LUFS, con sus versos seguidos; los silencios de más de cinco segundos se acortan en compases enteros. Con ella, la letra con sus partes y su idioma (`language`), una descripción
+   en inglés de quien canta (hombre o mujer, por la altura a la que se le oye) y el tempo y el tono a los que está cantada. Es la red normal, sin el planificador, con un 65 % de ruido y siguiendo la partitura
+   (`follow`). Con tarjeta se piden dos versiones; sin ella, una.
+2. **Quién decide** (`polishJudge`). Cada verso se compara con el de antes, y el que falla se queda como estaba. Los topes:
+
+   | | Vale si | Medido en voces de verdad |
+   |---|---|---|
+   | Lo canta | suena en el 80 % de lo que sonaba, y la red dice que lo ha cantado (`seen` de 0,3 o más, sumando los versos iguales) | canta en el 91-98 %; `seen`, 0,59-1 |
+   | Melodía | el 80 % del rato a menos de medio semitono (hablando, a menos de uno) | 87-98 %; otra persona, 0-6 % |
+   | A tiempo | menos de 40 ms | de −8 a +3 ms |
+   | Voz | la forma del sonido se aparta menos de 5 dB en un verso, y menos de 4 en todos juntos | 2,3-4,0 dB; otra persona, 4,2-8,7; la guía, 9,3-12,1 |
+
+   En un solo verso la forma del sonido baila; por eso el tope de todos juntos es más estricto y tumba la versión entera.
+3. **Lo que se le hace.** Se calla donde la voz callaba (con 150 ms de margen), se pone cada verso al nivel que tenía y, si llevaba el **autotune marcado**, se le vuelve a poner: al cantarla otra vez se pierde. Se sabe por lo
+   clavadas y lo quietas que están las notas, con la misma tabla que al aprender cómo canta una persona (`TUNED`, en `manner.py`).
+4. **Cómo entra.** Lo repasado es otro audio **igual de largo que el cantado**, con cada verso en la misma muestra. Oír uno u otro es cambiar el audio de los clips y nada más, así que los dos van igual con los cortes, los
+   cambios de tempo y de tono y las partes que se mueven, y se deshace como todo. `SongInfo::polish` guarda los dos y qué trozos están repasados; con eso se sabe qué versos son nuevos. Los dos van en la carpeta de la canción.
+5. **El turno.** Se aparta si la voz necesita la tarjeta y sigue detrás; las instrumentales esperan a que acabe. Lo pedido es para una canción. Si mientras tanto se canta entera otra vez, se deja; si solo cambian unos versos, entran
+   los que sigan siendo los que oyó.
+
+Lo medido por una voz entrenada de prueba y otra, con dos canciones de 22 a 33 segundos y el procesador: un reconocedor de voz acierta 33,7 palabras de 35 donde antes 31,3; 23,8 de 27 donde antes 19,8, y 27 de 27 donde antes 24,2.
+Un verso suelto se repasa solo, sin darle los de alrededor: con 20 segundos de contexto tardaba el triple y no salía mejor.
+
+**Tarda**, sin tarjeta, unas cinco veces lo que dura lo que se repasa. Lo que tarda en cada ordenador se apunta (`polishPerSecond`) y con eso se dice antes de empezar.
+
 ## Medidas (sin tarjeta gráfica)
 
 En 4 núcleos, sin GPU, con 34 segundos de trap a 140 BPM. «Acordes» y «golpes» es cuánto se parecen a los de la base (1 = iguales).
@@ -173,6 +203,7 @@ mismas, y la red grande pide menos de 1 GB en vez de unos 7. Lo que más pide es
 
 - En un PC con tarjeta NVIDIA, y en un Windows de verdad.
 - Que suene mejor que otros programas: hace falta que lo oiga gente, a ciegas.
+- Que la voz repasada se siga reconociendo como la de esa persona: las medidas dicen que sí, pero lo decide quien la conoce. Tampoco se ha probado con rap hablado, con más voces ni con la red grande.
 
 ## Archivos
 
@@ -180,5 +211,6 @@ mismas, y la red grande pide menos de 1 GB en vez de unos 7. Lo que más pide es
 - `services/music_ai/`: `music_engine` (instalar y pedir), `music_prompt`, `music_judge` (contra la base) y `music_free` (sin base).
   `services/beat/`: `skeleton` en `beat_project.cpp`, y `beat_ai.cpp`, su sitio en el proyecto.
 - `ui/beat/beat_ai_panel.cpp`: ventana «IA de música», fila de versiones de cada idea y «Tocada por la IA».
+- `services/song/song_polish.*` y `ui/song/song_polish.cpp`: repasar la voz. Pruebas en `tests/unit/test_song_polish.cpp`.
 - Pruebas: `ai/worker/tests/test_music.py` (redes diminutas que hacen todo el recorrido), `tests/unit/test_music_ai.cpp` y `test_music_free.cpp`.
 - Desde la consola: `surge_beat "trap a 140" base.wav --para-ia carpeta` prepara lo que se le da, y `--solo-plan --juzga archivo.wav` puntúa lo que devuelve.

@@ -16,6 +16,9 @@
 - **Lo que compone ella tiene sus propios acordes y sus propias partes.** Van en el orden que pides, pero cada una dura lo que ella quiere, y los nombres de las partes que enseña SURGE son los de la suya. Para poner encima
   una melodía hecha con los acordes de SURGE, usa «SURGE + IA».
 - La que compone son 3,7 GB más. Sin tarjeta, pide 7 GB de memoria (o la mitad y más tiempo) y añade varios minutos por canción.
+- **«Que suene más natural» está medido, no escuchado.** Con dos voces de prueba, la misma melodía, los mismos tiempos y las palabras más claras; que siga sonando a esa persona lo tiene que decir quien la conoce.
+  Si no convence, «Oír sin repasar» vuelve a la de antes. Sin probar con rap hablado, con más voces ni con tarjeta NVIDIA.
+- Repasar la voz sin tarjeta tarda unas cinco veces lo que dura lo cantado: tres minutos de canción, un cuarto de hora. Los coros, los dobles y los adornos no se repasan.
 
 ## Desde la 1.0
 

@@ -302,6 +302,18 @@ struct BeatInfo {
 
 // Cancion cantada (services/song): la letra, la melodia y las voces que la cantan. 'recipe' es la cancion entera en texto
 // (song::songToText), para poder cambiar una linea o volver a cantarla.
+// Lo que la IA de musica ha repasado de un audio cantado: otro igual de largo, con cada verso en la misma muestra. Que suene uno u otro es cambiar el audio de sus
+// clips (services/song/song_polish.h); el que no suena sigue siendo de la cancion y se guarda con ella.
+struct PolishSpan {
+    int64_t from = 0, to = 0;  // un verso, en muestras de ese audio
+    int why = 0;               // 0: repasado. Si no, se ha probado y se ha quedado como estaba (song::PolishWhy)
+    bool operator==(const PolishSpan&) const = default;
+};
+struct SungPolish {
+    std::string from, to;      // el cantado y el repasado
+    std::vector<PolishSpan> spans;
+    bool operator==(const SungPolish&) const = default;
+};
 struct SongInfo {
     std::string recipe;    // vacia = el proyecto no tiene ninguna
     int64_t start = 0;     // donde empieza (muestras)
@@ -311,6 +323,7 @@ struct SongInfo {
     std::vector<std::pair<std::string, std::string>> tracks;  // voz ("principal", "coro-alto"...) -> id de su pista de audio
     std::vector<std::string> busIds;
     std::vector<std::string> media;   // los audios que ha cantado el programa: lo demás que haya en esas pistas es de la persona
+    std::vector<SungPolish> polish;   // y los que ha repasado la IA
     bool empty() const { return recipe.empty(); }
     bool operator==(const SongInfo&) const = default;
 };

@@ -174,6 +174,8 @@ std::vector<std::string> mediaInUse(const Project& p) {
             for (const std::string* id : {&c.mediaId, &c.tune.sourceMediaId, &c.tune.tunedMediaId, &c.restore.sourceMediaId,
                                           &c.restore.restoredMediaId, &c.stretch.sourceMediaId, &c.stretch.stretchedMediaId})
                 add(*id);
+    for (const SungPolish& x : p.song.polish)   // de la voz cantada y la repasada suena una: la otra tambien se guarda, para poder volver a ella
+        if (seen.count(x.from) || seen.count(x.to)) add(x.from), add(x.to);
     return used;
 }
 
@@ -404,6 +406,11 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         j["song"] = {{"recipe", p.song.recipe}, {"start", p.song.start}, {"melody", p.song.melodyId}, {"tracks", jt}, {"buses", p.song.busIds}, {"sung", p.song.media}};
         if (!p.song.choirId.empty()) j["song"]["choir"] = p.song.choirId;
         if (!p.song.asideId.empty()) j["song"]["aside"] = p.song.asideId;
+        for (const SungPolish& x : p.song.polish) {
+            json spans = json::array();
+            for (const PolishSpan& v : x.spans) spans.push_back(json::array({v.from, v.to, v.why}));
+            j["song"]["polish"].push_back({{"from", x.from}, {"to", x.to}, {"spans", spans}});
+        }
     }
     return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
@@ -766,6 +773,13 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 if (x.is_string()) s.busIds.push_back(x.get<std::string>());
             for (auto& x : js.value("sung", json::array()))
                 if (x.is_string()) s.media.push_back(x.get<std::string>());
+            for (auto& x : js.value("polish", json::array())) {
+                if (!x.is_object()) continue;
+                SungPolish q{x.value("from", ""), x.value("to", ""), {}};
+                for (auto& v : x.value("spans", json::array()))
+                    if (v.is_array() && v.size() == 3 && v[0].is_number_integer() && v[1].is_number_integer() && v[2].is_number_integer() && v[1] > v[0]) q.spans.push_back({v[0].get<int64_t>(), v[1].get<int64_t>(), v[2].get<int>()});
+                if (!q.from.empty() && !q.to.empty() && q.from != q.to) s.polish.push_back(std::move(q));
+            }
             if (!s.recipe.empty()) p.song = std::move(s);
         }
         out = std::move(p);

@@ -113,6 +113,7 @@ add_library(surge_core STATIC
     services/producer/language_mix.cpp
     services/producer/language_talk.cpp
     services/producer/language_voice.cpp
+    services/producer/language_polish.cpp
     services/producer/ear.cpp
     services/producer/replies.cpp
     services/producer/ear_opinion.cpp
@@ -157,6 +158,7 @@ add_library(surge_core STATIC
     services/song/song_sing.cpp
     services/song/song_project.cpp
     services/song/song_recorded.cpp
+    services/song/song_polish.cpp
     services/smartedit/smart_edit.cpp
     services/projects/templates.cpp
     services/update/update_check.cpp
@@ -308,6 +310,7 @@ if(SURGE_BUILD_APP)
         ui/beat/beat_ai_panel.cpp
         ui/heavy.cpp
         ui/song/song_run.cpp
+        ui/song/song_polish.cpp
         ui/song/song_panel.cpp
         ui/voice_lab/voice_library_panel.cpp
         ui/voice_lab/voice_auto_panel.cpp
@@ -400,6 +403,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_wav.cpp
         tests/unit/test_music_ai.cpp
         tests/unit/test_music_free.cpp
+        tests/unit/test_song_polish.cpp
         tests/unit/test_own_python.cpp
         tests/unit/test_project.cpp
         tests/unit/test_peaks.cpp

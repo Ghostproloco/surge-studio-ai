@@ -254,6 +254,7 @@ json makeRequest(const voice::Paths& p, const Order& o, const fs::path& outDir, 
     if (!o.old.empty() && o.from >= 0 && o.to > o.from) j["part"] = {{"path", o.old}, {"from", o.from}, {"to", o.to}};
     if (o.write && o.base.empty()) j["write"] = true;
     if (o.fix) j["fix"] = true;
+    if (!o.language.empty()) j["language"] = o.language;
     return j;
 }
 
@@ -262,7 +263,9 @@ bool parseMade(const json& result, std::vector<Made>& out) {
     if (!result.is_object() || !result.contains("files") || !result["files"].is_array()) return false;
     for (const json& f : result["files"]) {
         if (text(f, "path").empty()) return false;
-        out.push_back({text(f, "path"), uint32_t(std::max(0.0, number(f, "seed")))});
+        out.push_back({text(f, "path"), uint32_t(std::max(0.0, number(f, "seed"))), {}});
+        if (const auto v = f.find("verses"); v != f.end() && v->is_array())
+            for (const json& x : *v) out.back().verses.push_back({text(x, "text"), number(x, "from"), number(x, "to"), number(x, "seen")});
     }
     return !out.empty();
 }

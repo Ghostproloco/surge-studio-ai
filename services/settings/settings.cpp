@@ -151,6 +151,8 @@ bool loadSettings(Settings& s, std::string& error) {
         s.musicAuto = std::clamp(j.value("musicAlone", s.musicAuto), -1, 1);
         if (!j.contains("musicAlone") && j.contains("musicAuto") && j["musicAuto"].is_boolean() && j["musicAuto"].get<bool>()) s.musicAuto = 1;   // hasta la 1.16 era una casilla: quien la marcó la quiere sola
         s.musicPerSecond = std::clamp(j.value("musicPerSecond", s.musicPerSecond), 0.0, 100.0);
+        s.polishVoice = j.value("polishVoice", s.polishVoice);
+        s.polishPerSecond = std::clamp(j.value("polishPerSecond", s.polishPerSecond), 0.0, 100.0);
         s.linksFolder = j.value("linksFolder", s.linksFolder);
         s.linksMp3 = j.value("linksMp3", s.linksMp3);
         s.linksMaxMinutes = std::clamp(j.value("linksMaxMinutes", s.linksMaxMinutes), 1, 600);
@@ -218,6 +220,8 @@ std::string settingsText(const Settings& s) {
     j["musicStems"] = s.musicStems;
     j["musicAlone"] = s.musicAuto;
     j["musicPerSecond"] = s.musicPerSecond;
+    j["polishVoice"] = s.polishVoice;
+    j["polishPerSecond"] = s.polishPerSecond;
     j["linksFolder"] = s.linksFolder;
     j["linksMp3"] = s.linksMp3;
     j["linksMaxMinutes"] = s.linksMaxMinutes;

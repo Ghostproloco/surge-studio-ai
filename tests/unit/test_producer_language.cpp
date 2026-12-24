@@ -6,7 +6,7 @@
 //
 // Una línea de un banco, con tabuladores:  categoría | contexto | petición | esperado | permitido
 //   contexto:  A canción con un beat y voces; B canción producida por pistas; D la de cuatro minutos (Voz, Dobles, Coros, Beat, Bajo, Guitarra y Piano);
-//              T y U las de las pruebas de siempre; I la A con una instrumental de SURGE; S canción hecha desde la letra; N sin proyecto; V proyecto vacío. Con una v detrás, está elegida la voz; con una e, se
+//              T y U las de las pruebas de siempre; I la A con una instrumental de SURGE; S canción hecha desde la letra; K la misma, y la ha cantado SURGE (Kp, repasada por la IA; Ko, repasada, y suena la de antes); N sin proyecto; V proyecto vacío. Con una v detrás, está elegida la voz; con una e, se
 //              sabe que ninguna pista lleva efectos, que es como llega de la aplicación.
 //   petición:  si son varias seguidas, separadas por >>. Cada una se hace antes de la siguiente.
 //   esperado:  expresiones sobre "Pista: orden argumento", separadas por " && "; todas tienen que salir, y ningún paso más. "x2 expresión": sale justo dos
@@ -112,13 +112,14 @@ ProducerContext context(const std::string& name) {
         c.song = true;
         c.songParts = {"Verso 1", "Estribillo", "Verso 2", "Puente"};
         c.guide = "g2";
-    } else if (name[0] == 'S') {
+    } else if (name[0] == 'S' || name[0] == 'K') {   // K: y la ha cantado SURGE. "Kp", repasada por la IA; "Ko", repasada, y suena la de antes
         add("s1", "Voz principal", TrackRole::LeadVocal, 0);
         add("s2", "Coro alto", TrackRole::Harmonies, -4);
         add("s3", "Bombo", TrackRole::Drums, 0, true);
         add("s4", "Bajo · 808 saturado", TrackRole::Bass, -2, true);
         add("s5", "Melodía · Campana de cristal", TrackRole::Other, -5, true);
         c.selectedTrack = "s5";
+        if (name[0] == 'K') c.sung = "s1", c.polish = name == "Kp" ? ProducerContext::Polish::On : name == "Ko" ? ProducerContext::Polish::Off : ProducerContext::Polish::None;
         c.song = true;
         c.songParts = {"Verso 1", "Estribillo", "Verso 2", "Puente"};
     } else {
@@ -131,7 +132,7 @@ ProducerContext context(const std::string& name) {
         add("d7", "Piano", TrackRole::Other, -6);
         c.selectedTrack = "d4";
     }
-    if (name[0] == 'I' || name[0] == 'J' || name[0] == 'S' || name[0] == 'G') c.beat = beat::requestToText(beat::parseRequest("trap triste a 140 en la menor").request);
+    if (name[0] == 'I' || name[0] == 'J' || name[0] == 'S' || name[0] == 'K' || name[0] == 'G') c.beat = beat::requestToText(beat::parseRequest("trap triste a 140 en la menor").request);
     if (name.size() > 1 && name[1] == 'v')
         for (const ProducerTrack& t : c.tracks)
             if (t.role == TrackRole::LeadVocal) c.selectedTrack = t.id;

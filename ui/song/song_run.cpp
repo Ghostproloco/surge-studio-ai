@@ -73,7 +73,7 @@ uint64_t stampOf(App& app) {
         const Track* const t = p.findTrack(id);
         h = hashOf(h, t != nullptr);
         if (t)
-            for (const Clip& c : t->clips) h = hashOf(hashOf(hashOf(h, c.start), c.length), c.muted);
+            for (const Clip& c : t->clips) h = hashOf(hashOf(hashOf(hashOf(h, c.start), c.length), c.muted), c.mediaId.data(), c.mediaId.size());
     }
     h = hashOf(h, app.vl_.model.data(), app.vl_.model.size());
     return h | 1u;
@@ -217,6 +217,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
     }
     begin(sg, Stage::Music);
     sg.withVoice = thenSing;
+    if (fresh) songui::polishForget(app);
     beat::BuildOptions o;
     o.sampleRate = app.project_.sampleRate;
     // Un cambio pequeño (la melodía de la música calla donde ahora se canta) no rehace los demás instrumentos.
@@ -448,6 +449,7 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
         if (sg.range.suggest != 0 && !sg.warnings.empty()) sg.warnings.pop_back();  // el del registro es el último, y la ventana lo dice con su botón
     }
     songui::look(app, true);
+    sg.polish.after = true, sg.polish.project = app.project_.id;   // si se repasa siempre, ahora le toca a la IA
     const size_t left = sg.now.pending.size();
     if (!sg.queue.empty()) return nextAsked(app);
     if (t->whole) {
@@ -500,6 +502,7 @@ void perform(App& app, const Song& base, const Song& sent, const std::vector<std
     fs::create_directories(t->dir, ec);
     if (ec) return fail(app, "No se pudo crear la carpeta " + pathToUtf8(t->dir) + ": " + ec.message());
     voice::applyCompute(t->job.request, app.voiceCompute(), false);
+    if (t->whole) songui::polishForget(app, false);   // la que se estaba repasando ya no va a ser la suya
 
     begin(sg, Stage::Singing);
     sg.withVoice = true;
@@ -802,11 +805,12 @@ void look(App& app, bool now) {
     if (n.has && !n.edits.empty()) n.selfEdits = song::handNotes(app.project_, true);
     if (!n.has) {
         n.song = Song();
-        return;
+        return polishLook(app);
     }
     n.start = song::songStart(app.project_, n.song);
     const voice::VoiceCard* const c = singer(app);
     for (const std::string& id : song::pendingLines(n.song, c ? c->path : std::string())) n.pending.insert(id);
+    polishLook(app);
 }
 
 void create(App& app) {
@@ -1261,6 +1265,7 @@ void tick(App& app) {
     auto& sg = *app.sg_;
     if (std::exchange(sg.shown, app.showSong_) && !app.showSong_) saveDraft(app);
     watchVoice(app);
+    polishTick(app);
     if (busy(sg)) return;
     if (const auto music = std::exchange(sg.waitingMusic, nullptr); music && app.hasProject_ && app.project_.id == sg.waitingFor) {
         changeMusic(app, *music);

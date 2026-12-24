@@ -15,6 +15,7 @@
 
 #include "services/beat/beat.h"
 #include "services/song/song.h"
+#include "services/song/song_polish.h"
 #include "services/voice/voice_sing.h"
 #include "ui/app.h"
 
@@ -123,6 +124,28 @@ struct SongUi {
         std::set<std::string> known;     // los versos que ya tenía la última vez que se ofreció callar la guía
         std::map<std::string, std::string> redo;   // los que hay que volver a grabar, y qué audio tenían
     } own;
+    // La voz entrenada, repasada por la IA de música para que no suene a robot (song_polish.cpp). Va por detrás: mientras, se sigue trabajando.
+    struct Polish {
+        bool asked = false, making = false;  // en la cola, y haciéndose
+        bool install = false;                // pedido sin tener la IA: en cuanto esté instalada
+        bool after = false;                  // acaba de cantar: si se repasa siempre, ahora
+        bool again = false;                  // otra pasada, también a lo que ya lo está
+        bool tell = false;                   // lo ha pedido el asistente: se le contesta allí
+        bool alone = false;                  // no lo ha pedido nadie, va detrás de cantar
+        bool quiet = false, back = false;    // lo que se está parando: sin decir nada, y otra vez a la cola
+        std::string project;                 // para qué canción
+        std::string error;
+        double since = 0;                    // cuándo empezó, para decir lo que queda
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<std::atomic<double>> progress = std::make_shared<std::atomic<double>>(0.0);
+        std::shared_ptr<App::VoiceProgress> prog;
+        std::function<void()> land;          // ya está, y espera a que se acabe de grabar para entrar
+        // Lo que hay en la canción
+        song::PolishState state = song::PolishState::None;
+        std::map<std::string, song::PolishWhy> lines;   // cómo está cada verso repasado
+        int all = 0, left = 0, missed = 0;   // versos cantados, los que aún no se han repasado y en los que no ha mejorado
+        double seconds = 0;                  // lo que dura lo que falta; si no falta nada, todo
+    } polish;
     voice::SungRange range;
     std::string editingId, editingText;  // línea que se está reescribiendo
     bool editingFocus = false;
@@ -191,6 +214,19 @@ int tuneVoice(App& app, int step = -1);
 // Suena esa nota un momento, para probar si se llega.
 void playNote(App& app, int midi);
 void cancel(App& app);
+// ---- song_polish.cpp: «Que suene más natural» ----
+// La IA de música repasa lo que falte, contando lo que no mejoró ('again': todo, otra pasada). Sin instalar, abre su ventana y lo hace al terminar. 'alone': no lo ha
+// pedido nadie, va detrás de cantar: solo lo nuevo.
+void polish(App& app, bool again = false, bool tell = false, bool alone = false);
+void polishCancel(App& app);
+void polishSound(App& app, bool polished);   // oír lo repasado o lo de antes. Se deshace
+bool polishing(const App& app);              // está con ello, o es lo siguiente: las instrumentales esperan
+void polishAside(App& app);                  // la voz necesita la tarjeta: se para, y se vuelve a hacer detrás
+void polishForget(App& app, bool all = true);   // lo que estuviera repasando ya no vale. 'all': ni lo que espera a que se instale la IA
+void polishLook(App& app);                   // cómo está lo que hay
+void polishTick(App& app);
+std::function<void()> polishCard(App& app);  // el botón, cómo va, y elegir cuál se oye
+void polishRow(App& app);                    // «Repasarla con la IA: No | Sí»
 // Un archivo de letra (.txt, .lrc) que se abre o se suelta con esta ventana delante.
 bool takeLyricsFile(App& app, const std::string& path);
 uint32_t nextSeed(SongUi& sg);

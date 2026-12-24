@@ -1,0 +1,111 @@
+# «Que suene más natural»: con la voz que ha cantado SURGE (K), la repasa la IA. Kp: ya repasada; Ko: repasada, y suena la de antes. Con una voz grabada (D) o sin voz de SURGE (S), lo de siempre.
+Pulir	K	la voz suena a robot	^-: song\.polish\s*$ && seguro
+Pulir	K	suena a robot	^-: song\.polish\s*$ && seguro
+Pulir	K	me suena a robot	^-: song\.polish\s*$ && seguro
+Pulir	K	suena robótica	^-: song\.polish\s*$ && seguro
+Pulir	K	suena muy robótica	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz me suena muy robotica	^-: song\.polish\s*$ && seguro
+Pulir	K	que no suene tan robótica	^-: song\.polish\s*$ && seguro
+Pulir	K	que la voz no suene a robot	^-: song\.polish\s*$ && seguro
+Pulir	K	quítale lo de robot	^-: song\.polish\s*$ && seguro
+Pulir	K	quítale lo robótico a la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	menos robot	^-: song\.polish\s*$ && seguro
+Pulir	K	parece un robot cantando	^-: song\.polish\s*$
+Pulir	K	que suene más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	que la voz suene más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	quiero que suene más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	quiero que la voz suene mas natural	^-: song\.polish\s*$ && seguro
+Pulir	K	haz que suene más humana	^-: song\.polish\s*$ && seguro
+Pulir	K	hazla más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	haz la voz mas natural	^-: song\.polish\s*$ && seguro
+Pulir	K	más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	no suena natural	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz no suena nada natural	^-: song\.polish\s*$ && seguro
+Pulir	K	suena poco natural	^-: song\.polish\s*$ && seguro
+Pulir	K	que la voz suene de verdad	^-: song\.polish\s*$ && seguro
+Pulir	K	que la voz suene más real	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz suena muy artificial	^-: song\.polish\s*$ && seguro
+Pulir	K	suena artificial	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz suena a máquina	^-: song\.polish\s*$ && seguro
+Pulir	K	que suene como una persona	^-: song\.polish\s*$ && seguro
+Pulir	K	suena a loquendo	^-: song\.polish\s*$
+Pulir	K	pule la voz con la IA	^-: song\.polish\s*$ && seguro
+Pulir	K	pule la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	púlela	^-: song\.polish\s*$ && seguro
+Pulir	K	púleme la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	pule la voz principal	^-: song\.polish\s*$ && seguro
+Pulir	K	repasa la voz con la IA	^-: song\.polish\s*$ && seguro
+Pulir	K	que la IA repase la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	repásala	^-: song\.polish\s*$ && seguro
+Pulir	K	mejora la voz con la IA	^-: song\.polish\s*$ && seguro
+Pulir	K	que la ia arregle la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	pasa la voz por la ia	^-: song\.polish\s*$ && seguro
+Pulir	Kv	que suene más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz es muy robótica	^-: song\.polish\s*$ && seguro
+Pulir	K	es muy robotica	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz suena robotizada	^-: song\.polish\s*$ && seguro
+Pulir	K	canta como un robot	^-: song\.polish\s*$ && seguro
+Pulir	K	parece que canta un robot	^-: song\.polish\s*$ && seguro
+Pulir	K	se nota mucho que es un robot	^-: song\.polish\s*$ && seguro
+Pulir	K	no quiero que suene a robot	^-: song\.polish\s*$ && seguro
+Pulir	K	arregla la voz de robot	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz parece un robot	^-: song\.polish\s*$ && seguro
+Pulir	K	haz que la voz no suene tan robotica por favor	^-: song\.polish\s*$ && seguro
+Pulir	K	quiero la voz natural	^-: song\.polish\s*$ && seguro
+Pulir	K	la voz suena metálica	^-: song\.polish\s*$ && seguro
+Pulir	K	quítale lo metálico	^-: song\.polish\s*$ && seguro
+Pulir	K	usa la ia para mejorar la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	pásale la ia a la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	dale un repaso a la voz con la ia	^-: song\.polish\s*$ && seguro
+Pulir	K	dale más naturalidad	^-: song\.polish\s*$ && seguro
+Pulir	K	dale naturalidad a la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	humaniza la voz	^-: song\.polish\s*$ && seguro
+Pulir	K	que el estribillo suene más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	el verso 2 suena robótico	^-: song\.polish\s*$ && seguro
+Pulir	K	que cante más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	cántala más natural	^-: song\.polish\s*$ && seguro
+Pulir	K	que suene más natural y sube la voz	^-: song\.polish\s*$ && ^Voz principal: track\.set_volume 2$
+Pulir	K	que suene más natural >> otra vez	^-: song\.polish\s*$ && seguro
+Pulir	K	sube el bajo >> que suene más natural	^-: song\.polish\s*$ && confirmar
+Pulir	K	sube la voz >> que suene más natural	^-: song\.polish\s*$ && seguro
+# Ya repasada: se dice, y qué se puede hacer. No se vuelve a hacer sola, que tarda.
+Ya	Kp	la voz suena a robot	? && =ya va repasada && [Otra pasada] ^-: song\.polish otra$ && [Volver a la de antes] ^-: song\.polish antes$
+Ya	Kp	que suene más natural	? && =ya va repasada
+Ya	Kp	repasa la voz otra vez	^-: song\.polish otra$ && seguro
+Ya	Kp	repásala otra vez	^-: song\.polish otra$ && seguro
+Ya	Kp	púlela de nuevo	^-: song\.polish otra$ && seguro
+Ya	Kp	dale otra pasada a la voz	^-: song\.polish otra$ && seguro
+Ya	Kp	la voz sin repasar	^-: song\.polish antes$ && seguro
+Ya	Kp	quiero oír la voz sin repasar	^-: song\.polish antes$ && seguro
+Ya	Kp	pon la voz de antes	^-: song\.polish antes$ && seguro
+Ya	Kp	quítale el repaso a la voz	^-: song\.polish antes$ && seguro
+Ya	Kp	otra pasada	^-: song\.polish otra$ && seguro
+Ya	Kp	quítale la ia a la voz	^-: song\.polish antes$ && seguro
+Ya	Kp	ahora suena más natural	* && =Me alegro
+Ya	Kp	ya no suena a robot	* && =Me alegro
+Ya	Kp	la voz suena natural	* && =Me alegro
+Ya	Kp	la voz suena metálica	^Voz principal: tone\.shape caja -2$
+Ya	Ko	pon la voz de la ia	^-: song\.polish repasada$ && seguro
+Ya	Ko	que suene más natural	^-: song\.polish repasada$ && seguro
+Ya	Ko	suena a robot	^-: song\.polish repasada$ && seguro
+Ya	Ko	pon la voz repasada	^-: song\.polish repasada$ && seguro
+Ya	Ko	quiero oír la repasada	^-: song\.polish repasada$ && seguro
+# Lo que no es esto se queda como estaba.
+Otra cosa	K	ponle voz de robot	^Voz principal: fx\.add tune\s*$ && ^Voz principal: fx\.set tune speed 0\s*$
+Otra cosa	K	ponle autotune a la voz >> suena a robot	^Voz principal: fx\.nudge tune -1$ && seguro
+Otra cosa	K	que suene de verdad	^-: music_ai\.play\s*$
+Otra cosa	K	que suene a robot	^Voz principal: fx\.add tune\s*$ && ^Voz principal: fx\.set tune speed 0\s*$
+Otra cosa	K	pule la canción	^-: producer\.auto streaming$
+Otra cosa	K	repasa la canción	^-: producer\.listen todo$
+Otra cosa	K	repasa la letra	^-: view\.lyrics\s*$
+Otra cosa	K	quiero un piano más natural	?
+Otra cosa	K	los coros suenan a robot	? && =Esa voz la hace el programa
+Otra cosa	K	que la cante otra persona	^-: song\.open\s*$
+Otra cosa	K	cántala otra vez	^-: song\.again \w+$
+Otra cosa	K	que la ia toque la música	^-: music_ai\.play\s*$
+Otra cosa	D	repasa la voz	^Voz: vocal\.analyze\s*$
+Otra cosa	D	pule la voz	^Voz: vocal\.chain \w+$
+Otra cosa	K	sube la voz	^Voz principal: track\.set_volume \d
+Otra cosa	S	la voz suena a robot	? && =Esa voz la hace el programa
+Otra cosa	D	la voz suena a robot	^Voz: fx\.nudge tune -1$ && seguro
+Otra cosa	D	suena muy robótica	^Voz: fx\.nudge tune -1$ && seguro

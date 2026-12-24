@@ -157,6 +157,7 @@ bool voiceRows(App& app, SongRequest& r, const Song& now, bool self) {
         if (ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize(t.c_str()).x) ImGui::TextDisabled("%s", t.c_str());
         else ImGui::NewLine();
     }
+    if (!self) songui::polishRow(app);
     return !(r == before);
 }
 
@@ -644,6 +645,8 @@ void strip(App& app, const voice::SingProgress& w, float h) {
 struct LineLook {
     bool todo, queued, singing, done, failed;
     bool mine, redo;   // lo ha grabado la persona; y hay que volver a grabarlo
+    const char* polish;   // qué ha hecho con él la IA que repasa la voz: "Repasado por la IA". nullptr: nada
+    bool better;          // y si suena lo repasado
     double value;
     std::string message;
 };
@@ -714,6 +717,7 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
         else if (k.mine) tip = "La tienes grabada.\n" + tip;
         else if (k.todo && voiced) tip = "Aún no la ha cantado la voz.\n" + tip;
         if (l.edited) tip = "Su melodía la has escrito tú: no se cambia sola.\n" + tip;
+        if (k.polish) tip = std::string(k.polish) + (k.better ? ".\n" : ": se queda como lo cantó la voz.\n") + tip;
         ImGui::SetItemTooltip("%s", tip.c_str());
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -736,6 +740,8 @@ void lineRow(App& app, const SungLine& l, const LineLook& k, bool here, bool cho
         dl->AddCircleFilled(dot, 2.5f * s, col(kTextOff, 0.8f));
     } else if (k.todo) {
         dl->AddCircle(dot, 5.5f * s, col(kText2, 0.8f), 0, 1.5f * s);
+    } else if (k.better) {
+        drawIcon(dl, Icon::Spark, dot, 15 * s, col(kVioletHi));
     } else {
         drawIcon(dl, Icon::Check, dot, 14 * s, col(kGreen));
     }
@@ -783,7 +789,17 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
         if (ImGui::Button("Dejarla como estaba", ImVec2(0, tap(30 * s)))) sg.whole = false;
         return;
     }
+    const bool polished = sg.polish.state == song::PolishState::Polished && !phone::on();
+    const bool some = polished && std::any_of(sg.polish.lines.begin(), sg.polish.lines.end(), [&](const auto& x) { return x.second == song::PolishWhy::Good && !sg.now.pending.count(x.first); });
+    const auto legend = [&] {   // qué quiere decir esa estrella
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        drawIcon(ImGui::GetWindowDrawList(), Icon::Spark, ImVec2(p.x + 13 * s, p.y + ImGui::GetTextLineHeight() * 0.5f), 13 * s, col(kVioletHi));
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 28 * s, p.y));
+        ImGui::TextDisabled("Repasado por la IA");
+    };
+    const bool room = ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize("Verso a verso Repasado por la IA Cambiar la letra entera").x + 70 * s;
     heading("Verso a verso");
+    if (some && room) ImGui::SameLine(0, 8 * s), legend();
     toRight(ImGui::CalcTextSize("Cambiar la letra entera").x + (phone::touch() ? 22 : 14) * s);
     if (ui::smallButton("Cambiar la letra entera")) sg.whole = true, sg.wholeText = d.request.lyrics;
     if (phone::touch()) {  // con el dedo no hay globos que lo expliquen
@@ -804,6 +820,7 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
             ImGui::Dummy(ImVec2(w, lh));
         }
     }
+    if (some && !room) legend();
     ImGui::BeginChild("##versos", ImVec2(0, 0), phone::on() ? ImGuiChildFlags_AutoResizeY : 0);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 1 * s));
     const double head = headTick(app);
@@ -832,6 +849,7 @@ void lineList(App& app, const voice::SingProgress& w, Act& act) {
         k.todo = sg.now.pending.count(l.id) != 0;
         k.mine = sg.own.voice.lines.count(l.id) != 0;
         k.redo = sg.own.redo.count(l.id) != 0;   // también si lo de antes está callado y ya no cuenta como grabado
+        if (const auto q = sg.polish.lines.find(l.id); polished && q != sg.polish.lines.end()) k.polish = song::polishWhy(q->second), k.better = q->second == song::PolishWhy::Good;
         if (it != w.lines.end()) {
             k.singing = it->second.state == State::Singing;
             k.failed = it->second.state == State::Failed;
@@ -1105,6 +1123,7 @@ void current(App& app, const voice::SingProgress& w) {
     ImGui::Dummy(ImVec2(0, 2 * s));
     if (songui::busy(sg)) stageBar(app, w);
     else songActions(app, act);
+    if (const auto a = songui::polishCard(app); a && !act) act = a;
     ImGui::Dummy(ImVec2(0, 4 * s));
     const ImVec2 av = ImGui::GetContentRegionAvail();
     if (wide) {

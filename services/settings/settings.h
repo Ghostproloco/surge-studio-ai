@@ -72,6 +72,8 @@ struct Settings {
     bool musicStems = false;              // cada familia de instrumentos en su pista
     int musicAuto = -1;                   // toca sola cada idea nueva: 0 no, 1 si, -1 si va con tarjeta
     double musicPerSecond = 0;            // segundos de calculo por segundo de musica, medidos la ultima vez
+    bool polishVoice = false;             // que repase sola la voz entrenada en cuanto acaba de cantar (ui/song/song_polish.cpp)
+    double polishPerSecond = 0;           // y lo que tarda en eso, medido igual
     // Audio desde enlaces.
     std::string linksFolder;              // vacio = Documentos/SURGE STUDIO AI/Audio de enlaces
     bool linksMp3 = false;

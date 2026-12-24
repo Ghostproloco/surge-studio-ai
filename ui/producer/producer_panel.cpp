@@ -97,6 +97,11 @@ ProducerContext App::producerContext() const {
         for (const song::SongSection& s : sg_->now.song.sections)
             if (s.lyric >= 0 && std::find(c.songParts.begin(), c.songParts.end(), s.name) == c.songParts.end()) c.songParts.push_back(s.name);
     if (c.song && P.findTrack(P.song.melodyId)) c.guide = P.song.melodyId;
+    if (c.song && sg_->polish.all > 0) {
+        for (const auto& [part, id] : P.song.tracks)
+            if (part == "principal") c.sung = id;
+        c.polish = sg_->polish.state == song::PolishState::Polished ? ProducerContext::Polish::On : sg_->polish.state == song::PolishState::Before ? ProducerContext::Polish::Off : ProducerContext::Polish::None;
+    }
     for (const Track& t : P.tracks) {
         ProducerTrack x;
         x.id = t.id, x.name = t.name;

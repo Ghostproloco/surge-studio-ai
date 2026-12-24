@@ -51,6 +51,8 @@ struct ProducerContext {
     bool song = false;                   // hay una canción hecha desde la letra
     std::vector<std::string> songParts;  // sus partes con voz: "Verso 1", "Estribillo"...
     std::string guide;                   // y la pista que toca lo que se canta, para seguirla al grabar
+    std::string sung;                    // la pista de la voz que ha cantado el programa; vacía: no hay, o la canta la persona
+    enum class Polish { None, On, Off } polish = Polish::None;   // si la IA de música la ha repasado: no; sí, y suena; o sí, y suena la de antes
     std::string clip;                    // nombre del clip elegido (vacío: ninguno)
     double seconds = 0;                  // lo que dura la canción
     std::string name;                    // cómo se llama la canción

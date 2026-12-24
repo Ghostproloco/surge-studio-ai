@@ -594,6 +594,7 @@ void afterInstall(App& app, bool ok, const std::string& error) {
 void install(App& app, const std::vector<std::string>& nets, bool only) {
     auto& m = app.bt_->ai;
     if (m.installing || m.busy >= 0) return;
+    if (beatui::ai::busy(app)) return app.toast("La IA está repasando la voz. Cuando acabe, vuelve a pulsarlo.", kYellow, 6);
     m.installing = true;
     m.error.clear();
     m.prog = std::make_shared<App::VoiceProgress>();
@@ -668,7 +669,7 @@ bool look(App& app) {
 }
 
 bool ready(App& app) { return look(app) && app.bt_->ai.state.installed && !app.bt_->ai.state.outdated; }
-bool busy(const App& app) { return app.bt_->ai.busy >= 0 || app.bt_->ai.installing; }
+bool busy(const App& app) { return app.bt_->ai.busy >= 0 || app.bt_->ai.installing || (app.sg_ && app.sg_->polish.making); }
 Maker maker(App& app) {
     if (!look(app)) return Maker::Surge;
     const auto& m = app.bt_->ai;
@@ -727,7 +728,7 @@ void makerBox(App& app, const BeatRequest& asked) {
     } else {
         const double size = installGb(m);
         dimText("%s %s", says[who], m.state.outdated ? "Hay que actualizarla: la red ya bajada se aprovecha." : ("Se instala una vez: " + gb(size, 0) + ".").c_str());
-        if (ui::smallButton(m.state.outdated ? "Actualizarla" : "Instalarla")) app.openWindow(&app.showMusicAi_);
+        if (ui::smallButton(m.state.outdated ? "Actualizarla" : "Instalarla")) m.lean = false, app.openWindow(&app.showMusicAi_);
         ImGui::SetItemTooltip("%s", describe(app).c_str());
     }
     ImGui::Dummy(ImVec2(0, 3 * s));
@@ -772,7 +773,8 @@ std::string turned(App& app, bool was, int way, bool tell) {
     return way < 0 ? " El audio de la IA no puede hacer ese cambio: la vuelve a tocar." : " La IA la toca ya con el cambio.";
 }
 
-std::string waitsFor(const App& app) {
+std::string waitsFor(const App& app, bool voice) {
+    if (!voice && app.sg_ && songui::polishing(app)) return "acabe de repasar la voz";   // es la misma red: tampoco con el procesador
     if (app.voiceTrainingNow() || !app.vt_.busy.empty()) return "acabe el entrenamiento de la voz";
     if (app.bt_->ai.state.device != "cuda" || app.settings_.musicDevice == "cpu") return {};   // con el procesador caben las dos
     if (app.sg_ && (app.sg_->stage == SongUi::Stage::Singing || app.sg_->stage == SongUi::Stage::Mixing)) return "acabe de cantar";
@@ -781,6 +783,7 @@ std::string waitsFor(const App& app) {
 }
 void makeWay(App& app) {
     auto& m = app.bt_->ai;
+    songui::polishAside(app);
     if (m.busy < 0 || !onCard(app)) return;
     const BeatIdea* const d = m.busy ? app.bt_->find(m.busy) : nullptr;
     const AiState* const s = m.busy ? (d ? &d->ai : nullptr) : &m.song;
@@ -818,6 +821,7 @@ void play(App& app, int id, int freedom, int count, bool tell, bool alone) {
         auto& m = bt.ai;
         std::erase_if(m.waiting, [&](const auto& x) { return x.idea == a.idea; });
         m.waiting.push_back(a);
+        m.lean = false;   // para esto hace falta también la que compone
         if (tell) app.producerSay("Para eso falta instalar la IA de música. En su ventana dice qué se baja y si tu equipo va a ir bien; al terminar, la toca sola.", kYellow);
         if (m.installing || app.showMusicAi_) return;
         if (!alone) return app.openWindow(&app.showMusicAi_);
@@ -1115,7 +1119,7 @@ void window(App& app) {
         ImGui::TextWrapped("La IA de música toca tus instrumentales con sonido de producción. Es una red de varios gigas que necesita la memoria y la tarjeta de un PC, así que va en la app de Windows, no en el navegador.");
         return ImGui::End();
     }
-    ImGui::TextWrapped("Hace instrumentales: inventa la suya con lo que le pidas, o toca las que compone SURGE. Todo en tu PC: no se sube nada y no hay cuotas.");
+    ImGui::TextWrapped("Hace instrumentales: inventa la suya con lo que le pidas, o toca las que compone SURGE. Y repasa lo que canta tu voz entrenada, para que no suene a robot. Todo en tu PC: no se sube nada y no hay cuotas.");
     ImGui::Spacing();
     if (m.installing) {
         std::string text, line;
@@ -1173,7 +1177,7 @@ void window(App& app) {
             if (!m.state.has(x.key)) {
                 const std::string b = std::string("Bajar la red ") + (x.key == std::string("large") ? "grande" : "normal") + " (" + gb(x.gigabytes) + ")";
                 if (ImGui::Button(b.c_str(), ImVec2(0, tap(30 * s)))) install(app, {x.key}, true);
-                dimText("%s", x.about);
+                dimText("%s", app.sg_->polish.install && x.key == std::string("normal") ? "Es la que repasa la voz." : x.about);
             }
         if (!m.state.has(musicai::kPlanner)) {
             if (ImGui::Button(("Bajar la que compone (" + gb(musicai::kPlannerGb) + ")").c_str(), ImVec2(0, tap(30 * s)))) install(app, {musicai::kPlanner}, true);
@@ -1194,24 +1198,34 @@ void window(App& app) {
         checkPython(app);
         if (m.state.outdated) voiceui::status(false, kYellow, "La que hay es de otra versión de SURGE: hay que actualizarla. La red ya bajada se aprovecha.");
         voiceui::status(m.cuda == 1 && (m.cardGb > 5.5 || m.cardGb < 0.5), kYellow, describe(app));
+        bool& voice = app.sg_->polish.install;   // la ha traído aquí «Que suene más natural»
         const auto later = [&] {
-            if (sideButton("Ahora no, que las haga SURGE")) setMaker(app, Maker::Surge), app.showMusicAi_ = false;
+            if (voice) {
+                if (sideButton("Ahora no")) voice = m.lean = app.showMusicAi_ = false;
+            } else if (sideButton("Ahora no, que las haga SURGE")) setMaker(app, Maker::Surge), app.showMusicAi_ = false;
         };
+        const bool leave = voice || !m.waiting.empty() || maker(app) != Maker::Surge;
         if (m.pythonChecked && !voiceui::needs(m.python, m.pythonChecked)) {
-            if (!m.waiting.empty() || maker(app) != Maker::Surge) later();
+            if (leave) later();
             return ImGui::End();
         }
         voiceui::title("Qué se baja");
-        if ((m.cuda == 1 && m.cardGb > 9) || m.large) {
+        if (voice || m.lean) {
+            bool all = !m.lean;
+            if (checkbox(("También la que compone instrumentales (" + gb(musicai::kPlannerGb) + " más)").c_str(), &all)) m.lean = !all;
+            dimText("Para repasar la voz no hace falta. La puedes bajar cuando quieras.");
+        }
+        if (!m.lean && ((m.cuda == 1 && m.cardGb > 9) || m.large)) {
             int big = m.large ? 1 : 0;
             const char* const nets[] = {"Normal (6,3 GB)", "Grande (11,5 GB)"};
             if (segmented("cual", &big, nets, 2)) m.large = big == 1;
             dimText("%s", musicai::models()[size_t(big)].about);
         }
-        const musicai::Model& net = *musicai::findModel(m.large ? "large" : "normal");
-        const double packages = musicai::kPackagesGb[m.cuda == 1 ? 1 : 0], weights = net.gigabytes + musicai::kPlannerGb, free = double(freeDiskBytes(m.paths.root)) / 1e9;
+        const musicai::Model& net = *musicai::findModel(m.large && !m.lean ? "large" : "normal");
+        const double packages = musicai::kPackagesGb[m.cuda == 1 ? 1 : 0], weights = net.gigabytes + (m.lean ? 0 : musicai::kPlannerGb), free = double(freeDiskBytes(m.paths.root)) / 1e9;
         ImGui::Bullet();
-        ImGui::TextWrapped("ACE-Step 1.5: la red que toca (%s) y la que compone (%s), de la página de sus autores y con la huella de cada archivo comprobada.", gb(net.gigabytes).c_str(), gb(musicai::kPlannerGb).c_str());
+        if (m.lean) ImGui::TextWrapped("ACE-Step 1.5: la red que toca y canta (%s), de la página de sus autores y con la huella de cada archivo comprobada.", gb(net.gigabytes).c_str());
+        else ImGui::TextWrapped("ACE-Step 1.5: la red que toca (%s) y la que compone (%s), de la página de sus autores y con la huella de cada archivo comprobada.", gb(net.gigabytes).c_str(), gb(musicai::kPlannerGb).c_str());
         ImGui::Bullet();
         ImGui::TextWrapped("PyTorch%s y sus paquetes (unos %s), en versiones fijadas y con un Python propio que no toca el tuyo.", m.cuda == 1 ? " para tarjetas NVIDIA" : "", gb(packages).c_str());
         if (m.pythonChecked && !m.python.ok) {
@@ -1226,10 +1240,10 @@ void window(App& app) {
         const bool fits = free <= 0 || free > weights + packages * 2.2;
         if (!fits) voiceui::note(kYellow, "En ese disco quedan " + std::to_string(int(free)) + " GB y hacen falta unos " + std::to_string(int(std::ceil(weights + packages * 2.2))) + ".");
         ImGui::BeginDisabled(!m.pythonChecked || !fits);
-        if (primaryButton(((m.state.outdated ? "Actualizar (" : "Instalar (") + gb(weights + packages, 0) + ")").c_str(), ImVec2(190 * s, 36 * s))) install(app, {net.key, musicai::kPlanner}, false);
+        if (primaryButton(((m.state.outdated ? "Actualizar (" : "Instalar (") + gb(weights + packages, 0) + ")").c_str(), ImVec2(190 * s, 36 * s))) install(app, m.lean ? std::vector<std::string>{net.key} : std::vector<std::string>{net.key, musicai::kPlanner}, false);
         ImGui::EndDisabled();
         if (!m.pythonChecked) ImGui::SameLine(), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Buscando Python...");
-        else if (!m.waiting.empty() || maker(app) != Maker::Surge) {
+        else if (leave) {
             ImGui::SameLine(0, 10 * s);
             later();
         }

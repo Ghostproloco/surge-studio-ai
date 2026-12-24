@@ -2404,9 +2404,10 @@ void App::drawQuitConfirm() {
     if (std::exchange(askExportQuit_, false)) ImGui::OpenPopup("Todavía no ha acabado");
     centreNext(460);
     if (ImGui::BeginPopupModal("Todavía no ha acabado", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
-        const bool singing = songui::busy(*sg_), music = beatui::ai::busy(*this);
+        const bool singing = songui::busy(*sg_), music = beatui::ai::busy(*this), polishing = !singing && sg_->polish.making;
         ImGui::TextWrapped("%s", zipping_ ? "Se está haciendo el ZIP de la canción. Si sales ahora, no se termina." : export_.running ? "Se está exportando la canción. Si sales ahora, el archivo no se termina."
                                  : singing || !music ? "Está cantando la canción. Si sales ahora, lo que lleva cantado se pierde y habrá que pedírselo otra vez."
+                                 : polishing ? "La IA está repasando la voz. Si sales ahora, habrá que pedírselo otra vez. Lo que ya está cantado no se pierde."
                                  : bt_->ai.installing ? "Se está instalando la IA de música. Si sales ahora, la próxima vez sigue por donde iba."
                                                       : "La IA de música está tocando. Si sales ahora, esa versión se pierde y habrá que pedírsela otra vez.");
         double f = export_.running && export_.progress ? export_.progress->fraction.load() : 0;

@@ -12,7 +12,7 @@ Un solo intérprete, de reglas propias, al instante (menos de 1 ms por frase):
 | `lexicon.h` | Las palabras: verbos con lo que significan, nombres de las cosas y lo que el dictado escribe de otra manera. Solo datos. |
 | `language_words.cpp` | De letras a palabras: faltas («boz»), palabras pegadas («alavoz») o partidas («mas teriza»), verbos conjugados, números con letras. |
 | `language_read.cpp` | Parte la petición en trozos de una idea, sabe de qué pistas y de cuánto se habla, sigue la conversación y prueba las reglas en orden. |
-| `language_mix.cpp`, `language_voice.cpp`, `language_music.cpp`, `language_project.cpp` | Las reglas, por temas. |
+| `language_mix.cpp`, `language_voice.cpp`, `language_music.cpp`, `language_project.cpp`, `language_polish.cpp` | Las reglas, por temas. |
 | `language_talk.cpp` | El hilo: cuando una frase solo se entiende con lo de antes («pero más alegre», «con batería otra vez», «y la voz también»), una queja o un porqué en vez de una orden. |
 | `similar.cpp` | Cuando no lo entiende, lo más parecido que ya sabe hacer. |
 
@@ -36,7 +36,7 @@ Para que entienda una palabra nueva casi siempre basta con ponerla en su fila de
 
 Órdenes de la paleta. Las de mezcla y partes están en `ui/producer/producer_commands.cpp` y sus cuentas, en `services/producer/mix_moves.*` (funciones puras sobre `Project`):
 `fx.remove|bypass|nudge|set|copy`, `tone.shape|master`, `track.sidechain|instrument|nudge_volume|fill|select_clips`, `section.go|loop|gain|gain_all|solo|drop|restore|repeat|copy|halve|delete|ramp`,
-`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `project.rename|open_recent|folder|where`, `mixer.reset`, `producer.undo_all`, `vocal.parts_in|parts_level` (las voces recién creadas, solo en unas partes o a otro volumen), `take.choose|delete` (qué toma suena), `record.span` (grabar
+`song.cut|fade_in|fade_out|trim_start|trim_end`, `song.again|melody|rewrite|polish`, `project.speed|transpose|save_as|untitled`, `clip.move`, `track.repair|tune_key`, `project.rename|open_recent|folder|where`, `mixer.reset`, `producer.undo_all`, `vocal.parts_in|parts_level` (las voces recién creadas, solo en unas partes o a otro volumen), `take.choose|delete` (qué toma suena), `record.span` (grabar
 solo un trozo), `beat.fit_voice` (la base, lo que dura la voz), `voice.nudge` (la voz, una semicorchea antes o después), `producer.level|listen`, `view.theme|accent|size`.
 
 La ventana es `ui/producer/producer_panel.cpp` y sale también en la pantalla de inicio. Lo que solo mira o abre algo se hace al momento; lo demás se enseña antes. Varias cosas van en un

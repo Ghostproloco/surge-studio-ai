@@ -220,6 +220,9 @@ private:
     void bypass(const Strs& ids, const Strs& fx, bool off);
     bool lacksFx(const std::string& id, const std::string& fx) const;   // se sabe que esa pista no lo tiene
 
+    // ---- language_polish.cpp ----
+    bool polish(Clause& c);                                      // "que suene más natural", "pule la voz con la IA": la que ha cantado SURGE
+
     // ---- language_voice.cpp: la voz grabada ----
     bool voice(Clause& c);
     bool noise(Clause& c);

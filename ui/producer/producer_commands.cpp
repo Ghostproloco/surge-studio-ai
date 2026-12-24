@@ -974,6 +974,22 @@ void App::producerCommands() {
         r = on ? "Suena la versión de la IA; las pistas de SURGE, calladas debajo" : "Suenan los instrumentos de SURGE; la versión de la IA se queda callada";
         return true;
     }});
+    commands_.push_back({"song.polish", "Que la voz entrenada suene más natural: la IA la repasa, con la misma melodía, la misma letra y la misma voz", "otra | antes | repasada; opcional", [=, this](const std::string& a, std::string& r) {
+        if (platform::kIsWeb) return r = "La IA que repasa la voz va en el programa de Windows, no en el navegador", false;
+        if (!needProject(r)) return false;
+        songui::ready(*this);
+        const auto& x = sg_->polish;
+        if (project_.song.empty() || x.all == 0) return r = "Esto es para una canción que canta una voz entrenada, y aquí no hay ninguna cantada todavía", false;
+        if (a == "antes" || a == "repasada") {
+            if (x.state == song::PolishState::None) return r = "Esa voz aún no está repasada por la IA. Pídeme «que suene más natural»", false;
+            songui::polishSound(*this, a == "repasada");
+            return r = a == "antes" ? "Suena la de antes, sin repasar" : "Suena la repasada por la IA", true;
+        }
+        if (!producer_.stepping) openSong();   // desde el buscador: que se vea cómo va
+        songui::polish(*this, a == "otra", producer_.stepping);
+        r = x.making || x.asked ? "La IA repasa la voz. Te aviso cuando esté; mientras, puedes seguir" : x.install ? "Falta instalar la IA de música: en esa ventana dice qué se baja. Al terminar, la repasa sola" : "La voz ya va repasada";
+        return true;
+    }});
     commands_.push_back({"view.music_ai", "IA de música: instalarla y elegir cómo toca", "", [this](const std::string&, std::string& r) { return openWindow(&showMusicAi_), r = "Aquí la tienes", true; }});
 
     // ---- La voz y su base ----

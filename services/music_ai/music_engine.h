@@ -70,6 +70,7 @@ struct Order {
     std::string old;                 // la version que hay (WAV a 48 kHz), para rehacer solo un trozo
     double from = -1, to = -1;       // y ese trozo, en segundos
     bool write = false;              // desde cero, escribiendola antes con el planificador
+    std::string language;            // "es": en 'tags' va la letra que se canta, en ese idioma. Vacio: solo toca
 };
 Order orderFor(const beat::BeatPlan& plan, Stem stem = Stem::All);
 // Para que la invente con lo que se ha pedido: la compone entera el planificador (melodía, acordes, partes) y la otra red la toca. Hace falta tener las dos.
@@ -82,6 +83,11 @@ nlohmann::json makeRequest(const voice::Paths& p, const Order& o, const fs::path
 struct Made {
     std::string path;
     uint32_t seed = 0;
+    struct Verse {                   // con letra, y con la red normal: donde ha cantado cada verso y cuanto se ve (0..1). Si no lo ha cantado, casi nada
+        std::string text;
+        double from = 0, to = 0, seen = 0;
+    };
+    std::vector<Verse> verses;
 };
 bool parseMade(const nlohmann::json& result, std::vector<Made>& out);
 // Segundos que tardara, con lo que tardo la ultima vez en este equipo ('perSecond': segundos de calculo por segundo de musica; 0: no se sabe).

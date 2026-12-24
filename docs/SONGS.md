@@ -51,6 +51,15 @@ herramientas se descargan la primera vez (148 MB) y se comprueban con su huella.
 Si las instrumentales las hace la IA, al acabar la canción la red toca también su música, con las notas de SURGE: la melodía de la voz está escrita sobre esos acordes. Espera a que termine de cantar, porque las dos
 redes a la vez no caben en la tarjeta. Se cambia, se quita o se pide otra en «La música, tocada por la IA».
 
+### Que suene más natural (1.18)
+Con la canción cantada, «Que suene más natural (IA)» pasa la voz principal por la IA de música, que la canta otra vez encima para quitarle lo que suena a robot: misma melodía, misma letra y misma voz. «Repasarla con la IA: Sí»,
+en «Cómo canta», lo hace siempre que acaba de cantar.
+- **La de antes se queda**: «Oír sin repasar» y «Oír repasada» cambian al momento, en el mismo punto y al mismo volumen, y se deshace como lo demás.
+- **El verso que no mejora se queda como estaba.** En «Verso a verso» se ve cuáles están repasados, y al pasar por encima de uno que no, por qué.
+- Si luego se canta otra vez un verso, «Repasar lo que falta» repasa solo ese. Si se canta entera, o con otra voz, lo repasado de antes se va.
+- Coros, dobles y adornos no se tocan.
+- Hace falta la IA de música, y basta con la red que toca, sin la que compone. Sin tarjeta NVIDIA tarda varios minutos: lo dice antes y se puede seguir trabajando. Cómo funciona, en `MUSIC_AI.md`.
+
 ### A su manera (1.16)
 Al entrenar una voz se mide cómo canta esa persona (`ai/worker/surge_voice/manner.py`), en las mismas frases limpias con las que aprende: vibrato, paso de una nota a otra, cómo coge y suelta las notas, afinación,
 fuerza de cada sílaba, respiraciones, velocidad, registro y los dibujos por los que suele moverse. Va con la voz, en el manifiesto (`manner`), y se dice en palabras. Son cuentas: no guarda ninguna melodía.

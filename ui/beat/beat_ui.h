@@ -83,6 +83,7 @@ struct MusicAiUi {
     std::string error;
     int cuda = -1;                       // -1: segun la tarjeta que haya
     bool large = false, sureRemove = false;
+    bool lean = false;                   // solo para repasar la voz (ui/song/song_polish.cpp): basta la red que canta, sin la que compone
     std::string card;                    // la tarjeta NVIDIA que ve el sistema, y su memoria
     double cardGb = 0;
     bool old = false;          // es NVIDIA, pero de antes de las que admite el motor
@@ -206,7 +207,8 @@ int forget(App& app);                                                     // lo 
 // Tras un cambio de tono o de tempo en una cancion que era cosa de la IA ('was', de 'hers'): si su audio no ha podido ir detras (de menor a mayor), o la estaba
 // haciendo ('way', de 'forget'), la vuelve a tocar. Devuelve lo que hay que contar, o nada si sigue sonando.
 std::string turned(App& app, bool was, int way, bool tell);
-std::string waitsFor(const App& app);                                     // a que espera para ponerse, si la tarjeta esta con la voz: "acabe de cantar". Vacio: a nada
+// A que espera para ponerse, si la tarjeta esta con la voz: "acabe de cantar". Vacio: a nada. 'voice': lo pregunta quien repasa la voz, que va antes que la musica.
+std::string waitsFor(const App& app, bool voice = false);
 void makeWay(App& app);                                                   // la voz necesita la tarjeta: lo que este tocando se para y se vuelve a hacer detras
 void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)
 float rowHeight(App& app, const BeatIdea& d);                             // lo que ocupa bajo una idea

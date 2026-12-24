@@ -167,6 +167,13 @@ std::vector<Entry> buildCatalog() {
     const auto song = [](const ProducerContext& x) { return x.song; };
     const char* const noSong = "Esta canción no está hecha desde una letra: primero hay que crearla con song_create";
     add("song_sing", "Canta con la voz entrenada los versos que falten", {}, [=](const Args&, const ProducerContext& x) { return song(x) ? one("song.sing", "", "Cantar los versos que faltan con tu voz entrenada") : no(noSong); });
+    add("song_polish", "Que la voz entrenada de la canción suene más natural y menos a robot: la IA la repasa con la misma melodía y la misma letra", {optional(C("what", "otra = otra pasada; antes = oír la de antes; repasada = oír la repasada", {"repasar", "otra", "antes", "repasada"}))}, [=](const Args& a, const ProducerContext& x) {
+        const std::string what = a.text("what");
+        if (!song(x)) return no(noSong);
+        if (what == "antes") return one("song.polish", what, "Que suene la voz de antes, sin repasar");
+        if (what == "repasada") return one("song.polish", what, "Que suene la voz repasada por la IA");
+        return one("song.polish", what == "otra" ? what : "", "Que la IA repase la voz para que suene más natural");
+    });
     add("song_line", "Una parte o una línea de la canción: otra toma, otra melodía u otra letra", {text("where", "Verso 2 | Estribillo | Verso 1, línea 3 | «lo que dice»", 160), C("what", "toma = cantarla otra vez", {"toma", "melodia", "letra"}), optional(text("text", "La letra nueva, si what=letra", 2000, true))},
         [=](const Args& a, const ProducerContext& x) {
             const std::string where = a.text("where"), what = a.text("what");
