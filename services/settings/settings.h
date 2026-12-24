@@ -62,6 +62,7 @@ struct Settings {
     // Voice Lab 1.1: donde se calcula (ver services/voice/voice_compute.h).
     std::string voiceDevice = "auto";     // auto | cpu | cuda
     std::string voicePrecision = "auto";  // auto | fp32 | fp16 | bf16
+    std::string voiceSeparator = "best";  // con qué se saca la voz de una canción: best (dos redes, 1,8 GB) | light (HTDemucs, 80 MB)
     int voiceVramPercent = 90;            // maximo de VRAM para el motor (100 = sin limite)
     // IA de musica (ui/beat/beat_ai_panel.cpp). Va aparte de la de voz.
     std::string musicDevice = "auto";     // auto | cpu | cuda

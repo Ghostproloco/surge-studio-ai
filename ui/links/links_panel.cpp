@@ -93,8 +93,7 @@ void App::linksInstall(bool update) {
         bool ok = true;
         if (!update) {
             say("Preparando el entorno de Python", 0.05);
-            std::error_code e;
-            const voice::PythonFound py = known.ok || fs::exists(voice::envPython(paths), e) ? known : voice::findPython(runner, voiceEngineDirectory().parent_path());
+            const voice::PythonFound py = known.ok ? known : voice::findPython(runner, voiceEngineDirectory().parent_path());
             ok = voice::ensureEnv(paths, py, runner, line, &job.cancel, err);
             if (ok) {
                 const auto r = askWorker(paths, "links-check", json::object(), &job.cancel, 90 * 1000);
@@ -126,6 +125,7 @@ void App::linksInstall(bool update) {
         job.progress.store(1.0);
         return [this, ok, err, t]() {
             lt_.installing = false;
+            voiceRefreshInstall();   // va en el mismo Python: si hubo que hacerlo de nuevo, el motor de voz se ha ido con él
             if (t.known) lt_.now = t;
             lt_.error = ok || err == "Cancelado" ? std::string() : err;
             if (ok) toast("Listo: ya puedes traer audio desde enlaces.", kGreen, 6);
@@ -219,6 +219,7 @@ void App::linksCancel(LinksUi& lk, const std::string& id) {
         lk.stopAt = ImGui::GetTime();
     } else if (lk.stopAt < 0) {
         std::ofstream(pathFromUtf8(lk.stopFile), std::ios::app) << id << "\n";
+        lk.gone.insert(id);
     }
 }
 
@@ -261,6 +262,12 @@ void App::linksTick(LinksUi& lk) {
         if (ev.value("event", "") == "item" && ev.value("state", "") == "done" && lk.wantMp3) linksToMp3(lk, ev.value("id", ""));
     }
     if (lk.stopAt >= 0 && ImGui::GetTime() - lk.stopAt > 4 && lk.kill) lk.kill->store(true);
+    for (auto it = lk.gone.begin(); it != lk.gone.end();) {
+        const links::Link* l = lk.list.find(*it);
+        if (l && l->busy()) { ++it; continue; }
+        if (l && l->state == State::Cancelled) lk.list.remove(*it);
+        it = lk.gone.erase(it);
+    }
 }
 
 void App::linksTake(LinksUi& lk) {

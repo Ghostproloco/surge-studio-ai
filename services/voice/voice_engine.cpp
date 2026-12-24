@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <deque>
 #include <system_error>
+#include <thread>
 
 namespace surge::voice {
 
@@ -179,10 +181,28 @@ InstallState readInstallState(const Paths& p) {
     return st;
 }
 
+constexpr int kNoBasePython = 103;    // lo que contesta el Python de un entorno cuando el que se uso para hacerlo ya no esta
+constexpr int kSecondLookMs = 3000;
+
 bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, const LineSink& onLine,
                const std::atomic<bool>* cancel, std::string& error) {
     std::error_code ec;
-    if (fs::exists(envPython(p), ec)) return true;
+    if (fs::exists(envPython(p), ec)) {
+        // Si SURGE se cerro mientras se creaba, queda un Python sin pip; y si se hizo con uno que luego se desinstalo, ya no arranca. Con eso
+        // no se puede instalar nada: se hace de nuevo.
+        for (int turn = 0; turn < 2; ++turn) {
+            int code = -1;
+            const bool ran = run({pathToUtf8(envPython(p)), "-m", "pip", "--version"}, [](const std::string&) {}, cancel, code, 60 * 1000);
+            if (ran && code == 0) return true;
+            if (cancel && cancel->load()) return error = "Cancelado", false;
+            if (ran && code == -1) return true;   // no ha contestado en un minuto: el ordenador va cargado, y no es motivo para borrar un motor de varios GB
+            if (ran && code == kNoBasePython) break;
+            if (turn == 0) std::this_thread::sleep_for(std::chrono::milliseconds(kSecondLookMs));   // un tropiezo (el antivirus, sin memoria) no es un motor roto
+        }
+        if (!py.usable()) return error = py.error.empty() ? "El Python del motor no funciona." : py.error, false;   // sin con que rehacerlo, no se borra
+        fs::remove(p.marker(), ec);   // con el se van sus paquetes: que no diga que sigue instalado
+        fs::remove_all(p.env, ec);
+    }
     std::vector<std::string> args = py.cmd;
     if (!py.ok) {
         fs::path exe;
@@ -200,6 +220,7 @@ bool ensureEnv(const Paths& p, const PythonFound& py, const ProcessRunner& run, 
     }, cancel, code, 10 * 60 * 1000);
     if (ran && code == 0 && fs::exists(envPython(p), ec)) return true;
     error = (cancel && cancel->load()) ? "Cancelado" : "No se pudo crear el entorno de Python. " + last;
+    fs::remove_all(p.env, ec);  // a medias no sirve, y la proxima vez pareceria que ya esta
     return false;
 }
 
@@ -286,9 +307,9 @@ bool installEngine(const Paths& p, const PythonFound& py, const ProcessRunner& r
             if (onStep) onStep(step, text, frac, line);
         };
     };
-    // 1. Entorno virtual.
-    if (!fs::exists(envPython(p), ec)) {
-        const std::string t = "Creando el entorno de Python aislado";
+    // 1. Entorno virtual. Si ya lo hay, se mira que funcione: con uno roto, «Instalar» y «Reparar» fallaban siempre.
+    {
+        const std::string t = fs::exists(envPython(p), ec) ? "Comprobando el entorno de Python" : "Creando el entorno de Python aislado";
         if (onStep) onStep(1, t, 0.0, "");
         if (!ensureEnv(p, py, run, keepLast(1, t, 0.0), cancel, error)) return false;
     }
@@ -539,6 +560,13 @@ bool stemsModelPresent(const Paths& p) {
     return fs::is_regular_file(f, ec) && (long long)fs::file_size(f, ec) == kStemsModelBytes;
 }
 
+bool vocalsModelsPresent(const Paths& p) {
+    std::error_code ec;
+    return std::all_of(std::begin(kVocalsFiles), std::end(kVocalsFiles), [&](const char* f) {
+        return fs::is_regular_file(stemsModelDir(p) / f, ec) && fs::is_regular_file(stemsModelDir(p) / (std::string(f) + ".json"), ec);
+    });
+}
+
 json makeSeparateRequest(const Paths& p, const std::string& input, const std::string& outDir,
                          const std::string& baseName, bool twoStems) {
     return {{"input", input},
@@ -546,6 +574,7 @@ json makeSeparateRequest(const Paths& p, const std::string& input, const std::st
             {"base_name", baseName.empty() ? std::string("Pista") : baseName},
             {"mode", twoStems ? "2" : "4"},
             {"model_dir", pathToUtf8(stemsModelDir(p))},
+            {"separator", twoStems && vocalsModelsPresent(p) ? "best" : "light"},  // solo sabe voz y lo demás, pero mucho más limpias
             {"device", "auto"}};
 }
 

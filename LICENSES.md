@@ -153,6 +153,13 @@ distribuidoras (DistroKid, Spotify...) preguntan si una canción lleva IA: hay q
   más 800 canciones adicionales). Por eso la app lo avisa antes de descargar y recomienda comprobar los
   derechos antes de publicar o vender música hecha con pistas separadas. Decisión pendiente del propietario:
   mantener la descarga opcional con aviso (actual) o buscar un modelo con licencia comercial clara.
+- **Voz limpia para entrenar (1.15)**: dos redes Mel-Band RoFormer que **tampoco van en el programa ni en el repositorio**. Se bajan de Hugging Face, de
+  la página de sus autores, a una revisión y con una huella SHA-256 fijadas (`ai/worker/surge_voice/roformer.py`), solo si la persona las elige después de leer
+  qué son y cuánto ocupan:
+  - `KimberleyJSN/melbandroformer` (revisión `ac9b061`), de Kimberley Jensen: separa la voz. Licencia **MIT**.
+  - `anvuew/dereverb_mel_band_roformer` (revisión `cef05ad`), de anvuew: quita reverb, ecos y voces de los lados. Es un ajuste de la anterior. Licencia
+    **GPL-3.0**: se puede usar para lo que sea; obliga a quien reparta esos pesos, y SURGE no los reparte.
+  - La red está escrita aquí a partir del artículo de W.-T. Lu, J.-C. Wang y M. Won (2023) y de la disposición de capas de `lucidrains/BS-RoFormer` (**MIT**).
 - Prueba de calidad: se usó habla de LibriSpeech (CC BY 4.0) descargada solo en el entorno de pruebas; no
   está en el repositorio ni en el programa.
 

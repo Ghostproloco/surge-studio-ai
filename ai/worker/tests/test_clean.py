@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # con mas hilos, las matrices pequenas van mucho mas lentas
 
@@ -307,6 +308,36 @@ class FuenteTest(Temporal):
         self.assertEqual((len(y), len(acomp), info["separated"]), (SR * 20, 400, True))
         ref = v[SR * 3 : SR * 23]
         self.assertGreater(sa.si_sdr(y, ref), sa.si_sdr(x.mean(axis=0)[SR * 3 : SR * 23], ref) + 15)
+
+    def test_con_el_separador_bueno_se_queda_solo_la_voz_del_centro(self):
+        """El bueno trabaja en estereo hasta el final y hace el solo lo del eco: ni se le devuelve el resto ni se pasa la prediccion lineal."""
+        r = np.random.RandomState(0)
+        voz = sa.voz(12, SR, tono=195, semilla=1)[0]
+        lados = r.normal(size=len(voz)).astype(np.float32) * 0.02
+        pasos = []
+
+        class Bueno:
+            def separate(self, x, sr):
+                pasos.append("voz")
+                v = np.stack([voz + lados, voz - lados])[:, : x.shape[1]]
+                return {"vocals": v, "other": x - v}
+
+            def dry(self, v, sr):
+                pasos.append(("seca", v.shape))
+                return np.repeat(v.mean(axis=0, keepdims=True), 2, axis=0)
+
+        x = np.stack([voz + lados, voz - lados]) + 0.05 * r.normal(size=(2, len(voz))).astype(np.float32)
+        plan = {"separate": "where", "noise": "no", "echo": True, "hum": None}
+        with mock.patch.object(clean, "reduce_echo", side_effect=AssertionError("sobra")), mock.patch.object(clean, "merge_voice", side_effect=AssertionError("sobra")):
+            y, info, musica = clean.clean_block(x.astype(np.float32), SR, plan, separator=Bueno())
+            self.assertEqual(pasos, ["voz", ("seca", x.shape)])
+            self.assertTrue(info["separated"] and info["dry"])
+            self.assertLess(np.abs(y - voz).max(), 1e-4)
+            self.assertGreater(musica.mean(), 0)
+            # Sin musica pero con eco de habitacion tambien sirve: solo la segunda red.
+            pasos.clear()
+            _, info, musica = clean.clean_block(x.astype(np.float32), SR, plan, separator=Bueno(), separate=False)
+            self.assertEqual((pasos, info["separated"], info["dry"], musica), ([("seca", x.shape)], False, True, None))
 
     def test_no_carga_el_archivo_entero(self):
         """Un audio de 20 minutos: nunca se piden mas de 70 s de una vez."""

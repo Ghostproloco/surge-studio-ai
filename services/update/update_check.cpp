@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "json.hpp"
+#include "surge_version.h"
 
 #ifdef _WIN32
 #include <windows.h>

@@ -1,6 +1,30 @@
 # Cambios
 
-## 1.14.1-alpha.1 (en desarrollo)
+## 1.15.0-alpha.1 (en desarrollo)
+La voz entrenada, mucho más limpia.
+
+### La voz
+- **Saca la voz de las canciones mucho más limpia.** Antes quitaba la música, pero dejaba dentro la reverb, los ecos, los dobles y los coros, y la voz entrenada los aprendía. Ahora se queda solo con la voz principal.
+  Medido con canciones de voz conocida, el error baja casi a la mitad y no se pierden agudos. Son 1,8 GB que se bajan una vez, gratis; si prefieres no bajarlos, sigue la de siempre.
+- Si ya tenías una voz terminada, al darle a «Añadir audio y mejorarla» se vuelve a limpiar con lo nuevo y se entrena otra vez. La de antes se guarda.
+- **En un ordenador rápido la voz da más vueltas**, hasta dos veces y media las de antes, porque ahí son minutos. Para solo cuando deja de mejorar y se queda con la mejor, así que no se estropea por entrenar de más.
+- **En canciones ya no se tiran las voces pequeñas.** Al decir «todas son suyas», las que no cabían en la lista se daban por otra persona: en una prueba se perdían tres cuartas partes de la voz.
+- Un podcast con una música floja de fondo ya no se trata como canciones, con las voces de todos marcadas.
+- De una canción con el máster muy fuerte se aprovecha mucha más voz: lo recortado suele ser el bombo.
+- **Una voz a medias, o ya terminada, que se hizo con la limpieza de antes lo dice**, y eliges: acabarla como estaba o empezar otra vez con la nueva.
+- «Prefiero empezar otra vez» ya no se olvida si pausas, cierras el programa o sale una pregunta por medio. Al seguir volvía la voz que habías descartado.
+- **Quien quitas se queda quitado.** Lo que contestas sobre quién canta se recuerda por el sitio de la canción, aunque se limpie otra vez o añadas más. Antes podía volver a entrar una colaboración sin avisar.
+- Una voz sola, sin música, pero con reverb o dobles también pasa por la limpieza nueva.
+- Si la tarjeta se queda un momento sin memoria, se vuelve a ella en cuanto hay sitio. Con el procesador, si iba para más vueltas, lo dice y se pueden terminar luego con la tarjeta.
+- El motor de voz se arregla solo si su Python se ha roto. «Instalar» y «Reparar» fallaban siempre.
+- Si otro programa (el antivirus, OneDrive) tiene cogido un archivo del entrenamiento, se insiste y, si no hay forma, se dice. Antes podía empezar de cero o dejar fuera una canción sin avisar.
+- Con «Rápida» ya no se para a preguntar cuando sobra voz, y si la tarjeta gráfica falla a mitad dice qué hacer.
+- «Separar pistas» usa el separador nuevo para «Voz y acompañamiento», si ya lo tienes puesto.
+
+### IA de música
+- Al cambiar entre «SURGE» e «IA» la canción sigue en el mismo punto. Saltaba un poco, y más cuanto más avanzada iba.
+
+## 1.14.1-alpha.1 – 24-12-2026 (instalador de prueba)
 Entrenar una voz, sin sustos.
 
 - **Un entrenamiento a medias no se tira nunca sin preguntar.** Si una canción no bajó la primera vez, o añadías otra, o subías la calidad, al darle a «Seguir entrenando» podía borrarse todo lo hecho y empezar de

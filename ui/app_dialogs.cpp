@@ -31,6 +31,7 @@
 #include "ui/timeline/sections_band.h"
 #include "ui/voice_lab/voice_ui.h"
 #include "json.hpp"
+#include "surge_version.h"
 
 namespace surge {
 

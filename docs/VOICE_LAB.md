@@ -287,6 +287,8 @@ Pestaña **Entrenar** (la de siempre sigue en «Manual»). Orden `auto` del trab
 3. **Elegir**: corta en frases, les pone nota, separa a las personas por el sonido de su voz y se queda con las mejores de quien toca.
 4. **Preparar, entrenar y guardar** la voz en «Mis voces».
 
+Las vueltas son para el procesador; si un paso tarda menos de medio segundo se multiplican, hasta 2,5 veces (1.15).
+
 | Calidad | Voz limpia que busca | Vueltas como mucho |
 |---|---|---|
 | Rápida | 5 min | 40 |
@@ -297,9 +299,24 @@ Pestaña **Entrenar** (la de siempre sigue en «Manual»). Orden `auto` del trab
 - **Pregunta** solo si hay varias personas, si falta voz (menos de 3 minutos) o si hay que bajar el separador (esto, antes de empezar).
 - **Hay música** si lo que queda al quitar la voz tiene notas o lleva pulso (1.14): con trap y reggaetón, casi todo batería, las notas no bastan. Medido con el
   separador de verdad: ritmos, 0,7 a 0,9; tráfico, lluvia, aplausos, teclado o gente, hasta 0,45; el corte está en 0,5.
+- **Voz limpia de verdad** (1.15, `surge_voice/roformer.py`): una red separa la voz de la música y otra deja solo la principal, sin reverb, ecos, dobles ni coros.
+  Son 1,8 GB que se bajan una vez. Es lo que se propone siempre; la ligera (HTDemucs, 80 MB) queda para quien no quiera bajarlo o tenga prisa con el procesador.
+  Medido en 6 canciones hechas para la prueba (voz seca conocida, dobles a los lados, reverb, eco, máster y sonido comprimido a 128 kbps):
+
+  | | Ligera | Nueva |
+  |---|---|---|
+  | Error frente a la voz original, en lo que se oye | 2,91 dB | 1,57 dB |
+  | ... en los agudos (más de 5 kHz) | 0,90 dB | 0,71 dB |
+  | Voz frente a todo lo que sobra (SDR) | 10,5 dB | 15,0 dB |
+
+  De lo que quita la segunda red se deja una décima parte: no se oye, y evita los agujeros de silencio digital que hace en los agudos. Con el procesador, cada
+  red tarda unas dos veces lo que dura el audio en 4 núcleos; con una tarjeta tiene que ser mucho menos, pero no se ha medido.
 - **Con canciones** (1.14) la nota de cada frase cuenta con lo normal en una mezcla: música tan fuerte como la voz, reverb y dobles restan menos que en una
   entrevista, y va primero lo más limpio. Las frases de un mismo cantante salen en varios grupos según el tono y la mezcla, y no hay forma de distinguir eso de una
   colaboración: se limpia todo lo que haga falta, se pregunta una sola vez y vienen todos marcados, para quitar los que no sean.
+- **Los grupos pequeños también cuentan** (1.15). Se enseñan los que hagan falta para oír el 90 % de la voz, doce como mucho. Los demás van con el que más se les parece por
+  timbre y tono: si no se quita ninguno, todos entran. Antes, lo que no llegaba al 8 % se daba por otra persona. En cinco canciones de prueba con un solo cantante eso dejaba 43 s de
+  los 180 que servían.
 - Se puede pausar, cerrar el programa y seguir otro día; añadir o quitar audios y cambiar la calidad. Solo se repite lo que cambia.
 - **Una voz ya terminada** se puede mejorar en la misma carpeta:
 

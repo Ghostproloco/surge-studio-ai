@@ -281,10 +281,10 @@ bool runProcessStreaming(const std::vector<std::string>& args, const std::functi
             std::string line = pending.substr(0, pos);
             if (!line.empty() && line.back() == '\r') line.pop_back();
             pending.erase(0, pos + 1);
-            onLine(line);
+            if (onLine) onLine(line);
         }
         if (all && !pending.empty()) {
-            onLine(pending);
+            if (onLine) onLine(pending);
             pending.clear();
         }
     };
@@ -534,10 +534,10 @@ bool runProcessStreaming(const std::vector<std::string>& args, const std::functi
             std::string line = pending.substr(0, pos);
             if (!line.empty() && line.back() == '\r') line.pop_back();
             pending.erase(0, pos + 1);
-            onLine(line);
+            if (onLine) onLine(line);
         }
         if (all && !pending.empty()) {
-            onLine(pending);
+            if (onLine) onLine(pending);
             pending.clear();
         }
     };

@@ -745,27 +745,35 @@ def cmd_separate(req):
 
     from surge_voice.audio_io import read_wav, write_wav_float
     from surge_voice.safe_load import sha256_file
+    from surge_voice import roformer
     from surge_voice.stems import MODELS, STEM_NAMES, load_model, separate
 
-    spec = MODELS["htdemucs"]
-    if len(str(spec.get("sha256", ""))) != 64 or int(spec.get("size", 0)) <= 0:
-        raise RuntimeError("El modelo de separación no tiene huella fijada en esta versión")
-    os.makedirs(req["model_dir"], exist_ok=True)
-    path = os.path.join(req["model_dir"], spec["file"])
-    if not (os.path.isfile(path) and os.path.getsize(path) == spec["size"] and sha256_file(path) == spec["sha256"]):
-        download(spec["url"], path, spec["size"], spec["sha256"], "modelo de separación (HTDemucs)", 0.0, 0.25)
+    # Para voz y acompañamiento, el separador bueno si ya esta bajado: lo trae entrenar una voz.
+    best = req.get("mode") == "2" and req.get("separator") == "best" and roformer.ready(req["model_dir"], "voz")
+    if not best:
+        spec = MODELS["htdemucs"]
+        if len(str(spec.get("sha256", ""))) != 64 or int(spec.get("size", 0)) <= 0:
+            raise RuntimeError("El modelo de separación no tiene huella fijada en esta versión")
+        os.makedirs(req["model_dir"], exist_ok=True)
+        path = os.path.join(req["model_dir"], spec["file"])
+        if not (os.path.isfile(path) and os.path.getsize(path) == spec["size"] and sha256_file(path) == spec["sha256"]):
+            download(spec["url"], path, spec["size"], spec["sha256"], "modelo de separación (HTDemucs)", 0.0, 0.25)
     progress("Cargando el modelo", 0.26)
     device = pick_device(req.get("device", "auto"))
     torch.set_num_threads(max(1, min(8, os.cpu_count() or 1)))
-    model = load_model(path, spec["sha256"])
+    model = roformer.load(req["model_dir"], "voz") if best else load_model(path, spec["sha256"])
     x, sr = read_wav(req["input"])
     wav = np.ascontiguousarray(x.T)
     progress("Separando", 0.3)
     apply_gpu_limits(req, device)
 
     def run_on(dev):
-        return separate(model, wav, sr, device=dev,
-                        progress=lambda f: progress("Separando (%d %%)" % int(f * 100), 0.3 + 0.65 * f))
+        told = lambda f: progress("Separando (%d %%)" % int(f * 100), 0.3 + 0.65 * f)
+        if best:
+            voc = roformer.separate(model, wav, sr, device=dev, progress=told)
+            voc = voc if len(wav) == 2 else voc.mean(axis=0, keepdims=True)
+            return {"vocals": voc, "other": wav - voc}  # las dos partes suman exactamente la cancion
+        return separate(model, wav, sr, device=dev, progress=told)
 
     try:
         stems = run_on(device)
@@ -797,7 +805,7 @@ def cmd_separate(req):
         write_wav_float(f, y.T, sr)
         out.append({"stem": key, "label": label, "path": f, "peak": float(np.abs(y).max()) if y.size else 0.0})
     progress("Listo", 1.0)
-    emit(event="result", stems=out, device=device, model="htdemucs", samplerate=sr)
+    emit(event="result", stems=out, device=device, model="roformer" if best else "htdemucs", samplerate=sr)
 
 
 COMMANDS = {"hw": cmd_hw, "check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "pitch": cmd_pitch,

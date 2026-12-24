@@ -13,6 +13,7 @@ No importa numpy ni torch hasta que hace falta: asi se puede limitar antes el
 numero de hilos.
 """
 import contextlib
+import errno
 import gc
 import inspect
 import json
@@ -54,6 +55,23 @@ class _Separator:
         return self.tools.separate(x, sr, self.progress)
 
 
+class _BestSeparator(_Separator):
+    """El bueno: ademas de la voz, sabe dejar solo la principal (clean.can_dry)."""
+
+    def separate(self, x, sr):
+        voc = self.tools.roformer("voz", x, sr, self._half(0.0))
+        return {"vocals": voc if len(x) == 2 else voc.mean(axis=0, keepdims=True), "other": x - (voc if len(x) == 2 else voc.mean(axis=0, keepdims=True))}
+
+    def dry(self, x, sr):
+        # Se deja una decima parte de lo que quita (20 dB menos): no se oye, y tapa los agujeros de silencio digital que la red hace en
+        # los agudos. Medido con canciones de voz conocida: error 1,57 dB en vez de 1,63 (y 2,91 con el separador ligero).
+        y = self.tools.roformer("seca", x, sr, self._half(0.5))
+        return y + 0.1 * (x - y)
+
+    def _half(self, start):  # son dos pasadas y una sola barra
+        return (lambda v: self.progress(start + 0.5 * v)) if self.progress else None
+
+
 class WorkerTools:
     """Lo que la voz automatica necesita: modelos, medidas de tiempo, dataset, entrenar y exportar."""
 
@@ -65,7 +83,9 @@ class WorkerTools:
         self.sr_name = str(req.get("sample_rate") or "40k")
         self.natural = req.get("mode", "natural") != "classic"  # el mismo ajuste que ya entienden dataset y train
         self._device = self._batch = self._model = None
-        self._stems_ok = self.stems_ready()
+        self._no_room = {}  # lo que no ha cabido en la tarjeta y cuando: se vuelve a intentar al rato, por si ya hay sitio
+        self._best = self._stems_ok = self._vram = None  # se miran cuando hacen falta: antes no se puede importar torch
+        self._nets = {}
         self._out = worker.emit  # la salida de verdad: dentro de _Link, worker.emit es otra cosa
         self._lock = threading.Lock()
 
@@ -113,8 +133,10 @@ class WorkerTools:
             self._batch = min(4, info.get("recommended_batch") or 4)
         return self._batch
 
-    def _try_gpu(self, run):
-        """Sin memoria en la GPU: un unico reintento en la CPU, avisando."""
+    def _try_gpu(self, run, what=None):
+        """Sin memoria en la GPU: un unico reintento en la CPU, avisando. 'what': para que en el minuto siguiente vaya directo."""
+        if time.monotonic() - self._no_room.get(what, -1e9) < 60.0:
+            return run("cpu")
         try:
             return run(self.device)
         except Exception as e:  # noqa: BLE001
@@ -122,17 +144,45 @@ class WorkerTools:
                 raise
             import torch
 
+            told = what in self._no_room
+            if what:
+                self._no_room[what] = time.monotonic()
             self.release()
             torch.cuda.empty_cache()
-            self.emit(event="notice", message="La tarjeta gráfica se quedó sin memoria: este paso se hace con el procesador, más despacio.")
+            if not told:
+                self.emit(event="notice", message="La tarjeta gráfica se quedó sin memoria: este paso se hace con el procesador, más despacio. Si la está usando otro programa, ciérralo.")
             return run("cpu")
 
     def release(self):
         """Suelta el modelo de separacion: el entrenamiento necesita esa memoria."""
         self._model = None
+        self._nets = {}
         gc.collect()
 
     # ------------------------------------------------------------ modelos
+    @property
+    def best(self):
+        if self._best is None:
+            self._best = self._wants_best()
+        return self._best
+
+    def _wants_best(self):
+        """Que separador toca: el bueno (dos redes, casi 2 GB) o el ligero (HTDemucs, 80 MB). Lo elige la persona; si no ha dicho nada, el
+        bueno cuando ya esta puesto o hay tarjeta. Con el procesador tarda bastante mas, y eso lo decide quien espera."""
+        from . import roformer
+
+        said = str(self.req.get("separator") or "")
+        if said in ("best", "light") or not self.stems_dir:
+            return said == "best"
+        if all(roformer.ready(self.stems_dir, n) for n in roformer.MODELS):
+            return True
+        s, path = self._spec()
+        return not (os.path.isfile(path) and os.path.getsize(path) == s["size"]) and self.device == "cuda"
+
+    def separator_name(self):
+        """Lo limpiado con uno no vale para el otro: va apuntado con cada audio."""
+        return "roformer" if self.best else "htdemucs"
+
     def check_ready(self):
         if not self.base or not self.w.base_status(self.base)["ready"]:
             raise ValueError("Falta el motor de voz. Instálalo en Voice Lab y vuelve a intentarlo.")
@@ -148,13 +198,27 @@ class WorkerTools:
     def stems_ready(self):
         if not self.stems_dir:
             return False
+        if self.best:
+            from . import roformer
+
+            return all(roformer.ready(self.stems_dir, n) for n in roformer.MODELS)
         s, path = self._spec()
         return os.path.isfile(path) and os.path.getsize(path) == s["size"]
 
+    def _stems_bytes(self):
+        if not self.best:
+            return self._spec()[0]["size"]
+        from . import roformer
+
+        return sum(m["size"] for n, m in roformer.MODELS.items() if not self.stems_dir or not roformer.ready(self.stems_dir, n))
+
     def stems_mb(self):
-        return self._spec()[0]["size"] >> 20
+        return self._stems_bytes() >> 20
 
     def stems_notice(self):
+        if self.best:
+            return ("Para sacar la voz de tus canciones hay que bajar una sola vez %s GB de la página de sus autores (Hugging Face): lo que separa la voz "
+                    "(licencia MIT) y lo que le quita la reverb y los dobles (GPL-3.0). Tu audio no sale de este ordenador." % ("%.1f" % (self._stems_bytes() / 1e9)).replace(".", ","))
         return ("Para quitar la música de tus canciones hay que bajar una sola vez lo que separa la voz (HTDemucs, unos %d MB, de su servidor "
                 "oficial). Tu audio no sale de este ordenador. Su código es libre (MIT); su autor avisa de que la licencia del modelo no está "
                 "clara del todo." % self.stems_mb())
@@ -163,6 +227,8 @@ class WorkerTools:
         self._stems_ok = bool(self.stems_dir)
 
     def can_separate(self):
+        if self._stems_ok is None:
+            self._stems_ok = self.stems_ready()
         return self._stems_ok
 
     def _pretrained_missing(self):
@@ -176,8 +242,8 @@ class WorkerTools:
                 out.append(size)
         return out
 
-    def download_bytes(self):
-        return sum(self._pretrained_missing()) + (0 if self.stems_ready() or not self.stems_dir else self._spec()[0]["size"])
+    def download_bytes(self, stems=True):
+        return sum(self._pretrained_missing()) + (0 if not stems or not self.stems_dir or self.stems_ready() else self._stems_bytes() * (1.6 if self.best else 1.0))
 
     def fetch(self, say, with_stems):
         """Baja lo que falte antes de empezar: mejor fallar en el primer minuto que tras horas de limpieza."""
@@ -187,7 +253,9 @@ class WorkerTools:
                 say(ev["stage"] + ".", ev["value"])
 
         try:
-            if with_stems and not self.stems_ready():
+            if with_stems and not self.stems_ready() and self.best:
+                self._fetch_best(say)
+            elif with_stems and not self.stems_ready():
                 s, path = self._spec()
                 os.makedirs(self.stems_dir, exist_ok=True)
                 with _Link(self.w, on):
@@ -198,9 +266,68 @@ class WorkerTools:
         except OSError as e:
             raise ValueError("No se pudo descargar lo que falta para entrenar. Revisa la conexión a internet y vuelve a intentarlo.") from e
 
+    def _fetch_best(self, say):
+        from . import roformer
+        from .autobase import UserError
+        from .commands_sing import fetch
+
+        missing = [n for n in roformer.MODELS if not roformer.ready(self.stems_dir, n)]
+        for i, n in enumerate(missing):
+            m, orig = roformer.MODELS[n], os.path.join(self.stems_dir, n + ".descarga")
+
+            def told(have, why="", i=i, m=m):
+                v = 0.3 * (i + 0.95 * have / m["size"]) / len(missing)
+                say(why + "." if why else "Descargando %s (%d de %d MB)." % (m["label"], have >> 20, m["size"] >> 20), v)
+
+            if not (os.path.isfile(orig) and os.path.getsize(orig) == m["size"]):
+                fetch(m["url"], orig, m["size"], m["sha256"], told, m["label"])
+            say("Preparando %s." % m["label"], 0.3 * (i + 0.97) / len(missing))
+            try:
+                roformer.prepare(orig, self.stems_dir, n)
+            except OSError as e:  # lo descargado esta bien y se queda: no hay que bajarlo otra vez
+                if e.errno == errno.ENOSPC:
+                    raise UserError("No queda sitio en el disco para %s. Libera 1 GB y dale a seguir: lo descargado no se pierde." % m["label"]) from e
+                raise UserError("No se ha podido guardar %s: otro programa no deja. Dale a seguir en un momento: lo descargado no se pierde." % m["label"]) from e
+            except ValueError:
+                with contextlib.suppress(OSError):
+                    os.remove(orig)
+                raise
+            with contextlib.suppress(OSError):
+                os.remove(orig)
+
     # ------------------------------------------------------------ separar
     def separator(self, progress=None):
-        return _Separator(self, progress) if self._stems_ok else None
+        return (_BestSeparator if self.best else _Separator)(self, progress) if self.can_separate() else None
+
+    def _load_net(self, name):
+        from . import roformer
+        from .autobase import EngineError, no_memory
+
+        if name not in self._nets:
+            try:
+                self._nets[name] = roformer.load(self.stems_dir, name)
+            except Exception as e:  # noqa: BLE001
+                if no_memory(e):  # el archivo esta bien
+                    raise
+                if isinstance(e, OSError) and not isinstance(e, FileNotFoundError):
+                    raise EngineError("No se puede abrir %s: otro programa lo tiene cogido. Dale a seguir en un momento." % roformer.MODELS[name]["label"]) from e
+                with contextlib.suppress(OSError):  # la proxima vez se vuelve a bajar
+                    os.remove(roformer.path_of(self.stems_dir, name))
+                raise EngineError("No se puede abrir %s. Vuelve a empezar para descargarlo otra vez." % roformer.MODELS[name]["label"]) from e
+        return self._nets[name]
+
+    def roformer(self, name, x, sr, progress=None):
+        """Una de las dos redes. En una tarjeta con poca memoria solo esta la que se usa."""
+        from . import roformer
+
+        net = self._load_net(name)
+        y = self._try_gpu(lambda dev: roformer.separate(net, x, sr, device=dev, progress=progress), "roformer")
+        if self.device == "cuda":
+            if self._vram is None:
+                self._vram = self.w.gpu_info().get("vram_total_mb") or 0
+            if self._vram < 6000:
+                net.to("cpu")
+        return y
 
     def _load_stems(self):
         from . import stems
@@ -235,6 +362,10 @@ class WorkerTools:
         import numpy as np
 
         x = np.random.RandomState(1).standard_normal((2, 4 * 44100)).astype(np.float32) * 0.05
+        if self.best:  # dos redes, y cada trozo suyo adelanta 6 s
+            for n in ("voz", "seca"):
+                self._load_net(n)
+            return self._timed(lambda: (self.roformer("voz", x, 44100), self.roformer("seca", x, 44100))) * 5.85 / 6.0
         self._load_stems()  # cargar el modelo no cuenta como separar
         return self._timed(lambda: self.separate(x, 44100))
 
@@ -278,6 +409,8 @@ class WorkerTools:
 
         trainer.free_memory()
         self._device = self.req["device"] = "cpu"
+        if self.req.get("precision") == "fp16":  # solo la admiten las tarjetas: sin esto, seguir fallaba cada vez
+            self.req["precision"] = "fp32"
         self.emit(event="notice", message="Tu tarjeta gráfica no tiene memoria para entrenar una voz: se usa el procesador, que tarda bastante más.")
         return self._time_training(batch, sr_name)
 

@@ -163,15 +163,33 @@ void App::voiceStartInstall() {
                 if (!after.empty()) vl_.wantTab = after;
             } else {
                 vl_.installError = err;
-                toast(err == "Cancelado" ? "Instalación cancelada" : goOn ? "No se pudo poner el motor de tu NVIDIA. Sigo con el de antes." : "No se pudo instalar el motor de voz", kYellow, 8);
+                toast(err == "Cancelado" ? "Instalación cancelada" : goOn && vl_.install.installed ? "No se pudo poner el motor de tu NVIDIA. Sigo con el de antes." : "No se pudo instalar el motor de voz", kYellow, 8);
             }
-            if (goOn && vl_.install.installed && va_.paused && va_.hasCur) voiceAutoStart(false);
+            voiceGoOn(goOn, err);
         };
     }, [this](const std::string& why) {
         vl_.installing = vl_.hwChecked = false;
         voiceRefreshInstall();
         vl_.installError = why;
+        voiceGoOn(std::exchange(vl_.goOnAfter, false), why);
     });
+}
+
+void App::voiceSetSeparator(bool best) {
+    settings_.voiceSeparator = best ? "best" : "light";
+    std::string err;
+    if (!saveSettings(settings_, err)) toast("No se pudieron guardar los ajustes: " + err, kYellow, 6);
+}
+
+// Un entrenamiento que se pausó para poner el motor de la tarjeta sigue solo. Si se ha quedado sin ninguno, hace falta la persona.
+void App::voiceGoOn(bool goOn, const std::string& why) {
+    if (!goOn || !va_.hasCur || va_.finished || va_.ask || va_.run != VoiceAuto::Run::None) return;
+    if (vl_.install.installed) {
+        voiceAutoStart(false);
+        if (va_.run == VoiceAuto::Run::None && va_.startWhenKnown == VoiceAuto::Run::None) voiceCall("El motor de tu NVIDIA ya está, pero para seguir con la voz hay que mirar una cosa.", "Verla", kYellow);
+        return;
+    }
+    voiceCall("No se pudo poner el motor de tu NVIDIA, y hay que instalar uno para seguir entrenando. " + why, "Verlo", kRed);
 }
 
 void App::voiceInspect(const std::string& model) {
@@ -257,6 +275,15 @@ static void computeSection(App& app) {
                                   "trabajo en trozos (hasta 3 reintentos) sin perder lo ya guardado.");
         }
     }
+    const char* seps[] = {"La mejor", "La ligera"};
+    int sep = st.voiceSeparator == "light" ? 1 : 0;
+    label("Limpiar canciones");
+    if (segmented("vsep", &sep, seps, 2, std::min(ImGui::GetContentRegionAvail().x, 260 * s))) {
+        st.voiceSeparator = sep ? "light" : "best";
+        changed = true;
+    }
+    ImGui::SetItemTooltip("Con qué se saca la voz de una canción para entrenar. La mejor (1,8 GB) quita también la reverb y los dobles;\n"
+                          "la ligera (80 MB) va más rápida en un ordenador sin tarjeta, pero deja restos.");
     if (changed) {
         std::string err;
         saveSettings(st, err);
@@ -378,7 +405,7 @@ static void engineDialogs(App& app) {
         ImGui::Bullet();
         ImGui::TextWrapped("Los modelos base HuBERT y RMVPE (unos 360 MB, de Hugging Face, licencia MIT), con su huella comprobada.");
         ImGui::Bullet();
-        ImGui::TextWrapped("El modelo que separa voz y música (HTDemucs, unos 80 MB) se baja la primera vez que lo uses.");
+        ImGui::TextWrapped("Lo que saca la voz de una canción se baja la primera vez que lo uses: 1,8 GB el mejor, 80 MB el ligero.");
         ImGui::TextWrapped("Ocupará entre 1 y 6 GB según el sistema y puede tardar varios minutos. No se toca tu Python ni nada fuera de esta carpeta:");
         ImGui::PushStyleColor(ImGuiCol_Text, vec(kTextOff));
         ImGui::TextWrapped("%s", pathToUtf8(vl.paths.root).c_str());

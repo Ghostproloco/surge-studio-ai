@@ -2,6 +2,7 @@
 
 Aqui el dataset, el entrenador, el indice y el .surgevoice son los de verdad, con un modelo diminuto; HuBERT, RMVPE y
 HTDemucs se sustituyen por calculos sinteticos. Con SURGE_VOICE_BASE y SURGE_STEMS_MODEL se prueban tambien los reales."""
+import errno
 import json
 import os
 import shutil
@@ -26,7 +27,7 @@ sys.path.insert(0, HERE)
 
 import senales_auto as sa  # noqa: E402
 import voice_worker  # noqa: E402
-from surge_voice import autovoice, commands_auto, dataset, surgevoice, train_model, trainer  # noqa: E402
+from surge_voice import autobase, autovoice, clean, commands_auto, dataset, roformer, surgevoice, train_model, trainer  # noqa: E402
 from surge_voice.wavstream import WavReader, WavWriter, wav_info  # noqa: E402
 
 SR = 24000
@@ -101,7 +102,7 @@ class TarjetaTest(unittest.TestCase):
 
     def test_si_no_cabe_en_la_tarjeta_se_sigue_con_el_procesador(self):
         dicho, donde = [], []
-        t = commands_auto.WorkerTools(voice_worker, {})
+        t = commands_auto.WorkerTools(voice_worker, {"precision": "fp16"})
         t._device = "cuda"
 
         def mide(batch, sr):
@@ -112,8 +113,117 @@ class TarjetaTest(unittest.TestCase):
 
         with mock.patch.object(t, "_time_training", mide), mock.patch.object(t, "emit", lambda **k: dicho.append(k)):
             self.assertEqual(t.time_training(4, "40k"), {"step": 1.0})
-        self.assertEqual((donde, t.req["device"]), (["cuda", "cpu"], "cpu"))
+        self.assertEqual((donde, t.req["device"], t.req["precision"]), (["cuda", "cpu"], "cpu", "fp32"))  # la fp16 es solo de las tarjetas
         self.assertIn("no tiene memoria para entrenar", dicho[-1]["message"])
+
+
+class SeparadorTest(unittest.TestCase):
+    """Cual se usa: el bueno (dos redes) o el ligero (HTDemucs)."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = t.name
+
+    def tools(self, dispositivo="cpu", **req):
+        t = commands_auto.WorkerTools(voice_worker, dict({"stems_dir": self.d}, **req))
+        t._device = dispositivo
+        return t
+
+    def pon(self, *nombres):
+        for n in nombres:
+            with open(roformer.path_of(self.d, n), "wb") as f:
+                f.write(b"x" * 10)
+            with open(roformer.path_of(self.d, n) + ".json", "w") as f:
+                json.dump({"sha256": roformer.MODELS[n]["sha256"], "size": 10}, f)
+
+    def test_quien_decide(self):
+        self.assertTrue(self.tools("cuda").best)  # con tarjeta, el bueno
+        self.assertFalse(self.tools("cpu").best)  # con el procesador tarda: solo si se pide
+        self.assertTrue(self.tools("cpu", separator="best").best)
+        self.assertFalse(self.tools("cuda", separator="light").best)
+        self.pon("voz", "seca")
+        self.assertTrue(self.tools("cpu").best)  # ya bajado, se aprovecha
+        self.assertEqual((self.tools("cpu").separator_name(), self.tools("cpu", separator="light").separator_name()), ("roformer", "htdemucs"))
+
+    def test_hasta_que_no_estan_las_dos_no_esta(self):
+        t = self.tools(separator="best")
+        self.assertFalse(t.stems_ready())
+        self.assertIsNone(t.separator())
+        todo = t.stems_mb()
+        self.assertIn("1,8 GB", t.stems_notice())
+        self.pon("voz")
+        self.assertFalse(self.tools(separator="best").stems_ready())
+        self.assertLess(self.tools(separator="best").stems_mb(), 0.6 * todo)  # la que ya esta no se vuelve a bajar
+        self.pon("seca")
+        t = self.tools(separator="best")
+        self.assertTrue(t.stems_ready() and t.can_separate() and clean.can_dry(t.separator()))
+        self.assertFalse(clean.can_dry(commands_auto._Separator(t, None)))
+
+    def test_bajar_solo_lo_que_falta_y_borrar_el_original(self):
+        self.pon("voz")
+        t, bajado, dicho = self.tools(separator="best"), [], []
+
+        def fetch(url, dest, size, sha, told, what):
+            bajado.append((url, size, sha))
+            told(size // 2)
+            with open(dest, "wb") as f:
+                f.write(b"original")
+
+        def prepare(orig, folder, name):
+            self.assertTrue(os.path.isfile(orig))
+            self.pon(name)
+
+        with mock.patch("surge_voice.commands_sing.fetch", fetch), mock.patch.object(roformer, "prepare", prepare), mock.patch.object(t, "_pretrained_missing", lambda: []):
+            t.fetch(lambda msg, v: dicho.append((msg, v)), True)
+        m = roformer.MODELS["seca"]
+        self.assertEqual(bajado, [(m["url"], m["size"], m["sha256"])])
+        self.assertIn("MB)", dicho[0][0])
+        self.assertTrue(all(0 <= v <= 0.31 for _, v in dicho))
+        self.assertFalse(any(f.endswith(".descarga") for f in os.listdir(self.d)))
+        self.assertTrue(self.tools(separator="best").stems_ready())
+
+    def test_si_no_se_puede_guardar_no_se_baja_otra_vez(self):
+        """Casi 1 GB por red: con el disco lleno o el antivirus en medio, se tiraba y se le echaba la culpa a internet."""
+        def fetch(url, dest, size, sha, told, what):
+            with open(dest, "wb") as f:
+                f.write(b"original")
+
+        for error, dice, queda in ((OSError(errno.ENOSPC, "lleno"), "No queda sitio", True), (PermissionError("cogido"), "otro programa", True), (ValueError("no encaja"), "no encaja", False)):
+            with self.subTest(dice):
+                t = self.tools(separator="best")
+                with mock.patch("surge_voice.commands_sing.fetch", fetch), mock.patch.object(roformer, "prepare", mock.Mock(side_effect=error)), \
+                        mock.patch.object(t, "_pretrained_missing", lambda: []), self.assertRaisesRegex(ValueError, dice):
+                    t.fetch(lambda msg, v: None, True)
+                self.assertEqual(any(f.endswith(".descarga") for f in os.listdir(self.d)), queda)
+
+    def test_sin_memoria_no_se_borra_la_red(self):
+        self.pon("voz", "seca")
+        t = self.tools(separator="best")
+        for error, sale, queda in ((MemoryError(), MemoryError, True), (RuntimeError("DefaultCPUAllocator: not enough memory: you tried to allocate 9 bytes."), RuntimeError, True),
+                                   (PermissionError("cogido"), autobase.EngineError, True), (ValueError("roto"), autobase.EngineError, False)):
+            with self.subTest(error=repr(error)), mock.patch.object(roformer, "load", mock.Mock(side_effect=error)), self.assertRaises(sale):
+                t._load_net("voz")
+            self.assertEqual(roformer.ready(self.d, "voz"), queda)
+
+    def test_solo_se_reserva_disco_para_lo_que_se_va_a_bajar(self):
+        t = self.tools(separator="best")
+        with mock.patch.object(t, "_pretrained_missing", lambda: [5]):
+            self.assertGreater(t.download_bytes(), 2.5e9)
+            self.assertEqual(t.download_bytes(False), 5)
+
+    def test_las_dos_pasadas_y_lo_que_se_deja(self):
+        t, visto = self.tools(separator="best"), []
+        self.pon("voz", "seca")
+        redes = {"voz": lambda x: 0.8 * x, "seca": lambda x: 0.5 * x}
+        with mock.patch.object(t, "_load_net", lambda n: n), \
+                mock.patch.object(roformer, "separate", lambda net, x, sr, device, progress: (progress and progress(1.0), np.asarray(redes[net](x)))[1]):
+            sep = t.separator(visto.append)
+            x = np.ones((2, 100), np.float32)
+            s = sep.separate(x, 44100)
+            self.assertTrue(np.allclose(s["vocals"], 0.8) and np.allclose(s["other"], 0.2))
+            self.assertTrue(np.allclose(sep.dry(s["vocals"], 44100), 0.4 + 0.1 * 0.4))  # la decima parte de lo que quita
+            self.assertEqual(visto, [0.5, 1.0])
 
 
 class CapaTest(unittest.TestCase):
@@ -253,6 +363,15 @@ class CapaTest(unittest.TestCase):
 
         self.assertEqual((t._try_gpu(run), usados), (7, ["cuda", "cpu"]))
         self.assertIn("sin memoria", self.salida[-1]["message"])
+        # Lo que no cabe no se intenta en cada bloque, ni se repite el aviso.
+        usados.clear()
+        t._try_gpu(run, "red")
+        n = len(self.salida)
+        t._try_gpu(run, "red")
+        self.assertEqual((usados, len(self.salida)), (["cuda", "cpu", "cpu"], n))
+        # Al minuto se vuelve a probar: puede que solo la estuviera usando otro programa un momento.
+        t._no_room["red"] -= 61
+        self.assertEqual(t._try_gpu(lambda dev: dev, "red"), "cuda")
 
 
 class ProcesoTest(unittest.TestCase):

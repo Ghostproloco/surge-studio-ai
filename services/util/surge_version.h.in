@@ -1,0 +1,3 @@
+#pragma once
+// Lo escribe CMake con la version de CMakeLists.txt.
+#define SURGE_VERSION_STRING "@SURGE_VERSION_FULL@"

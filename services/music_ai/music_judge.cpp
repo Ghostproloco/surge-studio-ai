@@ -266,4 +266,9 @@ void loopOnce(AudioBuffer& laps, int64_t frames) {
     laps.frames = frames;
 }
 
+double samePlace(double at, const AudioBuffer& was, const AudioBuffer& now) {
+    if (was.frames <= 0 || now.frames <= 0 || was.sampleRate <= 0 || now.sampleRate <= 0) return 0;
+    return std::clamp(at * (double(was.frames) / was.sampleRate) / (double(now.frames) / now.sampleRate), 0.0, 1.0);
+}
+
 }  // namespace surge::musicai

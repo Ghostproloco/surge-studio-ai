@@ -521,6 +521,18 @@ TEST(ia_musica_con_el_tempo_y_el_tono) {
     CHECK(sounding(higher, false) == int(x.build.plan.parts.size()));
 }
 
+TEST(ia_musica_las_versiones_van_por_el_mismo_sitio) {
+    // La de la IA dura unos segundos más. Al cambiar de una a otra se guardaba la fracción: a los dos minutos, la canción saltaba tres segundos.
+    AudioBuffer base, ia;
+    base.sampleRate = 48000, base.frames = 48000 * 150;
+    ia.sampleRate = 44100, ia.frames = 44100 * 154;
+    const double at = musicai::samePlace(120.0 / 150, base, ia);
+    CHECK(std::abs(at * 154 - 120) < 1e-6);
+    CHECK(std::abs(musicai::samePlace(at, ia, base) * 150 - 120) < 1e-6);
+    CHECK(musicai::samePlace(1.0, ia, base) == 1.0);   // en la cola que solo tiene la IA: al final
+    CHECK(musicai::samePlace(0.5, AudioBuffer(), ia) == 0.0);
+}
+
 TEST(ia_musica_se_guarda_con_la_cancion) {
     Placed x = placed("trap a 140 en fa menor");
     std::string error;

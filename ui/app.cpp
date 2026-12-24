@@ -34,6 +34,7 @@
 #include "ui/voice_lab/voice_ui.h"
 #include "ui/timeline/clip_tools.h"
 #include "json.hpp"
+#include "surge_version.h"
 
 namespace surge {
 

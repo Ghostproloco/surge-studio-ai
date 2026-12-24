@@ -97,6 +97,15 @@ TEST(python_propio_crea_el_entorno_del_motor) {
         }
         return true;
     };
+    int pip = 0;   // lo que contesta el pip del entorno
+    const voice::ProcessRunner live = [&](const std::vector<std::string>& args, const std::function<void(const std::string&)>& onLine, const std::atomic<bool>* cancel, int& code, int ms) {
+        if (args.size() == 4 && args[2] == "pip") {
+            onLine("pip 26.2 from site-packages");   // el de verdad siempre dice algo, haya quien lo escuche o no
+            code = pip;
+            return true;
+        }
+        return run(args, onLine, cancel, code, ms);
+    };
     // En este ordenador no hay ninguno: se trae, y el entorno se hace con el.
     voice::PythonFound none;
     none.error = "No se encontró Python en este equipo.";
@@ -112,6 +121,18 @@ TEST(python_propio_crea_el_entorno_del_motor) {
         return true;
     };
     CHECK(voice::ensureEnv(p, none, run, {}, nullptr, err) && ran[0] == exe);
+    // Con el entorno ya hecho se mira que funcione, y no se toca nada.
+    ran.clear();
+    std::ofstream(p.marker()) << "{}";
+    std::ofstream(p.env / "torch") << "x";
+    CHECK(voice::ensureEnv(p, none, live, {}, nullptr, err) && ran.empty() && fs::exists(p.env / "torch"));
+    pip = -1;   // no ha contestado a tiempo: el ordenador va cargado
+    CHECK(voice::ensureEnv(p, none, live, {}, nullptr, err) && ran.empty() && fs::exists(p.env / "torch") && fs::exists(p.marker()));
+    pip = 103;  // el Python con el que se hizo ya no esta: sin otro no se borra, y con otro se hace de nuevo y deja de constar como instalado
+    voice::PythonFound no;
+    no.error = "No hay Python.";
+    CHECK(!voice::ensureEnv(p, no, live, {}, nullptr, err) && err == no.error && fs::exists(p.env / "torch"));
+    CHECK(voice::ensureEnv(p, none, live, {}, nullptr, err) && ran[0] == exe && !fs::exists(p.env / "torch") && !fs::exists(p.marker()));
     // La vez siguiente se encuentra, y va antes que el del sistema.
     const voice::PythonFound found = voice::findPython(run, d);
     CHECK(found.ok && found.version == "3.13" && found.cmd == std::vector<std::string>{exe});

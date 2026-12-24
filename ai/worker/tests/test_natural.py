@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import torch
@@ -327,6 +328,28 @@ class NaturalTrainingTest(unittest.TestCase):
                 w, sr = audio_io.read_wav(os.path.join(a, "checkpoints", n))
                 self.assertEqual(sr, 40000)
                 self.assertGreater(len(w), 40000)
+
+    def test_a_locked_file_does_not_stop_it(self):
+        """Otro programa tiene cogido latest.pt al guardar a mitad de vuelta: se avisa una vez y se guarda en el paso siguiente."""
+        torch.set_num_threads(1)
+        real, left = trainer._save, [1]
+
+        def locked(path, *more):
+            if path.endswith("latest.pt") and left:
+                left.pop()
+                raise PermissionError("Otro programa tiene abierto «latest.pt» y no deja guardarlo.")
+            return real(path, *more)
+
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            for d in (a, b):
+                fake_dataset(d, n_items=5)
+            _, sa, _ = self.run_it(tiny_req(a, epochs=2, natural=True))
+            pf = os.path.join(b, "pausa.flag")
+            with mock.patch.object(trainer, "_save", locked):
+                st1, s1, _ = self.run_it(tiny_req(b, epochs=2, natural=True, pause_file=pf), pause_at=1)
+            self.assertEqual((st1, len(s1), left), ("paused", 2, []))
+            st2, s2, _ = self.run_it(tiny_req(b, epochs=2, natural=True, pause_file=pf, resume=True))
+            self.assertEqual((st2, sa), ("done", s1 + s2))  # ni se repite ni se salta un paso
 
     def test_stops_by_itself_and_does_not_continue(self):
         torch.set_num_threads(1)

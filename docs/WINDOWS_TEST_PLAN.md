@@ -172,6 +172,9 @@ pero las pruebas deben hacerse sobre copias.
 7. **Con canciones normales, no con voz sola** (1.14): cinco o más enlaces tuyos o con permiso. Tienen que bajar enteras (antes se quedaban paradas al 100 %), preguntar una sola vez
    qué voces son de otra persona, con todas marcadas, y decir al final con cuántos minutos se ha entrenado. Anótalo.
 8. Con una NVIDIA y el motor del procesador puesto: la pestaña «Entrenar» lo avisa en amarillo y su botón pone el otro.
+9. **La limpieza nueva** (1.15): con canciones, pregunta si bajar la mejor (1,8 GB) o la ligera. Elige la mejor y anota cuánto tarda en bajar y en limpiar cada canción, y la tarjeta
+   que tienes. En «Limpiando la voz» no puede salir que falta memoria; si sale, sigue con el procesador y lo dice. En «Motor», «Limpiar canciones» cambia de una a otra.
+10. Una voz terminada con la 1.14 y «Añadir audio y mejorarla» (1.15): vuelve a limpiar las canciones, guarda la voz de antes y hace la nueva. Escucha las dos.
 
 ### Audio desde enlaces (1.10)
 

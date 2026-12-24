@@ -563,7 +563,11 @@ def run(req, on_step, on_epoch, pretrained=None):
                 losses = dict(losses, eta=left * avg_step + (epochs - epoch + 1) * avg_val)
             on_step(epoch, epochs, bi + 1, steps, st["global_step"], losses, avg_step)
             if pause_file and os.path.exists(pause_file):
-                save()
+                try:
+                    save()
+                except PermissionError as e:  # el archivo de pausa sigue ahi: se vuelve a intentar en el paso siguiente
+                    busy(e)
+                    continue
                 try:
                     os.remove(pause_file)
                 except OSError:
@@ -600,8 +604,12 @@ def run(req, on_step, on_epoch, pretrained=None):
         if st["stopped"]:
             break
         if pause_file and os.path.exists(pause_file):
-            if not kept:
-                save()
+            try:
+                if not kept:
+                    save()
+            except PermissionError as e:
+                busy(e)
+                continue
             try:
                 os.remove(pause_file)
             except OSError:

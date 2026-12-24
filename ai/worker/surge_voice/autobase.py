@@ -221,14 +221,22 @@ def write_json(path, data, indent=None):
     replace(tmp, path)
 
 
-def read_json(path):
-    """El objeto guardado, o None si no esta o no se entiende (entonces se rehace)."""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else None
-    except (OSError, ValueError):
-        return None
+def read_json(path, patience=3.0):
+    """El objeto guardado, o None si no esta o no se entiende (entonces se rehace). Si esta y no se deja leer (otro programa lo tiene
+    cogido, o OneDrive lo guarda solo en la nube) se insiste, y si no hay forma se dice: darlo por perdido borraba horas de entrenamiento."""
+    end = time.monotonic() + patience
+    while True:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else None
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            return None
+        except OSError as e:
+            if time.monotonic() >= end:
+                raise UserError("No se puede leer «%s»: otro programa lo tiene cogido, o la carpeta es de OneDrive y no hay conexión. Ciérralo y "
+                                "dale a seguir: lo hecho no se pierde." % os.path.basename(path)) from e
+            time.sleep(0.2)
 
 
 def key_of(*parts):

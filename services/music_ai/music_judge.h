@@ -41,4 +41,8 @@ std::shared_ptr<AudioBuffer> loopTwice(const AudioBuffer& lap);
 // ...y de las dos vueltas que devuelve sale una de 'frames' muestras que no salta al repetirse: empieza donde acaba la primera y a la mitad pasa a ella, en 30 ms.
 void loopOnce(AudioBuffer& laps, int64_t frames);
 
+// Dónde queda en 'now' (0..1) lo que en 'was' iba por 'at'. La versión de la IA dura unos segundos más que la de SURGE: con la misma fracción, al
+// cambiar de una a otra la canción saltaba, y más cuanto más adelante.
+double samePlace(double at, const AudioBuffer& was, const AudioBuffer& now);
+
 }  // namespace surge::musicai

@@ -241,3 +241,8 @@
 168. Escuchar tarda: oye la canción entera, y las tomas de voz aparte. En el equipo de desarrollo (cuatro núcleos compartidos), una canción de 53 segundos con 16 pistas tardó unos 20. En la web, más, pero se puede seguir trabajando.
 169. Si en un móvil se pierde parte de la música, avisa pero no dice qué pista es ni puede arreglarlo: casi siempre es un audio con los dos lados en contra.
 170. Un hueco en silencio de más de dos segundos y medio se señala aunque esté puesto a propósito.
+
+## Voces entrenadas (1.15.0-alpha.1)
+171. La limpieza nueva de la voz (dos redes) no se ha probado con ninguna tarjeta gráfica ni en un Windows real: solo con el procesador de un Linux de cuatro núcleos, donde cada red tarda unas dos veces lo que dura el audio. En un ordenador sin tarjeta, una canción puede llevar más de diez minutos; la ligera sigue disponible.
+172. La mejora de la limpieza está medida con seis canciones hechas a propósito (voz seca conocida, con reverb, eco, dobles, máster y compresión), no con discos comerciales. Dos voces principales cantando a la vez en el centro no las separa ninguna de las dos.
+173. En canciones, los grupos de frases que no caben en la lista van con el que más se les parece. Si quitas una colaboración, alguna frase suelta suya puede quedarse dentro, o alguna tuya fuera.

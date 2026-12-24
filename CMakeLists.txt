@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.14.1
+    VERSION 1.15.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -216,8 +216,9 @@ if(SURGE_VERSION_LABEL)
 else()
     set(SURGE_VERSION_FULL "${PROJECT_VERSION}")
 endif()
-target_compile_definitions(surge_core PUBLIC
-    SURGE_VERSION_STRING="${SURGE_VERSION_FULL}")
+# En un archivo aparte, y no como opcion de todos: asi cambiar de version recompila los ocho que la nombran y no el programa entero.
+configure_file(${CMAKE_SOURCE_DIR}/services/util/surge_version.h.in ${CMAKE_BINARY_DIR}/generated/surge_version.h @ONLY)
+target_include_directories(surge_core PUBLIC ${CMAKE_BINARY_DIR}/generated)
 if(WIN32)
     target_compile_definitions(surge_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(surge_core PUBLIC psapi ws2_32 winhttp version)

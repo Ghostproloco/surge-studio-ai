@@ -118,6 +118,12 @@ class FrasesTest(unittest.TestCase):
         self.assertEqual(frase(music_db=20)["why"], "Es música, no voz.")
         self.assertEqual(frase(echo_db=-8)["why"], "Suena con eco.")
 
+    def test_lo_recortado_en_una_cancion_resta_menos(self):
+        """Un master pasado de volumen recorta el bombo, no la voz: con las cuentas de una grabacion se tiraba media cancion."""
+        self.assertEqual(frase(clip=0.2)["label"], pick.OUT)
+        self.assertNotEqual(frase(clip=0.2, song=True, music_db=-6)["label"], pick.OUT)
+        self.assertLess(frase(clip=0.2, song=True, music_db=-6)["score"], frase(song=True, music_db=-6)["score"])
+
     def test_un_grito_se_reconoce_por_comparacion(self):
         ps = [frase(start=i * 5.0) for i in range(10)]
         ps.append(frase(f0=320.0, level_db=-10.0, strength=0.7))

@@ -139,6 +139,7 @@ bool loadSettings(Settings& s, std::string& error) {
         if (s.voiceDevice != "cpu" && s.voiceDevice != "cuda") s.voiceDevice = "auto";
         s.voicePrecision = j.value("voicePrecision", s.voicePrecision);
         if (s.voicePrecision != "fp32" && s.voicePrecision != "fp16" && s.voicePrecision != "bf16") s.voicePrecision = "auto";
+        if (j.value("voiceSeparator", s.voiceSeparator) == "light") s.voiceSeparator = "light";
         s.voiceVramPercent = std::clamp(j.value("voiceVramPercent", s.voiceVramPercent), 10, 100);
         s.musicDevice = j.value("musicDevice", s.musicDevice);
         if (s.musicDevice != "cpu" && s.musicDevice != "cuda") s.musicDevice = "auto";
@@ -208,6 +209,7 @@ std::string settingsText(const Settings& s) {
     j["voiceDevice"] = s.voiceDevice;
     j["voicePrecision"] = s.voicePrecision;
     j["voiceVramPercent"] = s.voiceVramPercent;
+    j["voiceSeparator"] = s.voiceSeparator;
     j["musicDevice"] = s.musicDevice;
     j["musicModel"] = s.musicModel;
     j["musicCount"] = s.musicCount;

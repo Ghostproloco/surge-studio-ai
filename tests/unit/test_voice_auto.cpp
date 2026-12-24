@@ -222,7 +222,7 @@ TEST(voz_a_medias_no_se_empieza_de_cero) {
     fs::create_directories(dir / "checkpoints", ec);
     std::string err;
     CHECK(!readAutoState(dir).half && readAutoState(dir).stems.empty());   // recién creada
-    const auto put = [&](const char* text) { return writeFileAtomic(dir / "auto.json", text, err); };
+    const auto put = [&](const std::string& text) { return writeFileAtomic(dir / "auto.json", text, err); };
     CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120,"last":{"epoch":12}},"trained":null,"accepted":{"stems_model":"skip"},"sources":[{"path":"C:\\Cosas\\Uno.wav"}]})"));
     CHECK(!readAutoState(dir).half);   // sin punto de control no hay nada que seguir
     CHECK(writeFileAtomic(dir / "checkpoints" / "latest.pt", "x", err));
@@ -231,6 +231,19 @@ TEST(voz_a_medias_no_se_empieza_de_cero) {
     CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"trained":{"goal":600}})") && !readAutoState(dir).half);   // terminada
     CHECK(put(R"({"dataset":{"done":false},"train":null})") && !readAutoState(dir).half);
     CHECK(put("esto no es json") && !readAutoState(dir).half);
+    // Pedido «empezar otra vez», ya no hay nada a medias, aunque se pause antes de llegar a borrar lo de antes.
+    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"restart":false})") && readAutoState(dir).half);
+    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"restart":true})") && !readAutoState(dir).half);
+    // Con qué se limpió: la 1.14 no lo apuntaba, y siempre era el ligero. Lo que no lleva música da igual.
+    const auto cleaned = [&](const char* first, const char* second) {
+        const auto one = [&](const char* name, const char* rest) { return "{\"path\":" + json(pathToUtf8(dir / name)).dump() + rest + "}"; };
+        return put("{\"sources\":[" + one("a.wav", first) + "," + one("b.wav", second) + "]}") && readAutoState(dir).oldClean;
+    };
+    CHECK(!cleaned(",\"sep\":[false,true]", ""));   // el original ya no está: no se puede limpiar otra vez
+    std::ofstream(dir / "a.wav") << "x";
+    std::ofstream(dir / "b.wav") << "x";
+    CHECK(cleaned(",\"sep\":[false,true]", ""));
+    CHECK(!cleaned(",\"sep\":[false,true],\"with\":\"roformer\"", ",\"sep\":[false],\"with\":\"htdemucs\""));
     // Empezar otra vez solo viaja si se ha pedido.
     AutoDraft d;
     Training t;

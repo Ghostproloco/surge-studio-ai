@@ -664,6 +664,7 @@ public:
         std::shared_ptr<std::atomic<bool>> kill;
         std::set<std::string> toMp3;  // enlaces que se están pasando a MP3
         std::string take;        // cambio pendiente de la lista: "-id" quitar, "id" añadir los vídeos marcados
+        std::set<std::string> gone;  // cancelados uno a uno: en cuanto paren, fuera de la lista (si no, volverían a bajarse al seguir)
     } lk_;
     bool showLinks_ = false;
     std::string linksFolder() const;
@@ -700,7 +701,7 @@ public:
         bool restart = false;    // la persona prefiere empezar otra vez, con lo añadido
         bool withoutLinks = false;  // ... o seguir sin los enlaces que no se pueden bajar ahora
         bool finished = false, paused = false, confirmNew = false;
-        std::string error;
+        std::string error, statusWas;   // cómo estaba antes de lanzarlo
         double pauseAt = -1;     // cuándo se pidió la pausa (-1 = no)
         double hoverAt = -1;     // última vez que el ratón estuvo encima: lo que se suelte va aquí
         struct Inbox {
@@ -727,6 +728,11 @@ public:
     void voiceAutoPause();
     void voiceAutoTick();
     void voiceAutoShutdown();
+    void voiceCall(const std::string& what, const char* button, unsigned color);   // aviso que espera, con el icono parpadeando
+    void voiceGoOn(bool goOn, const std::string& why);
+    bool voiceBestSeparator() const { return settings_.voiceSeparator != "light"; }
+    bool voiceSeparatorReady() const { return voiceBestSeparator() ? voice::vocalsModelsPresent(vl_.paths) : voice::stemsModelPresent(vl_.paths); }
+    void voiceSetSeparator(bool best);                  // y se recuerda para las demás voces
     void voiceAutoLook();                               // vuelve a mirar qué hay hecho en su carpeta
     bool voiceAutoSave();                               // apunta lo elegido en entrenamiento.json
 

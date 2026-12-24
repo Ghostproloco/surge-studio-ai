@@ -180,10 +180,16 @@ AutoState readAutoState(const fs::path& dir) {
     const auto part = [&](const char* k) { return j.contains(k) && j[k].is_object() ? j[k] : json::object(); };
     const json train = part("train");
     std::error_code ec;
-    out.half = !(j.contains("trained") && j["trained"].is_object()) && flag(part("dataset"), "done") && num(train, "global_step") > 0 && fs::exists(dir / "checkpoints" / "latest.pt", ec);
+    // Si se ha pedido empezar otra vez, ya no hay nada a medias, aunque los archivos de antes sigan ahí hasta que se prepare lo nuevo.
+    out.half = !(j.contains("trained") && j["trained"].is_object()) && !flag(j, "restart") && flag(part("dataset"), "done") && num(train, "global_step") > 0 && fs::exists(dir / "checkpoints" / "latest.pt", ec);
     if (train.contains("last") && train["last"].is_object()) out.epochs = int(num(train["last"], "epoch"));
     out.stems = str(part("accepted"), "stems_model");
-    for (const auto& s : list(j, "sources")) out.audios.push_back(plainPath(str(s, "path")));
+    for (const auto& s : list(j, "sources")) {
+        out.audios.push_back(plainPath(str(s, "path")));
+        const json cut = list(s, "sep");
+        // Si el original ya no está, no se puede limpiar otra vez: vale lo que hay.
+        out.oldClean = out.oldClean || (str(s, "with") != "roformer" && fs::exists(pathFromUtf8(str(s, "path")), ec) && std::any_of(cut.begin(), cut.end(), [](const json& b) { return b.is_boolean() && b.get<bool>(); }));
+    }
     return out;
 }
 
@@ -290,7 +296,7 @@ bool parseDone(const json& r, AutoDone& out) {
         if (t.is_string()) out.tips.push_back(t.get<std::string>());
     out.voiceSeconds = num(r, "voice_seconds");
     out.phrases = int(num(r, "phrases")), out.epochs = int(num(r, "epochs")), out.bestEpoch = int(num(r, "best_epoch"));
-    out.stopped = flag(r, "stopped_early");
+    out.stopped = flag(r, "stopped_early"), out.again = flag(r, "can_choose_again");
     return true;
 }
 

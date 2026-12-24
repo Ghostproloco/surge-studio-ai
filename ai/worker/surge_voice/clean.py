@@ -15,6 +15,8 @@ Orden de la limpieza y por que:
  2. Musica: HTDemucs. A la voz separada se le devuelve, solo mientras canta o
     habla, el resto que el modelo no supo a quien dar (mezcla - suma de pistas):
     en las medidas quita un 15-20 % de la distancia mel en la voz sin meter musica en las pausas.
+    Con el separador bueno (roformer.py) no queda resto, y de la voz se saca despues solo la principal, sin reverb,
+    ecos, dobles ni coros. Entonces el paso 3 sobra.
  3. Eco: prediccion lineal con retardo (WPE; T. Nakatani y otros, 2010). Va antes
     que el ruido porque necesita una senal que solo haya pasado por filtros lineales.
  4. Ruido: ganancia log-MMSE de Ephraim y Malah (1985) con decision dirigida en los
@@ -467,6 +469,11 @@ def music_in_pauses(x, sr, limit=MUSIC_DB):
     return bool(level > limit and t[quiet].sum() >= 0.6 * e[quiet].sum())
 
 
+def can_dry(separator):
+    """El separador bueno sabe ademas dejar solo la voz principal: sin reverb, ecos, dobles ni coros."""
+    return separator is not None and hasattr(separator, "dry")
+
+
 def split_voice(x, sr, separator):
     """x [canales, muestras] -> (voz, acompanamiento, resto) en mono."""
     s = separator.separate(x, sr)
@@ -856,20 +863,29 @@ def clean_block(x, sr, plan, lead=0, count=None, separator=None, separate=True, 
     """x [canales, muestras], con 'lead' muestras de contexto delante y 'count' utiles.
     Devuelve (voz limpia en mono, informe del bloque, energia de la musica quitada cada 50 ms o None)."""
     count = x.shape[1] - lead if count is None else count
-    info = {"separated": False, "echo_db": None}
+    info = {"separated": False, "echo_db": None, "dry": False}
     accomp = None
     if plan.get("hum"):
         x = np.stack([remove_hum(c, sr, plan["hum"]) for c in x])
     if separate and separator is not None:
-        voc, acc, rest = split_voice(x, sr, separator)
-        accomp = envelope(acc[lead : lead + count], sr)
-        y = merge_voice(voc, rest, sr)
+        if can_dry(separator):  # en estereo hasta el final: lo que esta a los lados es justo lo que sobra
+            voc = separator.separate(x, sr)["vocals"]
+            accomp = envelope((x - voc).mean(axis=0)[lead : lead + count], sr)
+            if cancelled():
+                raise Cancelled()
+            y, info["dry"] = separator.dry(voc, sr).mean(axis=0), True
+        else:
+            voc, acc, rest = split_voice(x, sr, separator)
+            accomp = envelope(acc[lead : lead + count], sr)
+            y = merge_voice(voc, rest, sr)
         info["separated"] = True
+    elif plan.get("echo") and can_dry(separator):
+        y, info["dry"] = separator.dry(x, sr).mean(axis=0), True
     else:
         y = x.mean(axis=0)
     if cancelled():
         raise Cancelled()
-    if plan.get("echo"):
+    if plan.get("echo") and not info["dry"]:
         y, left = reduce_echo(y, sr)
         info["echo_db"] = round(left, 1)
         if cancelled():

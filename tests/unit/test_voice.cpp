@@ -163,11 +163,15 @@ TEST(voz_instalacion_del_motor) {
     py.cmd = {"python3.13"};
     py.version = "3.13";
     FakeRunner r;
-    bool pipFails = false, pipBroke = false;
+    bool pipFails = false, pipBroke = false, noPython = false;
     r.script = [&](const std::vector<std::string>& a, const std::function<void(const std::string&)>& out) {
         if (has(a, "venv")) {
             touch(voice::envPython(p));
             return 0;
+        }
+        if (has(a, "pip") && has(a, "--version")) {   // antes de nada se mira que el Python que hay funcione
+            out(noPython ? "No Python at 'C:\\Python313\\python.exe'" : "pip 26.2");
+            return noPython ? 103 : 0;
         }
         if (has(a, "pip")) {
             out("Collecting torch==2.16.0");
@@ -217,8 +221,13 @@ TEST(voz_instalacion_del_motor) {
     r.calls.clear();
     CHECK(!voice::installEngine(p, py, r.fn(), nullptr, nullptr, err));
     CHECK(err.find("Installing collected packages") != std::string::npos);
-    CHECK(r.calls.size() == 1 && has(r.calls[0].args, "pip"));
+    CHECK(r.calls.size() == 2 && has(r.calls[0].args, "--version") && has(r.calls[1].args, "-r"));
     CHECK(!voice::readInstallState(p).installed);
+    // Si el Python con el que se hizo ya no está, se hace otro y se instala: antes «Instalar» y «Reparar» fallaban siempre.
+    pipFails = pipBroke = false, noPython = true;
+    r.calls.clear();
+    CHECK(voice::installEngine(p, py, r.fn(), nullptr, nullptr, err) && has(r.calls[1].args, "venv"));
+    CHECK(voice::readInstallState(p).installed);
     // Sin Python valido no se lanza nada.
     voice::PythonFound none;
     none.error = "No se encontro Python";

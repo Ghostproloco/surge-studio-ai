@@ -8,6 +8,7 @@
 #include "ui/app.h"
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
+#include "surge_version.h"
 
 namespace surge {
 using namespace theme;

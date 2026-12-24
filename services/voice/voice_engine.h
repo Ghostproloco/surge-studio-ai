@@ -209,6 +209,10 @@ constexpr const char* kStemsModelFile = "htdemucs_955717e8-8726e21a.th";
 constexpr long long kStemsModelBytes = 84141911;
 // true si el modelo ya esta descargado (tamano correcto; la huella la comprueba el trabajador).
 bool stemsModelPresent(const Paths& p);
+// Las dos redes que sacan la voz limpia (deben coincidir con roformer.MODELS del trabajador). El trabajador las deja con una marca al lado.
+constexpr const char* kVocalsFiles[] = {"roformer_voz_87201f4d.safetensors", "roformer_seca_9262877b.safetensors"};
+constexpr double kVocalsGigabytes = 1.8;
+bool vocalsModelsPresent(const Paths& p);
 nlohmann::json makeSeparateRequest(const Paths& p, const std::string& input, const std::string& outDir,
                                    const std::string& baseName, bool twoStems);
 // Parte del resultado del trabajador ("stems": [{stem, label, path, peak}]).

@@ -10,6 +10,7 @@
 #include <set>
 
 #include "json.hpp"
+#include "surge_version.h"
 
 namespace surge {
 

@@ -26,6 +26,7 @@
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/voice_lab/voice_ui.h"
+#include "surge_version.h"
 
 namespace surge {
 
@@ -93,6 +94,7 @@ static void keepDraft(App& app) {
 void App::voiceAutoNew() {
     if (va_.run != Run::None) return;
     keepDraft(*this);
+    dropToasts("voz");
     clear(va_);
 }
 
@@ -100,13 +102,14 @@ void App::voiceAutoLook() { va_.disk = va_.hasCur ? voice::readAutoState(va_.cur
 
 void App::voiceAutoOpen(const std::string& dirUtf8) {
     if (va_.run != Run::None) return;
+    keepDraft(*this);   // antes de leer: puede ser la misma
     voice::Training t;
     std::string err;
     if (!voice::loadTraining(pathFromUtf8(dirUtf8), t, err) || !voice::isGuided(t)) {
         toast("No se pudo abrir el entrenamiento" + (err.empty() ? std::string() : ": " + err), kRed, 8);
         return;
     }
-    keepDraft(*this);
+    dropToasts("voz");
     clear(va_);
     va_.draft = voice::draftFromJson(t.meta["auto"]);
     if (t.meta.contains("question")) voice::parseQuestion(t.meta["question"], va_.ask);
@@ -264,6 +267,13 @@ void App::voiceAutoAddLinks(const std::vector<const links::Link*>& list) {
 
 // ---- Trabajo ----
 
+void App::voiceCall(const std::string& what, const char* button, unsigned color) {
+    dropToasts("voz");
+    offer(what, {{button, [this] { openVoiceLab("entrenar"); }}}, color, 3600);
+    toasts_.back().tag = "voz";
+    SDL_FlashWindow(window_, SDL_FLASH_UNTIL_FOCUSED);
+}
+
 // La carpeta se crea al empezar, no antes: mientras se rellena la ventana no queda nada en el disco.
 static bool ensureFolder(App& app) {
     auto& va = app.va_;
@@ -314,6 +324,16 @@ static bool ensureFolder(App& app) {
 
 namespace {
 
+bool writeClip(const AudioBufferPtr& b, int64_t from, int64_t len, const fs::path& out, std::string& err) {
+    AudioBuffer r;
+    r.allocate(int(b->channels.size()), len, b->sampleRate);  // la de su cancion, que puede no ser la que hay abierta ahora
+    for (size_t c = 0; c < b->channels.size(); ++c)
+        std::copy(b->channels[c].begin() + from, b->channels[c].begin() + from + len, r.channels[c].begin());
+    WavWriteOptions o;
+    o.format = WavFormat::Float32;
+    return writeWav(out, r, o, err);
+}
+
 // Pasa a WAV lo que el trabajador no puede leer tal cual, siempre en una copia dentro del entrenamiento.
 struct Prepare {
     voice::Paths paths;
@@ -332,16 +352,6 @@ struct Prepare {
     bool stopped() const {
         std::error_code ec;
         return cancel->load() || fs::exists(pause, ec);
-    }
-
-    bool clip(const AudioBufferPtr& b, int64_t from, int64_t len, const fs::path& out, std::string& err) const {
-        AudioBuffer r;
-        r.allocate(int(b->channels.size()), len, b->sampleRate);  // la de su cancion, que puede no ser la que hay abierta ahora
-        for (size_t c = 0; c < b->channels.size(); ++c)
-            std::copy(b->channels[c].begin() + from, b->channels[c].begin() + from + len, r.channels[c].begin());
-        WavWriteOptions o;
-        o.format = WavFormat::Float32;
-        return writeWav(out, r, o, err);
     }
 
     bool file(const fs::path& in, const fs::path& out, double& seconds, std::string& err) const {
@@ -396,7 +406,7 @@ struct Prepare {
             std::string err, path = pathToUtf8(out);
             double seconds = s.seconds;
             bool ok;
-            if (held != clips.end()) ok = clip(held->second.first, held->second.second.first, held->second.second.second, out, err);
+            if (held != clips.end()) ok = writeClip(held->second.first, held->second.second.first, held->second.second.second, out, err);
             else if (isSupportedAudioExtension(from)) ok = file(from, out, seconds, err);
             else ok = video(from, out, seconds, path, err);
             if (!ok && stopped()) return false;
@@ -412,12 +422,7 @@ struct Prepare {
 
 // Hace falta la persona, que puede llevar horas en otra cosa: el aviso se queda, con un botón que lleva allí, y el icono de la barra de tareas
 // parpadea hasta que vuelve. Voice Lab no se abre ni se pone delante sola: le quitaría el teclado a quien esté escribiendo.
-void callForYou(App& app, const std::string& what, const char* button, unsigned color) {
-    app.dropToasts("voz");
-    app.offer(what, {{button, [&app] { app.openVoiceLab("entrenar"); }}}, color, 3600);
-    app.toasts_.back().tag = "voz";
-    SDL_FlashWindow(app.window_, SDL_FLASH_UNTIL_FOCUSED);
-}
+void callForYou(App& app, const std::string& what, const char* button, unsigned color) { app.voiceCall(what, button, color); }
 
 void ended(App& app, const voice::WorkerResult& r, bool planOnly) {
     app.voiceAutoTick();  // lo último que haya llegado
@@ -451,9 +456,22 @@ void ended(App& app, const voice::WorkerResult& r, bool planOnly) {
     }
     if (planOnly && st != "need") va.next = Run::None;
     app.voiceAutoLook();
-    if (planOnly && st == "plan" && va.disk.half) m["status"] = "paused", va.paused = true;   // medir no lo deja «sin empezar»
+    // Medir no deja «sin empezar» lo que ya estaba a medias, aunque solo llevara la limpieza.
+    if (planOnly && st == "plan" && (va.disk.half || va.statusWas == "paused" || va.statusWas == "failed")) m["status"] = "paused", va.paused = true;
     app.voiceAutoSave();
     app.vt_.listed = false;
+}
+
+// Lo contestado sobre quitar la música, y con qué separador: si se pausa mientras baja, no se vuelve a preguntar.
+void keepStems(App& app, const json& answer) {
+    if (!app.va_.hasCur || !answer.is_object() || !answer.contains("stems_model")) return;
+    app.va_.cur.meta["stems"] = answer["stems_model"];
+    app.va_.cur.meta["stemsWith"] = app.voiceBestSeparator() ? "best" : "light";
+}
+
+// Hay canciones limpias con el separador de antes, y se pueden sacar mejor. Quien dijo que no a quitar la música no va a tener el nuevo.
+bool cleanerNow(const App& app) {
+    return app.va_.disk.oldClean && app.voiceBestSeparator() && (app.voiceSeparatorReady() || app.va_.disk.stems != "skip");
 }
 
 void launch(App& app, bool planOnly) {
@@ -463,7 +481,7 @@ void launch(App& app, bool planOnly) {
     fs::remove(voice::autoPauseFile(va.cur), ec);
     fs::remove(voice::autoCancelFile(va.cur), ec);
     app.dropToasts("voz");
-    if (va.answer.is_object() && va.answer.contains("stems_model")) va.cur.meta["stems"] = va.answer["stems_model"];   // contestado antes de que hubiera carpeta
+    keepStems(app, va.answer);   // contestado antes de que hubiera carpeta
     const bool restart = std::exchange(va.restart, false);
     va.withoutLinks = false;
     for (auto& s : va.draft.sources) s.state.clear(), s.stateText.clear(), s.note.clear(), s.value = 0;
@@ -477,6 +495,7 @@ void launch(App& app, bool planOnly) {
     va.stop = std::make_shared<std::atomic<bool>>(false);
     va.alive = std::make_shared<std::atomic<bool>>(true);
     const fs::path out = voice::autoOutput(va.cur, voiceui::modelsDirectory());
+    va.statusWas = va.cur.meta.value("status", std::string());
     va.cur.meta["status"] = "running";
     if (!planOnly) va.cur.meta.erase("result");
     if (!app.voiceAutoSave()) {
@@ -497,7 +516,7 @@ void launch(App& app, bool planOnly) {
     voice::AutoDraft draft = va.draft;  // la copia del trabajo: al preparar los audios apunta dónde está cada WAV
     const json answer = std::exchange(va.answer, json());
     app.jobs_.submit(planOnly ? "Calculando cuánto tarda la voz" : "Entrenando la voz «" + draft.name + "»",
-                     [&app, prep, stop, alive, compute, draft, answer, out, planOnly, restart](Job& job) mutable -> std::function<void()> {
+                     [&app, prep, stop, alive, compute, draft, answer, out, planOnly, restart, best = app.voiceBestSeparator()](Job& job) mutable -> std::function<void()> {
         prep.cancel = stop.get();
         fs::create_directories(out.parent_path());
         voice::WorkerResult r;
@@ -507,6 +526,7 @@ void launch(App& app, bool planOnly) {
         } else if (voice::autoConsent(draft, prep.training.dir, consent, r.error)) {
             json req = voice::makeAutoRequest(prep.paths, prep.training, draft, consent, out, SURGE_VERSION_STRING, answer, planOnly, restart);
             voice::applyCompute(req, compute, true);
+            req["separator"] = best ? "best" : "light";
             bool asked = false;
             if (req["sources"].empty()) {
                 r.error = "No se ha podido abrir ningún audio. Mira el motivo al lado de cada uno.";
@@ -561,11 +581,12 @@ void App::voiceAutoStart(bool planOnly) {
     }
     // Lo que haya que preguntar, ahora que la persona está delante, y no cuando ya se ha ido a otra cosa.
     const bool music = !ids.empty() || std::any_of(va.draft.sources.begin(), va.draft.sources.end(), [](const auto& s) { return s.treat == voice::Treat::Auto || s.treat == voice::Treat::Music; });
-    if (music && va.answer.is_null() && !voice::stemsModelPresent(vl_.paths) && !(va.hasCur && (va.cur.meta.value("stems", std::string()) == "skip" || va.disk.stems == "skip"))) {
+    if (va.answer.is_null() && va.hasCur && va.cur.meta.value("stems", std::string()) == "accept" && va.cur.meta.value("stemsWith", std::string()) == (voiceBestSeparator() ? "best" : "light"))
+        va.answer = {{"stems_model", "accept"}};   // ya lo dijo, y se paró mientras bajaba
+    if (music && va.answer.is_null() && !voiceSeparatorReady() && !(va.hasCur && (va.cur.meta.value("stems", std::string()) == "skip" || va.disk.stems == "skip"))) {
         va.ask = {};
         va.ask.what = "stems_model";
-        va.ask.message = "Para quitar la música de tus canciones hay que bajar una sola vez lo que separa la voz (HTDemucs, unos 80 MB, de su servidor oficial). Tu audio no sale de este ordenador. "
-                         "Su código es libre (MIT); su autor avisa de que la licencia del modelo no está clara del todo.";
+        va.ask.message = "Hay que bajar una sola vez, gratis, lo que saca la voz de tus canciones y le quita la música, la reverb y los dobles. Cuanto más limpia sale, mejor aprende. Tu audio no sale de este ordenador.";
         va.next = planOnly ? Run::Plan : Run::Train;
         return;
     }
@@ -587,8 +608,22 @@ void App::voiceAutoStart(bool planOnly) {
     if (ids.empty()) return launch(*this, planOnly);
     // Lo rellenado, con el permiso y los enlaces, queda guardado desde ya: bajar los vídeos puede tardar, y el programa se puede cerrar.
     if (!ensureFolder(*this)) return;
+    keepStems(*this, va.answer);   // contestado antes de que hubiera carpeta
     if (va.cur.meta.value("status", std::string()) == "new") va.cur.meta["status"] = "paused";   // al abrir otra vez SURGE, sale este
     if (!voiceAutoSave()) return;
+    // Los clips de la canción solo están en memoria: a su archivo, por si se cierra SURGE mientras bajan los vídeos.
+    for (auto& s : va.draft.sources) {
+        const auto held = va.clips.find(s.id);
+        if (held == va.clips.end()) continue;
+        const auto& [audio, where] = held->second;
+        const fs::path out = voice::sourceTarget(va.cur, s.title);
+        std::error_code ec;
+        fs::create_directories(out.parent_path(), ec);
+        if (std::string e; !writeClip(audio, where.first, where.second, out, e)) continue;   // se vuelve a intentar al empezar
+        s.path = s.wav = pathToUtf8(out);
+        va.clips.erase(held);
+    }
+    voiceAutoSave();
     // Primero se bajan los vídeos. Lo declarado para la voz vale para ellos: la casilla habla de las dos cosas.
     va.links.rights = {va.draft.rights.basis == "own" ? 0 : 1, true};
     va.links.wantMp3 = false;
@@ -600,18 +635,20 @@ void App::voiceAutoStart(bool planOnly) {
 
 void App::voiceAutoAnswer(const json& answer) {
     if (va_.run != Run::None || !va_.ask) return;
-    va_.answer = answer;
+    // Mientras se instala el motor o se convierte una voz no se entrena. La pregunta, con lo marcado, se queda para cuando acabe.
+    if (const std::string why = voiceAutoBlocked(); !why.empty()) return void(toast(why + ".", kYellow, 6));
+    const bool links = answer.is_object() && answer.contains("links");
+    if (!links) va_.answer = answer;   // si no, lo que acaba de decir de la limpieza sigue valiendo
     va_.ask = {};
     dropToasts("voz");
     const bool plan = va_.next == Run::Plan;
-    if (answer.is_object() && answer.contains("links")) {
-        va_.answer = nullptr;
+    if (links) {
         va_.withoutLinks = true;
         return voiceAutoStart(plan);
     }
     if (!answer.is_object() || !answer.contains("stems_model")) return launch(*this, plan);
     // Esta se hace antes de empezar: aún puede faltar bajar los vídeos.
-    if (va_.hasCur) va_.cur.meta["stems"] = answer["stems_model"];
+    keepStems(*this, answer);
     voiceAutoStart(plan);
 }
 
@@ -689,7 +726,7 @@ void App::voiceAutoTick() {
         }
     }
     if (va.startWhenKnown != Run::None && lt_.now.known && va.run == Run::None) voiceAutoStart(std::exchange(va.startWhenKnown, Run::None) == Run::Plan);
-    if (vl_.cardAfterPause && !voiceTrainingNow()) {
+    if (vl_.cardAfterPause && !voiceTrainingNow() && !vl_.installing && !vl_.converting && !lt_.installing && !lt_.checking) {
         if (!vl_.pythonChecked) {
             voiceCheckPython();
         } else {
@@ -1057,6 +1094,7 @@ static void qualityStep(App& app) {
 static void cardNote(App& app, const char* text) {
     const float s = app.uiScale();
     note(kYellow, text);
+    if (!app.vl_.installError.empty() && app.vl_.installError != "Cancelado") note(kRed, "No se pudo poner: " + app.vl_.installError);
     if (ImGui::Button("Poner el motor de mi NVIDIA (2,3 GB)", ImVec2(0, 30 * s))) app.voiceAskCard();
     ImGui::Spacing();
 }
@@ -1073,10 +1111,12 @@ static void startRow(App& app) {
     // A medias, lo nuevo no entra ahora: se dice, y se puede elegir lo contrario sabiendo lo que cuesta.
     if (va.disk.half && resume) {
         const bool more = toCome(va.links.list) || std::any_of(va.draft.sources.begin(), va.draft.sources.end(), [&](const auto& x) { return !va.disk.knows(x.path) && !va.disk.knows(x.wav); });
-        if (more) {
+        const bool cleaner = cleanerNow(app);   // se empezó con la limpieza de antes
+        if (more || cleaner) {
             const std::string done = va.disk.epochs > 0 ? " (lleva " + std::to_string(va.disk.epochs) + (va.disk.epochs == 1 ? " vuelta)" : " vueltas)") : std::string();
-            note(kText2, "Sigue donde estaba" + done + ". Lo que has añadido entra después: cuando acabe, pulsa «Añadir audio y mejorarla».");
-            ui::checkbox("Prefiero empezar otra vez, con todo", &va.restart);
+            note(kText2, "Sigue donde estaba" + done + ". " + (!cleaner ? "Lo que has añadido entra después" : more ? "Lo que has añadido, y la limpieza nueva de tus canciones, entran después" :
+                         "La limpieza nueva, que saca la voz mucho mejor de las canciones, entra después") + ": cuando acabe, pulsa «Añadir audio y mejorarla».");
+            ui::checkbox(cleaner ? "Prefiero empezar otra vez, con la limpieza nueva" : "Prefiero empezar otra vez, con todo", &va.restart);
             ImGui::Spacing();
         } else {
             va.restart = false;
@@ -1294,18 +1334,34 @@ static void question(App& app) {
             ImGui::TextDisabled("%s", fitText((minutesText(q.apart) + " se han dejado fuera por ser de otra voz.").c_str(), ImGui::GetContentRegionAvail().x).c_str());
         }
         if (q.noStems) {
-            if (ImGui::Button("Quitar la música (bajar 80 MB)", ImVec2(230 * s, 34 * s))) answer = {{"stems_model", "accept"}};
+            if (ImGui::Button(app.voiceBestSeparator() ? "Quitar la música (bajar 1,8 GB)" : "Quitar la música (bajar 80 MB)", ImVec2(240 * s, 34 * s))) answer = {{"stems_model", "accept"}};
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", fitText("Lo que tenía música se ha dejado fuera.", ImGui::GetContentRegionAvail().x).c_str());
         }
     } else {
-        if (primaryButton("Descargarlo y seguir", ImVec2(190 * s, 38 * s))) answer = {{"stems_model", "accept"}};
-        ImGui::SameLine();
-        if (ImGui::Button("Seguir sin quitar la música", ImVec2(210 * s, 38 * s))) answer = {{"stems_model", "skip"}};
-        ImGui::SetItemTooltip("Los trozos con música se dejarán fuera. Va bien si tus audios son solo voz.");
-        ImGui::SameLine();
-        if (ImGui::Button("Volver", ImVec2(90 * s, 38 * s))) q = {};
+        const bool have = voice::stemsModelPresent(app.vl_.paths), card = app.vl_.install.device == "cuda";
+        const float w = ImGui::GetContentRegionAvail().x;
+        struct Way { const char *title, *text; };
+        const Way ways[] = {{"La mejor limpieza (1,8 GB)", card ? "La voz sale mucho más limpia. Con tu NVIDIA debería ir rápido." : "La voz sale mucho más limpia. Con el procesador puede tardar más de 10 minutos por canción."},
+                            {have ? "Seguir con la de ahora" : "La ligera (80 MB)", "Más rápida, pero deja restos de música, reverb y dobles, y la voz entrenada los aprende."}};
+        for (int i = 0; i < 2; ++i) {
+            if (optionTile(i ? "##ligera" : "##mejor", i ? Icon::Forward : Icon::Spark, ways[i].title, ways[i].text, i == 0, ImVec2(w, 58 * s))) {
+                // «Empezar otra vez» era para tener la limpieza nueva: con la de ahora no se gana nada, y se tiraría lo entrenado.
+                if (i == 1 && cleanerNow(app)) va.restart = false;
+                app.voiceSetSeparator(i == 0);
+                answer = {{"stems_model", "accept"}};
+            }
+        }
+        ImGui::Spacing();
+        if (!have) {   // con el ligero ya puesto, «Seguir con la de ahora» es mejor en todo
+            if (ImGui::Button("Seguir sin quitar la música", ImVec2(210 * s, 34 * s))) answer = {{"stems_model", "skip"}};
+            ImGui::SetItemTooltip("Los trozos con música se dejarán fuera. Va bien si tus audios son solo voz.");
+            ImGui::SameLine();
+        }
+        if (ImGui::Button("Volver", ImVec2(90 * s, 34 * s))) q = {};
+        ImGui::Spacing();
+        note(kTextOff, "De las páginas de sus autores. La mejor: Mel-Band RoFormer de Kimberley Jensen (licencia MIT) y su versión para quitar reverb, de anvuew (GPL-3.0). La ligera: HTDemucs, de Meta; su autor avisa de que la licencia del modelo no está clara del todo.");
     }
     if (!answer.is_null()) app.stopPreview(), app.voiceAutoAnswer(answer);
 }
@@ -1334,6 +1390,7 @@ static void finished(App& app) {
     listen(app, va.done.preview, va.done.previewReal, "Oír la voz");
     curve(app, va.cur.meta.value("history", json()));
     for (const auto& tip : va.done.tips) note(kText2, tip);
+    if (cleanerNow(app)) note(kVioletHi, "Se hizo con la limpieza de antes. La nueva saca la voz mucho mejor de las canciones: pulsa «Añadir audio y mejorarla» y entrénala, aunque no añadas nada.");
     ImGui::Spacing();
     if (sideButton("Abrir la carpeta")) platform::revealInFileManager(pathToUtf8(pathFromUtf8(va.done.output).parent_path()));
     ImGui::SameLine();
@@ -1344,6 +1401,15 @@ static void finished(App& app) {
     ImGui::SetItemTooltip("Vuelve a entrenar con lo que ya hay y lo que añadas. La voz de ahora se guarda hasta que termine la nueva.");
     ImGui::SameLine();
     if (sideButton("Entrenar otra voz")) app.voiceAutoNew();
+    if (va.done.again) {
+        ImGui::SameLine();
+        if (sideButton("Volver a elegir la voz")) {
+            va.finished = false;
+            va.answer = {{"speaker", "again"}};
+            app.voiceAutoStart(false);
+        }
+        ImGui::SetItemTooltip("Algún audio se quedó fuera porque parecía de otra persona. Si era la suya, márcala y se entrena otra vez.");
+    }
 }
 
 // Con sitio, dos columnas: así el botón de entrenar se ve siempre, sin desplazarse.

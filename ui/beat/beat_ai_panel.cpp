@@ -370,10 +370,12 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
                 BeatIdea* const d = app.bt_->find(t->ask.idea);
                 if (!d) return;
                 const bool playing = app.previewPath_ == beatui::tagOf(*d) && app.engine_.previewActive();
+                const AudioBufferPtr was = d->sound();
                 d->takes.insert(d->takes.begin(), t->made.begin(), t->made.end());
                 if (d->takes.size() > kTakes) d->takes.resize(kTakes);
                 d->take = 0;
-                if (playing) app.previewBuffer(d->sound(), beatui::tagOf(*d), d->plan.request.loop, app.engine_.previewProgress());
+                if (was) d->lookAt = musicai::samePlace(playing ? app.engine_.previewProgress() : d->lookAt, *was, *d->sound());
+                if (playing) app.previewBuffer(d->sound(), beatui::tagOf(*d), d->plan.request.loop, d->lookAt);
                 return app.toast("«" + d->plan.title + "» ya está tocada por la IA: " + best + ". Compárala con la de SURGE en su tarjeta.", kGreen, 9);
             }
             auto& ui = app.bt_->ai;
@@ -634,8 +636,10 @@ void row(App& app, BeatIdea& d, float width) {
         if (d.take == k) return;
         const bool playing = app.previewPath_ == tagOf(d) && app.engine_.previewActive();
         const double at = playing ? app.engine_.previewProgress() : d.lookAt;
+        const AudioBufferPtr was = d.sound();
         d.take = k;
-        if (playing) app.previewBuffer(d.sound(), tagOf(d), d.plan.request.loop, at);   // en el mismo punto: así se comparan de verdad
+        d.lookAt = was && d.sound() ? musicai::samePlace(at, *was, *d.sound()) : 0;   // en el mismo punto: así se comparan de verdad
+        if (playing) app.previewBuffer(d.sound(), tagOf(d), d.plan.request.loop, d.lookAt);
     };
     if (!d.takes.empty()) {
         if (chip("SURGE", d.take < 0, kText2, s, "Con los instrumentos de SURGE: cada nota se puede tocar.")) pick(-1);

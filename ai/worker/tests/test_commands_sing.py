@@ -278,7 +278,7 @@ class GetTest(Here):
 
     def test_un_archivo_distinto_no_se_queda(self):
         fake = dict(DATA, **{"litert/red.tflite": DATA["litert/red.tflite"][:-1] + b"X"})
-        with self.assertRaisesRegex(UserError, "dañada o no es la oficial"):
+        with self.assertRaisesRegex(UserError, "dañado o no es lo oficial"):
             self.get(self.serve(data=fake))
         self.assertFalse([n for n in self.content() if "red" in n])
 

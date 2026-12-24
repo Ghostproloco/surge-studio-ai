@@ -26,6 +26,7 @@
 #include "ui/platform/file_dialogs.h"
 #include "ui/theme/theme.h"
 #include "ui/voice_lab/voice_ui.h"
+#include "surge_version.h"
 
 namespace surge {
 

@@ -95,6 +95,7 @@ struct AutoState {
     bool half = false;                // hay un entrenamiento a medias: se sigue donde iba, y lo que se añada entra después
     int epochs = 0;                   // vueltas que lleva
     std::string stems;                // lo contestado sobre quitar la música: "accept", "skip" o nada
+    bool oldClean = false;            // alguna canción se limpió con el separador ligero: el bueno la deja mucho mejor
     std::vector<std::string> audios;  // los que ya conoce
     bool knows(const std::string& path) const;
 };
@@ -135,6 +136,7 @@ struct AutoDone {
     double voiceSeconds = 0;
     int phrases = 0, epochs = 0, bestEpoch = 0;
     bool stopped = false;  // paró solo porque ya no mejoraba
+    bool again = false;    // algún audio se quedó fuera por ser de otra voz: se puede volver a elegir
 };
 bool parseDone(const nlohmann::json& result, AutoDone& out);
 

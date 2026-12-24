@@ -194,7 +194,8 @@ def judge(p):
         what = ("Había mucho ruido debajo.", "El ruido tapa la voz.") if p.get("noisy") else ("Tenía música debajo.", "La música tapa la voz.")
         cuts.append((min(65.0, c), what[1] if m > -2 else what[0]))
     if p.get("clip", 0.0) > 0.05:
-        cuts.append((60 if p["clip"] > 0.12 else 35, "Está saturada: el volumen se pasó al grabar."))
+        # En una cancion lo recortado es el master, y casi siempre donde pega el bombo.
+        cuts.append(((60 if p["clip"] > 0.12 else 35) * (0.4 if song else 1.0), "Está saturada: el volumen se pasó al grabar."))
     e = p.get("echo_db")
     echo = e is not None and e > -16.5
     if echo and p["overlap"] >= 0.7:  # la cola de una sala grande se parece a otra voz: ahi no se puede acusar a nadie
@@ -423,6 +424,31 @@ def main_groups(groups, min_share=0.08, min_seconds=30.0):
     """Grupos que cuentan. Lo demas (una frase suelta de otra persona) se deja fuera sin molestar."""
     big = [g for g in groups if g["share"] >= min_share or g["seconds"] >= min_seconds]
     return big or groups[:1]
+
+
+def song_groups(groups, cover=0.9, most=12):
+    """En canciones la misma persona se reparte en muchos grupos pequenos que entre todos pesan mas que los grandes: se ensenan los que hagan
+    falta para oir casi toda la voz."""
+    out, got = [], 0.0
+    for g in sorted(groups, key=lambda g: -g["seconds"]):
+        if out and (got >= cover or len(out) >= most):
+            break
+        out.append(g)
+        got += g["share"]
+    return out
+
+
+def closest_groups(phrases, known):
+    """{grupo: el de 'known' que mas se le parece}, para los que no se han ensenado."""
+    vs = {}
+    for i, p in enumerate(phrases):
+        if "speaker" in p and p.get("stats") and p["stats"]["n"] >= 60 and p["label"] != OUT:
+            k, v = p["speaker"], Voice.of(p["stats"], i)
+            vs[k] = vs[k].join(v) if k in vs else v
+    ref = [k for k in known if k in vs]
+    if not ref:
+        return {}
+    return {k: ref[int(np.argmin(distance_other_mic(v, [vs[r] for r in ref])))] for k, v in vs.items() if k not in known}
 
 
 def sample_phrases(phrases, speaker, count=3):
