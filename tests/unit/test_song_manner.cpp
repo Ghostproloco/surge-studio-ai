@@ -103,6 +103,31 @@ TEST(manera_quien_rapea_no_canta_el_verso) {
     CHECK(flowFor(r).verse == Delivery::Melodic && std::fabs(flowFor(r).rateVerse / flowDef(r.beat.genre).rateVerse - 1) < 0.08);
 }
 
+TEST(manera_quien_rapea_mas_grave_de_lo_que_canta) {
+    // Rapea por el Mi2 y canta los estribillos del Sol3 al La4. Antes el verso se quedaba sin una sola nota, y al cantarlo se cerraba el programa.
+    json j = baritone();
+    j["kind"] = {{"sung", 0.4}, {"melodic", 0.1}, {"spoken", 0.5}};
+    j["range"] = {{"low", 55}, {"from", 58}, {"mid", 61}, {"to", 64}, {"high", 69}, {"top", 69}, {"bottom", 55}, {"seconds", 200}};
+    for (const double talk : {40.0, 47.0, 74.0}) {
+        j["talk"] = {{"mid", talk}, {"n", 300}};
+        for (const songtest::Letra& l : songtest::letras()) {
+            SongRequest r = ask(l, 1);
+            r.voice = {196, 277, 440};
+            r.verse = Delivery::Spoken;
+            r.singer = voice::habitsFrom(j);
+            const Song s = song::compose(r);
+            CHECK(s.ok);
+            for (const VoicePart& p : s.parts)
+                for (const SungLine& x : p.lines) CHECK(&p != &s.parts[0] || !x.empty());
+            SingOptions o;
+            o.outDir = "/tmp/voces", o.baseDir = "/modelos", o.guideDir = "/guia";
+            SingJob job;
+            std::string error;
+            CHECK(makeSingJob(s, card(j), o, job, error) && job.lines.size() == pendingLines(s).size());
+        }
+    }
+}
+
 TEST(manera_una_cancion_ya_escrita_no_se_mueve) {
     // Escrita antes de medirle: al abrirla con el perfil cambia cómo la canta, no las notas.
     SongRequest r = ask(songtest::letras()[0], 3);

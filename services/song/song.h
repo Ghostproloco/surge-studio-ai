@@ -16,6 +16,7 @@
 //   beat::apply(proyecto, b, ...); song::apply(proyecto, s, ...); // un solo paso de deshacer
 //   song::makeSingJob(s, voz, ...);                               // petición «sing» para el trabajador de Python
 //   song::placeVoices(proyecto, s, ...);                          // cuando ha terminado de cantar; otro paso de deshacer
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -210,7 +211,7 @@ struct SungLine {
     bool triplet = false;                      // va en tresillos
     bool edited = false;                       // la persona ha tocado sus notas: no se cambian solas
     std::string sung;                          // huella de lo que se cantó la última vez ("": nunca)
-    bool empty() const { return notes.empty(); }
+    bool empty() const { return std::all_of(notes.begin(), notes.end(), [](const auto& v) { return v.empty(); }); }   // sin una sola nota
     int start() const;                         // primera nota
     int end() const;                           // final de la última
     bool operator==(const SungLine&) const = default;

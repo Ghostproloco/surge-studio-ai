@@ -529,9 +529,12 @@ class Writer {
         s.lo = g_.lo;
         s.hi = chorus || t.kind == SectionKind::Bridge ? g_.hi : g_.hi - 2;   // lo más agudo se guarda para el estribillo
         if (spoken) {
-            s.lo = std::max(g_.lo, int(s.center) - 4);
-            s.hi = std::min(g_.hi, int(s.center) + 5);
+            s.lo = int(s.center) - 4;
+            s.hi = int(s.center) + 5;
+            // Quien rapea más grave (o más agudo) de lo que canta lo hace donde habla. Si no se le ha oído, sin salirse de su registro.
+            if (st_.s.request.singer.talk <= 0) s.lo = std::max(g_.lo, s.lo), s.hi = std::min(g_.hi, s.hi);
         }
+        if (s.hi - s.lo < 5) s.hi = std::max(g_.lo + 5, s.hi), s.lo = s.hi - 5;   // con menos no hay melodía, y el verso se quedaba sin notas
         s.cadence = t.cadence;
         const bool sung = l.delivery == Delivery::Sung;
         // Un estribillo de una sola nota no se queda en la cabeza.
@@ -1067,7 +1070,7 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
                 const SungLine& o = part.lines[it->second];
                 const bool same = o.to - o.from == l.to - l.from && o.from - st.sectionStart(o.section) == l.from - st.sectionStart(l.section) && o.delivery == l.delivery;
                 const int later = l.from - o.from;
-                if (same && !o.notes.empty() && o.start() + later >= hardFrom) {
+                if (same && !o.empty() && !o.notes.back().empty() && o.start() + later >= hardFrom) {
                     l.notes = o.notes;
                     for (auto& v : l.notes)
                         for (SungNote& q : v) q.start += later;
