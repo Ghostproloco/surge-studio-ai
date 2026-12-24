@@ -1,5 +1,22 @@
 # Cambios
 
+## 1.18.0-alpha.1 – 25-12-2026 (instalador de prueba)
+La voz entrenada canta con el ritmo de su dueño y suena menos a robot.
+
+### La voz
+- **Copia su ritmo.** Al entrenar una voz con canciones, SURGE mira dónde mete esa persona cada sílaba en el compás, cuándo entra, dónde se apoya, si hace tresillos y dónde respira. Cuando le pasas una letra, la
+  escribe con ese ritmo. En la ventana de la canción, la fila «Ritmo» deja elegir «El suyo» o «El del estilo». De sus frases se guarda solo el ritmo: ni notas ni palabras.
+- **Las voces ya entrenadas lo pueden aprender** sin entrenarlas otra vez, con «Que copie también su ritmo», si siguen ahí los archivos con los que se entrenaron.
+- **«Mis audios ya son la voz sola, sin instrumental».** Una casilla nueva al entrenar, para todos los audios o para uno. Con ella no se separa nada: tarda menos y la voz entra tal cual. Si se oye música debajo, avisa
+  y no se entrena con ella. De una voz sola también se saca el ritmo.
+- **«Que suene más natural (IA)».** Cuando la voz entrenada ha cantado, la IA de música la repasa: misma melodía, misma letra y misma voz, y se entiende mejor. Se guarda la de antes para comparar, y el verso que no
+  queda bien se deja como estaba. Hace falta la IA de música instalada; sin tarjeta NVIDIA tarda varios minutos.
+- **La voz sale de las canciones más limpia.** Se rellenan los agujeros que quedaban en los agudos al quitar la música, y para entrenar se eligen las frases que menos han sufrido.
+
+### La IA que hace instrumentales
+- **Sale al tempo que pides.** A los tres pasos mira a qué tempo va y, si no es el tuyo, vuelve a leer su partitura a la otra velocidad y empieza de nuevo.
+- **El primer compás cae en su sitio.** En una de cada diez, la rejilla del programa quedaba corrida casi un tiempo.
+
 ## 1.17.0-alpha.2 – 24-12-2026 (instalador de prueba)
 La IA compone, y lleva melodía.
 

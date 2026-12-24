@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.17.0
+    VERSION 1.18.0
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 
@@ -214,7 +214,7 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
 # Etiqueta de desarrollo (alpha/beta/rc). Vacia solo en las versiones estables publicadas.
-set(SURGE_VERSION_LABEL "alpha.2")
+set(SURGE_VERSION_LABEL "alpha.1")
 if(SURGE_VERSION_LABEL)
     set(SURGE_VERSION_FULL "${PROJECT_VERSION}-${SURGE_VERSION_LABEL}")
 else()
