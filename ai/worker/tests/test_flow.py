@@ -150,6 +150,9 @@ class Pasos(Base):
         t, g, real = persona(plan(r, [(4, [2 * v for v in x]) for x in ([0, 1, 2, 4, 5, 6, 8, 10], [-1, 0, 2, 3, 4, 6, 7, 8], [1, 2, 3, 5, 6, 8, 9, 10])], 40), bpm=145, every=2, jitter=.032, seed=9)
         lines = flow._lines(manner.study(t), 0, g)
         self.assertGreater(np.mean([v == w for q, (_d, at, _e) in zip(lines, real) for v, w in zip(q["at"].tolist(), at)]), .97)
+        # A ese tempo, ir 60 ms por detrás parece ir 43 por delante y todo una semicorchea más tarde.
+        t, g, real = persona([(4, [2 * v for v in (0, 1, 2, 4, 5, 6, 8, 10)])] * 20, bpm=145, every=2, lag=.06, seed=35)
+        self.assertGreater(np.mean([q["at"].tolist() == at for q, (_d, at, _e) in zip(flow._lines(manner.study(t), 0, g), real)]), .85)
 
     def test_sin_saber_el_uno(self):
         t, g, _real = persona(plan(np.random.default_rng(10), [(4, x) for x in RAP], 40), seed=10)
@@ -274,9 +277,9 @@ class Perfil(Base):
             for wrong in (None, bars.Grid(np.arange(0, 400) * 60 / 131.7, 4, 0, 1.0)):
                 with mock.patch.object(bars, "grid", return_value=wrong):
                     self.assertIs(flow.grids(ts, {0: {"env": np.zeros(9), "bpm": 92.0}})[0], alone)
-            on, weights, hint = voice.call_args[0]
-            self.assertEqual((len(on), hint, bool((np.diff(on) >= 0).all())), (len(weights), 92.0, True))
-            self.assertTrue(1 <= weights.min() and 1.2 < weights.max() <= 3)
+            on, tone, hint = voice.call_args[0]  # cuándo entra cada sílaba, su altura y lo que dice el nombre del archivo
+            self.assertEqual((len(on), hint, bool((np.diff(on) >= 0).all())), (len(tone), 92.0, True))
+            self.assertTrue(40 < np.nanmin(tone) and np.nanmax(tone) < 60)
             voice.return_value = None
             self.assertEqual(flow.grids(ts, {0: {}, 3: {}}), {})
 

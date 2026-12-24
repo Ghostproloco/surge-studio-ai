@@ -57,14 +57,13 @@ def grids(ts, heard):
         said = [(t, _said(t, p)) for t in ts if t.src == src for p in t.phrases if _said(t, p)]
         if not said:
             continue
-        on = np.concatenate([_starts(t, syl) for t, syl in said])
-        push = np.concatenate([1 + np.clip(_stand_out(t, syl, _gaps(_starts(t, syl))), 0, 2) for t, syl in said])
+        on, tone = (np.concatenate(v) for v in zip(*((_starts(t, syl), _tones(t, syl)) for t, syl in said)))
         order = np.argsort(on, kind="stable")
-        on, push, g = on[order], push[order], None
+        on, tone, g = on[order], tone[order], None
         try:
             g = bars.grid(ear, on) if "env" in ear else None
             if g is None or _fits(g, on) < .2:  # sin música, o la voz no cuadra con lo que se ha contado en ella
-                g = bars.grid_by_voice(on, push, ear.get("bpm")) or g
+                g = bars.grid_by_voice(on, tone, ear.get("bpm")) or g
         except (ArithmeticError, IndexError, KeyError, TypeError, ValueError):  # una canción que no se deja contar no quita las demás
             pass
         if g is not None:
@@ -78,20 +77,16 @@ def _fits(grid, on):
     return max(float(abs(np.exp(2j * np.pi * d * x).mean())) for d in (4, 2, 3))
 
 
-def _gaps(on):
-    """Lo que hay de cada sílaba a la siguiente, respecto a lo corriente en esa frase."""
-    gap = np.diff(on)
-    usual = max(.05, float(np.median(gap))) if len(gap) else 1.0
-    return np.append(gap / usual, 1.0)
+def _tones(t, syl):
+    """La altura de cada sílaba, en semitonos, en su punto más fuerte (NaN: sin voz)."""
+    near = [t.flat[max(0, int(c) - 3): int(c) + 4] for _a, c, _b in syl]
+    return np.array([np.median(v[np.isfinite(v)]) if np.isfinite(v).any() else np.nan for v in near])
 
 
 def _stand_out(t, syl, room):
-    """Lo que destaca cada sílaba de las dos de cada lado: más fuerte, más larga (room: lo que hay hasta la siguiente) o más aguda. 0: como ellas."""
-    peak = [int(c) for _a, c, _b in syl]
-    loud = np.array([t.soft[max(0, c - 2): c + 3].max(initial=-100.0) for c in peak]) / 2.5
-    size = np.log2(np.clip(room, .5, 8)) / .6
-    tone = [t.flat[max(0, c - 3): c + 4] for c in peak]
-    high = np.array([np.median(v[np.isfinite(v)]) if np.isfinite(v).any() else np.nan for v in tone]) / 1.5
+    """Lo que destaca cada sílaba de las dos de cada lado: más fuerte, más larga (room: pasos hasta la siguiente) o más aguda. 0: como ellas."""
+    loud = np.array([t.soft[max(0, int(c) - 2): int(c) + 3].max(initial=-100.0) for _a, c, _b in syl]) / 2.5
+    size, high = np.log2(np.clip(room, .5, 8)) / .6, _tones(t, syl) / 1.5
     high = np.where(np.isfinite(high), high, np.median(high[np.isfinite(high)]) if np.isfinite(high).any() else 0.0)
     out = np.zeros(len(syl))
     for v in (loud, size, high):
@@ -110,10 +105,14 @@ class _Feel:
         """x: todas las sílabas, en pulsos; beat: s de cada pulso."""
         self.beat, self.jitter, self.swing, self.share = beat, JITTER, 0.0, RARE
         self.use = {d: w.copy() for d, w in USUAL.items()}
-        self.lag = float(np.angle(np.exp(8j * np.pi * x).mean() + 1e-12)) / (8 * np.pi)  # lo que va por delante o por detrás del pulso
+        four, three = (np.exp(2j * np.pi * d * x).mean() + 1e-12 for d in (4, 3))
+        # Lo que va por delante o por detrás del pulso.
+        self.lag = float(np.angle(four)) / (8 * np.pi) if abs(three) < 1.3 * abs(four) else float(np.angle(three)) / (6 * np.pi)
+        if np.cos(4 * np.pi * (x - self.lag)).mean() < -.2:  # casi todo en las semicorcheas impares no lo canta nadie: es que se atrasa más de lo que parece
+            self.lag += .25 if self.lag < 0 else -.25
 
     def near(self, y, d):
-        """Los tres pasos más cercanos a cada sítio, lo que se aparta de ellos (s) y lo creíble que es cada uno."""
+        """Los tres pasos más cercanos a cada sitio, lo que se aparta de ellos (s) y lo creíble que es cada uno."""
         k = np.round(y)[..., None] + np.arange(-1, 2)
         off = (y[..., None] - k - (self.swing * (k % 2) if d == 4 else 0)) * self.beat / d
         return k.astype(int), off, .97 * self.use[d][k.astype(int) % d] * np.exp(-.5 * (off / self.jitter) ** 2) / (self.jitter * math.sqrt(2 * math.pi))
