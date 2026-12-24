@@ -588,6 +588,7 @@ TEST(producer_la_ia_de_musica) {
         does("J", t, {"-: music_ai.play "});
     does("J", "tócala con la IA pero más fiel", {"-: music_ai.play fiel"});
     does("J", "que la IA la toque más libre", {"-: music_ai.play libre"});
+    for (const char* t : {"que la invente la IA", "que la IA la invente desde cero", "quiero que la haga la IA desde cero", "hazla de cero con la IA"}) does("J", t, {"-: music_ai.play inventada"});
     for (const char* t : {"quita la IA", "vuelve a la de SURGE", "prefiero los instrumentos de SURGE", "sin la IA"}) does("J", t, {"-: music_ai.switch surge"});
     // Lo que no va de la instrumental no se confunde con esto.
     for (const char* t : {"que la voz suene de verdad", "¿eres una IA?", "¿usas inteligencia artificial?", "exporta la canción"})

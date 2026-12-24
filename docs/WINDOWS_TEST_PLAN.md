@@ -218,6 +218,10 @@ Hacen falta unos 15 GB libres (22 con la red grande). Python no: si no lo hay, l
 9. En la misma ventana, «Cada familia en su pista». Tres pistas nuevas: batería, bajo y música.
 10. Desinstalar la IA de música: las voces de Voice Lab siguen funcionando.
 11. Lo importante: oír la misma idea con SURGE y con la IA, sin mirar cuál es cuál, y decir cuál suena mejor y por qué.
+12. **Que la invente** (1.17): «Quién la hace», «La IA», y «Crear» con dos ideas. Primero suenan las de SURGE y luego salen las suyas en la misma tarjeta. Con el metrónomo puesto, tienen que ir a tempo de principio
+    a fin. Apuntar cuánto tarda cada una.
+13. Con la IA sin instalar, pulsar «Crear»: se abre su ventana, y al acabar de instalarse hace lo que se había pedido. «Ahora no, que las haga SURGE» la cierra y no vuelve a salir.
+14. Una canción con letra: al acabar de cantar, la IA toca su música sola. La voz tiene que seguir casando con los acordes.
 
 ## 6. Canción real "DA OTRA VUELTA"
 

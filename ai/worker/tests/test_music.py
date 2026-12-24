@@ -346,6 +346,18 @@ class WholeTest(unittest.TestCase):
             self.make(base=dict(shape, lead=4))
         self.assertEqual(got, [(2, None, 1, 4)])
 
+    def test_lazy_gives_the_same_numbers(self):
+        """Los pesos a 16 bits y las cuentas a 32 dan lo mismo que cargarlo todo a 32."""
+        a, b = engine.Engine(self.dir), engine.Engine(self.dir)
+        b.light = False
+        self.assertTrue(a.light and a.dtype == b.dtype == torch.float32)
+        with torch.no_grad():
+            x, c, k = torch.randn(1, 40, 64), torch.randn(1, 40, 128), torch.randn(1, 7, 32)
+            y = [n._music_net()(hidden_states=x, timestep=torch.ones(1) * 0.9, timestep_r=torch.ones(1) * 0.9, encoder_hidden_states=k, context_latents=c, return_dict=False)[0] for n in (a, b)]
+        self.assertTrue(torch.equal(*y))
+        net = a._music_net()
+        self.assertEqual({p.dtype for m in net.modules() if type(m) is torch.nn.Linear for p in m.parameters(recurse=False)}, {torch.bfloat16})
+
     def test_only_a_part(self):
         _, (x,) = self.make(part={"path": self.base, "from": 0.8, "to": 1.6})
         old = self.sound[:115200]

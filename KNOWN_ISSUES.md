@@ -1,6 +1,6 @@
 # Problemas conocidos
 
-## IA de música (1.14, en desarrollo)
+## IA de música
 - **Sin probar con tarjeta NVIDIA ni en un Windows de verdad.** Todo lo medido es en Linux y con el procesador.
 - **La instalación entera en Windows, tampoco.** Con Wine se ha visto que el programa trae Python, lo comprueba y lo deja listo; lo siguiente (crear el entorno)
   no se puede probar ahí, porque a Wine le falta una función de Windows. Los paquetes de las tres versiones de Python existen para Windows con su huella.
@@ -11,7 +11,8 @@
 - Con «Libre» a veces se calla unos segundos o cambia un acorde: por eso se piden varias versiones y esas salen las últimas.
 - Al cambiar el tono de la instrumental, el audio de la IA no cambia: vuelven a sonar las pistas de SURGE y hay que pedírsela otra vez.
 - «Cada familia en su pista» se ha probado poco; tocándolo todo junto suena más a grupo.
-- Crear desde cero, sin base de SURGE, está en el motor pero no en la ventana: la red no respeta bien el tempo que se le pide.
+- **Lo que inventa (1.17) está medido, no escuchado**: tempo, tono, partes, silencios y agudos, con trozos de medio minuto y con el procesador. Si gusta más que lo de SURGE lo tiene que decir quien lo oiga.
+- Cuando la inventa ella cambia algún acorde: en las pruebas coincidían tres de cada cuatro compases. SURGE sigue enseñando los que le pidió. Para poner encima una melodía hecha con esos acordes, usa «SURGE + IA».
 
 ## Desde la 1.0
 

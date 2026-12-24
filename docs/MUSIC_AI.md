@@ -1,7 +1,11 @@
-# IA de música («Que suene de verdad»)
+# IA de música
 
-SURGE compone la instrumental con reglas propias (tempo, acordes, partes, melodía y mezcla). La IA de música la vuelve a **tocar** con sonido
-de producción, en el ordenador de la persona. No sustituye a SURGE: sigue lo que ha compuesto y sus pistas se quedan debajo, calladas, con sus notas.
+Una red neuronal que hace instrumentales con sonido de producción en el ordenador de la persona. De dos maneras, que se eligen en «Quién la hace»:
+
+- **La IA** (desde la 1.17). La **inventa**: SURGE le da la forma (tempo, tono, acordes y dónde entra cada parte) y la melodía, el bajo, los instrumentos
+  y el sonido los pone ella.
+- **SURGE + IA** (desde la 1.14). SURGE la compone entera y la red la vuelve a **tocar**. Sus pistas se quedan debajo, calladas, con sus notas.
+- Con **SURGE** no entra la red: sale al momento y cada nota se puede cambiar.
 
 - Va **aparte de las voces**: otra carpeta, otro Python y otros archivos. Instalar o quitar una no toca la otra.
 - **Nada sale del ordenador.** La red se baja una vez, de la página de sus autores; después funciona sin internet.
@@ -30,7 +34,29 @@ En Windows, si no hay un Python 3.12–3.14, SURGE trae el suyo: el paquete ofic
 SHA-256 fijada en `services/voice/own_python.cpp`). Va en la carpeta de datos de SURGE, no se registra en el sistema y se borra con el último motor que lo
 use. PyTorch necesita además las librerías de Visual C++ de Microsoft, que no trae: se comprueba antes de bajar nada y, si faltan, se enlaza a su página.
 
-## Qué hace, paso a paso
+## Cuando la inventa ella
+
+Solo con texto, la red se va del tempo y del tono que se le piden, y en medio minuto mete una canción entera en miniatura. Por eso no parte de cero:
+
+1. **El esqueleto** (`beat::skeleton`): de lo que compone SURGE se queda la batería y un colchón que toca el acorde de cada compás. Sin melodía, bajo,
+   arpegios ni efectos. Si el estilo no lleva batería, marcan el pulso el bajo y los acordes.
+2. **La petición** (`music_prompt.cpp`, `story` y `shots`): un párrafo en inglés, como los que oyó al aprender. El tempo y el tono van en su sitio.
+3. **Seis pasos.** Se parte del esqueleto con un 90 % de ruido. En los cuatro primeros la red lee además su partitura, y ahí quedan puestos el tempo, los
+   acordes y las partes. En los dos últimos va sola, con la orden de inventar.
+4. **Escucharla sin base** (`music_free.cpp`): su tempo exacto, cuánto se adelanta o se atrasa, si está en el tono, si se calla, qué acordes suenan. Con
+   eso se ordenan las versiones.
+5. **Cuadrarla**: se estira lo justo (menos de un 0,1 %) para que el primer compás empiece en la muestra cero y todo caiga en la rejilla.
+
+| Pidiendo 140 BPM y fa# menor (trap, 27 s) | BPM | Deriva | Tono | Compases con su acorde | Agudos contra SURGE | Callada al final |
+|---|---|---|---|---|---|---|
+| Solo texto | 140,00 | 2 ms | otro | 7 % | −6,8 dB | 3,4 s |
+| Esqueleto como audio | 139,99 | 1 ms | el pedido o su relativo | 40 % | −1,8 dB | 3,2 s |
+| Su partitura en cuatro pasos | 140,01 | 2 ms | el pedido | 40 % | −3,3 dB | 2,0 s |
+| **Las dos cosas** | 140,01 | 1 ms | el pedido o su relativo | 75 % | −0,8 dB | 0,8 s |
+
+La red cambia a veces algún acorde. Por eso, en una canción con letra, donde la melodía de la voz está escrita sobre los de SURGE, se usa «SURGE + IA».
+
+## Cuando toca la de SURGE, paso a paso
 
 1. **La base.** Se mezcla la instrumental de SURGE tal como está en la canción, con lo que se haya retocado, y se pasa por su máster.
 2. **La petición**, en inglés, que es como aprendió la red (`services/music_ai/music_prompt.cpp`): género, ambiente, instrumentos que suenan de
@@ -61,11 +87,12 @@ En 4 núcleos, sin GPU, con 34 segundos de trap a 140 BPM. «Acordes» y «golpe
 | Equilibrada, una canción entera (2:34) | 1,00 | 0,90 | 0,96 | +0,4 dB |
 | Equilibrada, balada de piano solo (44 s) | ritmo libre | 0,91 | 0,90 | igual |
 
-Desde texto y sin base, la red se va del tempo pedido (pidiendo 92 BPM salió a 90,7 y a 94,5): por eso SURGE siempre le da una base.
+Desde texto y sin base, la red se va del tempo pedido (pidiendo 92 BPM salió a 90,7 y a 94,5): por eso SURGE siempre le da una base o su esqueleto.
 
 Tiempo por versión de 34 s: unos 3 minutos con la red normal y 5 con la grande; la canción de 2:34, 17 minutos con otros programas trabajando a la vez. Con una tarjeta tiene que ser cuestión de segundos, pero **no se
 ha probado**. Memoria, sin tarjeta: hasta 9,6 GB al tocar con la red normal (3 son del archivo, que el sistema recupera si hacen falta); entre red y
-red se devuelve toda. En ordenadores con menos de 12 GB se usa una precisión que ocupa la mitad y va más lenta.
+red se devuelve toda. Desde la 1.17, sin tarjeta los pesos se quedan a 16 bits en el archivo y cada capa los pasa a 32 al usarlos: las cuentas son las
+mismas, y la red grande pide menos de 1 GB en vez de unos 7. Lo que más pide es pasar el audio a la red y al revés (hasta 3,2 GB).
 
 ## Sin probar
 
@@ -75,7 +102,8 @@ red se devuelve toda. En ordenadores con menos de 12 GB se usa una precisión qu
 ## Archivos
 
 - `ai/worker/music_worker.py` (proceso), `ai/worker/surge_music/`: `weights` (archivos y huellas), `engine` (etapas), `planner`, `commands`.
-- `services/music_ai/`: `music_engine` (instalar y pedir), `music_prompt`, `music_judge`. `services/beat/beat_ai.cpp`: su sitio en el proyecto.
+- `services/music_ai/`: `music_engine` (instalar y pedir), `music_prompt`, `music_judge` (contra la base) y `music_free` (sin base).
+  `services/beat/`: `skeleton` en `beat_project.cpp`, y `beat_ai.cpp`, su sitio en el proyecto.
 - `ui/beat/beat_ai_panel.cpp`: ventana «IA de música», fila de versiones de cada idea y «Tocada por la IA».
-- Pruebas: `ai/worker/tests/test_music.py` (redes diminutas que hacen todo el recorrido) y `tests/unit/test_music_ai.cpp`.
+- Pruebas: `ai/worker/tests/test_music.py` (redes diminutas que hacen todo el recorrido), `tests/unit/test_music_ai.cpp` y `test_music_free.cpp`.
 - Desde la consola: `surge_beat "trap a 140" base.wav --para-ia carpeta` prepara lo que se le da, y `--solo-plan --juzga archivo.wav` puntúa lo que devuelve.

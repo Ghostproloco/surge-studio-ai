@@ -1,5 +1,21 @@
 # Cambios
 
+## 1.17.0-alpha.1 (en desarrollo)
+Las instrumentales las inventa la IA.
+
+### IA de música
+- **La IA inventa la instrumental.** Hasta ahora volvía a tocar lo que componía SURGE. Ahora SURGE solo le da la forma (el tempo, el tono, los acordes y dónde entra cada parte), y la melodía, el bajo, los
+  instrumentos y el sonido los pone ella. Es lo que más suena a producción.
+- **Lo eliges arriba, en «Quién la hace»**: «La IA», «SURGE + IA» (SURGE compone las notas y la IA las toca, como antes) o «SURGE» (al momento y con cada nota a mano). Con una tarjeta NVIDIA viene puesta la IA.
+- **Va clavada.** Sin esa forma, la red se iba del tempo y del tono que le pedías. Con ella, pidiendo 92 y 140 BPM salen 91,99 y 140,01. Después SURGE la escucha y la cuadra, para que empiece en el uno y puedas
+  cantar encima.
+- Primero suena la de SURGE, al momento; en cuanto la IA acaba, sale en la misma tarjeta para compararlas en el mismo punto de la canción.
+- Si aún no está instalada, se guarda lo que has pedido y lo hace al terminar de instalarse.
+- **En una canción con letra, la IA también toca la música**, con las notas de SURGE, que son las de la melodía de la voz. En la ventana de la canción tienes «La música, tocada por la IA».
+- Al asistente: «que la invente la IA», «hazla desde cero con la IA». Y si las hace la IA, «hazme un trap» también se la pide.
+- Sin tarjeta, la red grande pide 1 GB de memoria en vez de 7, y la normal, menos todavía, sin perder calidad.
+- Las peticiones a la red van ahora en frases, como las que oyó al aprender, y no en una lista de palabras.
+
 ## 1.16.0-alpha.1 – 24-12-2026 (instalador de prueba)
 Canta como la persona.
 

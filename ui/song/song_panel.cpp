@@ -967,6 +967,7 @@ void changesColumn(App& app, Act& act) {
     }
     ImGui::EndDisabled();
     ImGui::Dummy(ImVec2(0, 5 * s));
+    if (const auto music = beatui::ai::songBox(app, true); music && !act) act = music;
     if (!platform::kIsWeb && sg.sing && sg.own.voice.tracks.empty()) voiceProblem(app);   // a quien la canta no le hace falta el motor de voz
     small("La instrumental y la melodía son tuyas y se tocan como cualquier pista: el piano roll cambia la melodía nota a nota.");
     if (!sg.now.song.sungBy.empty()) small("Lleva una voz hecha con IA: al distribuirla (DistroKid y demás) hay que marcarlo.");

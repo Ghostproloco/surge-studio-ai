@@ -11,8 +11,8 @@ adorno ni resultados simulados. Lo que falta por probar está en `KNOWN_ISSUES.m
 **Música**
 - **Crear una instrumental** con una frase («trap oscuro a 140 en fa menor con campanas»): 13 géneros, cada instrumento en su pista con sus notas,
   mezclada y masterizada. Después se le piden cambios. Todo calculado por SURGE: ni muestras ni bucles de nadie. (`docs/SONGS.md`)
-- **IA de música: «Que suene de verdad»** (1.14, PC). Una red neuronal toca lo que ha compuesto SURGE con sonido de producción, en tu equipo. Se
-  instala aparte. (`docs/MUSIC_AI.md`)
+- **IA de música** (PC). Una red neuronal inventa la instrumental con el tempo, el tono y las partes que pides, o toca la que ha compuesto SURGE, con
+  sonido de producción y en tu equipo. Se instala aparte. (`docs/MUSIC_AI.md`)
 - **Canción desde la letra**: le pones la letra y hace la música, la melodía y la voz.
 - Instrumentos propios y sampler, piano roll, batería, acordes y melodías, MIDI.
 

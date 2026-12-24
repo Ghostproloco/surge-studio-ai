@@ -3,7 +3,7 @@
 Es la red de lenguaje de ACE-Step 1.5 (1.700 millones de parametros). Lee la peticion y escribe cinco codigos por segundo; cada uno dice
 que pasa en ese momento: la nota, el golpe, quien toca. Despues la otra red los convierte en sonido. Solo hace falta para crear desde
 cero: sobre una base de SURGE, la base ya dice todo eso."""
-from .engine import ORDER
+from .engine import ORDER, memory
 
 CODES = 64000  # cuantos codigos distintos hay (8·8·8·5·5·5)
 FIRST = 151669  # el numero de «<|audio_code_0|>»; van seguidos
@@ -37,7 +37,9 @@ def write(box, caption, tags, seconds, seed, bpm=0, key="", meter="4", guide=2.0
     torch = box.torch
     from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3ForCausalLM
 
-    net = box.fill(lambda: Qwen3ForCausalLM(Qwen3Config(rope_theta=1000000, **CONFIG)), "planner/model.safetensors", into="model.")
+    # Escribe de paso en paso: aqui 'lazy' pasaria la red entera por cada uno. Sin tarjeta, a 32 bits si cabe (7 GB) y si no, a 16, que es mas lento.
+    small = box.device.type == "cuda" or 0 < memory() < 12
+    net = box.fill(lambda: Qwen3ForCausalLM(Qwen3Config(rope_theta=1000000, **CONFIG)), "planner/model.safetensors", into="model.", dtype=torch.bfloat16 if small else torch.float32)
     tok = PreTrainedTokenizerFast(tokenizer_file=box.path("planner/tokenizer.json"))
     if tok.convert_tokens_to_ids("<|audio_code_0|>") != FIRST:
         raise ValueError("El planificador no es el que se esperaba. Repáralo desde «IA de música».")

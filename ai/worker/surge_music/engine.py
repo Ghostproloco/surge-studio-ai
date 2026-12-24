@@ -95,6 +95,26 @@ def memory():
     return 0
 
 
+def lazy(net):
+    """Para el procesador: los pesos se quedan a 16 bits en el archivo (el sistema los trae y los suelta solo) y cada capa los pasa a 32 justo al usarlos.
+    Las cuentas son exactamente las de 32 bits, pero la red grande pide menos de 1 GB en vez de 7."""
+    import torch
+    from torch import nn
+    from torch.nn import functional as F
+
+    plain = (nn.Linear, nn.Embedding)
+    for m in net.modules():
+        if type(m) is nn.Linear:
+            m.forward = (lambda m: lambda x: F.linear(x.float(), m.weight.float(), None if m.bias is None else m.bias.float()))(m)
+        elif type(m) is nn.Embedding:
+            m.forward = (lambda m: lambda x: F.embedding(x, m.weight).float())(m)
+        for store in (m._parameters, m._buffers) if type(m) not in plain else ():
+            for k, v in store.items():
+                if v is not None and v.is_floating_point():
+                    store[k] = nn.Parameter(v.detach().float(), requires_grad=False) if store is m._parameters else v.float()
+    return net
+
+
 def frames_of(seconds):
     return int(math.ceil(min(LONGEST, max(SHORTEST, float(seconds))) * RATE / HOP))
 
@@ -124,9 +144,9 @@ class Engine:
         import torch
 
         self.torch, self.folder, self.model, self.device = torch, folder, model, torch.device(device)
-        # Sin tarjeta, la normal va mas del doble de rapida con 32 bits, pero pide 7 GB libres. La grande no cabe asi en casi ningun ordenador.
-        small = 0 < memory() < 12
-        self.dtype = torch.bfloat16 if self.device.type == "cuda" or model == "large" or small else torch.float32
+        # Los pesos vienen a 16 bits. Sin tarjeta las cuentas van a 32, que es mucho mas rapido (ver 'lazy').
+        self.light = self.device.type == "cpu"
+        self.dtype = torch.float32 if self.light else torch.bfloat16
 
     # ------------------------------------------------------------ cargar
     def path(self, name):
@@ -158,14 +178,15 @@ class Engine:
                     n = into + k[len(prefix):]
                     n = n if n in want else into + rename(k[len(prefix):])
                     if n in want:
-                        state[n] = f.get_tensor(k).to(self.device, dtype or self.dtype)
+                        state[n] = f.get_tensor(k).to(self.device, dtype or (self.torch.bfloat16 if self.light else self.dtype))
         lost = sorted(k for k in want if k not in skip and (k not in state or state[k].shape != want[k]))
         if lost and not (len(lost) == 1 and lost[0] == "lm_head.weight"):  # esa es la misma que la de entrada
             raise ValueError("Al modelo de música le faltan piezas (%s...). Repáralo desde «IA de música»." % lost[0])
         net.load_state_dict(state, strict=False, assign=True)
         if lost:
             net.tie_weights()
-        return net.to(self.device).eval()
+        net = net.to(self.device).eval()
+        return lazy(net) if self.light and dtype is None else net
 
     def _silence(self):
         z = self.torch.load(self.path("silence.pt"), map_location="cpu", weights_only=True)

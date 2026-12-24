@@ -94,6 +94,8 @@ struct MusicAiUi {
     std::vector<Ask> queue;              // de una en una
     std::vector<Ask> waiting;            // lo que se pidio antes de tenerla instalada
     std::vector<Ask> after;              // y lo que espera a que SURGE acabe de hacer o de cambiar la instrumental
+    std::string timed = "?";             // la frase de la que se ha calculado lo que tarda, y cuantos segundos de musica son
+    double length = 0;
     int busy = -1;                       // la idea que esta tocando (-1: ninguna)
     // ---- La que hay en la cancion ----
     AiState song;
@@ -182,13 +184,18 @@ namespace ai {
 bool look(App& app);
 bool ready(App& app);
 bool busy(const App& app);
-bool alone(App& app);                                                     // cada idea nueva la toca sin pedirselo
+enum class Maker { Ai, Both, Surge };                                     // la inventa la IA; SURGE la compone y la IA la toca; o solo SURGE
+Maker maker(App& app);                                                    // lo elegido; sin haber elegido, la IA si hay una tarjeta que valga
+void setMaker(App& app, Maker m);
+bool alone(App& app);                                                     // cada una nueva la hace o la toca la IA sin pedirselo: elegida e instalada
+void makerBox(App& app, const beat::BeatRequest& asked);                  // «Quién la hace»
 // «Que suene de verdad»: la toca la IA. Sin instalar, abre la ventana que lo explica y lo hace al terminar. id 0: la que hay en la cancion.
 void play(App& app, int id, int freedom = -1, int count = 0, bool tell = false);
 void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)
 float rowHeight(App& app, const BeatIdea& d);                             // lo que ocupa bajo una idea
 void row(App& app, BeatIdea& d, float width);                             // versiones y boton
-void songBox(App& app);                                                   // en «Cambiar la que hay»
+// En «Cambiar la que hay» y en la ventana de la cancion con letra. Lo que se pulse se devuelve, para hacerlo al acabar el dibujo.
+std::function<void()> songBox(App& app, bool song = false);
 void window(App& app);                                                    // «IA de música»
 void tick(App& app);
 bool use(App& app, const AiTake& t, const std::string& label);            // la pone en la cancion, junto a las pistas de SURGE

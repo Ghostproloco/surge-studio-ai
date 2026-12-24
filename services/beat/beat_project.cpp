@@ -440,7 +440,10 @@ double secondsSince(std::chrono::steady_clock::time_point t) { return std::chron
 
 BeatPlan skeleton(const BeatPlan& p) {
     BeatPlan s = p;
-    std::erase_if(s.parts, [](const PartPlan& x) { return x.part != Part::Kick && x.part != Part::Snare && x.part != Part::Hats && x.part != Part::Perc; });
+    const auto drum = [](const PartPlan& x) { return x.part == Part::Kick || x.part == Part::Snare || x.part == Part::Hats || x.part == Part::Perc; };
+    // Sin batería (un corrido, «solo a piano»), el pulso es el del bajo y los acordes, o el del arpegio si no hay otra cosa.
+    const bool beat = std::any_of(p.parts.begin(), p.parts.end(), drum), low = p.find(Part::Bass) || p.find(Part::Chords);
+    std::erase_if(s.parts, [&](const PartPlan& x) { return !(beat ? drum(x) : low ? x.part == Part::Bass || x.part == Part::Chords : x.part == Part::Arp); });
     int loop = 0;
     for (const int t : p.chordTicks) loop += t;
     if (p.chords.empty() || loop <= 0) return s;

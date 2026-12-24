@@ -246,7 +246,7 @@ void start(App& app, BeatIdea& d) {
             x->heard = b->heard;
             x->wave = b->wave;
             x->state = b->build.ok ? State::Ready : State::Failed;
-            if (b->build.ok && beatui::ai::alone(app)) beatui::ai::play(app, id);
+            if (b->build.ok && beatui::ai::maker(app) != beatui::ai::Maker::Surge) beatui::ai::play(app, id);
         }
         next(app);
     }, [&app, id](const std::string& why) {
@@ -951,6 +951,7 @@ void creating(App& app, float width) {
     const bool ph = phone::on();
     const float foot = ph ? phone::state().in.keyboard > 0 ? 0.0f : 86 * s : 52 * s;  // escribiendo, el teclado ya quita bastante sitio
     ImGui::BeginChild("##como", ImVec2(width, -foot));
+    beatui::ai::makerBox(app, bt.read.request);
     phraseBox(app);
     const BeatRequest& r = bt.read.request;
     bool named = false;
@@ -1102,7 +1103,7 @@ void creating(App& app, float width) {
     if (!ready) when = "Elige un estilo o escríbelo";
     else if (voice.wait) when = "Escuchando tu voz...";
     else if (voice.ask) when = "Dime antes los BPM de tu voz";
-    else when = "Unos " + std::to_string(std::max(1, int(std::ceil(bt.seconds)))) + " s cada una";
+    else when = "Unos " + std::to_string(std::max(1, int(std::ceil(bt.seconds)))) + " s cada una" + (beatui::ai::alone(app) ? ", y luego la IA" : "");
     if (ph) dimText("%s", when.c_str());
     if (segmented("cuantas", &which, counts, 3, ph ? std::min(width * 0.58f, 260 * s) : 208 * s)) bt.count = which + 1;
     ImGui::SameLine(0, 10 * s);
@@ -1182,7 +1183,7 @@ void changing(App& app, float width) {
         }
         ImGui::Dummy(ImVec2(0, 1 * s));
     }
-    beatui::ai::songBox(app);
+    if (const auto act = beatui::ai::songBox(app)) act();
     heading("Probar otra cosa solo en");
     bool first = true;
     for (const Quick& q : kRedo) {
@@ -1301,7 +1302,11 @@ void ideas(App& app) {
         };
         float y = centred("Aquí salen las ideas", fonts().semibold, kText, mid + 52 * s) + 6 * s;
         y = centred("Óyelas antes de elegir: nada entra en tu canción hasta que pulses «Usar esta».", fonts().regular, kText2, y) + 14 * s;
-        centred("Todo suena con los instrumentos de SURGE, calculados en tu equipo: ni muestras ni bucles de nadie.", fonts().regular, kTextOff, y);
+        const auto who = beatui::ai::maker(app);
+        centred(who == beatui::ai::Maker::Surge ? "Todo suena con los instrumentos de SURGE, calculados en tu equipo: ni muestras ni bucles de nadie."
+                : who == beatui::ai::Maker::Ai  ? "Primero suena la de SURGE, al momento. En cuanto la IA acaba la suya, sale en la misma tarjeta para compararlas."
+                                                : "Primero suena la de SURGE, al momento. En cuanto la IA la ha tocado, sale en la misma tarjeta para compararlas.",
+                fonts().regular, kTextOff, y);
         return;
     }
     const float w = ImGui::GetContentRegionAvail().x;
@@ -1524,6 +1529,7 @@ void order(App& app, const std::string& text, bool tell) {
     working(bt, has ? "Cambiando la instrumental" : "Creando la instrumental");
     const auto cancel = bt.changeCancel;
     const std::string projectId = P.id;
+    const bool fresh = q.kind != RequestKind::Change;
     heavy::beat(app, bt.changingWhat, r, bo, 0, cancel, bt.changeProgress, [=, &app](std::shared_ptr<remote::Beat> made) mutable {
         const BeatBuild& b = made->build;
         app.bt_->changing = false;
@@ -1538,6 +1544,12 @@ void order(App& app, const std::string& text, bool tell) {
             return;
         }
         app.backupSoon();
+        // Si las hace la IA, también esta; y si ya sonaba la suya, el cambio se lo lleva.
+        if (beatui::ai::alone(app) && app.bt_->ai.after.empty() && (fresh || beat::hasAi(app.project_))) {
+            MusicAiUi::Ask a;
+            a.freedom = -1, a.count = 0, a.tell = tell;
+            app.bt_->ai.after = {a};
+        }
         if (!playing && !has) app.fitPending_ = true;
         std::string more = moved.empty() ? onlyThese(app.project_, ao.only) : moved;
         if (!more.empty()) more = " " + more;

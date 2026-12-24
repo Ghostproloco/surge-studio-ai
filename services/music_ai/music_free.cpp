@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <functional>
+#include <map>
 #include <numeric>
 
 #include "dsp/util/fft.h"
@@ -182,7 +183,7 @@ std::pair<double, std::string> chordOf(const Ear& e, double from, double to) {
     return best;
 }
 
-Pulse pulseOf(const Ear& e, double asked, int beats, double within) {
+Pulse pulseOf(const Ear& e, double asked, int beats, double within, bool guided) {
     Pulse p;
     if (e.hits.size() < 800 || asked <= 0) return p;   // menos de unos cuatro segundos
     const auto score = [&](double b) {
@@ -199,32 +200,37 @@ Pulse pulseOf(const Ear& e, double asked, int beats, double within) {
         if (d < 0) best += std::clamp(0.5 * h * (l - r) / d, -h, h);
     }
     std::nth_element(all.begin(), all.begin() + long(all.size() / 2), all.end());
-    p.bpm = best;
     p.clear = top / (all[all.size() / 2] + 1e-9);
-    const double beat = 60 / best, six = beat / 4;
 
-    // La deriva: la fase de las semicorcheas en ventanas de seis segundos.
+    // La fase de las semicorcheas en ventanas de seis segundos. En una entrada con solo la melodia casi no hay golpes y la fase baila 10 o 20 ms: ahi no se mira. Con las ventanas
+    // donde manda la base se afina el tempo (0,05 % de error son 50 ms al final de una cancion de minuto y medio) y se mide lo que de verdad se adelanta o se atrasa.
     const size_t win = size_t(6 / e.step), hop = size_t(1 / e.step);
-    std::vector<double> at, late, weight;
-    for (size_t i = 0; i + win <= e.hits.size(); i += hop) {
-        const auto c = component(e.hits, 4 / beat, e.step, i, win, true);
-        at.push_back((double(i) + double(win) / 2) * e.step);
-        late.push_back(std::arg(c));
-        weight.push_back(std::abs(c));
+    for (int pass = 0; pass < 3; ++pass) {
+        const double six = 15 / best;
+        std::vector<std::array<double, 3>> w;   // segundo, retraso en ms, fuerza
+        double loud = 0;
+        for (size_t i = 0; i + win <= e.hits.size(); i += hop) {
+            const auto c = component(e.hits, 1 / six, e.step, i, win, true);
+            w.push_back({(double(i) + double(win) / 2) * e.step, -std::arg(c) * six / (2 * kPi) * 1000, std::abs(c)});
+            loud = std::max(loud, w.back()[2]);
+        }
+        std::erase_if(w, [&](const auto& x) { return x[2] < 0.4 * loud; });
+        if (w.size() < 3) break;
+        for (size_t i = 1; i < w.size(); ++i) w[i][1] -= six * 1000 * std::round((w[i][1] - w[i - 1][1]) / (six * 1000));
+        double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (const auto& [t, late, f] : w) sw += f, sx += f * t, sy += f * late, sxx += f * t * t, sxy += f * t * late;
+        const double den = sw * sxx - sx * sx, slope = den > 1e-9 ? (sw * sxy - sx * sy) / den : 0, base = (sy - slope * sx) / sw;
+        if (pass < 2) {
+            best = std::clamp(best / (1 + slope / 1000), asked * (1 - within), asked * (1 + within));
+            continue;
+        }
+        double lo = 1e9, hi = -1e9;
+        for (const auto& [t, late, f] : w) lo = std::min(lo, late - base - slope * t), hi = std::max(hi, late - base - slope * t);
+        p.driftMs = hi - lo;
+        p.beat = double(w.size()) * double(hop) / double(std::max<size_t>(1, e.hits.size() - win + hop));
     }
-    for (size_t i = 1; i < late.size(); ++i) late[i] -= 2 * kPi * std::round((late[i] - late[i - 1]) / (2 * kPi));
-    const double loud = weight.empty() ? 0 : *std::max_element(weight.begin(), weight.end());
-    double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-    for (size_t i = 0; i < at.size(); ++i) {
-        late[i] *= -six / (2 * kPi) * 1000;
-        const double w = weight[i] > 0.15 * loud ? weight[i] : 0;
-        sw += w, sx += w * at[i], sy += w * late[i], sxx += w * at[i] * at[i], sxy += w * at[i] * late[i];
-    }
-    const double den = sw * sxx - sx * sx, slope = den > 0 ? (sw * sxy - sx * sy) / den : 0, base = sw > 0 ? (sy - slope * sx) / sw : 0;
-    double lo = 1e9, hi = -1e9;
-    for (size_t i = 0; i < at.size(); ++i)
-        if (weight[i] > 0.15 * loud) lo = std::min(lo, late[i] - base - slope * at[i]), hi = std::max(hi, late[i] - base - slope * at[i]);
-    p.driftMs = hi > lo ? hi - lo : 0;
+    p.bpm = best;
+    const double beat = 60 / best, six = beat / 4;
 
     // La rejilla y el tiempo.
     double grid = -std::arg(component(e.hits, 4 / beat, e.step)) / (2 * kPi) * six;
@@ -242,6 +248,12 @@ Pulse pulseOf(const Ear& e, double asked, int beats, double within) {
         if (s > s0) s0 = s, beat0 = t;
     }
     beat0 = std::fmod(beat0, beat);
+    p.ok = p.clear > 5 && p.onGrid > 0.6;
+    if (guided) {   // salio de un esqueleto que empieza en la muestra cero: el uno es el golpe de rejilla mas cercano, no hay que buscarlo
+        p.one = std::remainder(grid, six);
+        p.oneSure = 2;
+        return p;
+    }
 
     // El uno: donde los acordes se parten mas limpios, cambian mas y hay mas grave.
     const double bar = beats * beat;
@@ -271,13 +283,12 @@ Pulse pulseOf(const Ear& e, double asked, int beats, double within) {
     if (p.one > 0.85 * bar) p.one -= bar;   // cae justo antes de empezar
     std::sort(total.begin(), total.end(), std::greater<>());
     p.oneSure = total.size() > 1 ? total[0] - total[1] : 0;
-    p.ok = p.clear > 5 && p.onGrid > 0.6;
     return p;
 }
 
 }  // namespace
 
-Pulse pulse(const AudioBuffer& a, double asked, int beatsPerBar, double within) { return pulseOf(listen(a), asked, beatsPerBar, within); }
+Pulse pulse(const AudioBuffer& a, double asked, int beatsPerBar, bool guided, double within) { return pulseOf(listen(a), asked, beatsPerBar, within, guided); }
 
 std::shared_ptr<AudioBuffer> square(const AudioBuffer& a, const Pulse& p, double bpm, int beatsPerBar, int bars, double tail, const std::function<bool(float)>& progress) {
     std::shared_ptr<AudioBuffer> x;
@@ -302,10 +313,10 @@ std::shared_ptr<AudioBuffer> square(const AudioBuffer& a, const Pulse& p, double
     return x;
 }
 
-FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int beats) {
+FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int beats, bool guided) {
     FreeVerdict v;
     const Ear e = listen(a);
-    v.pulse = pulseOf(e, bpm, beats, 0.08);
+    v.pulse = pulseOf(e, bpm, beats, 0.08, guided);
     v.highsDb = e.highsDb;
     if (v.pulse.bpm <= 0) return v;
     const double bar = beats * 60 / v.pulse.bpm, from = std::max(0.0, v.pulse.one);
@@ -346,18 +357,41 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
 
     const Pulse& p = v.pulse;
     const double off = std::fabs(p.bpm / bpm - 1);
-    v.usable = p.ok && p.driftMs < 25 && off < 0.06 && v.silence < 2.5 && (key < 0 || v.inKey > 0.72 || v.shift != 0);
-    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 5) / 25, 0.0, 1.0) + (key < 0 ? 25 : 25 * std::clamp((v.inKey - 0.6) / 0.3, 0.0, 1.0)) +
+    v.usable = p.ok && p.driftMs < 15 && off < 0.06 && v.silence < 2.5 && (key < 0 || v.inKey > 0.72 || v.shift != 0);
+    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0) + (key < 0 ? 25 : 25 * std::clamp((v.inKey - 0.6) / 0.3, 0.0, 1.0)) +
                     15 * std::clamp((v.highsDb + 40) / 18, 0.0, 1.0) + 10 * std::clamp(p.oneSure / 2, 0.0, 1.0);
     points -= 300 * std::max(0.0, off - 0.02) + 10 * std::max(0.0, v.silence - 1) + (v.shift ? 6 : 0);
     v.score = int(std::lround(std::clamp(points, 0.0, 100.0)));
     if (!p.ok) v.notes.push_back("Sin tempo claro");
-    else if (p.driftMs >= 25) v.notes.push_back("El tempo no es constante");
+    else if (p.driftMs >= 15) v.notes.push_back("El tempo no es constante");
     if (key >= 0 && v.inKey <= 0.72 && !v.shift) v.notes.push_back("Otro tono");
     if (v.shift) v.notes.push_back("Hay que moverla de tono");
     if (v.silence >= 2.5) v.notes.push_back("Se calla a ratos");
     if (v.highsDb < -34) v.notes.push_back("Suena apagada");
     return v;
+}
+
+Harmony harmonyOf(const std::vector<std::string>& chords, const std::vector<int>& sectionBars) {
+    std::vector<int> place;   // en que compas de su parte cae cada uno
+    for (const int n : sectionBars)
+        for (int i = 0; i < n; ++i) place.push_back(i);
+    for (int i = 0; place.size() < chords.size(); ++i) place.push_back(i);
+    Harmony best;
+    for (const int size : {1, 2, 4, 8}) {
+        std::vector<std::map<std::string, int>> votes(static_cast<size_t>(size));
+        for (size_t i = 0; i < chords.size(); ++i) ++votes[size_t(place[i] % size)][chords[i]];
+        Harmony h;
+        int hits = 0;
+        for (const auto& v : votes) {
+            if (v.empty()) break;
+            const auto top = std::max_element(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+            h.loop.push_back(top->first), hits += top->second;
+        }
+        if (h.loop.size() < size_t(size)) break;
+        h.agree = double(hits) / double(std::max<size_t>(1, chords.size()));
+        if (h.agree > best.agree + 0.12) best = h;   // un ciclo mas largo siempre acierta algo mas: tiene que valer la pena
+    }
+    return best;
 }
 
 }  // namespace surge::musicai

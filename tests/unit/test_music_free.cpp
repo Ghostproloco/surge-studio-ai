@@ -1,0 +1,185 @@
+// La IA inventa la instrumental: el esqueleto que se le da (tempo, partes y acordes), cómo se le pide, y cómo se escucha y se cuadra lo que devuelve,
+// que no tiene una base con la que compararlo. Con audios hechos aquí; la red tiene sus pruebas en ai/worker/tests/test_music.py.
+#include <cmath>
+#include <numbers>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "engine/rendering/render_graph.h"
+#include "services/export/exporter.h"
+#include "services/beat/beat.h"
+#include "services/beat/beat_internal.h"
+#include "services/music_ai/music_engine.h"
+#include "services/music_ai/music_free.h"
+#include "services/music_ai/music_judge.h"
+#include "services/music_ai/music_prompt.h"
+#include "services/projects/project_io.h"
+#include "services/settings/settings.h"
+#include "test_framework.h"
+#include "test_helpers.h"
+
+using namespace surge;
+using namespace surgetest;
+using json = nlohmann::json;
+using beat::BeatPlan;
+using beat::Part;
+
+namespace {
+
+BeatPlan planFor(const std::string& phrase, uint32_t seed = 3) { return beat::compose(beat::parseRequest(phrase, nullptr, seed).request); }
+bool has(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
+
+std::shared_ptr<AudioBuffer> play(const BeatPlan& p, double seconds) {
+    const Project project = beat::sketch(p, 48000);
+    TrackSlots slots;
+    MediaPool pool;
+    return renderOffline(*buildRenderGraph(project, pool, slots), 0, int64_t(seconds * 48000));
+}
+
+// Una batería: bombo en cada tiempo y un golpe agudo en cada corchea, más fuerte en el uno. 'late': segundos hasta el primer uno.
+AudioBuffer drums(double bpm, double seconds, double late = 0, double wobble = 0) {
+    AudioBuffer b;
+    b.allocate(2, int64_t(seconds * 48000), 48000);
+    uint32_t r = 7;
+    const double beat = 60 / bpm;
+    for (int k = 0;; ++k) {
+        const double at = late + k * beat / 2 + wobble * std::sin(2 * std::numbers::pi * k * beat / 2 / 14);
+        const int64_t from = std::llround(at * 48000);
+        if (from >= b.frames) break;
+        for (int64_t i = std::max<int64_t>(0, from); i < std::min(b.frames, from + 9600); ++i) {
+            const double t = double(i - from) / 48000;
+            r = r * 1664525u + 1013904223u;
+            const double noise = double(int32_t(r)) / 2147483648.0;
+            double v = 0.25 * std::exp(-t * 90) * noise;
+            if (k % 2 == 0) v += (k % 8 == 0 ? 0.6 : 0.35) * std::exp(-t * 22) * std::sin(2 * std::numbers::pi * (50 * t + 1.6 * (1 - std::exp(-t * 40))));
+            for (auto& ch : b.channels) ch[size_t(i)] += float(v);
+        }
+    }
+    return b;
+}
+
+}  // namespace
+
+TEST(ia_inventa_con_un_esqueleto_que_solo_lleva_la_forma) {
+    for (const char* const phrase : {"trap oscuro a 140 en fa menor", "reggaetón romántico", "drill agresivo", "boom bap con piano", "balada solo a piano", "corrido tumbado", "house", "afrobeat alegre", "lofi tranquilo", "r&b lento",
+                                     "trap triste sin batería", "un bucle de dembow de 8 compases"}) {
+        const BeatPlan p = planFor(phrase), s = beat::skeleton(p);
+        CHECK(s.bpm == p.bpm && s.key == p.key && s.bars() == p.bars() && s.sections.size() == p.sections.size());
+        const bool beaten = p.find(Part::Kick) || p.find(Part::Snare) || p.find(Part::Hats) || p.find(Part::Perc);
+        const std::set<Part> kept = beaten ? std::set<Part>{Part::Kick, Part::Snare, Part::Hats, Part::Perc, Part::Pad} : std::set<Part>{Part::Bass, Part::Chords, Part::Arp, Part::Pad};
+        CHECK(s.parts.size() >= 2);   // siempre hay algo que marca el pulso: con el colchón solo, la red no tiene tempo que seguir
+        const beat::PartPlan* const pad = s.find(Part::Pad);
+        CHECK(pad && pad->notes.size() == p.sections.size());
+        for (const beat::PartPlan& x : s.parts) {
+            CHECK(kept.count(x.part) == 1);
+            if (x.part != Part::Pad) CHECK(p.find(x.part) && p.find(x.part)->notes == x.notes);   // golpe a golpe
+        }
+        if (!pad) continue;
+        // El colchón no calla nunca, y en cada momento suenan las notas de su acorde y ninguna más.
+        for (size_t k = 0; k < p.sections.size() && k < pad->notes.size(); ++k) {
+            const int end = p.sections[k].bars * p.barTicks();
+            int at = 0;
+            for (size_t c = 0; at < end; c = (c + 1) % p.chords.size()) {
+                std::set<int> want, got;
+                for (const int pc : compose::chordPitchClasses(p.chords[c])) want.insert(pc % 12);
+                want.insert((p.chords[c].bass >= 0 ? p.chords[c].bass : p.chords[c].root) % 12);
+                for (const beat::Note& n : pad->notes[k])
+                    if (n.start <= at && n.start + n.length > at) got.insert(n.pitch % 12);
+                CHECK(got == want);
+                at += p.chordTicks[c];
+            }
+        }
+    }
+}
+
+TEST(ia_inventa_lo_que_se_le_pide) {
+    const fs::path dir = tempDir("ia_inventa");
+    const voice::Paths paths = musicai::makePaths(dir / "MusicEngine", dir / "app");
+    CHECK(int(musicai::freedoms().size()) == musicai::kInvented + 1);
+    for (const char* const phrase : {"trap oscuro a 140 en fa menor con campanas", "reggaetón romántico con guitarra", "drill agresivo", "boom bap con piano", "balada solo a piano", "corrido tumbado", "house", "afrobeat alegre",
+                                     "lofi tranquilo", "r&b lento", "perreo", "dembow", "pop alegre"}) {
+        const BeatPlan p = planFor(phrase);
+        musicai::Order o = musicai::freeOrder(p, "/x/forma.wav");
+        o.seeds = {1};
+        const json j = musicai::makeRequest(paths, o, dir / "sale", "salida");
+        CHECK(j["base"]["path"] == "/x/forma.wav" && j["base"]["follow"] == true && j["base"]["lead"] == 4);
+        CHECK_NEAR(j["base"]["strength"].get<double>(), 0.9, 1e-9);
+        CHECK(j["bpm"] == p.bpm && !j["key"].get<std::string>().empty());
+        // Un párrafo, y no una lista: con él se entrenó. Sin el tempo ni el tono, que van en su sitio, y sin palabras que llamen a una voz.
+        std::string c = j["caption"];
+        CHECK(c.size() > 120 && c.size() < 900 && has(c, ". ") && c.back() == '.');
+        for (char& ch : c) ch = char(std::tolower((unsigned char)ch));
+        CHECK(!has(c, "bpm") && !has(c, " minor") && !has(c, " major") && !has(c, "vocal pad") && !has(c, "choir"));
+        CHECK(has(c, "instrumental"));
+        CHECK(!j["tags"].get<std::string>().empty() && has(j["tags"], "nstrumental"));
+    }
+    // La base de siempre no cambia: toda la partitura, sin parar a medias.
+    musicai::Order o = musicai::orderFor(planFor("trap"));
+    o.base = "/x/base.wav", o.follow = true, o.seeds = {1};
+    CHECK(!musicai::makeRequest(paths, o, dir / "sale", "salida")["base"].contains("lead"));
+}
+
+TEST(ia_inventa_se_le_oye_el_tempo_y_se_cuadra) {
+    for (const double bpm : {92.0, 140.0}) {
+        const double real = bpm * 1.011, late = 0.012;
+        const AudioBuffer x = drums(real, 34, late);
+        const musicai::Pulse p = musicai::pulse(x, bpm, 4, true);
+        CHECK(p.ok && std::abs(p.bpm / real - 1) < 0.0005 && p.driftMs < 6 && p.onGrid > 0.8);
+        CHECK_NEAR(p.one, late, 0.008);
+        const int bars = int(30 / (240 / bpm));
+        const auto y = musicai::square(x, p, bpm, 4, bars, 0.5);
+        CHECK(y != nullptr);
+        if (!y) continue;
+        CHECK_NEAR(double(y->frames) / 48000, bars * 240 / bpm + 0.5, 0.02);
+        const musicai::Pulse q = musicai::pulse(*y, bpm, 4, true);
+        CHECK(q.ok && std::abs(q.bpm / bpm - 1) < 0.0005 && std::abs(q.one) < 0.008);
+    }
+    // Un tempo que va y viene se nota: 45 ms arriba y abajo no se cuadran estirando.
+    CHECK(musicai::pulse(drums(100, 34, 0, 0.045), 100, 4, true).driftMs > 25);
+}
+
+TEST(ia_inventa_se_juzga_sin_base) {
+    const BeatPlan p = planFor("trap oscuro a 140 en fa menor");
+    const auto good = play(p, 30);
+    CHECK(good != nullptr);
+    if (!good) return;
+    const bool minor = compose::isMinorScale(p.scale);
+    const musicai::FreeVerdict v = musicai::judgeFree(*good, p.bpm, p.key, minor, 4, true);
+    CHECK(v.pulse.ok && v.usable && v.shift == 0 && v.inKey > 0.72 && v.chords.size() >= 14);
+    // Callada cuatro segundos en medio.
+    AudioBuffer hole = *good;
+    for (auto& ch : hole.channels) std::fill(ch.begin() + 48000 * 13, ch.begin() + 48000 * 17, 0.0f);
+    const musicai::FreeVerdict h = musicai::judgeFree(hole, p.bpm, p.key, minor, 4, true);
+    CHECK(!h.usable && h.silence > 3.5 && !h.notes.empty() && h.score < v.score);
+    // Ruido, sin tempo.
+    AudioBuffer noise;
+    noise.allocate(2, 48000 * 30, 48000);
+    uint32_t r = 5;
+    for (auto& ch : noise.channels)
+        for (float& s : ch) r = r * 1664525u + 1013904223u, s = float(int32_t(r)) / 2147483648.0f * 0.2f;
+    CHECK(!musicai::judgeFree(noise, p.bpm, p.key, minor, 4, true).usable);
+    // Un audio de nada no rompe nada.
+    AudioBuffer little;
+    little.allocate(2, 100, 48000);
+    CHECK(!musicai::judgeFree(little, p.bpm, p.key, minor).usable && !musicai::judgeFree(AudioBuffer(), 120, -1, false).usable);
+}
+
+TEST(ia_inventa_los_acordes_que_suenan) {
+    using V = std::vector<std::string>;
+    // Cuatro compases que se repiten, con uno mal oído.
+    musicai::Harmony h = musicai::harmonyOf({"Fm", "Db", "Ab", "Eb", "Fm", "Db", "Ab", "Eb", "Fm", "Db", "C", "Eb"}, {4, 8});
+    CHECK(h.loop == (V{"Fm", "Db", "Ab", "Eb"}) && h.agree > 0.9);
+    CHECK(musicai::harmonyOf({"Am", "Am", "Am", "Am"}, {4}).loop == V{"Am"});
+    // El ciclo empieza otra vez con cada parte, aunque la de antes no lo acabe.
+    h = musicai::harmonyOf({"C", "G", "C", "G", "Am", "F", "C", "G", "C", "G", "Am", "F"}, {2, 6, 4});
+    CHECK(h.loop.size() <= 4 && h.agree > 0.5);
+    CHECK(musicai::harmonyOf({}, {}).loop.empty());
+}
+
+TEST(ia_inventa_lo_que_se_guarda) {
+    // Por defecto la inventa ella, y sola si hay tarjeta. Lo elegido en una versión que no conocía «La inventa ella» no la quita del medio.
+    CHECK(Settings().musicFreedom == musicai::kInvented && Settings().musicAuto == -1);
+    CHECK(beat::isWholeAi("ia") && beat::isWholeAi("ia_suya") && !beat::isWholeAi("ia_bajo") && !beat::isWholeAi("lead"));
+    CHECK(beat::isAiPart("ia_suya"));
+}
