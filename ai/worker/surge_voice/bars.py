@@ -297,8 +297,9 @@ def grid(heard, onsets=None):
 VOICE = (.25, 1.3), (.5, 1.4), (1, 1.2), (2, 2.0), (3, .6), (4, 1.6)
 # En qué semicorcheas del compás suelen caer las sílabas que se alargan (logaritmo de cuántas veces más que al azar): 44 canciones de verdad en cuatro idiomas.
 HELD = np.array([.7, -.8, -.1, -.5, -.1, -.5, .3, -.2, .3, -.8, -.1, -.4, .3, -.3, .7, .1])
-# Y en cuáles se apoya la voz: lo que sube el tono de una sílaba respecto a las de al lado, en desviaciones (canciones en español).
-LEAN = np.array([.45, 0, -.1, -.2, .1, -.2, -.1, 0, .35, 0, -.1, -.25, 0, -.2, -.1, .1])
+# Con la voz sola: en cuáles caen las sílabas (como HELD) y en cuáles sube el tono respecto a las de al lado (en desviaciones). De 20 canciones en español.
+MANY = np.array([.1, -.2, .15, -.1, .2, -.2, .3, -.1, .15, -.1, 0, 0, .1, -.4, .2, -.4])
+LEAN = np.array([.15, 0, 0, -.15, -.05, -.05, -.05, 0, .15, 0, .05, -.15, 0, -.1, 0, -.15])
 
 
 def _fit(count, table):
@@ -326,9 +327,10 @@ def _lean(v):
 
 
 def grid_by_voice(onsets, weights=None, hint=None):
-    """La rejilla con la voz sola, o None si no se saca un tempo firme. onsets: segundos en los que entra cada sílaba. weights: algo que destaque las que se
-    apoyan (lo mejor, el tono de cada una en semitonos; NaN donde no se sepa): se compara con las de al lado. hint: el tempo que dice el nombre del archivo.
-    El tempo sale casi siempre; cuál es el uno, pocas veces. En qué parte del pulso cae cada sílaba se saca de los apoyos: sin ellos puede ir corrida (firm)."""
+    """La rejilla con la voz sola, o None si no se saca un tempo firme. onsets: segundos en los que entra cada sílaba. weights: el tono de cada una en semitonos
+    (NaN donde no se sepa), o algo que destaque las que se apoyan: se compara con las de al lado. hint: el tempo que dice el nombre del archivo.
+    El tempo sale casi siempre, y con él lo que va de una sílaba a otra. Cuál es el uno no se oye en una voz sola: no se dice. Y en qué parte del pulso cae
+    cada sílaba solo se adivina, por dónde sube el tono: acierta seis de cada diez veces, y las demás va casi siempre media vuelta corrida (firm lo avisa)."""
     t = np.asarray(onsets, np.float64)
     order = np.argsort(t, kind="stable")
     t = t[order]
@@ -345,18 +347,18 @@ def grid_by_voice(onsets, weights=None, hint=None):
     if gap < 1.3 or line.straight < .78:  # sin metrónomo, o pegada a trozos: no hay rejilla que valga
         return None
     div = line.div
-    spot, score = line.at(t - start) * div, np.zeros(4 * div)
+    spot = np.round(line.at(t - start) * div).astype(int)
     if div == 4:
-        score = _held(spot, t) / 2
+        count = np.bincount(spot % 16, minlength=16)
+        score = .3 * _fit(count, MANY)
         if weights is not None:
-            here = np.round(spot).astype(int) % 16
-            score = score + (_fit(np.bincount(here, _lean(np.asarray(weights, np.float64)[order]), 16), LEAN) - _fit(np.bincount(here, minlength=16), LEAN ** 2 / 2)) / 2
-    p = np.exp(score - score.max())
-    p = (p / p.sum()).reshape(4, div)
-    part = int(np.argmax(p.sum(0)))
-    one = int(np.argmax(p[:, part]))
-    beats, n = line.beats(part / div, 0, t[-1] - start + 1)
-    return Grid(beats + start, 4, (one - n) % 4 if p[one, part] >= .8 else None, p[one, part], "voice", p[:, part].sum())
+            score = score + _fit(np.bincount(spot % 16, _lean(np.asarray(weights, np.float64)[order]), 16), LEAN) - _fit(count, LEAN ** 2 / 2)
+        score = score * min(.5, 150 / len(t))  # más sílabas de la misma canción repiten lo mismo: no dan más certeza
+        p = np.exp(score - score.max()).reshape(4, 4).sum(0)
+    else:
+        p = np.bincount(spot % 3, minlength=3) ** 2.0
+    part = int(np.argmax(p))
+    return Grid(line.beats(part / div, 0, t[-1] - start + 1)[0] + start, 4, None, 0.0, "voice", p[part] / p.sum())
 
 
 def tempo_in_name(name):

@@ -175,20 +175,16 @@ class Voz(unittest.TestCase):
             self.assertGreater(abs(np.exp(2j * np.pi * step).mean()), .5)  # caen en las semicorcheas
 
     def test_apoyos(self):
-        """Con el tono de cada sílaba se sabe en qué parte del pulso cae; sin él, puede ir corrida y lo dice."""
-        right = 0
+        """Con el tono de cada sílaba se da mejor con la parte del pulso en la que cae. Del uno, con la voz sola, no se dice nada."""
         for k in range(6):
             bpm = 84 + 11 * k
             t, high = sung(bpm, 56, seed=20 + k)
-            g = bars.grid_by_voice(t, high)
+            g, plain = bars.grid_by_voice(t, high), bars.grid_by_voice(t)
             spot = (g.beats[3:-3] - 3.3) * bpm / 60
-            right += np.abs(spot - np.round(spot)).max() < .12
-            self.assertGreater(g.firm, .7)
-            if g.one is not None:
-                one = (g.beats[g.one::4] - 3.3) * bpm / 60 % 4
-                self.assertLess(np.abs((one + 2) % 4 - 2).max(), .2)
-            self.assertLess(bars.grid_by_voice(t).firm, .8)
-        self.assertEqual(right, 6)
+            self.assertLess(np.abs(spot - np.round(spot)).max(), .12)
+            self.assertGreater(g.firm, plain.firm)
+            self.assertLess(plain.firm, .7)
+            self.assertEqual((g.one, g.sure, plain.one), (None, 0, None))
 
     def test_sin_compas(self):
         """Al azar, a trozos pegados o sin metrónomo: nada."""
@@ -215,7 +211,6 @@ class Voz(unittest.TestCase):
         high[::9] = np.nan
         a, b = bars.grid_by_voice(t, high), bars.grid_by_voice(t[o], high[o])
         np.testing.assert_allclose(a.beats, b.beats)
-        self.assertEqual(a.one, b.one)
 
 
 class Rejilla(unittest.TestCase):
