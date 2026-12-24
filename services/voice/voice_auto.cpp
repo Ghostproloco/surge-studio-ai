@@ -4,6 +4,7 @@
 #include <cmath>
 #include <set>
 
+#include "services/import/import_plan.h"
 #include "services/projects/project_io.h"
 #include "services/util/sha256.h"
 
@@ -27,7 +28,17 @@ const json& list(const json& j, const char* key) {
     return j.is_object() && j.contains(key) && j[key].is_array() ? j[key] : none;
 }
 
-constexpr const char* kTreatKeys[] = {"auto", "music", "noise", "keep"};
+constexpr const char* kTreatKeys[kTreats] = {"auto", "music", "noise", "keep", "voice"};
+
+// Lo mismo, dicho al trabajador: qué quitar de ese audio.
+json wayOf(Treat t) {
+    const bool all = t == Treat::Auto || t == Treat::Music || t == Treat::Voice;
+    json j = {{"music", t == Treat::Auto ? "auto" : t == Treat::Music ? "yes" : "no"},
+              {"noise", all ? "auto" : t == Treat::Noise ? "yes" : "no"},
+              {"echo", t == Treat::Keep ? "no" : "auto"}};
+    if (t == Treat::Voice) j["alone"] = true;
+    return j;
+}
 
 }  // namespace
 
@@ -35,7 +46,7 @@ const AutoPhase kAutoPhases[7] = {{"measure", "Medir"},  {"analyze", "Escuchar"}
                                   {"dataset", "Preparar"}, {"train", "Entrenar"},   {"export", "Guardar"}};
 
 const char* treatLabel(Treat t) {
-    constexpr const char* names[] = {"Decide SURGE", "Quitar la música", "Quitar el ruido", "Dejarlo como está"};
+    constexpr const char* names[kTreats] = {"Decide SURGE", "Quitar la música", "Quitar el ruido", "Dejarlo como está", "Ya es la voz sola"};
     return names[size_t(t)];
 }
 
@@ -60,15 +71,31 @@ std::string AutoDraft::freeId() const {
     return "a" + std::to_string(n + 1);
 }
 
+AutoSource& AutoDraft::add(const std::string& path, const std::string& title, double secs) {
+    AutoSource s;
+    s.path = path, s.id = freeId(), s.title = title, s.seconds = secs;
+    if (s.named = import::voiceAlone(title); s.named) s.treat = Treat::Voice;
+    return sources.emplace_back(std::move(s));
+}
+
+bool AutoDraft::needsSeparator(const std::vector<std::string>& coming) const {
+    return std::any_of(sources.begin(), sources.end(), [&](const auto& s) { return treatOf(s) == Treat::Auto || treatOf(s) == Treat::Music; }) ||
+           (!alone && std::any_of(coming.begin(), coming.end(), [](const auto& t) { return !import::voiceAlone(t); }));
+}
+
 json draftToJson(const AutoDraft& d) {
     json src = json::array();
     for (const auto& s : d.sources) {
         json j = {{"path", s.path}, {"id", s.id}, {"title", s.title}, {"treat", kTreatKeys[size_t(s.treat)]}, {"seconds", s.seconds}};
         if (!s.wav.empty()) j["wav"] = s.wav;
-        if (!s.state.empty()) j.update({{"state", s.state}, {"state_text", s.stateText}, {"note", s.note}, {"value", s.value}, {"good", s.good}, {"regular", s.regular}});
+        if (s.byHand) j["by_hand"] = true;
+        if (s.named) j["named"] = true;
+        if (!s.state.empty()) j.update({{"state", s.state}, {"state_text", s.stateText}, {"note", s.note}, {"warn", s.warn}, {"value", s.value}, {"good", s.good}, {"regular", s.regular}});
         src.push_back(std::move(j));
     }
-    return {{"name", d.name}, {"quality", d.quality}, {"rights", rightsToJson(d.rights)}, {"sources", src}};
+    json out = {{"name", d.name}, {"quality", d.quality}, {"rights", rightsToJson(d.rights)}, {"sources", src}};
+    if (d.alone) out["alone"] = true;
+    return out;
 }
 
 AutoDraft draftFromJson(const json& j) {
@@ -78,13 +105,15 @@ AutoDraft draftFromJson(const json& j) {
     for (const auto& o : autoQualities())
         if (o.id == q) d.quality = q;
     if (j.is_object() && j.contains("rights")) d.rights = rightsFromJson(j["rights"]);
+    d.alone = flag(j, "alone");
     for (const auto& s : list(j, "sources")) {
         AutoSource a;
         a.path = str(s, "path"), a.wav = str(s, "wav"), a.id = str(s, "id"), a.title = str(s, "title");
-        for (size_t i = 0; i < 4; ++i)
+        for (size_t i = 0; i < size_t(kTreats); ++i)
             if (str(s, "treat") == kTreatKeys[i]) a.treat = Treat(i);
+        a.named = flag(s, "named"), a.byHand = flag(s, "by_hand") || (a.treat != Treat::Auto && !a.named);   // antes no se apuntaba: lo distinto era a mano
         a.seconds = num(s, "seconds"), a.value = num(s, "value"), a.good = num(s, "good"), a.regular = num(s, "regular");
-        a.state = str(s, "state"), a.stateText = str(s, "state_text"), a.note = str(s, "note");
+        a.state = str(s, "state"), a.stateText = str(s, "state_text"), a.note = str(s, "note"), a.warn = str(s, "warn");
         if (a.id.empty()) a.id = d.freeId();
         if (!a.path.empty() || !a.wav.empty()) d.sources.push_back(std::move(a));
     }
@@ -137,10 +166,7 @@ json makeAutoRequest(const Paths& p, const Training& t, const AutoDraft& d, cons
     for (const auto& s : d.sources) {
         if (s.file().empty()) continue;
         json j = {{"path", s.file()}, {"id", s.id}, {"title", s.title}};
-        const bool all = s.treat == Treat::Auto;
-        j["music"] = all ? "auto" : s.treat == Treat::Music ? "yes" : "no";
-        j["noise"] = all || s.treat == Treat::Music ? "auto" : s.treat == Treat::Noise ? "yes" : "no";
-        j["echo"] = s.treat == Treat::Keep ? "no" : "auto";
+        j.update(wayOf(d.treatOf(s)));
         src.push_back(std::move(j));
     }
     json r = {{"run_dir", pathToUtf8(t.dir)},
@@ -169,7 +195,16 @@ static std::string plainPath(std::string p) {   // en Windows da igual la barra 
     return p;
 }
 
-bool AutoState::knows(const std::string& path) const { return std::find(audios.begin(), audios.end(), plainPath(path)) != audios.end(); }
+bool AutoState::knows(const std::string& path) const { return audios.count(plainPath(path)) > 0; }
+
+bool AutoState::changed(const std::string& path, Treat now) const {
+    const auto it = audios.find(plainPath(path));
+    if (it == audios.end() || !it->second.way.is_object() || it->second.way == wayOf(now)) return false;
+    // Si ya ha oído música, decir que es la voz sola (o dejar de decirlo) no cambia nada: sigue siendo una canción. Como en _same_work, de autovoice.py.
+    const json& way = it->second.way;
+    const bool same = now == Treat::Voice ? way == wayOf(Treat::Auto) || way == wayOf(Treat::Music) : now == Treat::Auto && way == wayOf(Treat::Voice);
+    return !it->second.song || !same;
+}
 
 AutoState readAutoState(const fs::path& dir) {
     AutoState out;
@@ -187,7 +222,9 @@ AutoState readAutoState(const fs::path& dir) {
     if (train.contains("last") && train["last"].is_object()) out.epochs = int(num(train["last"], "epoch"));
     out.stems = str(part("accepted"), "stems_model");
     for (const auto& s : list(j, "sources")) {
-        out.audios.push_back(plainPath(str(s, "path")));
+        auto& known = out.audios[plainPath(str(s, "path"))];
+        if (s.is_object() && s.contains("opts")) known.way = s.contains("as") ? s["as"] : s["opts"];   // "as": con qué se hizo de verdad
+        known.song = s.is_object() && s.contains("report") && s["report"].is_object() && s["report"].contains("music") && s["report"]["music"].is_object();
         const json cut = list(s, "sep");
         // Si el original ya no está, no se puede limpiar otra vez: vale lo que hay.
         out.oldClean = out.oldClean || (str(s, "with") != "roformer" && fs::exists(pathFromUtf8(str(s, "path")), ec) && std::any_of(cut.begin(), cut.end(), [](const json& b) { return b.is_boolean() && b.get<bool>(); }));
@@ -207,7 +244,7 @@ bool AutoStatus::apply(const json& ev, std::vector<AutoSource>& sources) {
     for (const auto& s : list(ev, "sources"))
         for (auto& o : sources) {
             if (o.id != str(s, "id")) continue;
-            o.state = str(s, "state"), o.stateText = str(s, "state_text"), o.note = str(s, "note");
+            o.state = str(s, "state"), o.stateText = str(s, "state_text"), o.note = str(s, "note"), o.warn = str(s, "warn");
             o.value = num(s, "value"), o.good = num(s, "good_seconds"), o.regular = num(s, "regular_seconds");
             if (const double t = num(s, "seconds"); t > 0) o.seconds = t;
         }

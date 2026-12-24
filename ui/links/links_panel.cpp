@@ -628,7 +628,7 @@ void window(App& app) {
                     app.voiceAutoAddLinks(have);
                     app.showLinks_ = false;
                 }
-                ImGui::SetItemTooltip("Junta todo lo bajado para entrenar una voz: limpia la música o el ruido y aprende sola.");
+                ImGui::SetItemTooltip("Junta todo lo bajado para entrenar una voz. Lo que haga falta limpiar se limpia solo.");
                 ImGui::SameLine(0, 8 * s);
                 if (ImGui::Button(have.size() == 1 ? "Llevarlo a la canción" : "Llevarlos a la canción", ImVec2(w, bh))) {
                     std::vector<std::string> files;

@@ -29,6 +29,7 @@ import numpy as np
 import scipy.fft as sfft
 from scipy import ndimage, signal, special
 
+from .pick import to16k
 from .resample import resample
 from .wavstream import WavReader
 
@@ -46,6 +47,7 @@ SEPARATE_NOISE_SNR = 15.0  # con ruido mas fuerte que esto, separar la voz limpi
 MUSIC_DB = -38.0           # musica: lo que no es voz queda por encima de esto (dB respecto a la voz)...
 MUSIC_TONAL = 0.20         # ... y ademas tiene notas (parte armonica del acompanamiento)
 MUSIC_BEAT, BEAT_DB = 0.5, -25.0  # o lleva un pulso: el trap y el reggaeton son casi todo bateria. Medido: ritmos 0,7-0,9; ruidos hasta 0,45
+ALONE_DB = -25.0           # en lo que la persona dice que es la voz sola: por debajo de esto son restos de haberla separado
 ACCOMP_FLOOR = -48.0       # un bloque con pausas mas calladas que esto no lleva musica debajo
 ECHO_DB = -16.5            # parte de la voz que se predice con lo que sono antes: seca -37..-20, sala > -16
 ECHO_STRONG_DB = -12.0
@@ -469,6 +471,52 @@ def music_in_pauses(x, sr, limit=MUSIC_DB):
     return bool(level > limit and t[quiet].sum() >= 0.6 * e[quiet].sum())
 
 
+# Musica debajo de una voz, sin separarla: para cuando no hay con que, o la persona dice que ya es la voz sola y solo hay que comprobarlo.
+# Un instrumental lleva graves por debajo de donde llega una voz, que van y vienen con el bombo y el bajo, y cuando la voz calla sigue sonando
+# con notas. La cola de una reverb, un coro o un doble tambien tienen notas, pero no esos graves; un ruido de fondo los lleva, pero fijos.
+UNDER = 30.0                # segundos que se miran de una vez
+UNDER_SURE = 1.0            # nota desde la que un trozo cuenta por si solo
+_LOW = signal.butter(6, (30, 66), "bandpass", fs=1000, output="sos")
+_UNDER_W = np.array([0.0888, 0.109, 0.167, 0.111, 2.58])
+_UNDER_0 = 5.01
+
+
+def under_marks(x, sr):
+    """Lo que se mira de un trozo, todo en dB respecto a la voz: graves de media, graves de lo normal, cuanto van y vienen, lo callado y, de
+    0 a 1, que parte de lo callado son notas. None si es muy corto o no suena nada."""
+    x, n, hop = to16k(x, sr), 1024, 256
+    m = len(x) // hop
+    if m < 250:
+        return None
+    lo = signal.sosfiltfilt(_LOW, signal.resample_poly(x, 1, 16)) ** 2
+    lo = lo[: len(lo) // 16 * 16].reshape(-1, 16).mean(axis=1)  # cada 16 ms, como las tramas
+    fr = np.lib.stride_tricks.sliding_window_view(np.pad(x, (n // 2, n // 2)), n)[: m * hop : hop] * np.hanning(n).astype(np.float32)
+    S = np.abs(sfft.rfft(fr, axis=1))[:, 5:487] ** 2 / (n * n * 0.1875)
+    e = S[:, 1:].sum(axis=1)  # 80-7600 Hz
+    top = np.percentile(e, 98)
+    if top < 1e-9:
+        return None
+    act, e = e[e > top * 1e-3].mean(), ndimage.uniform_filter1d(e, 3)
+    on = np.flatnonzero(e > act * 1e-5)  # el silencio de los extremos no dice nada; el de en medio, si: con musica no lo habria
+    if on[-1] + 1 - on[0] < 250:
+        return None
+    S, e, lo = S[on[0] : on[-1] + 1, :315], e[on[0] : on[-1] + 1], lo[on[0] : on[-1] + 1] + 1e-6 * act
+    slow, quiet = ndimage.uniform_filter1d(lo, 5), np.flatnonzero(e <= np.percentile(e, 10))
+    # Una nota es una raya: la misma frecuencia sobresale de sus vecinas durante varias tramas.
+    A = np.sqrt(S)
+    line = np.median(A[np.clip(quiet[:, None] + np.arange(-4, 5), 0, len(A) - 1)], axis=1) > 2.5 * ndimage.median_filter(A[quiet], size=(1, 17), mode="nearest")
+    notes = np.where(line, S[quiet], 0.0).sum(axis=1) / (S[quiet].sum(axis=1) + 1e-20)
+    return np.array([db(lo.mean() / act), db(np.median(slow) / act), db(np.percentile(slow, 90) / np.percentile(slow, 30)),
+                     max(-30.0, db(np.percentile(e, 5) / act)), np.median(notes)])
+
+
+def under(x, sr):
+    """Nota de un trozo: por encima de 0 parece que suena musica debajo; de UNDER_SURE en adelante, casi seguro. Los pesos salen de comparar voces
+    solas (con reverb, dobles, coros, ruidos de casa) con las mismas voces sobre musica y con canciones de verdad, probando siempre con otras."""
+    v = under_marks(x, sr)
+    return -9.0 if v is None else float(_UNDER_W @ v + _UNDER_0)
+
+
 def can_dry(separator):
     """El separador bueno sabe ademas dejar solo la voz principal: sin reverb, ecos, dobles ni coros."""
     return separator is not None and hasattr(separator, "dry")
@@ -582,11 +630,11 @@ def saturated(peaks, flats):
 
 
 # ----------------------------------------------------------------- analisis
-def scan(src, progress=lambda v: None, cancelled=lambda: False):
-    """Primera pasada, sin modelos: niveles, saturacion, zumbido y como estan los canales."""
+def scan(src, progress=lambda v: None, cancelled=lambda: False, listen=False):
+    """Primera pasada, sin modelos: niveles, saturacion, zumbido y como estan los canales. listen: y si suena musica debajo en cada medio minuto."""
     r = src.reader
-    step = 30 * r.sr  # 30 s justos: los tramos de 50 ms caen igual que si se leyera el archivo entero
-    env, peaks, flats, left, right, cross = [], [], [], 0.0, 0.0, 0.0
+    step = int(UNDER) * r.sr  # 30 s justos: los tramos de 50 ms caen igual que si se leyera el archivo entero
+    env, peaks, flats, notes, left, right, cross = [], [], [], [], 0.0, 0.0, 0.0
     hum, spec, n = HumScan(r.sr, src.seconds), None, 2048
     for a in range(0, max(1, r.frames), step):
         if cancelled():
@@ -601,7 +649,10 @@ def scan(src, progress=lambda v: None, cancelled=lambda: False):
         pk, fl = flat_tops(x, r.sr)
         peaks.append(pk)
         flats.append(fl)
-        hum.add(x.mean(axis=0) if cross >= 0 else x[0])
+        mono = x.mean(axis=0) if cross >= 0 else x[0]
+        hum.add(mono)
+        if listen and (x.shape[1] > step / 3 or not notes):  # un final de unos segundos no se juzga solo
+            notes.append(under(mono, r.sr))
         if x.shape[1] >= n:  # espectro medio de lo que suena fuerte, para saber hasta donde llegan los agudos
             fr = np.lib.stride_tricks.sliding_window_view(x[0], n)[:: n * 4] * np.hanning(n).astype(np.float32)
             p2 = np.abs(sfft.rfft(fr, axis=1)) ** 2
@@ -613,7 +664,7 @@ def scan(src, progress=lambda v: None, cancelled=lambda: False):
     peaks = np.concatenate(peaks) if peaks else np.zeros(0)
     clip = saturated(peaks, np.concatenate(flats) if flats else np.zeros(0, bool))
     return {"env": env, "peak": float(peaks.max()) if len(peaks) else 0.0, "clip": clip, "hum": hum.result(), "left": left,
-            "right": right, "cross": cross, "bandwidth": _bandwidth(spec, r.sr)}
+            "right": right, "cross": cross, "bandwidth": _bandwidth(spec, r.sr), "under": notes}
 
 
 def _bandwidth(spec, sr):
@@ -664,10 +715,31 @@ def probe_spots(env, seconds=PROBE):
     return [float(st[i] * ENV) for i in order]
 
 
-def analyze(src, separator=None, music="auto", progress=lambda v: None, cancelled=lambda: False, max_probes=3):
+def loud_spots(notes, strict=True):
+    """Que medios minutos llevan musica debajo, por sus notas. strict: lo que se diga aqui se tira, asi que tiene que estar claro en el, en el de
+    al lado o en el audio entero; si luego lo confirma el separador basta con que lo parezca."""
+    sure = not strict or float(np.mean(notes)) > 0.5 * UNDER_SURE
+    return [i for i, v in enumerate(notes) if v > UNDER_SURE or (v > 0 and (sure or max(notes[max(0, i - 1) : i + 2]) > UNDER_SURE))]
+
+
+def spread_spots(spots, seconds):
+    """[[inicio, fin]] en segundos de lo que no se puede usar: esos medios minutos y los de al lado, donde la musica puede empezar o acabar."""
+    out = []
+    for i in spots:
+        a, b = max(0.0, (i - 1) * UNDER), min(seconds, (i + 2) * UNDER)
+        if out and a <= out[-1][1]:
+            out[-1][1] = b
+        else:
+            out.append([a, b])
+    return out
+
+
+def analyze(src, separator=None, music="auto", progress=lambda v: None, cancelled=lambda: False, max_probes=3, alone=False):
     """Diagnostico de un archivo. Devuelve un dict que se puede guardar en JSON, salvo "env" (energia cada 50 ms) y
-    "clip" (tramos saturados), que son arrays."""
-    sc = scan(src, lambda v: progress(0.5 * v), cancelled)
+    "clip" (tramos saturados), que son arrays. alone: la persona dice que ya es la voz sola (y entonces music es "no"): se comprueba sin separar
+    nada, y el separador solo confirma, si lo hay, lo que suene a musica."""
+    listen = alone or (separator is None and music != "no")
+    sc = scan(src, lambda v: progress(0.5 * v), cancelled, listen)
     env, r = sc["env"], src.reader
     src.channels = pick_channels(sc)
     act = active_power(env)
@@ -698,8 +770,19 @@ def analyze(src, separator=None, music="auto", progress=lambda v: None, cancelle
     rep["snr_db"] = _snr(piece, src, env)
     # Lo que rompe una toma muy saturada suena a notas y se separa como musica: ahi se exige que suene mas.
     limit = MUSIC_DB if rep["clip_seconds"] < 0.03 * (env > act * 1e-3).sum() * ENV else -20.0
-    if separator is not None and music != "no":
-        spots = probe_spots(env)[:max_probes]
+    loud = loud_spots(sc["under"], separator is None) if sc["under"] else []
+    if listen:
+        rep["under"] = [round(v, 1) for v in sc["under"]]
+    if loud and rep["hum"]:  # el zumbido tambien es grave y sigue en las pausas: se vuelve a mirar sin el
+        loud = [i for i in loud if under(piece(i * UNDER, UNDER).mean(axis=0), src.sr) > 0]
+    if alone:  # lo que queda de musica al sacar una acapella no cuenta: esta mucho mas abajo
+        limit = max(limit, ALONE_DB)
+    if separator is not None and (music != "no" or loud):
+        if music != "no":
+            spots = probe_spots(env)[:max_probes]
+        else:  # donde mas canta de los medios minutos en los que mas se nota
+            part = lambda i: env[int(i * UNDER / ENV) : int((i + 1) * UNDER / ENV)]
+            spots = [i * UNDER + _loudest(part(i), PROBE) for i in sorted(loud, key=lambda i: -sc["under"][i])[:max_probes]]
         for i, t in enumerate(spots):
             if cancelled():
                 raise Cancelled()
@@ -708,17 +791,18 @@ def analyze(src, separator=None, music="auto", progress=lambda v: None, cancelle
             probes.append(p)
             voices.append(voc)
             progress(0.5 + 0.4 * (i + 1) / len(spots))
-            if i == 0 and not is_music(p, limit) and not is_only_music(p):
+            if i == 0 and music != "no" and not is_music(p, limit) and not is_only_music(p):
                 break  # donde mas fondo hay no hay musica: no hace falta mirar mas
-    elif separator is None and music in ("auto", "yes"):
-        rep["music_left"] = any(music_in_pauses(piece(t, 20.0).mean(axis=0), src.sr) for t in probe_spots(env, 20.0)[:3])
+    elif separator is None and listen:
+        rep["music_left"] = bool(loud)
+        rep["music_at"] = spread_spots(loud, src.seconds)
     hits = [p for p in probes if is_music(p, limit) or is_only_music(p)]
     if probes:
         rep["probes"] = probes
         if hits:
             withv = [p["accomp_db"] for p in hits if not is_only_music(p)]
             rep["music"] = {"db": round(float(np.median(withv)), 1) if withv else None, "share": round(len(hits) / len(probes), 2)}
-            if len(hits) == len(probes) and not withv:
+            if len(hits) == len(probes) and not withv and (music != "no" or len(loud) >= 0.8 * len(sc["under"])):
                 rep["problem"] = "No se oye ninguna voz: solo música o ruido. Prueba con otro."
         rep["accomp_db"] = probes[0]["accomp_db"]
     # Eco: sobre la voz ya separada si habia musica, o sobre el trozo con mas voz.

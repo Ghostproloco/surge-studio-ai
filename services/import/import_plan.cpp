@@ -326,9 +326,9 @@ Scan scan(const std::vector<std::string>& utf8Paths, const std::atomic<bool>* ca
 
 namespace {
 
-// Las palabras de un nombre: "LeadVox_Dbl02" -> lead, vox, dbl, 02. Asi se compara siempre con palabras enteras.
-std::vector<std::string> nameWords(const std::string& fileName) {
-    const std::string s = composed(stemOf(fileName));
+// "LeadVox_Dbl02" -> "lead vox_dbl 02": minusculas, sin tildes y con las palabras pegadas ya sueltas.
+std::string spaced(const std::string& name) {
+    const std::string s = composed(name);
     std::string apart;
     for (size_t i = 0; i < s.size(); ++i) {
         const auto kind = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) ? 1 : std::isupper(static_cast<unsigned char>(c)) ? 2 : std::islower(static_cast<unsigned char>(c)) ? 3 : 0; };
@@ -336,8 +336,11 @@ std::vector<std::string> nameWords(const std::string& fileName) {
         if (a && b && ((a == 1) != (b == 1) || (a == 3 && b == 2))) apart += ' ';
         apart += s[i];
     }
-    return words(plain(apart));
+    return plain(apart);
 }
+
+// Las palabras de un nombre: "LeadVox_Dbl02" -> lead, vox, dbl, 02. Asi se compara siempre con palabras enteras.
+std::vector<std::string> nameWords(const std::string& fileName) { return words(spaced(stemOf(fileName))); }
 
 }  // namespace
 
@@ -398,6 +401,44 @@ TrackRole roleFor(const std::string& fileName) {
     if (base) return TrackRole::Instrumental;
     if (!other && has({"rap", "rapeo", "verso", "versos"})) return TrackRole::LeadVocal;
     return TrackRole::Other;
+}
+
+bool voiceAlone(const std::string& title) {
+    std::string s = spaced(title), text = " ";
+    for (const char* dash : {"\xE2\x80\x93", "\xE2\x80\x94"})   // los guiones largos de los titulos de video
+        for (size_t at; (at = s.find(dash)) != std::string::npos;) s.replace(at, 3, "-");
+    for (char c : s)
+        if (std::isalnum(static_cast<unsigned char>(c))) text += c;
+        else if (text.back() != ' ') text += ' ';
+    if (text.back() != ' ') text += ' ';
+    const auto has = [&](std::initializer_list<const char*> list) {
+        return std::any_of(list.begin(), list.end(), [&](const char* k) { return text.find(std::string(" ") + k + " ") != std::string::npos; });
+    };
+    const bool dry = has({"sin instrumental", "sin la instrumental", "sin el instrumental", "sin instrumentales", "no instrumental", "without instrumental",
+                          "sin musica", "sin la musica", "without music", "sin base", "sin el beat", "sin beat"});
+    // Dice lo contrario: lleva la musica, o no lleva la voz.
+    if (!dry && has({"instrumental", "instrumentales", "beat", "type beat"})) return false;
+    if (has({"karaoke", "sin voz", "sin voces", "sin la voz", "no vocals", "no vocal", "no vox", "no voice", "without vocals", "without vocal",
+             "minus one", "vocal mix", "vocal remix", "vocal version", "vocal edit"})) return false;
+    if (dry || has({"a capella", "a cappella", "a capela", "a cappela", "vocals only", "vocal only", "only vocals", "only vocal", "voice only", "only voice",
+                    "solo voz", "solo la voz", "solo voces", "solo vocal", "solo vocals", "solo vocales", "voz sola", "voces solas", "isolated vocals",
+                    "isolated vocal", "isolated voice", "voz aislada", "vocal aislada", "vocales aisladas", "dry vocals", "dry vocal", "raw vocals", "voz seca",
+                    "vocal stem", "vocals stem", "vocal stems", "vocals stems", "voice stem", "stem vocal", "stem vocals", "stem voz", "stem voces", "stem de voz",
+                    "stem de la voz", "stems de voz", "voz stem", "pista de voz", "lead vocal", "lead vocals", "lead vox", "lead voice", "voz principal"})) return true;
+    for (const std::string& w : words(text))   // acapella, acapela, acappella, accapella...
+        if ((w.starts_with("acap") || w.starts_with("accap")) && w.find("pel") != std::string::npos) return true;
+    // La palabra va sola entre guiones o parentesis, como la dejan los programas que separan: "Tema_(Vocals)", "Tema - Voz", "vocals", "vocals (1)".
+    const size_t from = s.find_first_not_of("0123456789 ._-"), to = s.find_last_not_of("0123456789 ._-()");
+    if (from == std::string::npos) return false;
+    s = s.substr(from, to - from + 1);
+    for (const std::string k : {"vocals", "vocales", "vocal", "voz", "voces", "vox"})
+        for (size_t at = s.find(k); at != std::string::npos; at = s.find(k, at + 1)) {
+            const size_t a = s.find_last_not_of(' ', at ? at - 1 : 0), b = s.find_first_not_of(' ', at + k.size());
+            const char left = at == 0 || a == std::string::npos ? '-' : s[a], right = b == std::string::npos ? '-' : s[b];
+            const bool sung = k == "vocal" && (left == '(' || left == '[');   // "(Vocal)" suele ser la version cantada
+            if (std::strchr("-_([|", left) && std::strchr("-_)]|", right) && !sung) return true;
+        }
+    return false;
 }
 
 std::vector<std::string> trackNames(const std::vector<std::string>& fileNames) {

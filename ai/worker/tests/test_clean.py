@@ -213,6 +213,86 @@ class RitmoTest(unittest.TestCase):
         self.assertTrue(clean.is_music({"accomp_db": -20.0, "tonal": 0.4}))                # de un estado guardado antes
 
 
+class DebajoTest(Temporal):
+    """¿Suena musica debajo? Sin separar nada: para comprobar lo que se marca como voz sola, y para cuando no hay con que separar."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ana, cls.leo = sa.voz(60, SR, tono=195, garganta=1.15, semilla=1)[0], sa.voz(60, SR, tono=105, semilla=3)[0]
+
+    def fuente(self, x, sr=SR):
+        src = clean.Source(guarda(self.p("d.wav"), x, sr))
+        self.addCleanup(src.close)
+        return src
+
+    def test_una_voz_sola_no_es_musica(self):
+        """Con reverb, coros, dobles o ruido tampoco: sus colas y sus notas caen con ella, y no lleva esos graves."""
+        v = self.ana[: 30 * SR]
+        coro = 0.6 * v + sum(0.3 * sa.voz(30, SR, tono=195 * 2 ** (st / 12), garganta=1.15, semilla=1)[0][: len(v)] for st in (4, 7))
+        for nombre, x in (("limpia", v), ("grave", self.leo[: 30 * SR]), ("sala", sa.sala(v, SR, 1.2, 2.0)), ("coros", coro), ("coros con sala", sa.sala(coro, SR, 1.2, 2.0)), ("dos a la vez", v + self.leo[: 30 * SR]),
+                          ("susurro", sa.susurro(30, SR)), ("ruido", sa.suma(v, sa.ruido("rosa", 30, SR), 20)[0]), ("mucho ruido", sa.suma(v, sa.ruido("blanco", 30, SR), 15)[0])):
+            with self.subTest(nombre):
+                self.assertLess(clean.under(x, SR), 0.0)
+        for x in (np.zeros(30 * SR, np.float32), v[: 3 * SR]):  # de tan poco no se dice nada
+            self.assertLess(clean.under(x, SR), 0.0)
+
+    def test_con_musica_debajo_se_nota(self):
+        for semilla in range(3):
+            for snr in (0, 6, 12):
+                with self.subTest(semilla=semilla, snr=snr):
+                    self.assertGreater(clean.under(sa.suma(self.ana[: 30 * SR], sa.musica(30, SR, semilla), snr)[0], SR), clean.UNDER_SURE)
+
+    def test_da_igual_la_frecuencia_del_archivo(self):
+        x = sa.suma(self.ana[: 30 * SR], sa.musica(30, SR), 10)[0]
+        for sr in (16000, 44100, 48000):
+            y = np.interp(np.arange(30 * sr) / sr, np.arange(len(x)) / SR, x).astype(np.float32)
+            self.assertAlmostEqual(clean.under(y, sr), clean.under(x, SR), delta=0.4)
+
+    def test_que_medios_minutos_cuentan(self):
+        self.assertEqual(clean.loud_spots([-3.0, 0.4, -2.0, -4.0]), [])  # uno que solo lo parece, solo
+        self.assertEqual(clean.loud_spots([-3.0, 0.4, 2.0, -4.0]), [1, 2])  # y al lado de uno claro
+        self.assertEqual(clean.loud_spots([0.4, 0.8, 0.9, 0.7]), [0, 1, 2, 3])  # o en todo el audio
+        self.assertEqual(clean.loud_spots([-3.0, 0.4, -2.0], strict=False), [1])  # si luego lo confirma el separador
+        self.assertEqual(clean.spread_spots([3], 300.0), [[60.0, 150.0]])
+        self.assertEqual(clean.spread_spots([0, 1, 8], 260.0), [[0.0, 90.0], [210.0, 260.0]])
+
+    def test_lo_marcado_como_voz_sola(self):
+        sep = sa.Separador()
+        rep = clean.analyze(self.fuente(self.ana), sep, "no", alone=True)
+        self.assertEqual((rep["music"], sep.tramos, len(rep["under"]), "music_left" in rep), (None, 0, 2, False))  # ni se toca el separador
+        # Con musica: lo confirma el separador, y si no lo hay se dice donde.
+        x = sa.con_musica(self.ana, sa.suma(self.ana, sa.musica(60, SR), 10)[1])
+        rep = clean.analyze(self.fuente(x), sep, "no", alone=True)
+        self.assertAlmostEqual(rep["music"]["db"], -12.5, delta=2.0)
+        rep = clean.analyze(self.fuente(x), None, "no", alone=True)
+        self.assertEqual((rep["music"], rep["music_left"], rep["music_at"]), (None, True, [[0.0, 60.0]]))
+
+    def test_si_el_separador_dice_que_no_es_musica_manda_el(self):
+        """Una falsa alarma cuesta unos segundos; quitarle a una voz lo que no lleva, calidad."""
+        v = self.ana
+
+        class Nada:
+            def separate(self, x, sr):
+                return {"vocals": x, "other": 0.003 * x}
+
+        with mock.patch.object(clean, "under", return_value=5.0):
+            rep = clean.analyze(self.fuente(v), Nada(), "no", alone=True)
+        self.assertEqual((rep["music"], len(rep["probes"])), (None, 2))
+
+    def test_el_zumbido_no_es_musica(self):
+        x = sa.suma(self.ana, sa.ruido("zumbido", 60, SR), 15)[0]
+        self.assertGreater(clean.under(x[: 30 * SR], SR), 0)
+        rep = clean.analyze(self.fuente(x), None, "no", alone=True)
+        self.assertEqual((rep["hum"] is not None, rep["music_left"], rep["music_at"]), (True, False, []))
+
+    def test_sin_la_casilla_y_sin_separador_tambien(self):
+        """«Seguir sin quitar la musica»: antes un trap entero pasaba por voz, porque solo se miraba si habia notas en lo mas callado."""
+        x = sa.suma(self.ana, RitmoTest().bateria(60).astype(np.float32), 6)[0]
+        self.assertFalse(clean.music_in_pauses(x[: 20 * SR], SR))
+        self.assertTrue(clean.analyze(self.fuente(x), None)["music_left"])
+        self.assertFalse(clean.analyze(self.fuente(self.ana), None)["music_left"])
+
+
 class FuenteTest(Temporal):
     def test_por_tramos_da_lo_mismo_que_entero(self):
         for sr in (22050, 44100, 48000, 88200, 96000):

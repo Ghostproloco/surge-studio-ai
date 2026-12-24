@@ -25,6 +25,7 @@ unsigned voiceColor(const std::string& name);
 void libraryTab(App& app);
 void convertTab(App& app);
 void autoTab(App& app);       // entrenar de principio a fin (voice_auto_panel.cpp)
+void openHalfDone(App& app);  // la primera vez que se mira se abre sola la que estaba a medias (se paró, preguntó algo o el programa se cerró): la más reciente
 void rightsWindow(App& app);  // de quien es la voz y su permiso
 // Voz elegida, o nullptr.
 voice::VoiceCard* current(App& app);

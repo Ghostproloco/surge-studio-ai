@@ -513,6 +513,60 @@ bool Reader::chain(Clause& c) {
     return true;
 }
 
+// Entrenar una voz con audios que ya son la voz sola: "entrena mi voz, son acapellas", "mis audios ya están sin instrumental". Se abre con su casilla
+// marcada, y si solo pregunta, se le dice dónde está.
+bool Reader::trainAlone(const std::string& urls, const std::string& rest) {
+    if (ctx_.web && !urls.empty()) return false;   // el navegador no deja bajarlos: se dice donde los demás enlaces
+    std::string r = " " + producerNormalize(rest) + " ";
+    for (char& ch : r)
+        if (!std::isalnum(static_cast<unsigned char>(ch))) ch = ' ';
+    for (size_t at; (at = r.find("  ")) != std::string::npos;) r.erase(at, 1);
+    const auto has = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* x) { return r.find(x) != std::string::npos; }); };
+    const size_t word = r.find(" entren");
+    const bool trains = (word != std::string::npos && r.compare(word, 9, " entrenad") != 0) || has({" clona", " aprenda mi voz ", " aprenda de mi voz "});
+    const bool follows = talk_.topic_ == "entrenar" && std::count(r.begin(), r.end(), ' ') <= 13;   // justo después de hablar de ello, y en corto
+    if (has({" cant", " exporta", " separa", " sacame ", " ponme ", " hazme "}) && !trains) return false;   // "que la cante a capela": es la canción
+    const bool alone = has({" acapel", " acappel", " accapel", " a capel", " a cappel", " sin instrumental", " sin la instrumental", " sin el instrumental", " sin base ",
+                            " sin la base ", " sin beat ", " sin el beat ", " sin musica ", " sin la musica ", " sin nada de musica ", " solo voz ", " solo la voz ",
+                            " solo mi voz ", " solo su voz ", " solo voces ", " solo las voces ", " solo es voz ", " solo es la voz ", " solo son voz ",
+                            " solo son voces ", " voz sola ", " voces solas ", " solo vocales ", " solo las vocales ", " solo vocal ", " voz aislada ",
+                            " vocales aisladas "}) && !has({" solo la voz de la ", " solo la voz del "});
+    const bool about = has({" audios ", " grabaciones ", " archivos ", " acapellas ", " acapelas "}) && has({" ya ", " son ", " estan ", " vienen "});
+    const bool asks_ = text_.find('?') != std::string::npos ||
+                       has({" puedo ", " se puede ", " tengo que ", " hace falta ", " y si ", " que pasa si ", " sirve ", " sirven ", " vale con ", " valen "});
+    static const std::string box = "«Mis audios ya son la voz sola, sin instrumental»";
+    const std::vector<Option> open = {{"Abrirlo con la casilla marcada", "entrena mi voz con la voz sola"}};
+    if (!alone) {   // "¿tengo que quitarle la música a las canciones para entrenar mi voz?"
+        const bool clean = has({" quitar", " quito ", " separar", " limpiar"}) && has({" music", " instrumental", " base ", " beat ", " canciones "});
+        if (!(trains || follows) || !asks_ || !urls.empty() || !clean) return false;
+        say("No hace falta: valen canciones normales y la música se quita sola. Si ya tienes la voz sola, marca " + box +
+            ", en «Sus audios»: tarda menos y la voz queda tal cual.");
+        r_.ask = Question{"", {{"Entrenar mi voz", "entrena mi voz"}}};
+        return topic_ = "entrenar", true;
+    }
+    if (!trains && !follows && !about) return false;
+    if (follows && !trains && !about) {   // "súbeme solo la voz", después de hablar de entrenar: es otra cosa
+        const std::vector<Token> t = readWords(rest, ctx_);
+        const auto does = [](const Token& x) { return x.order && x.verb != Do::None && x.verb != Do::Other && x.verb != Do::Leave && x.verb != Do::Train && x.verb != Do::Sing; };
+        if (std::any_of(t.begin(), t.end(), does)) return false;
+    }
+    topic_ = "entrenar";
+    if (has({" no son ", " no es ", " no estan ", " no esta ", " no tengo ", " no las tengo ", " no los tengo ", " todavia ", " aun "})) {
+        say("Valen igual: no marques " + box + " y la música se quita sola.");
+        if (trains || !urls.empty()) step("voice.train", urls, "Abrir «Entrenar una voz»"), act(Act::Kind::Other);
+        return true;
+    }
+    if (asks_ && urls.empty()) {
+        say("Sí, y es lo mejor. En «Entrenar una voz», en «Sus audios», marca " + box + ": no se separa nada, tarda menos y la voz queda tal cual.");
+        r_.ask = Question{"", open};
+        return true;
+    }
+    if (!trains && !follows && urls.empty()) return ask("¿Es para entrenar una voz? Ahí hay una casilla para eso: " + box + ".", open), true;
+    step("voice.alone", urls, "Abrir «Entrenar una voz» con " + std::string(urls.empty() ? "" : "tus enlaces y ") + box + " marcado");
+    act(Act::Kind::Other);
+    return true;
+}
+
 // Voces entrenadas: abrir la ventana que toca. Usar la de otra persona pide su permiso, y eso lo comprueba Voice Lab.
 bool Reader::modelVoice(Clause& c) {
     const bool sings = std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Track && (x.val == "voz" || x.val == "voces"); });
@@ -525,6 +579,7 @@ bool Reader::modelVoice(Clause& c) {
     if (c.has("entrenamiento") && !c.verb({Do::Fix, Do::Remove})) {   // "¿cómo va lo del entrenamiento?"
         c.done();
         step("voice.train", "", "Abrir «Entrenar una voz»: ahí se ve cómo va");
+        topic_ = "entrenar";
         return act(Act::Kind::Other), true;
     }
     if (c.any({"ia", "inteligencia artificial"}) && c.verb({Do::Sing}) && !ctx_.song) {   // "quiero que cante la IA, pero con mi voz: ¿qué tengo que hacer?"
@@ -538,6 +593,7 @@ bool Reader::modelVoice(Clause& c) {
     if ((trains && c.verb({Do::Train})) || (sings && c.verb({Do::Train}) && !c.verb({Do::Sing})) || (sings && c.verb({Do::Duplicate}) && c.any({"mi voz", "una voz", "clona", "clonar", "clone", "clonarme"}) && c.t[0].w.rfind("clon", 0) == 0) || c.any({"voz entrenada nueva", "crear mi voz", "crea mi voz"})) {
         c.any({"voz", "mi voz", "una voz", "con", "nueva"});
         step("voice.train", "", "Abrir «Entrenar una voz»");
+        topic_ = "entrenar";
         act(Act::Kind::Other);
         return true;
     }

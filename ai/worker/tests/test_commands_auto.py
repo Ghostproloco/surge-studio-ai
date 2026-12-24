@@ -281,6 +281,20 @@ class CapaTest(unittest.TestCase):
     def lista(self):
         return dataset.read_filelist(os.path.join(self.d, "voz", "dataset"))
 
+    def test_hasta_el_final_con_la_voz_sola_y_sin_separador(self):
+        """Marcada como voz sola, sale la voz entrenada sin preguntar por el separador, sin bajarlo y sin cargarlo."""
+        sola, nunca = os.path.join(self.d, "ana (acapella).wav"), mock.Mock(side_effect=AssertionError("no habia nada que separar"))
+        v = sa.voz(100, SR, tono=195, garganta=1.15, semilla=1)[0]
+        with WavWriter(sola, SR, 2) as w:
+            w.write(np.stack([v, v], axis=1))
+        with mock.patch.object(commands_auto.WorkerTools, "stems_ready", lambda s: False), mock.patch.object(commands_auto.WorkerTools, "_load_stems", nunca), \
+                mock.patch.object(commands_auto.WorkerTools, "separate", nunca), mock.patch.object(commands_auto.WorkerTools, "time_separation", nunca):
+            r = self.pide(sources=[{"path": sola, "music": "no", "noise": "auto", "echo": "auto", "alone": True}])
+        self.assertEqual((r["status"], nunca.call_count), ("done", 0))
+        self.assertFalse(any(e["event"] == "need" for e in self.salida))
+        self.assertTrue(surgevoice.read_surgevoice(r["output"])[0] and os.path.isfile(r["pth"]))
+        self.assertGreater(self.lista()["report"]["pieces"], 0)
+
     def test_para_solo_cuando_ya_no_mejora(self):
         with mock.patch.object(trainer, "validate_conversion", lambda *a: 1.0):  # ninguna vuelta mejora a la primera
             r = self.pide(epochs=6, patience=2, min_epochs=2)

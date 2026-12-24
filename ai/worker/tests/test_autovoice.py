@@ -1299,6 +1299,176 @@ class DeAntesTest(Base):
         self.assertGreater(sum(p["score"] for p in nota[True]), sum(p["score"] for p in nota[False]))
 
 
+class VozSolaTest(Base):
+    """«Mis audios ya son la voz sola, sin instrumental»: ni se separa ni se baja nada, y si aun asi suena musica no se entrena con ella dentro."""
+
+    def sola(self, *fuentes, **kw):
+        return [dict({"path": self.a.get(f, f), "id": os.path.basename(f), "music": "no", "noise": "auto", "echo": "auto", "alone": True}, **kw) for f in fuentes]
+
+    @staticmethod
+    def sin_separador(al_emitir=None, nombre="htdemucs"):
+        h = Herramientas(al_emitir)
+        h.con_separador = h.separador_listo = False
+        h.nombre_separador = nombre
+        return h
+
+    def audios(self):
+        return {s["id"]: s for s in self.estado()["sources"]}
+
+    def avisos(self):
+        return " ".join(e.get("message", "") for e in self.h.eventos if e["event"] == "notice")
+
+    def guarda(self, nombre, x):
+        path = os.path.join(os.path.dirname(self.d), nombre + ".wav")
+        with WavWriter(path, SR, 1 if x.ndim == 1 else 2) as w:
+            w.write(x.T)
+        return path
+
+    def lee(self, nombre):
+        with WavReader(self.a[nombre]) as w:
+            return w.read(0, w.frames).T
+
+    def test_no_se_pide_nada_y_la_voz_queda_tal_cual(self):
+        for nombre in ("htdemucs", "roformer"):  # el bueno son 1,8 GB
+            with self.subTest(nombre):
+                shutil.rmtree(self.d, ignore_errors=True)
+                h = self.sin_separador(nombre=nombre)
+                h.download_bytes = lambda stems=True: 1e18 if stems else 0  # tampoco cuenta en el sitio que hace falta
+                r = self.corre(self.pide(sources=self.sola("ana")), h)
+                self.assertEqual((r["status"], h.cuenta["descarga"], h.cuenta["cronometro"], h.sep.tramos), ("done", 0, 0, 0))
+                a = self.audios()["ana"]
+                self.assertEqual((a["alone"], a["mixed"], a["plan"]["separate"], r["sources"][0]["warn"]), (True, False, "no", ""))
+                x = self.lee("ana")[0]
+                frases = [p for p in self.vivo._phrases() if p["label"] != pick.OUT]
+                self.assertGreater(len(frases), 10)
+                for p in frases:
+                    y, _ = self.vivo._load(p)
+                    i = round(p["start"] * SR)
+                    self.assertLess(np.abs(y - x[i : i + len(y)]).max(), 2e-7)  # lo que redondea un WAV de 24 bits
+
+    def test_si_suena_musica_se_trata_como_una_cancion(self):
+        self.assertEqual(self.corre(self.pide())["status"], "done")
+        antes = self.audios()["ana con musica"]["key"]
+        shutil.rmtree(self.d)
+        r = self.corre(self.pide(sources=self.sola("ana", "ana con musica")))
+        self.assertEqual((r["status"], set(r["by_source"])), ("done", {"ana", "ana con musica"}))
+        a = self.audios()
+        self.assertEqual([(a[i]["alone"], a[i]["mixed"]) for i in ("ana", "ana con musica")], [(True, False), (False, True)])
+        self.assertEqual(a["ana con musica"]["key"], antes, "se limpia igual que sin marcarla")
+        self.assertEqual({s["id"]: s["warn"] for s in r["sources"]}, {"ana": "", "ana con musica": "Suena música debajo: se le quita"})
+        self.assertIn("En «ana con musica», que está marcado como voz sola, suena música debajo: se le quita, como a una canción.", self.avisos())
+        self.assertEqual(self.h.cuenta["cronometro"], 1)  # no se contaba con ello, y el tiempo que falta tiene que saberlo
+        # Al seguir otro dia ni se vuelve a avisar ni se repite nada.
+        self.assertEqual(self.corre(self.pide(sources=self.sola("ana", "ana con musica"), epochs=3))["status"], "done")
+        self.assertEqual((self.avisos(), sum(self.cuenta_bloques.values()), self.h.cuenta["cronometro"]), ("", 0, 0))
+
+    def test_si_no_se_puede_quitar_solo_entra_lo_que_no_la_lleva(self):
+        r = self.corre(self.pide(sources=self.sola("ana", "ana con musica")), self.sin_separador())
+        self.assertEqual((r["status"], list(r["by_source"]), self.h.cuenta["descarga"]), ("done", ["ana"], 0))
+        self.assertEqual(r["left_out"][0]["why"], "Tiene música debajo y no se ha podido quitar.")
+        self.assertEqual({s["id"]: s["warn"] for s in r["sources"]}["ana con musica"], "Suena música debajo: no se puede usar")
+        self.assertIn("solo se usan los trozos que no la llevan. Para aprovecharlo entero, elige «Quitar la música» en ese audio.", self.avisos())
+        self.assertTrue(any("elige «Quitar la música» en ese audio" in t for t in r["tips"]), r["tips"])
+        # Si con eso no llega, se ofrece quitarla. Hasta que se diga que si, no se baja nada.
+        shutil.rmtree(self.d)
+        for _ in range(2):
+            r = self.corre(self.pide(sources=self.sola("ana con musica")), self.sin_separador())
+            self.assertEqual((r["status"], r["what"], self.h.eventos[-1]["no_stems"], self.h.cuenta["descarga"]), ("need", "more_audio", True, 0))
+        r = self.corre(self.pide(sources=self.sola("ana con musica"), answer={"stems_model": "accept", "more_audio": "continue"}), self.sin_separador())
+        self.assertEqual((r["status"], self.h.cuenta["descarga"], list(r["by_source"])), ("done", 1, ["ana con musica"]))
+        self.assertGreater(self.h.sep.tramos, 0)
+
+    def test_con_musica_solo_en_una_parte(self):
+        """Empieza a capela y luego entra la base: se aprovecha lo de antes, con un margen."""
+        v, m = self.lee("ana")[0], self.lee("ana con musica")
+        x = np.concatenate([np.stack([v, v]), np.stack([v, v]), m], axis=1)
+        r = self.corre(self.pide(sources=self.sola(self.guarda("entra tarde", x)), minutes=2), self.sin_separador())
+        self.assertEqual(r["status"], "done")
+        usadas = [p for p in self.vivo._phrases() if p["label"] != pick.OUT]
+        self.assertGreater(sum(p["seconds"] for p in usadas), 50)
+        self.assertLessEqual(max(p["end"] for p in usadas), 120.0)  # la musica entra en el segundo 140
+        self.assertEqual(self.audios()["entra tarde.wav"]["report"]["music_at"], [[120.0, 210.0]])
+        self.assertEqual(r["sources"][0]["warn"], "Suena música debajo: solo se usa lo que no la lleva")
+
+    def test_canciones_y_voces_solas_juntas(self):
+        """A una voz hecha con voces solas se le anaden canciones, y al reves."""
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            cancion = [{"path": self.a["ana con musica"], "id": "ana con musica"}]
+            for primero, luego in ((self.sola("ana"), cancion), (cancion, self.sola("ana"))):
+                with self.subTest(primero=primero[0]["id"]):
+                    shutil.rmtree(self.d, ignore_errors=True)
+                    self.assertEqual(self.corre(self.pide(sources=primero, minutes=0.6))["status"], "done")
+                    r = self.corre(self.pide(sources=primero + luego, minutes=0.6))
+                    self.assertEqual((r["status"], set(r["by_source"]), {k[0] for k in self.cuenta_bloques}), ("done", {"ana", "ana con musica"}, {luego[0]["id"]}))
+                    self.assertEqual({i: a["alone"] for i, a in self.audios().items()}, {"ana": True, "ana con musica": False})
+
+    def test_marcarla_a_medias_no_tira_lo_entrenado(self):
+        """Lo que ya se esta entrenando se acaba, y se dice. El cambio cuenta al mejorarla, y si las frases son las mismas no se entrena otra vez."""
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            dados = self.a_medias()
+            pide = lambda: self.pide(sources=self.sola("ana"), minutes=0.6, epochs=4)
+            r = self.corre(pide())
+            self.assertEqual((r["status"], (dados + self.h.cuenta["pasos"]) % 4, sum(self.cuenta_bloques.values())), ("done", 0, 0))
+            self.assertLess(self.h.cuenta["pasos"], 2 * dados)
+            self.assertIn("Lo que has cambiado en los audios entra después", self.avisos())
+            self.assertEqual(r["sources"][0]["state"], "changed")
+            self.assertIn("Lo que has cambiado en los audios no cuenta en esta voz", r["tips"][0])
+            r = self.corre(pide())
+            self.assertEqual((r["status"], self.audios()["ana"]["alone"], self.h.cuenta["pasos"]), ("done", True, 0))
+
+    def test_marcarla_sin_querer_no_tira_lo_limpio(self):
+        """Quitar la musica o la reverb pueden ser horas: marcar la casilla y quitarla no puede obligar a repetirlas."""
+        self.corre(self.pide(answer=None))  # se para a preguntar, con todo limpio
+        for marcada in (True, False, True):
+            with self.subTest(marcada=marcada):
+                r = self.corre(self.pide(answer=None, **({"sources": self.sola("ana", "ana con musica")} if marcada else {})))
+                self.assertEqual((r["status"], r["what"], sum(self.cuenta_bloques.values())), ("need", "more_audio", 0))
+                self.assertEqual((self.audios()["ana con musica"]["mixed"], self.audios()["ana"]["alone"]), (marcada, marcada))
+
+    def test_la_reverb_se_sigue_quitando_con_lo_que_haya(self):
+        """Nunca se pide bajar nada por eso. Con el separador bueno ya puesto lo hace el, y su tiempo cuenta; si se pone despues, tambien."""
+        sala = self.guarda("sala", sa.sala(self.lee("ana")[0], SR, 0.7, 2.0))
+        secas = []
+        for listo in (False, True):
+            with self.subTest(separador=listo):
+                h = self.sin_separador(nombre="roformer")
+                h.con_separador = h.separador_listo = listo
+                h.separator = lambda progress=None, h=h, listo=listo: types.SimpleNamespace(separate=h.sep.separate, dry=lambda x, sr: secas.append(1) or x) if listo else None
+                with mock.patch.object(clean, "reduce_echo", side_effect=clean.reduce_echo) as wpe:
+                    r = self.corre(self.pide(sources=self.sola(sala), minutes=0.6), h)
+                self.assertEqual((r["status"], h.cuenta["descarga"], h.cuenta["cronometro"], bool(secas)), ("done", 0, int(listo), listo))
+                a = self.audios()["sala.wav"]
+                self.assertEqual((a["alone"], a["plan"]["echo"], a["plan"]["separate"], a["with"]), (True, True, "no", "roformer" if listo else "htdemucs"))
+                self.assertEqual(sum(len(c.args[0]) > 20 * SR for c in wpe.call_args_list) > 0, not listo)
+                self.assertEqual(sum(self.cuenta_bloques.values()), len(a["blocks"]))
+
+    def test_se_pregunta_como_con_las_canciones(self):
+        """Las frases de una misma persona cantando salen en varios grupos: se ensenan marcados, para quitar los que sobren."""
+        r = self.corre(self.pide(sources=self.sola("ana", "leo")))
+        q = self.h.eventos[-1]
+        self.assertEqual((r["status"], q["what"], q["songs"], len(q["speakers"])), ("need", "speaker", True, 2))
+        self.assertIn("deja marcados todos los de Ana", q["message"])
+
+    def test_no_se_tira_la_voz_con_dobles(self):
+        """Con las cuentas de una entrevista, dos voces a la vez no valen. En una acapella son los dobles y los coros."""
+        x = self.lee("ana")[0]
+        otra = sa.voz(70, SR, tono=195 * 1.26, garganta=1.15, semilla=1)[0][: len(x)]
+        con_coro = self.guarda("coros", 0.7 * x + 0.5 * otra)
+        frases, bloques = {}, {}
+        for vez, alone in enumerate((True, False, True, False)):  # de cero y, despues, cambiando la casilla sobre lo hecho
+            if vez < 2:
+                shutil.rmtree(self.d, ignore_errors=True)
+            self.corre(self.pide(sources=self.sola(con_coro, **({} if alone else {"alone": False})), minutes=1))
+            frases[vez] = [(p["start"], p["end"], p["label"], p["score"], p["why"]) for p in self.vivo._phrases()]
+            bloques[vez] = sum(self.cuenta_bloques.values())
+        fuera = [sum(b - a for a, b, label, _, _ in frases[v] if label == pick.OUT) for v in range(4)]
+        self.assertGreater(fuera[1], 10)
+        self.assertEqual(fuera[0], 0)
+        self.assertEqual((frases[2], frases[3]), (frases[0], frases[1]), "da igual cuando se marque")
+        self.assertGreater(bloques[2], 0)   # de las que se descartaron no se guardo el audio
+        self.assertEqual(bloques[3], 0)
+
+
 class QuienCantaTest(Base):
     """Lo que se contesta de cada voz se recuerda por el sitio de la cancion en el que suena, no por el numero de frase."""
 

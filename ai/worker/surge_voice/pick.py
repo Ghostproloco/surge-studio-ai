@@ -216,10 +216,10 @@ def judge(p):
     return score, label, why
 
 
-def phrases_of_block(y, sr, start, snr_db=None, music_env=None, clip_env=None, echo_db=None, noisy=False):
+def phrases_of_block(y, sr, start, snr_db=None, music_env=None, clip_env=None, echo_db=None, noisy=False, song=None):
     """Frases de un bloque ya limpio. start: segundo del archivo donde empieza el bloque. music_env: energia de lo que
     se ha separado de la voz cada 50 ms (del bloque); noisy: eso era ruido y no musica; clip_env: que tramos de 50 ms
-    estan saturados (del archivo entero)."""
+    estan saturados (del archivo entero); song: es la voz de una cancion (None: se mira por la musica que sonaba debajo)."""
     x = to16k(y, sr)
     cuts = cut_phrases(x)
     if not cuts:
@@ -243,7 +243,8 @@ def phrases_of_block(y, sr, start, snr_db=None, music_env=None, clip_env=None, e
             p["clip"] = round(float((seg > 0).mean()), 3) if len(seg) else 0.0
         out.append(p)
     levels = [p["music_db"] for p in out if "music_db" in p]
-    song = bool(levels) and not noisy and float(np.median(levels)) > SONG_DB
+    if song is None:
+        song = bool(levels) and not noisy and float(np.median(levels)) > SONG_DB
     for p in out:
         p["song"] = song
         p["score"], p["label"], p["why"] = judge(p)

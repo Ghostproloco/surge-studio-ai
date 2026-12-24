@@ -657,7 +657,7 @@ TEST(producer_lo_dudoso_se_confirma) {
 
 // Una pregunta nunca cambia la canción, lleve o no los signos. Pedir las cosas por favor no es preguntar.
 TEST(producer_preguntar_no_cambia_nada) {
-    static const Strs looks = {"producer.listen", "producer.loudest", "vocal.analyze", "view.", "voice.library", "voice.train", "song.open", "project.where", "transport.", "section.go", "audio.", "track.select"};
+    static const Strs looks = {"producer.listen", "producer.loudest", "vocal.analyze", "view.", "voice.library", "voice.train", "voice.alone", "song.open", "project.where", "transport.", "section.go", "audio.", "track.select"};
     for (const char* where : {"D", "J", "S"})
         for (const char* t : {"donde desafino", "cual pista esta mas alta", "que pista suena mas fuerte", "se entiende lo que digo o no", "a cuanto va el tema", "a que velocidad va", "porque suena feo el coro", "mi voz va mas alta o mas baja que en una cancion normal",
                               "la voz esta muy baja o es cosa mia", "el bajo suena bien o esta muy alto", "se oye mucho la guitarra o poco", "que tan fuerte suena", "cuanto dura la intro", "en que tono esta", "como suena la voz", "que le falta al estribillo", "esta afinada la voz o no",
@@ -802,9 +802,62 @@ TEST(producer_letras_y_enlaces_no_se_parten) {
     CHECK(s.size() == 1 && s[0].command == "media.links" && s[0].arg == "https://youtu.be/AbC-12_x");
     s = steps("entrena mi voz con https://youtu.be/AbC-12_x");
     CHECK(s.size() == 1 && s[0].command == "voice.train" && s[0].arg == "https://youtu.be/AbC-12_x");
+    s = steps("entrena mi voz con estas acapellas https://youtu.be/AbC-12_x");
+    CHECK(s.size() == 1 && s[0].command == "voice.alone" && s[0].arg == "https://youtu.be/AbC-12_x");
     c = context("S");
     s = steps("cambia el estribillo por ven conmigo esta noche");
     CHECK(s.size() == 1 && s[0].command == "song.rewrite" && s[0].arg == "Estribillo\nven conmigo esta noche");
+}
+
+// Entrenar una voz con audios que ya son la voz sola: se abre con su casilla marcada, o se dice dónde está.
+TEST(producer_entrenar_con_la_voz_sola) {
+    const std::string box = "«Mis audios ya son la voz sola, sin instrumental»";
+    for (const char* where : {"A", "V"}) {
+        const ProducerContext c = context(where);
+        const auto one = [&](const Reply& r, const char* command) { return r.sure && r.plan.steps.size() == 1 && r.plan.steps[0].command == command && r.plan.steps[0].arg.empty(); };
+        for (const char* t : {"entrena mi voz, mis audios ya son solo voz", "quiero entrenar una voz con acapellas", "entrena mi voz con la voz sola", "entrena una voz, ya la tengo sin instrumental", "quiero entrenar mi voz, son a capela", "entrena mi voz con mis audios, que ya están sin música",
+                              "voy a entrenar una voz y ya tengo las vocales, solo la voz sin instrumental", "clona mi voz con estas acapellas"}) {
+            const Reply r = Talk().say(t, c);
+            if (!one(r, "voice.alone")) std::printf("  %s: «%s» no marca la casilla (%s)\n", where, t, r.plan.steps.empty() ? r.plan.reply.c_str() : r.plan.steps[0].command.c_str());
+            CHECK(one(r, "voice.alone") && r.plan.steps[0].text.find(box) != std::string::npos);
+        }
+        // Después de hablar de entrenar basta con decirlo.
+        for (const char* t : {"mis audios ya son solo voz", "ya está sin instrumental", "son acapellas", "pero ya las tengo sin instrumental", "es solo la voz", "todos son acapellas", "ya son la voz sola"}) {
+            Talk talk;
+            CHECK(one(talk.say("entrena mi voz", c), "voice.train"));
+            talk.done();
+            const Reply r = talk.say(t, c);
+            if (!one(r, "voice.alone")) std::printf("  %s: «entrena mi voz», «%s» no marca la casilla\n", where, t);
+            CHECK(one(r, "voice.alone"));
+        }
+        // Si pregunta, se le dice dónde está, y un botón la abre marcada.
+        for (const char* t : {"¿puedo entrenar mi voz con acapellas?", "¿y si ya tengo la voz sin instrumental para entrenar?", "¿sirven acapellas para entrenar una voz?"}) {
+            Talk talk;
+            const Reply r = talk.say(t, c);
+            CHECK(r.plan.steps.empty() && r.plan.reply.find(box) != std::string::npos && r.ask && r.ask->options.size() == 1);
+            CHECK(one(talk.say(r.ask->options[0].request, c), "voice.alone"));
+        }
+        const Reply need = Talk().say("¿tengo que quitarle la música a las canciones para entrenar mi voz?", c);
+        CHECK(need.plan.steps.empty() && need.plan.reply.find("la música se quita sola") != std::string::npos && need.plan.reply.find(box) != std::string::npos);
+        const Reply lone = Talk().say("mis audios ya son la voz sola", c);   // sin haber hablado de entrenar: se pregunta
+        CHECK(lone.plan.steps.empty() && lone.ask && lone.ask->text.find(box) != std::string::npos);
+        const Reply no = Talk().say("entrena mi voz, pero no son acapellas", c);
+        CHECK(one(no, "voice.train") && no.plan.reply.find("la música se quita sola") != std::string::npos);
+        // Lo demás sigue igual.
+        CHECK(one(Talk().say("entrena mi voz", c), "voice.train") && one(Talk().say("quiero entrenar una voz", c), "voice.train"));
+        for (const char* t : {"sácame la acapella", "exporta solo la voz", "que la cante mi voz entrenada, sin instrumental", "separa la voz de la canción"}) {
+            const Reply r = Talk().say(t, c);
+            CHECK(std::none_of(r.plan.steps.begin(), r.plan.steps.end(), [](const ProducerStep& s) { return s.command == "voice.alone" || s.command == "voice.train"; }));
+        }
+        Talk talk;
+        talk.say("entrena mi voz", c), talk.done();
+        const Reply other = talk.say("sube solo la voz 2 dB", c);
+        CHECK(std::none_of(other.plan.steps.begin(), other.plan.steps.end(), [](const ProducerStep& s) { return s.command == "voice.alone"; }));
+    }
+    ProducerContext web = context("A");   // en el navegador no se bajan enlaces, sean de lo que sean
+    web.web = true;
+    const Reply r = Talk().say("entrena mi voz con estas acapellas https://youtu.be/AbC-12_x", web);
+    CHECK(r.plan.steps.empty() && r.plan.reply.find("programa de Windows") != std::string::npos);
 }
 
 TEST(producer_mirar) {

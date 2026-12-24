@@ -226,5 +226,17 @@ class LimpiezaYFrasesTest(unittest.TestCase):
         self.assertTrue(all(-17 < p["music_db"] < -8 for p in ps if p["active"] > 1))
 
 
+class CancionTest(unittest.TestCase):
+    def test_en_la_voz_de_una_cancion_los_dobles_restan_menos(self):
+        """Se sabe por la musica que sonaba debajo o, si ya era la voz sola, porque lo dice quien llama."""
+        a, b = sa.voz(20, SR, tono=195, garganta=1.15, semilla=1)[0], sa.voz(20, SR, tono=246, garganta=1.15, semilla=1)[0]
+        x = 0.7 * a + 0.5 * b
+        hablada, cantada = (pick.phrases_of_block(x, SR, 0.0, song=s) for s in (None, True))
+        self.assertEqual([(p["start"], p["end"]) for p in hablada], [(p["start"], p["end"]) for p in cantada])
+        self.assertTrue(any(p["label"] == pick.OUT and "dos voces" in p["why"] for p in hablada))
+        self.assertFalse(any(p["label"] == pick.OUT for p in cantada))
+        self.assertTrue(all(q["score"] >= p["score"] for p, q in zip(hablada, cantada)))
+
+
 if __name__ == "__main__":
     unittest.main()

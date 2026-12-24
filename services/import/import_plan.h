@@ -55,6 +55,9 @@ bool naturalLess(const std::string& a, const std::string& b);
 // Tipo de pista por las palabras del nombre: "Vox_Dbl_L.wav" -> Dobles.
 TrackRole roleFor(const std::string& fileName);
 
+// El titulo (sin extension) dice que es la voz sola, sin instrumental: "Tema (acapella)", "vocals only", "Tema - Voz". Con "instrumental" o "sin voz", no.
+bool voiceAlone(const std::string& title);
+
 // Nombres de pista para un grupo de archivos: sin numero de orden, sin el tempo y sin lo que se repite en todos.
 // {"01_MiCancion_Voz_100bpm.wav", "02_MiCancion_Bajo_100bpm.wav"} -> {"Voz", "Bajo"}
 std::vector<std::string> trackNames(const std::vector<std::string>& fileNames);

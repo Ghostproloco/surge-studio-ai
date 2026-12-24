@@ -139,6 +139,69 @@ TEST(voz_guiada_peticion_al_trabajador) {
     CHECK(q["answer"]["more_audio"] == "continue" && q["stop_after"] == "analyze");
 }
 
+// «Mis audios ya son la voz sola, sin instrumental»: para todos, y lo elegido a mano en uno manda en ese.
+TEST(voz_guiada_audios_que_ya_son_la_voz_sola) {
+    AutoDraft d;
+    d.add("/a/cancion.mp3", "Canción", 200);
+    d.add("/a/cancion (acapella).wav", "Canción (acapella)");
+    CHECK(d.sources[0].id == "a1" && d.sources[1].id == "a2" && d.sources[0].seconds == 200 && d.sources[0].path == "/a/cancion.mp3");
+    // Uno que ya lo dice en su nombre se marca solo, y se sabe que ha sido por eso.
+    CHECK(d.treatOf(d.sources[0]) == Treat::Auto && !d.sources[0].named && d.treatOf(d.sources[1]) == Treat::Voice && d.sources[1].named && !d.sources[1].byHand);
+    CHECK(d.needsSeparator());
+    // La casilla vale para todos, también para lo que se añada después y para lo que aún está por bajar.
+    d.alone = true;
+    d.add("/a/otra.wav", "Otra");
+    for (const auto& s : d.sources) CHECK(d.treatOf(s) == Treat::Voice);
+    CHECK(!d.needsSeparator() && !d.needsSeparator({"Un vídeo cualquiera"}));
+    // Lo elegido a mano manda en ese audio, aunque sea «Decide SURGE».
+    d.sources[0].treat = Treat::Auto, d.sources[0].byHand = true;
+    d.sources[2].treat = Treat::Keep, d.sources[2].byHand = true;
+    CHECK(d.treatOf(d.sources[0]) == Treat::Auto && d.treatOf(d.sources[2]) == Treat::Keep && d.needsSeparator());
+    // Se guarda y vuelve igual.
+    AutoDraft r = draftFromJson(json::parse(draftToJson(d).dump()));
+    CHECK(r.alone && r.sources.size() == 3 && r.sources[1].named && !r.sources[1].byHand && r.sources[0].byHand && !r.sources[0].named);
+    CHECK(r.treatOf(r.sources[0]) == Treat::Auto && r.treatOf(r.sources[1]) == Treat::Voice && r.treatOf(r.sources[2]) == Treat::Keep);
+    // Sin la casilla cada uno vuelve a lo suyo, y lo que está por bajar cuenta según su título.
+    r.alone = false;
+    CHECK(r.treatOf(r.sources[1]) == Treat::Voice && r.treatOf(r.sources[2]) == Treat::Keep);
+    r.sources.erase(r.sources.begin());
+    CHECK(!r.needsSeparator() && !r.needsSeparator({"Tema - vocals only"}) && r.needsSeparator({"Tema - vocals only", "Tema"}));
+    // Un borrador de antes: sin casilla, y lo que no fuera «Decide SURGE» se había elegido a mano.
+    const AutoDraft old = draftFromJson(json::parse(R"x({"name":"Ana","sources":[{"path":"/a.wav","treat":"auto","title":"Tema (acapella)"},{"path":"/b.wav","treat":"noise"},{"path":"/c.wav","treat":"lo que sea"}]})x"));
+    CHECK(!old.alone && !old.sources[0].byHand && old.treatOf(old.sources[0]) == Treat::Auto && old.sources[1].byHand && old.sources[2].treat == Treat::Auto);
+    CHECK(std::string(treatLabel(Treat::Voice)) == "Ya es la voz sola" && std::string(treatLabel(Treat::Auto)) == "Decide SURGE");
+
+    // Al trabajador: no hay música que quitar; del ruido y del eco decide él.
+    Training t;
+    t.meta = json::object();
+    const json q = makeAutoRequest(Paths(), t, d, json(), "/v.surgevoice", "1", json(), false)["sources"];
+    CHECK(q[1] == json::parse(R"x({"path":"/a/cancion (acapella).wav","id":"a2","title":"Canción (acapella)","music":"no","noise":"auto","echo":"auto","alone":true})x"));
+    CHECK(q[0]["music"] == "auto" && !q[0].contains("alone") && q[2]["music"] == "no" && q[2]["echo"] == "no" && !q[2].contains("alone"));
+    // Lo que cuenta de cada uno: si suena música debajo, se ve en su fila y se recuerda al volver a abrir.
+    AutoStatus st;
+    CHECK(st.apply(json::parse(R"({"event":"auto","phase_index":2,"sources":[{"id":"a2","state":"ready","state_text":"Escuchado","warn":"Suena música debajo: se le quita"}]})"), d.sources));
+    CHECK(d.sources[1].warn == "Suena música debajo: se le quita" && draftFromJson(draftToJson(d)).sources[1].warn == d.sources[1].warn);
+}
+
+TEST(voz_guiada_cambiar_la_casilla_a_medias_se_nota) {
+    const fs::path dir = workFolder("casilla");
+    std::string err;
+    CHECK(writeFileAtomic(dir / "auto.json", R"({"sources":[
+        {"path":"/a/voz.wav","opts":{"music":"auto","noise":"auto","echo":"auto"},"report":{"music":null}},
+        {"path":"/a/tema.wav","opts":{"music":"auto","noise":"auto","echo":"auto"},"report":{"music":{"db":-3.0,"share":1.0}}},
+        {"path":"/a/sola.wav","opts":{"music":"no","noise":"auto","echo":"auto","alone":true},"report":{"music":null}},
+        {"path":"/a/marcada.wav","opts":{"music":"no","noise":"auto","echo":"auto","alone":true},"as":{"music":"yes","noise":"auto","echo":"auto"},"report":{"music":{"db":-3.0,"share":1.0}}},
+        {"path":"/a/antiguo.wav"}]})", err));
+    const AutoState a = readAutoState(dir);
+    CHECK(a.knows("/a/voz.wav") && !a.changed("/a/voz.wav", Treat::Auto) && a.changed("/a/voz.wav", Treat::Voice) && a.changed("/a/voz.wav", Treat::Noise));
+    // En esa ya se oyó música: marcarla como voz sola no cambia nada, sigue siendo una canción.
+    CHECK(!a.changed("/a/tema.wav", Treat::Voice) && !a.changed("/a/tema.wav", Treat::Auto) && a.changed("/a/tema.wav", Treat::Keep));
+    CHECK(!a.changed("/A/sola.wav", Treat::Voice) && a.changed("/a/sola.wav", Treat::Auto));
+    // Se hizo con «Quitar la música» y luego se marcó como voz sola: volver a lo de antes tampoco es un cambio.
+    CHECK(!a.changed("/a/marcada.wav", Treat::Voice) && !a.changed("/a/marcada.wav", Treat::Music) && a.changed("/a/marcada.wav", Treat::Auto));
+    CHECK(!a.changed("/a/antiguo.wav", Treat::Voice) && !a.changed("/a/no esta.wav", Treat::Voice) && !a.changed("", Treat::Voice));
+}
+
 TEST(voz_guiada_progreso_y_curva) {
     AutoDraft d = sample();
     AutoStatus st;

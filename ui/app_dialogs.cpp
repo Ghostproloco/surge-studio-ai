@@ -1780,6 +1780,20 @@ void App::registerCommands() {
              r = "Entrenar una voz";
              return true;
          }},
+        {"voice.alone", "Entrenar una voz con audios que ya son la voz sola, sin instrumental", "[enlaces]", [this](const std::string& a, std::string& r) {
+             openVoiceLab("entrenar");
+             if (va_.run != VoiceAuto::Run::None) {
+                 r = "Hay un entrenamiento en marcha: cuando lo pauses o acabe, marca «Mis audios ya son la voz sola»";
+                 return true;
+             }
+             if (a.empty()) voiceui::openHalfDone(*this);   // antes de marcarla: al abrirse sola la que estaba a medias, la marca se perdía
+             if (va_.finished || (!a.empty() && va_.hasCur)) voiceAutoNew();
+             if (!a.empty()) va_.links.text = a, va_.pasting = true;
+             va_.draft.alone = true;
+             va_.times = voice::autoQualities();
+             r = "Entrenar una voz, con la casilla de la voz sola marcada";
+             return true;
+         }},
         {"media.links", "Audio desde enlaces (YouTube y otros): bajar en WAV o MP3", "[enlaces]", [this](const std::string& a, std::string& r) {
              if (platform::kIsWeb) {
                  r = "Solo en la app de escritorio: el navegador no deja bajar audio de otras webs.";

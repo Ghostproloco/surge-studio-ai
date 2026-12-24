@@ -70,7 +70,7 @@ const Set& muchWords() {
 
 // Lo que solo mira, abre o suena. Una pregunta no puede hacer nada más, y no cuenta como un cambio.
 bool looking(const ProducerStep& s) {
-    static const char* const k[] = {"producer.listen", "producer.loudest", "vocal.analyze", "audio.", "view.", "voice.library", "voice.train", "song.open", "project.where", "project.folder", "transport.", "section.go", "track.select", "media.links"};
+    static const char* const k[] = {"producer.listen", "producer.loudest", "vocal.analyze", "audio.", "view.", "voice.library", "voice.train", "voice.alone", "song.open", "project.where", "project.folder", "transport.", "section.go", "track.select", "media.links"};
     return std::any_of(std::begin(k), std::end(k), [&](const char* p) { return s.command.rfind(p, 0) == 0; });
 }
 

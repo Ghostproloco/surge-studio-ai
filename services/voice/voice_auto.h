@@ -5,6 +5,7 @@
 //
 // Lo elegido se guarda en entrenamiento.json (clave "auto"); el punto exacto en el que va, en auto.json, que escribe el
 // trabajador. Sin interfaz ni procesos.
+#include <map>
 #include <string>
 #include <vector>
 
@@ -14,9 +15,10 @@
 
 namespace surge::voice {
 
-// Qué hacer con la música y el ruido de un audio.
-enum class Treat { Auto, Music, Noise, Keep };
-// "Decide SURGE", "Quitar la música", "Quitar el ruido", "Dejarlo como está".
+// Qué hacer con la música y el ruido de un audio. Voice: ya es la voz sola, así que no hay nada que separar.
+enum class Treat { Auto, Music, Noise, Keep, Voice };
+constexpr int kTreats = 5;
+// "Decide SURGE", "Quitar la música", "Quitar el ruido", "Dejarlo como está", "Ya es la voz sola".
 const char* treatLabel(Treat t);
 
 struct AutoSource {
@@ -24,9 +26,12 @@ struct AutoSource {
     std::string wav;    // copia en WAV dentro del entrenamiento, si hizo falta
     std::string id, title;
     Treat treat = Treat::Auto;
+    bool byHand = false;  // lo ha elegido la persona en su lista: manda sobre la casilla de todos
+    bool named = false;   // se ha marcado solo, porque su nombre ya dice que es la voz sola
     double seconds = 0;
     // Lo que cuenta el trabajador:
-    std::string state, stateText, note;  // waiting | listening | ready | cleaning | done | enough | failed
+    std::string state, stateText, note;  // waiting | listening | ready | cleaning | done | enough | later | changed | failed
+    std::string warn;                    // lo que tiene que saber quien mira la lista: "Suena música debajo: se le quita"
     double value = 0, good = 0, regular = 0;
     const std::string& file() const { return wav.empty() ? path : wav; }
     bool working() const { return state == "listening" || state == "cleaning"; }
@@ -46,9 +51,14 @@ struct AutoDraft {
     std::string name;
     std::string quality = "good";
     VoiceRights rights;
+    bool alone = false;  // «Mis audios ya son la voz sola»: vale para todos, también para los que se añadan después
     std::vector<AutoSource> sources;
     double seconds() const;
     std::string freeId() const;  // identificador sin usar para un audio nuevo
+    AutoSource& add(const std::string& path, const std::string& title, double seconds = 0);
+    Treat treatOf(const AutoSource& s) const { return alone && !s.byHand ? Treat::Voice : s.treat; }   // lo que se le va a hacer
+    // Hace falta lo que quita la música. 'coming': títulos de lo que aún está por bajar.
+    bool needsSeparator(const std::vector<std::string>& coming = {}) const;
 };
 nlohmann::json draftToJson(const AutoDraft& d);
 AutoDraft draftFromJson(const nlohmann::json& j);
@@ -89,7 +99,6 @@ void addEpoch(nlohmann::json& history, const nlohmann::json& epoch);
 // Cuánto se ha acercado a la voz real tras cada vuelta (0 = como al empezar, 0,25 = un 25 % más cerca).
 std::vector<float> learningCurve(const nlohmann::json& history);
 
-// Lo que el trabajador no puede decidir solo.
 // Lo que el trabajador ha dejado apuntado en la carpeta (auto.json) y la ventana necesita antes de lanzarlo otra vez.
 struct AutoState {
     bool half = false;                // hay un entrenamiento a medias: se sigue donde iba, y lo que se añada entra después
@@ -97,11 +106,17 @@ struct AutoState {
     std::string stems;                // lo contestado sobre quitar la música: "accept", "skip" o nada
     bool oldClean = false;            // alguna canción se limpió con el separador ligero: el bueno la deja mucho mejor
     bool again = false;               // se ha pedido empezar otra vez, y lo que estaba a medias aún sigue entero: se puede volver
-    std::vector<std::string> audios;  // los que ya conoce
+    struct Known {
+        nlohmann::json way;               // cómo se le pidió que lo tratara
+        bool song = false;                // ya ha oído música en él
+    };
+    std::map<std::string, Known> audios;  // los que ya conoce
     bool knows(const std::string& path) const;
+    bool changed(const std::string& path, Treat now) const;   // lo conoce, y ahora se le pide otra cosa
 };
 AutoState readAutoState(const fs::path& trainingDir);
 
+// Lo que el trabajador no puede decidir solo.
 struct AutoSpeaker {
     struct Sample {
         std::string path, title, at;

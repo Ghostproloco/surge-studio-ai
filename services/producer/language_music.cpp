@@ -91,12 +91,14 @@ bool Reader::whole() {
         i = j + (j < text_.size());
         while (i < text_.size() && std::isspace(static_cast<unsigned char>(text_[i])) && link) ++i;
     }
+    if (trainAlone(trim(urls), rest)) return true;
     if (!urls.empty()) {
         const std::string r = producerNormalize(rest);
         const bool train = r.find("entren") != std::string::npos || r.find("clon") != std::string::npos || r.find("mi voz") != std::string::npos;
         if (ctx_.web) return say("Bajar audio de otras webs solo se puede en el programa de Windows: el navegador no deja."), true;
         if (!train && (r.find("sin voz") != std::string::npos || r.find("la voz") != std::string::npos || r.find("separa") != std::string::npos || r.find("acapella") != std::string::npos)) say("Primero hay que traer el audio. Cuando esté en la canción, dime «separa la voz» y la separo.");
         step(train ? "voice.train" : "media.links", trim(urls), train ? "Abrir «Entrenar una voz» con tus enlaces" : "Abrir «Audio desde enlaces» con lo que has pegado");
+        if (train) topic_ = "entrenar";
         act(Act::Kind::Other);
         return true;
     }

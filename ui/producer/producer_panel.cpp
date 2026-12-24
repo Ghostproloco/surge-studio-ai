@@ -47,10 +47,10 @@ bool beatWindow(const ProducerStep& s) { return s.command == "beat.create" && s.
 
 // Lo que solo mira, abre o se pide tal cual ("dale al play", "deshaz") no se pregunta.
 bool harmless(const ProducerStep& s) {
-    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "producer.loudest", "project.where", "vocal.analyze", "voice.library", "voice.train", "media.links", "audio.", "section.go", "song.open", "project.save", "project.open", "project.folder", "project.untitled", "clip.import", "midi.import"});
+    return choosing(s) || beatWindow(s) || oneOf(s, {"view.", "transport.", "history.", "record.metronome", "producer.listen", "producer.loudest", "project.where", "vocal.analyze", "voice.library", "voice.train", "voice.alone", "media.links", "audio.", "section.go", "song.open", "project.save", "project.open", "project.folder", "project.untitled", "clip.import", "midi.import"});
 }
 // Lo que abre una ventana: se queda delante de la conversación.
-bool opens(const ProducerStep& s) { return beatWindow(s) || oneOf(s, {"view.", "voice.library", "voice.train", "media.links", "audio.devices", "song.open", "render.", "clip.import", "midi.import", "project.open"}); }
+bool opens(const ProducerStep& s) { return beatWindow(s) || oneOf(s, {"view.", "voice.library", "voice.train", "voice.alone", "media.links", "audio.devices", "song.open", "render.", "clip.import", "midi.import", "project.open"}); }
 // Lo que cambia la canción y se puede deshacer.
 bool changes(const ProducerStep& s) { return !harmless(s) && !oneOf(s, {"render.", "midi.export", "record.", "project.new", "project.open", "project.close", "project.create_snapshot", "project.download", "producer.undo_all", "app.quit"}); }
 

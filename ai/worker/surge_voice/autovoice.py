@@ -85,8 +85,9 @@ CHECKPOINTS = ("latest.pt", "best.pt", "preview.wav", "preview_real.wav")  # lo 
 TRAINED_FILES = ("dataset", "dataset.json"), ("checkpoints", "latest.pt")  # sin esto no se puede volver a guardar la voz
 
 STATES = {"waiting": "En espera", "listening": "Escuchando", "ready": "Escuchado", "cleaning": "Limpiando", "done": "Limpio",
-          "enough": "Limpio (con esto basta)", "later": "Entra al mejorar la voz", "failed": "No se puede usar"}
+          "enough": "Limpio (con esto basta)", "later": "Entra al mejorar la voz", "changed": "El cambio entra al mejorar la voz", "failed": "No se puede usar"}
 UNUSED = "No ha hecho falta"  # "enough" sin haber limpiado nada de el
+WITH_MUSIC = "Tiene música debajo y no se ha podido quitar."
 
 
 def spread(n):
@@ -127,7 +128,7 @@ class AutoVoice:
         self._steps_now = 0
         self._ready = False  # hay una voz terminada que ya cumple lo que se pide
         self._keep = False  # habia un entrenamiento a medias: se acaba con sus frases
-        self._late = []  # audios que llegaron con el ya empezado
+        self._late, self._changed = [], False  # audios que llegaron con el ya empezado, y si se ha cambiado que hacer con los que ya estaban
         self._cut = None  # vueltas que le tocaban con la tarjeta, si acaba antes con el procesador
         self._shown, self._last_emit, self._message = 0.0, 0.0, ""
 
@@ -174,7 +175,10 @@ class AutoVoice:
                 sid += "-2"
             ids.add(sid)
             title = str(r.get("title") or os.path.splitext(os.path.basename(path))[0])[:120]
-            out.append({"path": path, "id": sid, "title": title, "opts": {k: clean.parse_choice(r.get(k)) for k in ("music", "noise", "echo")}})
+            opts = {k: clean.parse_choice(r.get(k)) for k in ("music", "noise", "echo")}
+            if r.get("alone") is True:  # la persona dice que ya es la voz sola: no hay nada que separar
+                opts.update(music="no", alone=True)
+            out.append({"path": path, "id": sid, "title": title, "opts": opts})
         if self.req.get("output") and os.path.normcase(os.path.abspath(self.req["output"])) in paths:
             raise UserError("La voz no se puede guardar encima de uno de tus audios. Elige otro nombre.")
         return out
@@ -203,12 +207,12 @@ class AutoVoice:
             s["mark"] = self._mark(s["path"], (o or {}).get("mark"))
             if o:
                 s["n"] = o["n"]
-                if o.get("opts") == s["opts"] and o.get("mark") == s["mark"]:
-                    s.update({k: v for k, v in o.items() if k not in s and k not in ("state", "error")})
+                if o.get("mark") == s["mark"] and (o.get("opts") == s["opts"] or _same_work(o, s)):
+                    s.update({k: v for k, v in o.items() if k not in s and k not in ("state", "error", "alone")})
             else:
                 s["n"] = next(k for k in range(1, 100000) if k not in used)
                 used.add(s["n"])
-            s["state"] = "waiting"
+            s["state"], s["alone"] = "waiting", _alone(s)
             srcs.append(s)
         consents = old.get("consents") or []
         if not consents or consents[-1] != self.consent:
@@ -416,10 +420,21 @@ class AutoVoice:
         n, done = len(s.get("blocks") or ()), len(s.get("done") or ())
         _, good, regular = self._clean_seconds(s)
         text = UNUSED if s["state"] == "enough" and not done else STATES[s["state"]]
+        warn = self._mixed_text(s)
+        notes = (["Está marcado como voz sola, pero se oye música debajo."] if warn else []) + (s.get("notes") or []) + [t for t in (self._unused(s),) if t]
         return {"id": s["id"], "title": s["title"], "state": s["state"], "state_text": text, "seconds": round(s.get("seconds") or 0.0, 1),
                 "value": 1.0 if s["state"] in ("done", "enough", "failed") else round(done / n, 3) if n else 0.0,
-                "good_seconds": round(good, 1), "regular_seconds": round(regular, 1),
-                "note": s.get("error") or " ".join((s.get("notes") or []) + [t for t in (self._unused(s),) if t])}
+                "good_seconds": round(good, 1), "regular_seconds": round(regular, 1), "warn": warn, "note": s.get("error") or " ".join(notes)}
+
+    @staticmethod
+    def _mixed_text(s):
+        """Lo que se hace con uno marcado como voz sola en el que suena musica."""
+        if not s.get("mixed") or not s.get("plan"):
+            return ""
+        if not s["plan"].get("music_left"):
+            return "Suena música debajo: se le quita"
+        whole = sum(b - a for a, b in s["report"].get("music_at") or ()) > s.get("seconds", 0.0) - 3.0
+        return "Suena música debajo: no se puede usar" if whole else "Suena música debajo: solo se usa lo que no la lleva"
 
     def _unused(self, s):
         """Por que no se ha elegido ninguna frase de un audio que si se ha limpiado. Vacio si se ha usado o no se sabe aun."""
@@ -442,8 +457,9 @@ class AutoVoice:
 
     def _songs(self):
         """True si casi todo son canciones. Ahi las frases de una misma persona no se parecen entre si (estrofa grave, estribillo
-        agudo, otra mezcla en cada tema): se juntan en varios grupos y no hay forma de saber si son ella o una colaboracion."""
-        heard = [_sung(s["report"].get("music")) for s in self._alive() if s.get("report")]
+        agudo, otra mezcla en cada tema): se juntan en varios grupos y no hay forma de saber si son ella o una colaboracion. Lo mismo
+        pasa con las voces solas, que suelen ser las de unas canciones, y «mis audios ya son la voz sola» habla de una persona."""
+        heard = [s.get("alone") or _sung(s["report"].get("music")) for s in self._alive() if s.get("report")]
         return len(heard) > 0 and sum(heard) * 2 > len(heard)
 
     def _wanted(self):
@@ -664,13 +680,20 @@ class AutoVoice:
         ds = self.s["dataset"]
         self.s["selection"] = ds["selection"]
         for s in self.s["sources"]:
+            was = ds["made"]["audios"].get(str(s["n"]))
             s["state"] = "done" if s.get("done") else "enough"
-            if ds["made"]["audios"].get(str(s["n"])) != _audio(s):
+            if was is None:
                 s["state"] = "later"
                 self._late.append(s["title"])
-        if self._late:
-            self.tools.emit(event="notice", message="Sigo con la voz que estaba a medias, donde iba. %s después: cuando acabe, pulsa «Añadir audio y mejorarla»."
-                            % ("«%s» entra" % self._late[0] if len(self._late) == 1 else "Los %d audios nuevos entran" % len(self._late)))
+            elif was != _audio(s):  # el mismo audio, tratado de otra manera
+                s["state"], self._changed = "changed", True
+        if self._late or self._changed:
+            what = "«%s»" % self._late[0] if len(self._late) == 1 else "Los %d audios nuevos" % len(self._late)
+            if self._changed:
+                what = what + " y lo que has cambiado en los demás entran" if self._late else "Lo que has cambiado en los audios entra"
+            else:
+                what += " entra" if len(self._late) == 1 else " entran"
+            self.tools.emit(event="notice", message="Sigo con la voz que estaba a medias, donde iba. %s después: cuando acabe, pulsa «Añadir audio y mejorarla»." % what)
         self._check_disk()
         with self._in("measure"):
             self._measure(clean_too=False)
@@ -716,7 +739,7 @@ class AutoVoice:
         """Sitio para lo mas gordo a la vez: audio limpio, dataset y dos copias del punto de control."""
         goal, sel, ds = self.goal(), self.s.get("selection") or {}, self.s.get("dataset") or {}
         total = min(2.0 * goal, sum(s.get("seconds", 0.0) for s in self._alive()))
-        stems = not self._keep and self.s["accepted"].get("stems_model") != "skip" and any(s["opts"]["music"] != "no" for s in self._alive())
+        stems = not self._keep and self.s["accepted"].get("stems_model") != "skip" and any(s["opts"]["music"] != "no" or _may_separate(s) for s in self._alive())
         need = 0.35e9 + self.tools.checkpoint_bytes(self.dir) + self.tools.download_bytes(stems)
         same = self._keep or sel.get("done") and sel.get("from") == self._choice()
         had = sel.get("seconds", 0.0) if sel.get("done") else 0.0  # se borra antes de hacer lo nuevo: su sitio se aprovecha
@@ -735,9 +758,7 @@ class AutoVoice:
         self.tell(0.0, "Comprobando que está todo.", force=True)
         self.tools.check_ready()
         srcs = self._alive()
-        # Hace falta separar si algun audio se va a escuchar (o se escucho sin poder comprobar si lleva musica) o si ya se
-        # sabe que la lleva.
-        wants = clean_too and any(s["opts"]["music"] != "no" if not s.get("plan") or s.get("blind") else any(s["sep"]) for s in srcs)
+        wants = clean_too and any(_may_separate(s) for s in srcs)
         if wants and not self.tools.stems_ready():
             ok = "accept" if self.req.get("accept_stems_license") else self.s["accepted"].get("stems_model")
             if ok is None:
@@ -750,7 +771,9 @@ class AutoVoice:
         self.tools.fetch(lambda msg, v: (self.stop.check(), self.tell(0.3 * v, msg)), wants and have)
         mark = [self.tools.signature(), self.batch(), self.sr_name, self.mode, self.s["separator"] if wants and have else False]
         sp = self.s["speed"]
-        if sp.get("ready") and (sp["mark"] == mark or not mark[-1] and sp["mark"][:-1] == mark[:-1]):
+        if sp.get("ready") and sp["mark"][:-1] == mark[:-1]:
+            if mark[-1] and sp["mark"][-1] != mark[-1]:  # lo demas ya se sabe: a una voz hecha con voces solas se le anaden canciones
+                self._time_separator(0.4)
             return
         self.s["speed"] = sp = {"mark": mark, "segment": 0.0}
         for k in ("sec_per_step", "epoch_extra"):  # lo que tardaba con otro motor ya no vale: decide cada cuanto se guarda
@@ -759,9 +782,7 @@ class AutoVoice:
         sp["dsp"], sp["echo"] = time_cleaning()
         self.stop.check()
         if wants and have:
-            self.tell(0.4, "Cronometrando cómo separa la voz de la música.", force=True)
-            sp["segment"] = self.tools.time_separation()
-            self.stop.check()
+            self._time_separator(0.4)
         self.tell(0.6, "Cronometrando el análisis de la voz.", force=True)
         sp["feature_load"], sp["features"] = self.tools.time_features()
         self.stop.check()
@@ -776,10 +797,16 @@ class AutoVoice:
         self.s["timing"]["at_start"] = round(self.spent() + sum(self.forecast().values()), 1)
         self.tell(1.0, "Listo para empezar.", force=True)
 
+    def _time_separator(self, v):
+        self.tell(v, "Cronometrando cómo separa la voz de la música.", force=True)
+        self.s["speed"]["segment"] = round(self.tools.time_separation(), 5)
+        self.s["speed"]["mark"][-1] = self.s["separator"]
+        self.stop.check()
+
     # -------------------------------------------------------------- escuchar
     @staticmethod
     def _unplan(s):
-        for k in ("plan", "report", "notes", "blocks", "sep", "key", "done", "mine", "blind", "clean", "with"):
+        for k in ("plan", "report", "notes", "blocks", "sep", "key", "sounds", "done", "mine", "blind", "clean", "with", "as"):
             s.pop(k, None)
 
     def _levels_file(self, s):
@@ -824,28 +851,48 @@ class AutoVoice:
             self.tell((i + 1) / len(todo), force=True)
         self._need_one()
         if todo:
+            # Con voces solas no se contaba con separar nada, y al escucharlas puede salir que si: llevan mucha reverb, o musica debajo.
+            heavy = any(any(s.get("sep") or ()) or self.s["separator"] == "roformer" and (s.get("plan") or {}).get("echo") for s in self._alive())
+            if heavy and self.tools.can_separate() and not self.s["speed"]["mark"][-1]:
+                self._time_separator(1.0)
             self.s["timing"]["after_listening"] = round(self.spent() + sum(self.forecast().values()), 1)
+            mixed = [s for s in todo if s.get("mixed")]
+            if mixed:  # se dice ya, y no solo en su fila: la persona creia que no habia nada que quitar
+                one = len(mixed) == 1
+                who = "En «%s», que está marcado como voz sola," % mixed[0]["title"] if one else "En %d audios marcados como voz sola" % len(mixed)
+                what = "se le%s quita, como a una canción" % ("" if one else "s")
+                if not self.tools.can_separate():
+                    what = "solo se usan los trozos que no la llevan. Para aprovechar%s, elige «Quitar la música» en %s" % (
+                        ("lo entero", "ese audio") if one else ("los enteros", "esos audios"))
+                self.tools.emit(event="notice", message="%s suena música debajo: %s." % (who, what))
 
     def _listen(self, s, step):
         o, can = s["opts"], self.tools.can_separate()
+        said = bool(o.get("alone"))
         src = clean.Source(s["path"])
         try:
-            rep = clean.analyze(src, self.tools.separator() if o["music"] != "no" else None, o["music"], step)
+            rep = clean.analyze(src, self.tools.separator() if o["music"] != "no" or said else None, o["music"], step, alone=said)
         finally:
             src.close()
         if rep.get("problem"):
             raise UserError(rep["problem"])
         env, clip = rep.pop("env"), rep.pop("clip")
+        # Dice que es la voz sola y se oye musica debajo: con ella dentro la voz saldria con musica, asi que se trata como una cancion.
+        s["mixed"] = said and bool(rep["music"] or rep.get("music_left"))
+        s["alone"] = _alone(s)
         self._levels(s, env, clip)
         self._beats(s, rep)
-        plan, notes = clean.make_plan(rep, separator=can, separate_below=self._noise_limit(), **o)
-        s.update(report=rep, plan=plan, notes=notes, done={}, state="ready", blind=o["music"] != "no" and not can)
+        music = "auto" if s["mixed"] else o["music"]
+        plan, notes = clean.make_plan(rep, music, o["noise"], o["echo"], can, self._noise_limit())
+        s.update(report=rep, plan=plan, notes=notes, done={}, state="ready", blind=music != "no" and not can)
         s["blocks"] = [[round(a, 3), round(b, 3)] for a, b in clean.plan_blocks(env, src.seconds)]
         s["sep"] = [clean.needs_separation(block_env(env, a, b), rep["level_db"], plan) for a, b in s["blocks"]]
         # Lo limpiado con el separador bueno es otra cosa: sin esto se aprovecharia lo del ligero, y las frases parecerian las mismas.
-        best = ["roformer"] if self.s["separator"] == "roformer" and (any(s["sep"]) or plan.get("echo")) else []
-        s["key"] = key_of(CLEAN_VERSION, s["mark"], plan, s["blocks"], s["sep"], rep["use_channels"], rep["level_db"], *best)
-        s["clean"], s["with"] = CLEAN_VERSION, self.s["separator"]
+        best = ["roformer"] if can and self.s["separator"] == "roformer" and (any(s["sep"]) or plan.get("echo")) else []
+        s["key"] = s["sounds"] = key_of(CLEAN_VERSION, s["mark"], plan, s["blocks"], s["sep"], rep["use_channels"], rep["level_db"], *best)
+        if s["alone"]:  # suena igual, pero la nota de cada frase es otra. Si se eligen las mismas no se entrena otra vez
+            s["key"] = _as_voice(s["sounds"])
+        s["clean"], s["with"] = CLEAN_VERSION, self.s["separator"] if can else "htdemucs"
         self._recover(s)
 
     def _beats(self, s, rep, again=False):
@@ -926,8 +973,22 @@ class AutoVoice:
             d = read_json(js)
             if d and s.get("with") == "roformer" != (d.get("info") or {}).get("with", "roformer"):
                 continue  # la clave es la misma, pero este lo limpio el ligero
+            if d and s.get("sounds") and d.get("key") == (s["sounds"] if s["alone"] else _as_voice(s["sounds"])) and self._judge_again(s, d):
+                write_json(js, d)
             if d and d.get("key") == s["key"] and (os.path.isfile(wav) or all(p["label"] == pick.OUT for p in d["phrases"])):
                 s["done"][str(b)] = [d["seconds"], d["good_seconds"], d["regular_seconds"]]
+
+    @staticmethod
+    def _judge_again(s, d):
+        """Un bloque ya limpio de un audio en el que se marca (o se deja de marcar) que es la voz sola: suena igual y solo cambian las notas, que se
+        ponen aqui. False si asi entra una frase que se descarto: de esas no se guarda el audio, y ese bloque se limpia otra vez."""
+        for p in d["phrases"]:
+            p["song"] = s["alone"]
+            p["score"], p["label"], p["why"] = pick.judge(p)
+            if p["label"] != pick.OUT and "at" not in p:
+                return False
+        d.update(_useful(d["phrases"]), key=s["key"])
+        return True
 
     def _recover_all(self):
         for s in self.s["sources"]:
@@ -1009,9 +1070,10 @@ class AutoVoice:
             finally:
                 src.close()
             sr = src.sr
-            if s["plan"].get("music_left") and clean.music_in_pauses(x.mean(axis=0), sr):
+            music_at = self._music_left(s, x, sr, a, e)
+            if sum(min(e, j) - max(a, i) for i, j in music_at) > e - a - 3.0:
                 return self._keep_block(s, b, sr, None, [{"start": a, "end": e, "seconds": round(e - a, 2), "score": 0, "label": pick.OUT,
-                                                          "why": "Tiene música debajo y no se ha podido quitar.", "f0": 0.0, "level_db": -120.0}], info)
+                                                          "why": WITH_MUSIC, "f0": 0.0, "level_db": -120.0}], info)
             sep = self.tools.separator(lambda v: step(0.9 * v)) if s["sep"][b] or s["plan"].get("echo") else None
             y, info, music = clean.clean_block(x, sr, s["plan"], lead, count, sep, s["sep"][b], self.stop.paused)
             self.stop.check()
@@ -1022,8 +1084,22 @@ class AutoVoice:
                 info["with"] = self.s["separator"]
                 if info["with"] != s.get("with"):
                     s["with"] = "htdemucs"  # una parte con cada uno: cuando se pueda, se rehace con el bueno
-            out = pick.phrases_of_block(y, sr, a, snr, music, clip, echo, noisy=not s["report"].get("music"))
+            # Una voz sola suele ser la de una cancion, con su reverb y sus dobles: con las cuentas de una entrevista se tiraba mas de la mitad.
+            out = pick.phrases_of_block(y, sr, a, snr, music, clip, echo, noisy=not s["report"].get("music"), song=s.get("alone") or None)
+            for p in out:
+                if any(p["start"] < j and p["end"] > i for i, j in music_at):
+                    p.update(score=0, label=pick.OUT, why=WITH_MUSIC)
         self._keep_block(s, b, sr or 48000, y, out, info)
+
+    @staticmethod
+    def _music_left(s, x, sr, a, e):
+        """[(inicio, fin)] de un bloque en los que suena musica que no se puede quitar: con ella dentro no se entrena."""
+        if not s["plan"].get("music_left"):
+            return []
+        at = s["report"].get("music_at")
+        if at is None:  # se escucho con una version anterior, que no lo apuntaba
+            return [(a, e)] if clean.under(x.mean(axis=0), sr) > 0 else []
+        return [(i, j) for i, j in at if i < e and j > a]
 
     def _keep_block(self, s, b, sr, y, out, info):
         """Guarda las frases de un bloque. Si otro programa tiene cogidos los archivos de trabajo se insiste, y si no hay forma se para: la culpa
@@ -1060,9 +1136,7 @@ class AutoVoice:
             replace(wav + ".tmp", wav)
         else:
             os.remove(wav + ".tmp")
-        d = {"key": s["key"], "seconds": round(e - a, 2), "sr": sr, "info": info, "phrases": out}
-        for k, label in (("good_seconds", pick.GOOD), ("regular_seconds", pick.REGULAR)):
-            d[k] = round(sum(p["seconds"] for p in out if p["label"] == label), 2)
+        d = {"key": s["key"], "seconds": round(e - a, 2), "sr": sr, "info": info, "phrases": out, **_useful(out)}
         write_json(js, d)  # lo ultimo: si este archivo existe, el bloque esta entero
         s["done"][str(b)] = [d["seconds"], d["good_seconds"], d["regular_seconds"]]
 
@@ -1096,7 +1170,7 @@ class AutoVoice:
         mine = [p for p in ph if p.get("speaker") in chosen]
         self._enough(mine, ph)
         sel = pick.choose(mine, self.goal(), RECOMMENDED_SECONDS)
-        keys = {s["n"]: s["key"] for s in self.s["sources"] if s.get("key")}
+        keys = {s["n"]: s.get("sounds") or s["key"] for s in self.s["sources"] if s.get("key")}
         key = key_of([(p["ref"], keys[p["src"]]) for p in sel])
         old = self.s.get("selection") or {}
         if old.get("key") != key or not old.get("done") or "by" not in old or not all(os.path.isfile(f) for f in old["files"]):
@@ -1273,10 +1347,10 @@ class AutoVoice:
         if not few or (have >= MIN_SECONDS and self.s["accepted"].get("more_audio")):
             return
         why = self._left_out(ph, chosen)[:3]
-        # «Seguir sin quitar la musica» tiene vuelta atras: la proxima vez se vuelve a preguntar.
-        dry = self.s["accepted"].get("stems_model") == "skip" and not self.tools.can_separate()
+        # «Seguir sin quitar la musica» tiene vuelta atras: la proxima vez se vuelve a preguntar. Lo mismo si en una voz «sola» sonaba musica.
+        dry = not self.tools.can_separate() and (self.s["accepted"].get("stems_model") == "skip" or any(s.get("mixed") and s.get("blind") for s in self._alive()))
         if dry:
-            del self.s["accepted"]["stems_model"]
+            self.s["accepted"].pop("stems_model", None)
         if have < MIN_SECONDS:
             t = "Solo hay %s de voz que sirva y hace falta al menos 1 minuto (mejor 10). Añade más audios." % minutes_text(have)
         elif have < ASK_SECONDS:
@@ -1443,6 +1517,8 @@ class AutoVoice:
         if self._late:
             return ["%s en esta voz porque ya se estaba entrenando. Para usarlo%s, pulsa «Añadir audio y mejorarla»."
                     % (("«%s» no ha entrado" % self._late[0], "") if len(self._late) == 1 else ("%d audios no han entrado" % len(self._late), "s"))]
+        if self._changed:
+            return ["Lo que has cambiado en los audios no cuenta en esta voz, porque ya se estaba entrenando. Para usarlo, pulsa «Añadir audio y mejorarla»."]
         if self.req.get("only"):
             return []
         best, more = self.quality == "best", any(s.get("mine", 1.0) >= 0.1 for s, _ in self._order())
@@ -1551,6 +1627,11 @@ class AutoVoice:
                         % (self.s["train"]["last"]["epoch"], self._cut))
         if sel["regular_seconds"] > 0.3 * sel["seconds"]:
             tips.append("Buena parte de las frases no son del todo limpias. Con grabaciones más claras la voz mejora mucho.")
+        cut = [s["title"] for s in self.s["sources"] if s.get("mixed") and (s.get("plan") or {}).get("music_left")]
+        if cut and not self._ready:
+            who, whole = ("«%s»" % cut[0], "lo entero") if len(cut) == 1 else ("%d audios marcados como voz sola" % len(cut), "los enteros")
+            tips.append("En %s suena música debajo y solo se ha usado lo que no la lleva. Para aprovechar%s, elige «Quitar la música» en %s."
+                        % (who, whole, "ese audio" if len(cut) == 1 else "ellos"))
         tr, ids = self.s["train"], {str(s["n"]): s["id"] for s in self.s["sources"]}
         kept = self.s["export"].get("kept")
         if kept and not self._ready:
@@ -1582,7 +1663,46 @@ def _sung(m):
 
 def _audio(s):
     """Huella de un audio de la lista: el archivo y que se hace con el."""
-    return key_of(s.get("mark"), s["opts"])
+    return key_of(s.get("mark"), s.get("as") or s["opts"])
+
+
+def _alone(s):
+    """Es la voz sola: lo dice la persona, y no se ha oido musica debajo."""
+    return bool(s["opts"].get("alone")) and not s.get("mixed")
+
+
+def _as_voice(sounds):
+    """Clave de un bloque puntuado como voz sola, a partir de la de como suena."""
+    return key_of(sounds, "voz sola")
+
+
+def _useful(ph):
+    """Segundos de frases buenas y regulares de un bloque."""
+    return {k: round(sum(p["seconds"] for p in ph if p["label"] == label), 2) for k, label in (("good_seconds", pick.GOOD), ("regular_seconds", pick.REGULAR))}
+
+
+def _may_separate(s):
+    """Puede que haya que quitarle la musica: esta por escuchar (o se escucho sin poder comprobarlo), o ya se sabe que la lleva. De uno marcado
+    como voz sola solo se cuenta si ya se ha oido musica en el y la persona ha dicho que se la quite (entonces se escucha otra vez)."""
+    if s.get("plan") and not s.get("blind"):
+        return any(s["sep"])
+    return s["opts"]["music"] != "no" or bool(s.get("mixed")) and not s.get("plan")
+
+
+def _same_work(o, s):
+    """Se marca como voz sola algo en lo que el separador ya encontro musica, o se le quita la marca: sigue siendo una cancion y lo hecho vale.
+    Si no, una casilla marcada sin querer tiraba horas de limpieza. s["as"] recuerda con que se hizo."""
+    was, now, song = o.get("opts") or {}, s["opts"], (o.get("report") or {}).get("music")
+    if not song or not o.get("plan") or any(was.get(k) != now[k] for k in ("noise", "echo")):
+        return False
+    if now.get("alone") and was.get("music") != "no":
+        s["mixed"] = True
+    elif o.get("mixed") and now["music"] == (o.get("as") or {"music": "auto"})["music"]:
+        s["mixed"] = False
+    else:
+        return False
+    s["as"] = o.get("as") or was
+    return True
 
 
 def _epoch_message(info, epochs):

@@ -1812,7 +1812,8 @@ bool Reader::facts(Clause& c) {
     }
     // "¿cuánto rato me tengo que grabar para que aprenda mi voz?"
     if ((c.any({"cuanto", "cuanta", "cuantos", "cuantas"})) && (c.verb({Do::Train}) || c.any({"aprenda", "aprende", "aprender", "entrenar", "entrenamiento", "clonar"}))) {
-        says("Con 10 minutos de tu voz ya sale bien, y con 20 o 30, mejor. Que sea tu voz sola: sin música ni coros, y sin ruido. Menos de 3 minutos no basta.");
+        says("Con 10 minutos de tu voz ya sale bien, y con 20 o 30, mejor. Que sea tu voz sola: sin música ni coros, y sin ruido. Menos de 3 minutos no basta. Así grabada, marca «Mis audios ya son la voz sola» y sale tal cual.");
+        topic_ = "entrenar";
         r_.ask = Question{"", {{"Entrenar mi voz", "entrena mi voz"}}};
         return true;
     }

@@ -176,12 +176,7 @@ void App::voiceAutoAddFiles(const std::vector<std::string>& files) {
     for (const auto& p : found) {
         const std::string path = pathToUtf8(p);
         if (std::any_of(va_.draft.sources.begin(), va_.draft.sources.end(), [&](const auto& s) { return s.path == path; })) continue;
-        voice::AutoSource s;
-        s.path = path;
-        s.id = va_.draft.freeId();
-        s.title = printable(pathToUtf8(p.stem()));
-        va_.draft.sources.push_back(s);
-        fresh.emplace_back(s.id, p);
+        fresh.emplace_back(va_.draft.add(path, printable(pathToUtf8(p.stem()))).id, p);
     }
     if (refused > 0) toast(refused == 1 ? "Un archivo no es audio ni vídeo y se ha dejado fuera." : std::to_string(refused) + " archivos no son audio ni vídeo y se han dejado fuera.", kYellow, 6);
     if (fresh.empty()) return;
@@ -223,11 +218,7 @@ void App::voiceAutoAddClips(bool wholeTrack) {
         if (!item || !item->buffer) return;
         const int64_t len = std::min<int64_t>(c.length, item->buffer->frames - c.offset);
         if (len <= 0) return;
-        voice::AutoSource s;
-        s.id = va_.draft.freeId();
-        s.title = printable(c.name.empty() ? "Clip del proyecto" : c.name);
-        s.seconds = double(len) / std::max(1, project_.sampleRate);
-        va_.draft.sources.push_back(s);
+        const auto& s = va_.draft.add("", printable(c.name.empty() ? "Clip del proyecto" : c.name), double(len) / std::max(1, project_.sampleRate));
         va_.clips[s.id] = {item->buffer, {c.offset, len}};
         ++n;
     };
@@ -254,12 +245,7 @@ void App::voiceAutoAddLinks(const std::vector<const links::Link*>& list) {
         if (l->state != links::State::Done ||
             std::any_of(va_.draft.sources.begin(), va_.draft.sources.end(), [&](const auto& s) { return s.path == path; }))
             continue;
-        voice::AutoSource s;
-        s.path = path;
-        s.id = va_.draft.freeId();
-        s.title = printable(l->title.empty() ? l->url : l->title);
-        s.seconds = l->seconds;
-        va_.draft.sources.push_back(s);
+        va_.draft.add(path, printable(l->title.empty() ? l->url : l->title), l->seconds);
         ++added;
     }
     if (added == 0) return void(toast(list.size() == 1 ? "Ese audio ya está en la lista." : "Esos audios ya están en la lista.", kText2, 4));
@@ -275,6 +261,14 @@ void App::voiceCall(const std::string& what, const char* button, unsigned color)
     offer(what, {{button, [this] { openVoiceLab("entrenar"); }}}, color, 3600);
     toasts_.back().tag = "voz";
     SDL_FlashWindow(window_, SDL_FLASH_UNTIL_FOCUSED);
+}
+
+// Los títulos de lo que está por bajar.
+static std::vector<std::string> coming(links::List& list, const std::vector<std::string>& ids) {
+    std::vector<std::string> out;
+    for (const auto& id : ids)
+        if (const links::Link* l = list.find(id)) out.push_back(l->title);
+    return out;
 }
 
 // La carpeta se crea al empezar, no antes: mientras se rellena la ventana no queda nada en el disco.
@@ -487,7 +481,7 @@ void launch(App& app, bool planOnly) {
     keepStems(app, va.answer);   // contestado antes de que hubiera carpeta
     const bool restart = std::exchange(va.restart, false), goBack = std::exchange(va.goBack, false) && va.disk.again;
     va.withoutLinks = false;
-    for (auto& s : va.draft.sources) s.state.clear(), s.stateText.clear(), s.note.clear(), s.value = 0;
+    for (auto& s : va.draft.sources) s.state.clear(), s.stateText.clear(), s.note.clear(), s.warn.clear(), s.value = 0;
     va.run = va.next = planOnly ? Run::Plan : Run::Train;
     va.error.clear();
     va.ask = {};
@@ -654,8 +648,8 @@ void App::voiceAutoStart(bool planOnly) {
         linksLook(va.links);
         return void(toast("Miro primero los enlaces del recuadro. En cuanto salgan en la lista, dale otra vez.", kYellow, 8));
     }
-    // Lo que haya que preguntar, ahora que la persona está delante, y no cuando ya se ha ido a otra cosa.
-    const bool music = !ids.empty() || std::any_of(va.draft.sources.begin(), va.draft.sources.end(), [](const auto& s) { return s.treat == voice::Treat::Auto || s.treat == voice::Treat::Music; });
+    // Lo que haya que preguntar, ahora que la persona está delante, y no cuando ya se ha ido a otra cosa. Si todo es la voz sola no hay nada que separar.
+    const bool music = va.draft.needsSeparator(coming(va.links.list, ids));
     if (va.answer.is_null() && va.hasCur && va.cur.meta.value("stems", std::string()) == "accept" && va.cur.meta.value("stemsWith", std::string()) == (voiceBestSeparator() ? "best" : "light"))
         va.answer = {{"stems_model", "accept"}};   // ya lo dijo, y se paró mientras bajaba
     if (music && va.answer.is_null() && !voiceSeparatorReady() && !(va.hasCur && (va.cur.meta.value("stems", std::string()) == "skip" || va.disk.stems == "skip"))) {
@@ -773,12 +767,7 @@ void App::voiceAutoTick() {
     std::vector<std::string> got;
     for (const auto& l : va.links.list.links) {
         if (l.state != links::State::Done || l.path.empty()) continue;
-        voice::AutoSource s;
-        s.path = l.path;
-        s.id = va.draft.freeId();
-        s.title = printable(l.title.empty() ? l.url : l.title);
-        s.seconds = l.seconds;
-        va.draft.sources.push_back(s);
+        va.draft.add(l.path, printable(l.title.empty() ? l.url : l.title), l.seconds);
         got.push_back(l.id);
     }
     for (const auto& id : got) va.links.list.remove(id);
@@ -885,24 +874,22 @@ static std::string finishText(double eta) {
     return t;
 }
 
+void openHalfDone(App& app) {
+    auto& va = app.va_;
+    if (!app.vt_.listed) app.voiceTrainRefresh();
+    if (std::exchange(va.offered, true) || va.hasCur || !va.draft.name.empty() || !va.draft.sources.empty() || !va.links.text.empty() || !va.links.list.links.empty()) return;
+    for (const auto& t : app.vt_.list) {
+        const std::string st = t.meta.value("status", std::string());
+        if (voice::isGuided(t) && (st == "paused" || st == "question" || st == "running" || st == "failed")) return app.voiceAutoOpen(pathToUtf8(t.dir));
+    }
+}
+
 // Selector: los entrenamientos guiados que hay, y empezar otro.
 static void picker(App& app) {
     auto& va = app.va_;
     auto& vt = app.vt_;
     const float s = app.uiScale();
-    if (!vt.listed) {
-        app.voiceTrainRefresh();
-    }
-    if (!std::exchange(va.offered, true)) {
-        // Uno a medias (se paró, preguntó algo o el programa se cerró) se abre solo: el más reciente.
-        if (!va.hasCur && va.draft.name.empty() && va.draft.sources.empty() && va.links.text.empty() && va.links.list.links.empty())
-            for (const auto& t : vt.list) {
-                const std::string st = t.meta.value("status", std::string());
-                if (!voice::isGuided(t) || (st != "paused" && st != "question" && st != "running" && st != "failed")) continue;
-                app.voiceAutoOpen(pathToUtf8(t.dir));
-                break;
-            }
-    }
+    openHalfDone(app);
     ImGui::BeginDisabled(va.run != Run::None);
     const bool some = std::any_of(vt.list.begin(), vt.list.end(), [](const auto& t) { return voice::isGuided(t); });
     const float right = (some ? 196 : 78) * s;
@@ -1013,23 +1000,32 @@ static void sourceRow(App& app, voice::AutoSource& src, int& removeAt, int at) {
     r.busy = live && src.working();
     r.waiting = live && src.state == "waiting";
     if (r.busy) r.audio.clear(), r.bar = src.value;
+    const voice::Treat treat = va.draft.treatOf(src);
+    const bool alone = treat == voice::Treat::Voice;
     const std::string length = src.seconds > 0 ? links::mmss(src.seconds) : std::string();
     if (r.bad) r.line = src.note.empty() ? "No se puede usar" : src.note;
     else if (!src.stateText.empty()) r.line = src.stateText + (src.good + src.regular > 0 ? " · " + minutesText(src.good + src.regular) + " que sirven" : length.empty() ? "" : " · " + length);
-    else r.line = length.empty() ? "Audio" : length;
+    else r.line = (length.empty() ? "Audio" : length) + (!alone ? "" : src.named && !src.byHand && !va.draft.alone ? " · voz sola: lo dice su nombre" : " · voz sola");
+    if (!r.bad && !src.warn.empty()) r.warn = true, r.line = src.warn + " · " + r.line;
     if (!r.bad) r.tip = src.note;
-    const float cw = narrow ? 0 : 158 * s, room = live ? 0 : 28 * s + (cw > 0 ? cw + 6 * s : 0);
+    const float cw = narrow ? 28 * s : 158 * s, room = live ? 0 : 34 * s + cw;
     linksui::row(app, r, room, [&](float bh) {
         if (live) return;
-        if (cw > 0) {
-            const char* items[] = {voice::treatLabel(voice::Treat::Auto), voice::treatLabel(voice::Treat::Music), voice::treatLabel(voice::Treat::Noise),
-                                   voice::treatLabel(voice::Treat::Keep)};
-            int t = int(src.treat);
+        // Lo que se elige aquí manda en este audio, aunque la casilla de todos diga otra cosa.
+        const auto choose = [&](voice::Treat t) { src.treat = t, src.byHand = true, src.warn.clear(), forgetTimes(va); };
+        if (narrow) {   // sin sitio para la lista: solo si ya es la voz sola
+            const char* tip = alone ? "Ya es la voz sola: no se separa nada. Pulsa si lleva música." : "¿Ya es la voz sola, sin instrumental? Pulsa aquí.";
+            if (iconButton("solas", Icon::Mic, bh, alone, false, tip)) choose(alone ? voice::Treat::Auto : voice::Treat::Voice);
+        } else {
+            const char* items[voice::kTreats];
+            for (int i = 0; i < voice::kTreats; ++i) items[i] = voice::treatLabel(voice::Treat(i));
+            int t = int(treat);
             ImGui::SetNextItemWidth(cw);
-            if (combo("##trato", &t, items, 4)) src.treat = voice::Treat(t), forgetTimes(va);
-            ImGui::SetItemTooltip("Decide SURGE: escucha el audio y quita la música si la hay o, si no, el ruido de fondo.");
-            ImGui::SameLine(0, 6 * s);
+            if (combo("##trato", &t, items, voice::kTreats)) choose(voice::Treat(t));
+            ImGui::SetItemTooltip("Decide SURGE: escucha el audio y quita la música si la hay o, si no, el ruido de fondo.\n"
+                                  "Ya es la voz sola: no lleva instrumental. No se separa nada y se usa tal cual.");
         }
+        ImGui::SameLine(0, 6 * s);
         if (iconButton("quitar", Icon::Cross, bh, false, false, "Quitar de la lista. El archivo no se borra.")) removeAt = at;
     });
 }
@@ -1051,6 +1047,33 @@ static void toolRow(App& app) {
     if (ImGui::Button(app.lt_.installing ? "Actualizando...###actualizar" : app.lt_.checking ? "Mirando...###actualizar" : "Actualizar la herramienta de descarga###actualizar", ImVec2(0, 30 * s))) app.linksCheck(true);
     ImGui::EndDisabled();
     ImGui::Spacing();
+}
+
+// Para todos los audios a la vez, también los que se añadan después. Se pulsa toda la tarjeta, no solo el cuadrito.
+static void aloneBox(App& app) {
+    bool& on = app.va_.draft.alone;
+    const char* const name = "Mis audios ya son la voz sola, sin instrumental";
+    const char* const gain = "No se separa nada: tarda menos y la voz queda tal cual.";
+    const float s = app.uiScale(), w = ImGui::GetContentRegionAvail().x, box = 24 * s, pad = 12 * s, left = pad + box + 11 * s, wrap = w - left - pad;
+    const float big = ImGui::GetFontSize(), small = big * 0.92f;
+    const auto tall = [&](ImFont* f, float size, const char* t) { return f->CalcTextSizeA(size, FLT_MAX, wrap, t).y; };
+    const float th = tall(fonts().semibold, big, name), gh = tall(ImGui::GetFont(), small, gain), h = std::max(box, th + 3 * s + gh) + 17 * s;
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
+    if (ImGui::InvisibleButton("##solas", ImVec2(w, h))) on = !on, forgetTimes(app.va_);
+    const float hv = fx::hoverOf(ImGui::GetItemID()), y = a.y + (h - th - 3 * s - gh) * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, b, on ? col(kViolet, 0.17f + 0.07f * hv) : col(kText, 0.045f + 0.03f * hv), 10 * s);
+    dl->AddRect(a, b, col(kViolet, on ? 0.75f : 0.28f + 0.25f * hv), 10 * s, 0, 1.3f * s);
+    const ImVec2 c(a.x + pad, a.y + (h - box) * 0.5f), d(c.x + box, c.y + box);
+    if (on) {
+        fx::gradientV(dl, c, d, mix(kViolet, 0xFFFFFF, 0.14f), mix(kViolet, 0x000000, 0.10f), 7 * s);
+        drawIcon(dl, Icon::Check, ImVec2(c.x + box * 0.5f, c.y + box * 0.5f), 16 * s, col(textOnAccent()));
+    } else {
+        dl->AddRectFilled(c, d, col(kBg), 7 * s);
+        dl->AddRect(c, d, col(mix(kBorderHi, kVioletHi, hv)), 7 * s, 0, 1.3f * s);
+    }
+    dl->AddText(fonts().semibold, big, ImVec2(a.x + left, y), col(kText), name, nullptr, wrap);
+    dl->AddText(ImGui::GetFont(), small, ImVec2(a.x + left, y + th + 3 * s), col(kText2), gain, nullptr, wrap);
 }
 
 static void audioStep(App& app) {
@@ -1076,6 +1099,7 @@ static void audioStep(App& app) {
             if (ImGui::MenuItem("La pista elegida entera")) app.voiceAutoAddClips(true);
             ImGui::EndPopup();
         }
+        aloneBox(app);
         // En cuanto entran los enlaces se cierra el recuadro de pegar: lo que importa entonces es la lista.
         int* const seen = ImGui::GetStateStorage()->GetIntRef(ImGui::GetID("##vistos"), 0);
         if (int(lk.list.links.size()) > *seen && lk.text.empty()) va.pasting = false;
@@ -1101,7 +1125,12 @@ static void audioStep(App& app) {
                 ImGui::SameLine();
                 ImGui::TextColored(vec(kYellow), "%s", fitText("Es poco: con 10 minutos o más de voz se parece mucho más.", ImGui::GetContentRegionAvail().x).c_str());
             }
-            ImGui::TextDisabled("%s", fitText("Valen canciones normales: al entrenar, la música se quita sola.", ImGui::GetContentRegionAvail().x).c_str());
+            const bool songs = va.draft.needsSeparator(coming(lk.list, lk.list.pending())),
+                       voices = va.draft.alone || std::any_of(src.begin(), src.end(), [&](const auto& x) { return va.draft.treatOf(x) == voice::Treat::Voice; });
+            if (songs || voices)
+                note(kTextOff, !voices ? "Valen canciones normales: al entrenar, la música se quita sola."
+                               : songs ? "A las canciones se les quita la música; las voces solas se usan tal cual."
+                                       : "Se usan tal cual. Si en alguno se oye música debajo, te lo digo.");
         }
         ImGui::Spacing();
     }
@@ -1134,7 +1163,7 @@ static void audioStep(App& app) {
         dl->AddRectFilled(a, b, col(kViolet, over ? 0.10f : 0.05f), 10 * s);
         dl->AddRect(a, b, col(kViolet, over ? 0.55f : 0.28f), 10 * s, 0, 1.3f * s);
         drawIcon(dl, Icon::Wave, ImVec2(a.x + w * 0.5f, a.y + 28 * s), 26 * s, col(kVioletHi));
-        const char* lines[] = {"Suelta aquí audios, vídeos o una carpeta entera", "Valen canciones normales: la música se quita sola.", "Con 10 minutos de voz ya sale una buena voz."};
+        const char* lines[] = {"Suelta aquí audios, vídeos o una carpeta entera", va.draft.alone ? "Con la voz sola, sin música debajo." : "Valen canciones normales: la música se quita sola.", "Con 10 minutos de voz ya sale una buena voz."};
         for (int i = 0; i < 3; ++i) {
             const std::string t = fitText(lines[i], w - 20 * s);
             dl->AddText(ImVec2(a.x + (w - ImGui::CalcTextSize(t.c_str()).x) * 0.5f, a.y + (49 + 19 * i) * s), col(i ? kText2 : kText), t.c_str());
@@ -1187,13 +1216,22 @@ static void startRow(App& app) {
     if (app.voiceOnlyCpu()) cardNote(app, "Ahora va con el procesador, y entrenar son horas. Con tu NVIDIA son minutos.");
     // A medias, lo nuevo no entra ahora: se dice, y se puede elegir lo contrario sabiendo lo que cuesta.
     if (va.disk.half && resume) {
-        const bool more = toCome(va.links.list) || std::any_of(va.draft.sources.begin(), va.draft.sources.end(), [&](const auto& x) { return !va.disk.knows(x.path) && !va.disk.knows(x.wav); });
+        const auto any = [&](auto&& f) { return std::any_of(va.draft.sources.begin(), va.draft.sources.end(), f); };
+        const bool more = toCome(va.links.list) || any([&](const auto& x) { return !va.disk.knows(x.path) && !va.disk.knows(x.wav); });
+        const bool other = any([&](const auto& x) { const auto t = va.draft.treatOf(x); return va.disk.changed(x.path, t) || va.disk.changed(x.wav, t); });
         const bool cleaner = cleanerNow(app);   // se empezó con la limpieza de antes
-        if (more || cleaner) {
+        if (more || other || cleaner) {
             const std::string done = va.disk.epochs > 0 ? " (lleva " + std::to_string(va.disk.epochs) + (va.disk.epochs == 1 ? " vuelta)" : " vueltas)") : std::string();
-            note(kText2, "Sigue donde estaba" + done + ". " + (!cleaner ? "Lo que has añadido entra después" : more ? "Lo que has añadido, y la limpieza nueva de tus canciones, entran después" :
-                         "La limpieza nueva, que saca la voz mucho mejor de las canciones, entra después") + ": cuando acabe, pulsa «Añadir audio y mejorarla».");
-            ui::checkbox(cleaner ? "Prefiero empezar otra vez, con la limpieza nueva" : "Prefiero empezar otra vez, con todo", &va.restart);
+            std::vector<std::string> late;
+            if (more) late.push_back("lo que has añadido");
+            if (other) late.push_back("lo que has cambiado en los audios");
+            if (cleaner) late.push_back(late.empty() ? "la limpieza nueva, que saca la voz mucho mejor de las canciones," : "la limpieza nueva de tus canciones");
+            std::string what = late[0];
+            for (size_t i = 1; i < late.size(); ++i) what += (i + 1 < late.size() ? ", " : " y ") + late[i];
+            what[0] = 'L';
+            note(kText2, "Sigue donde estaba" + done + ". " + what + (late.size() > 1 ? " entran después" : " entra después") + ": cuando acabe, pulsa «Añadir audio y mejorarla».");
+            ui::checkbox(cleaner ? "Prefiero empezar otra vez, con la limpieza nueva" : more ? "Prefiero empezar otra vez, con todo"
+                                                                                             : "Prefiero empezar otra vez, con lo que he cambiado", &va.restart);
             ImGui::Spacing();
         } else {
             va.restart = false;
@@ -1427,6 +1465,16 @@ static void question(App& app) {
     } else {
         const bool have = voice::stemsModelPresent(app.vl_.paths), card = app.vl_.install.device == "cuda";
         const float w = ImGui::GetContentRegionAvail().x;
+        auto solo = va.draft;
+        solo.alone = true;
+        const char* const alone = "Mis audios ya son la voz sola";
+        if (!solo.needsSeparator() && optionTile("##solas", Icon::Mic, alone, "Sin instrumental: no hay que bajar nada y se usan tal cual.", false, ImVec2(w, 58 * s))) {
+            const bool plan = va.next == Run::Plan;
+            va.draft.alone = true;
+            q = {};
+            forgetTimes(va);
+            return app.voiceAutoStart(plan);
+        }
         struct Way { const char *title, *text; };
         const Way ways[] = {{"La mejor limpieza (1,8 GB)", card ? "La voz sale mucho más limpia. Con tu NVIDIA debería ir rápido." : "La voz sale mucho más limpia. Con el procesador puede tardar más de 10 minutos por canción."},
                             {have ? "Seguir con la de ahora" : "La ligera (80 MB)", "Más rápida, pero deja restos de música, reverb y dobles, y la voz entrenada los aprende."}};
@@ -1441,7 +1489,7 @@ static void question(App& app) {
         ImGui::Spacing();
         if (!have) {   // con el ligero ya puesto, «Seguir con la de ahora» es mejor en todo
             if (ImGui::Button("Seguir sin quitar la música", ImVec2(210 * s, 34 * s))) answer = {{"stems_model", "skip"}};
-            ImGui::SetItemTooltip("Los trozos con música se dejarán fuera. Va bien si tus audios son solo voz.");
+            ImGui::SetItemTooltip("Los trozos con música se dejarán fuera.");
             ImGui::SameLine();
         }
         if (ImGui::Button("Volver", ImVec2(90 * s, 34 * s))) q = {};

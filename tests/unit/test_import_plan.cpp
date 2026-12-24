@@ -190,6 +190,21 @@ TEST(importar_nombres_de_pista_limpios) {
     CHECK(im::trackNames({"Tema largo 1.wav", "Tema largo 2.wav"}) == V({"Tema largo 1", "Tema largo 2"}));
 }
 
+// Lo que dice que ya es la voz sola: como se escribe, como lo dejan los programas que separan y como se titulan los vídeos.
+TEST(importar_reconoce_la_voz_sola_por_el_nombre) {
+    for (const char* t : {"Mi tema (Acapella)", "MI TEMA ACAPELLA OFICIAL", "Mi tema a capela", "Mi tema (a cappella)", "Mi tema (Acappella)", "Tema_accapella_140bpm", "MiTemaAcapella", "acapellas sueltas", "Tema (Vocals Only)", "Only vocals - Tema", "Tema solo voz", "Tema (sólo voz)", "Tema - Solo la voz",
+                          "Tema (voz sola)", "Tema - vocales aisladas", "Tema | Isolated Vocals", "Tema (Studio Acapella)", "Stem de voz", "Tema stem voz", "Tema - Vocal Stem", "tema sin instrumental", "Tema (sin música)", "Tema (acapella, sin instrumental)", "Tema without music",
+                          "1_Mi tema_(Vocals)", "Mi tema_(Vocals)_UVR-MDX-NET", "vocals", "Mi tema - Voz", "Mi tema \xE2\x80\x93 Voz", "Mi tema [vocals]", "Mi tema_vocals", "Tema-vocals-Cmin-140bpm", "[Vocals] Mi tema", "01 Voz", "Voz 2", "02 - Vocal", "Lead Vox", "Voz principal", "vocals (1)", "Mi tema_vocals (2)"}) {
+        if (!im::voiceAlone(t)) std::printf("  «%s» no se reconoce\n", t);
+        CHECK(im::voiceAlone(t));
+    }
+    for (const char* t : {"Mi tema", "Mi tema (Instrumental)", "Mi tema (Acapella + Instrumental)", "Mi tema (No Vocals)", "no_vocals", "Mi tema sin voz", "instrumental sin voz", "Mi tema (Karaoke)", "Mi tema (Vocal Mix)", "La voz de mi madre", "Voces del barrio", "Beat con voz", "Best female vocals 2020", "Mi tema (Vocal)",
+                          "Trance (female vocals)", "Concierto en directo", "Tema de la Capella", "", "123", "()", "Podcast 12", "Nota de voz 0012", "Mi tema (1)", "Mi voz (Remix)"}) {
+        if (im::voiceAlone(t)) std::printf("  «%s» se marca sin ser la voz sola\n", t);
+        CHECK(!im::voiceAlone(t));
+    }
+}
+
 TEST(importar_reconoce_el_tipo_de_pista) {
     const std::pair<const char*, TrackRole> kCases[] = {
         {"Vox_Dbl_L.wav", TrackRole::Doubles},      {"LEAD VOCAL.wav", TrackRole::LeadVocal},   {"Voz2.wav", TrackRole::LeadVocal},      {"Coros estribillo.wav", TrackRole::Harmonies},

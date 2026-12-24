@@ -133,13 +133,18 @@ TEST(herramientas_rechazan_lo_que_no_esta_permitido) {
     // Silenciar lo que ya esta silenciado: nada que hacer.
     p = planFromModelText(R"({"tool":"track_mute","args":{"track":"Coros","on":true}})", c);
     CHECK(p.steps.empty() && p.problems.empty());
+    // Entrenar una voz, tambien con la casilla de la voz sola marcada.
+    p = planFromModelText(R"({"steps":[{"tool":"open_window","args":{"window":"train_voice"}},{"tool":"open_window","args":{"window":"train_voice_acapella"}}]})", c);
+    CHECK(cmds(p) == "voice.train;voice.alone;" && p.problems.empty());
     // Web: MP3, si; separar pistas y enlaces, no.
     ProducerContext w = c;
     w.web = true;
     p = planFromModelText(R"({"tool":"export_song","args":{"format":"mp3"}})", w);
     CHECK(p.steps.size() == 2 && p.problems.empty());
-    p = planFromModelText(R"({"tool":"open_window","args":{"window":"stems"}})", w);
-    CHECK(p.steps.empty() && p.problems.size() == 1);
+    for (const char* no : {"stems", "train_voice_acapella"}) {
+        p = planFromModelText(R"({"tool":"open_window","args":{"window":")" + std::string(no) + R"("}})", w);
+        CHECK(p.steps.empty() && p.problems.size() == 1);
+    }
 }
 
 TEST(herramientas_esquema_de_respuesta_con_nombres_reales) {

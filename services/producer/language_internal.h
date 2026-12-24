@@ -228,6 +228,7 @@ private:
     bool parts(Clause& c);
     bool chain(Clause& c);
     bool modelVoice(Clause& c);                                  // entrenar, convertir, mis voces
+    bool trainAlone(const std::string& urls, const std::string& rest);   // "entrena mi voz, son acapellas": con la casilla de la voz sola
     Strs onlyVoices(Strs ids) const;
     Strs recorded(Strs ids) const;                               // las grabadas, aunque no sean voces: de un instrumento no hay ruido que quitar
     void uneven();                                               // "a ratos grito y a ratos ni se me oye"

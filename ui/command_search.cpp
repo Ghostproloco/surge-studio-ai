@@ -78,7 +78,7 @@ bool filler(const std::string& w) {
 }  // namespace
 
 bool opensWindow(const std::string& name) {
-    static const char* const k[] = {"song.open", "beat.create", "media.links", "audio.devices", "voice.library", "voice.train", "render.export"};
+    static const char* const k[] = {"song.open", "beat.create", "media.links", "audio.devices", "voice.library", "voice.train", "voice.alone", "render.export"};
     return name.rfind("view.", 0) == 0 || std::any_of(std::begin(k), std::end(k), [&](const char* x) { return name == x; });
 }
 
@@ -237,6 +237,7 @@ const char* commandAlso(const std::string& name) {
         {"voice.nudge", "adelantar atrasar retrasar tarde pronto tiempo destiempo"},
         {"song.open", "generar crear hacer letra"},
         {"voice.train", "clonar entrenamiento rvc"},
+        {"voice.alone", "acapella a capela vocales clonar entrenamiento rvc"},
         {"voice.convert", "cambiar"},
         {"media.links", "video url enlace descargar"},
         {"track.send_reverb", "eco sala"},

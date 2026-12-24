@@ -288,10 +288,10 @@ std::vector<Entry> buildCatalog() {
     }, false);
     add("undo", "Deshace el último cambio", {}, [](auto&, auto&) { return one("history.undo", "", "Deshacer lo último"); });
     add("redo", "Rehace", {}, [](auto&, auto&) { return one("history.redo", "", "Rehacer"); });
-    add("open_window", "Abre una ventana del programa", {C("window", "Ventana", {"mixer", "master", "vocal", "tune", "restore", "stems", "lyrics", "prompter", "voice_lab", "train_voice", "links", "compose", "pianoroll", "smartedit", "fx_editor"})}, [](const Args& a, const ProducerContext& x) {
+    add("open_window", "Abre una ventana del programa", {C("window", "Ventana", {"mixer", "master", "vocal", "tune", "restore", "stems", "lyrics", "prompter", "voice_lab", "train_voice", "train_voice_acapella", "links", "compose", "pianoroll", "smartedit", "fx_editor"})}, [](const Args& a, const ProducerContext& x) {
         const std::string w = a.text("window");
-        if (x.web && (w == "stems" || w == "links" || w == "train_voice")) return no("Eso solo está en el programa de Windows");
-        return one(w == "links" ? "media.links" : w == "train_voice" ? "voice.train" : "view." + w, "", "Abrir la ventana " + w);
+        if (x.web && (w == "stems" || w == "links" || w.starts_with("train_voice"))) return no("Eso solo está en el programa de Windows");
+        return one(w == "links" ? "media.links" : w == "train_voice" ? "voice.train" : w == "train_voice_acapella" ? "voice.alone" : "view." + w, "", "Abrir la ventana " + w);
     }, false);
     return c;
 }
