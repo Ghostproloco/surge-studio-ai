@@ -1467,10 +1467,16 @@ static void finished(App& app) {
     ImGui::EndGroup();
     ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + 76 * s));
     ImGui::Dummy(ImVec2(0, 0));
-    if (primaryButton("Usarla ahora", ImVec2(-FLT_MIN, 44 * s))) {
+    // Lo primero que se quiere hacer con ella. Antes solo se ofrecía lo segundo, y nadie sabía que una voz entrenada canta canciones enteras.
+    const float half = (w - 10 * s) * 0.5f;
+    if (primaryButton("Que cante una canción", ImVec2(half, 44 * s))) app.singWith(std::string(va.done.output));
+    ImGui::SetItemTooltip("Pones la letra y el estilo: SURGE hace la música y la melodía, y la canta esta voz.");
+    ImGui::SameLine(0, 10 * s);
+    if (ImGui::Button("Cambiar la voz de una toma", ImVec2(half, 44 * s))) {
         app.voiceSelect(va.done.output);
         app.vl_.wantTab = "convertir";
     }
+    ImGui::SetItemTooltip("Cantas tú, y suena con esta voz.");
     ImGui::Spacing();
     listen(app, va.done.preview, va.done.previewReal, "Oír la voz");
     curve(app, va.cur.meta.value("history", json()));

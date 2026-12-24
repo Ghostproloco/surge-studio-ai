@@ -7,6 +7,9 @@ proyecto normal. Todo se calcula en el ordenador; no se envía nada.
 
 Se abre desde el inicio, el menú (Ventanas), Ctrl+K («crear una instrumental», o `beat.create <frase>`) o pidiéndosela a SURGE PRODUCER.
 
+**Quién la hace** (en el PC). «La IA» la inventa a tu tempo, en tu tono y con tus partes; «SURGE + IA» toca con la red lo que compone SURGE; «SURGE» sale al momento y con cada nota a mano. Con una tarjeta NVIDIA
+viene puesta la IA. La de SURGE se oye enseguida, y la otra sale después en la misma tarjeta. Lo que sigue vale para las tres. (`docs/MUSIC_AI.md`)
+
 1. Escribe cómo la quieres o pulsa los botones. Debajo sale lo que ha entendido, y lo que no.
 2. «Crear» hace tres ideas. Se oyen sin tocar la canción; «Otra parecida» hace más de esa.
 3. «Usar esta» la pone en la canción: una pista por instrumento, las partes en la regla, los efectos y el master.
@@ -17,7 +20,8 @@ Se abre desde el inicio, el menú (Ventanas), Ctrl+K («crear una instrumental»
 épico, de fiesta y de ensueño. Si se nombra a un artista se queda con el género y el ambiente, nunca con una canción suya.
 
 **De dónde salen los sonidos y las melodías.** Los sonidos los sintetizan los instrumentos del programa (`dsp/instruments/`): no hay muestras grabadas. Las notas salen de reglas de armonía,
-ritmo y forma escritas para cada género (`services/beat/`), no de un modelo entrenado con canciones. La misma frase con la misma semilla da siempre lo mismo.
+ritmo y forma escritas para cada género (`services/beat/`), no de un modelo entrenado con canciones. La misma frase con la misma semilla da siempre lo mismo. Esto es así con «SURGE»; las versiones de la IA sí salen de
+una red entrenada con música, y al publicarlas hay que decirlo.
 
 **Derechos.** Al no haber muestras ni melodías de nadie, nadie más puede reclamarlas por esa vía. Quién es el autor lo decide la ley de cada país, y suele mirar lo que ha decidido una persona:
 conviene elegir, cambiar y guardar el proyecto, que es la prueba de cómo se hizo.
@@ -42,6 +46,10 @@ tiempos fuertes. Los versos que riman o se repiten comparten dibujo, y lo más a
 ### Cómo se canta
 Una voz guía sintética canta la partitura y la voz entrenada pone su timbre, su afinación y su manera de decir (`ai/worker/surge_voice/{guide,expression,singer,commands_sing}.py`). La guía y sus
 herramientas se descargan la primera vez (148 MB) y se comprueban con su huella. Voz principal, coros, dobles y adornos salen en pistas distintas, ya colocadas en la mezcla.
+
+### La música, con la IA (1.17)
+Si las instrumentales las hace la IA, al acabar la canción la red toca también su música, con las notas de SURGE: la melodía de la voz está escrita sobre esos acordes. Espera a que termine de cantar, porque las dos
+redes a la vez no caben en la tarjeta. Se cambia, se quita o se pide otra en «La música, tocada por la IA».
 
 ### A su manera (1.16)
 Al entrenar una voz se mide cómo canta esa persona (`ai/worker/surge_voice/manner.py`), en las mismas frases limpias con las que aprende: vibrato, paso de una nota a otra, cómo coge y suelta las notas, afinación,

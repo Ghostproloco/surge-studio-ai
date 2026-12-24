@@ -1340,4 +1340,10 @@ void App::openSong() {
     showSong_ = sg_->front = true;
 }
 
+void App::singWith(const std::string& model) {
+    voiceSelect(model);
+    sg_->sing = true;
+    openSong();
+}
+
 }  // namespace surge

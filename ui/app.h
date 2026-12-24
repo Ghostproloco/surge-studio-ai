@@ -1079,6 +1079,7 @@ public:
     std::shared_ptr<SongUi> sg_;
     bool showSong_ = false;
     void openSong();
+    void singWith(const std::string& model);   // y la canta esa voz
     void createBeat(const std::string& text);  // crea una, o cambia la que hay, con una frase
     bool fitPending_ = false;  // la Playlist debe ajustarse para que se vea la cancion entera
     void composeSync();  // tonalidad del proyecto -> ventana (si ha cambiado)

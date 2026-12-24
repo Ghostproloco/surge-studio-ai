@@ -93,7 +93,8 @@ def make(worker, req):
     base: {"path", "from", "strength", "follow", "lead"}: la instrumental de SURGE, o su esqueleto; cuanto se aleja de ella y si ademas se le da su
     partitura, y en cuantos pasos (0: en todos). Con strength 1 se parte de ruido: de la base solo queda lo que diga la partitura.
     part: {"path", "from", "to"}: rehace solo ese trozo de ese audio, que es la version que ya hay. Sin 'base', se guia por lo de alrededor.
-    like: un audio al que parecerse en el timbre. write: que la escriba el planificador."""
+    like: un audio al que parecerse en el timbre. write: que la escriba el planificador. fix: con la correccion del programa oficial, que es como se ha
+    medido lo que inventa ella; tocando sobre una base, no: sus medidas son sin ella."""
     from surge_voice.audio_io import write_wav_float
 
     from . import engine as e
@@ -156,7 +157,7 @@ def make(worker, req):
         what, lo = "Tocando" if len(seeds) == 1 else "Tocando %d versiones" % len(seeds), 0.35 if plan else 0.2
         strength = float(base.get("strength", 0.8)) if base else 1.0
         pieces = box.compose(texts, words, length, seeds, start if strength < 1 or part else None, strength, span, old, like, scores, lead,
-                             lambda v: _say(worker, what, lo + (0.7 - lo) * v))
+                             lambda v: _say(worker, what, lo + (0.7 - lo) * v), bool(req.get("fix")))
         lap("play")
         audios = box.play(pieces, lambda v: _say(worker, "Pasándolo a sonido", 0.7 + 0.29 * v))
         lap("sound")

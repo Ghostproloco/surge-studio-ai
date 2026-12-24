@@ -16,6 +16,10 @@ Las instrumentales las inventa la IA.
 - Sin tarjeta, la red grande pide 1 GB de memoria en vez de 7, y la normal, menos todavía, sin perder calidad.
 - Las peticiones a la red van ahora en frases, como las que oyó al aprender, y no en una lista de palabras.
 
+### La voz
+- **Una voz entrenada canta canciones enteras, y ahora se ve.** Al acabar de entrenarla, el primer botón es «Que cante una canción»: abre «Canción desde la letra» con esa voz ya elegida. En la biblioteca, cada
+  voz tiene «Que cante» y «Convertir».
+
 ## 1.16.0-alpha.1 – 24-12-2026 (instalador de prueba)
 Canta como la persona.
 

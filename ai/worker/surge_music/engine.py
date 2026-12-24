@@ -262,11 +262,11 @@ class Engine:
         self.free()
         return out
 
-    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None):
+    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None, fix=False):
         """Los pasos de ruido a musica. Devuelve una pieza por semilla.
         start: el audio de partida; like: un audio al que parecerse en el timbre; scores: la partitura que tiene que seguir (de 'score'), una para
         todas o una por semilla; lead: en cuantos pasos la sigue (0: en todos; en los demas va suelta, con la ultima de 'texts'); part: (desde, hasta)
-        en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar."""
+        en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar; fix: con la correccion del programa oficial."""
         torch, dev, dt = self.torch, self.device, self.dtype
         quiet, net = self._silence(), self._words_net()
         timbre = (like if like is not None else quiet)[:, :750].to(dev, dt)
@@ -300,7 +300,8 @@ class Engine:
                 v = net(hidden_states=x, timestep=when, timestep_r=when, encoder_hidden_states=known[0 if led or guided is None else -1],
                         context_latents=guided if led else alone, return_dict=False)[0].float()
                 x = x.float()
-                x = correct(x + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v, x - t * v, t).to(dt)
+                y = x + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v
+                x = (correct(y, x - t * v, t) if fix else y).to(dt)
                 if told:
                     told((n + (i + 1) / len(grid)) / len(seeds))
             if not torch.isfinite(x).all():

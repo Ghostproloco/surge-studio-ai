@@ -329,9 +329,14 @@ static void voiceCard(App& app, const voice::VoiceCard& c, ImVec2 size) {
             app.voiceSelect(c.path);
             app.voiceAskRights(c.path);
         }
-    } else if (primaryButton(selected ? "Usar para convertir" : "Usar", ImVec2(size.x - bh - 30 * s, bh))) {
-        app.voiceSelect(c.path);
-        vl.wantTab = "convertir";
+    } else {
+        const float half = (size.x - bh - 36 * s) * 0.5f;
+        const std::string path = c.path;   // elegirla o abrir la canción puede rehacer la lista
+        if (primaryButton("Que cante", ImVec2(half, bh))) app.singWith(path);
+        ImGui::SetItemTooltip("Una canción entera desde la letra, cantada por esta voz");
+        ImGui::SameLine(0, 6 * s);
+        if (ImGui::Button("Convertir", ImVec2(half, bh))) app.voiceSelect(path), vl.wantTab = "convertir";
+        ImGui::SetItemTooltip("Cambiar la voz de una toma: cantas tú y suena con esta voz");
     }
     ImGui::SetCursorScreenPos(a);
     ImGui::Dummy(size);

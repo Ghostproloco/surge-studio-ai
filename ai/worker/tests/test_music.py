@@ -346,6 +346,14 @@ class WholeTest(unittest.TestCase):
             self.make(base=dict(shape, lead=4))
         self.assertEqual(got, [(2, None, 1, 4)])
 
+    def test_the_correction_is_only_for_what_it_invents(self):
+        """Tocar sobre una base sigue dando lo mismo que antes de la 1.17: la correccion solo se hace si se pide."""
+        base = {"path": self.base, "strength": 0.8, "follow": True}
+        with mock.patch.object(engine, "correct", side_effect=AssertionError("no se ha pedido")):
+            _, (plain,) = self.make(base=base)
+        _, (fixed,) = self.make(base=base, fix=True)
+        self.assertGreater(np.abs(plain - fixed).mean(), 1e-6)
+
     def test_lazy_gives_the_same_numbers(self):
         """Los pesos a 16 bits y las cuentas a 32 dan lo mismo que cargarlo todo a 32."""
         a, b = engine.Engine(self.dir), engine.Engine(self.dir)

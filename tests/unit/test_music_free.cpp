@@ -105,6 +105,7 @@ TEST(ia_inventa_lo_que_se_le_pide) {
         const json j = musicai::makeRequest(paths, o, dir / "sale", "salida");
         CHECK(j["base"]["path"] == "/x/forma.wav" && j["base"]["follow"] == true && j["base"]["lead"] == 4);
         CHECK_NEAR(j["base"]["strength"].get<double>(), 0.9, 1e-9);
+        CHECK(j["fix"] == true);
         CHECK(j["bpm"] == p.bpm && !j["key"].get<std::string>().empty());
         // Un párrafo, y no una lista: con él se entrenó. Sin el tempo ni el tono, que van en su sitio, y sin palabras que llamen a una voz.
         std::string c = j["caption"];
@@ -117,7 +118,8 @@ TEST(ia_inventa_lo_que_se_le_pide) {
     // La base de siempre no cambia: toda la partitura, sin parar a medias.
     musicai::Order o = musicai::orderFor(planFor("trap"));
     o.base = "/x/base.wav", o.follow = true, o.seeds = {1};
-    CHECK(!musicai::makeRequest(paths, o, dir / "sale", "salida")["base"].contains("lead"));
+    const json was = musicai::makeRequest(paths, o, dir / "sale", "salida");
+    CHECK(!was["base"].contains("lead") && !was.contains("fix"));
 }
 
 TEST(ia_inventa_se_le_oye_el_tempo_y_se_cuadra) {

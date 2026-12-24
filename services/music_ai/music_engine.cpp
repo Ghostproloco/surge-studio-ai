@@ -191,6 +191,7 @@ Order freeOrder(const beat::BeatPlan& plan, const std::string& shape) {
     o.strength = 0.9;
     o.follow = true;
     o.lead = 4;
+    o.fix = true;
     return o;
 }
 
@@ -203,6 +204,7 @@ json makeRequest(const voice::Paths& p, const Order& o, const fs::path& outDir, 
     if (!o.base.empty() && o.follow && o.lead > 0) j["base"]["lead"] = o.lead;
     if (!o.old.empty() && o.from >= 0 && o.to > o.from) j["part"] = {{"path", o.old}, {"from", o.from}, {"to", o.to}};
     if (o.write && o.base.empty()) j["write"] = true;
+    if (o.fix) j["fix"] = true;
     return j;
 }
 
