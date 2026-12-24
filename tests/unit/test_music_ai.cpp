@@ -175,6 +175,8 @@ TEST(ia_musica_un_bucle_no_salta_al_repetirse) {
     CHECK(std::fabs(x[0] - x[size_t(n - 1)]) < most);                    // el final enlaza con el principio
     for (size_t i = 1; i < x.size(); ++i) CHECK(std::fabs(x[i] - x[i - 1]) < most * 1.6f);
     CHECK(x[100] == before[size_t(n + 100)] && x[size_t(n - 100)] == before[size_t(n - 100)]);
+    CHECK(musicai::lapsFor(13.7) == 2 && musicai::lapsFor(3) == 2 && musicai::lapsFor(2) == 3 && musicai::lapsFor(1.2) == 5);   // la red no baja de cinco segundos
+    CHECK(musicai::loopTwice(*sine(2, 1000, 48000, 440, 0.5f), 3)->frames == 3000);
     const auto twice = musicai::loopTwice(*sine(1, 1000, 48000, 440, 0.5f));
     CHECK(twice->frames == 2000 && twice->channels.size() == 2 && twice->channels[1][5] == twice->channels[0][1005]);
 }
@@ -520,6 +522,38 @@ TEST(ia_musica_con_el_tempo_y_el_tono) {
     CHECK(beat::rekey(higher, 7, 2));
     CHECK(!beat::aiSounds(higher) && beat::aiOld(higher));   // sin su audio a mano no puede cambiar de tono: vuelven las notas
     CHECK(sounding(higher, false) == int(x.build.plan.parts.size()));
+}
+
+// Si a la IA le sale en otro tono, el de la cancion es ese mientras suene ella. Al volver a la de SURGE, a otra version o al quitarla, el de siempre.
+TEST(ia_musica_que_sale_en_otro_tono) {
+    Placed x = placed("trap a 140 en fa menor");
+    std::string error;
+    Project& p = x.p;
+    CHECK(p.key == "Fm");
+    const beat::AiAudio one = audioFor(x), two = audioFor(x);
+    CHECK(beat::putAi(p, {one}, error, {"Am", true}) && p.key == "Am" && beat::aiSounds(p));
+    beat::soundAi(p, false);
+    CHECK(p.key == "Fm");
+    beat::soundAi(p, true);
+    CHECK(p.key == "Am");
+    // Se guarda y se abre igual.
+    const fs::path f = tempDir("ia_otro_tono") / "cancion.surge";
+    Project back;
+    std::vector<MediaRef> media;
+    CHECK(saveProjectFile(f, p, x.pool, error) && loadProjectFile(f, back, media, error) && back.beat.aiKey == "Am" && back.beat.aiOwn && back.beat == p.beat && back.key == "Am");
+    CHECK(beat::rekey(p, 7, 2, 2, &x.pool) && p.key == "Bm" && beat::aiSounds(p));   // un tono arriba, cada una desde el suyo
+    beat::soundAi(p, false);
+    CHECK(p.key == "Gm");
+    beat::soundAi(p, true);
+    CHECK(beat::putAi(p, {two}, error) && p.key == "Gm" && p.beat.aiKey.empty() && !p.beat.aiOwn);   // otra versión, en el tono pedido y con las notas de SURGE
+    CHECK(beat::putAi(p, {one}, error, {"Am", true}) && p.key == "Am");
+    beat::removeAi(p);
+    CHECK(p.key == "Gm" && p.beat.aiKey.empty());
+    // Un tono puesto a mano no se toca.
+    CHECK(beat::putAi(p, {one}, error, {"Am", true}));
+    p.key = "C";
+    beat::soundAi(p, false);
+    CHECK(p.key == "C");
 }
 
 // Con su audio a mano, el audio de la IA sube y baja con la cancion, y sigue siendo la version de ahora.

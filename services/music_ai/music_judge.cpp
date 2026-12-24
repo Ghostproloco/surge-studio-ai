@@ -244,12 +244,14 @@ void matchLevel(AudioBuffer& heard, const AudioBuffer& base, double ceilingDb) {
         for (float& x : ch) x = float(x * gain);
 }
 
-std::shared_ptr<AudioBuffer> loopTwice(const AudioBuffer& lap) {
+int lapsFor(double seconds) { return std::clamp(int(std::ceil(5.5 / std::max(0.5, seconds))), 2, 8); }
+
+std::shared_ptr<AudioBuffer> loopTwice(const AudioBuffer& lap, int laps) {
     const auto out = std::make_shared<AudioBuffer>();
-    out->allocate(2, lap.frames * 2, lap.sampleRate);
+    out->allocate(2, lap.frames * laps, lap.sampleRate);
     for (size_t c = 0; c < 2 && !lap.channels.empty(); ++c) {
         const std::vector<float>& x = lap.channels[std::min(c, lap.channels.size() - 1)];
-        for (int64_t i = 0; i < lap.frames; ++i) out->channels[c][size_t(i)] = out->channels[c][size_t(i + lap.frames)] = x[size_t(i)];
+        for (int k = 0; k < laps; ++k) std::copy_n(x.begin(), lap.frames, out->channels[c].begin() + k * lap.frames);
     }
     return out;
 }

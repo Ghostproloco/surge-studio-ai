@@ -438,19 +438,29 @@ double secondsSince(std::chrono::steady_clock::time_point t) { return std::chron
 
 }  // namespace
 
+bool hasNotes(const BeatPlan& p) {
+    return std::any_of(p.parts.begin(), p.parts.end(), [](const PartPlan& x) { return x.part == Part::Bass || x.part == Part::Chords || x.part == Part::Pad || x.part == Part::Arp || x.part == Part::Lead || x.part == Part::Counter; });
+}
+
 BeatPlan skeleton(const BeatPlan& p) {
     BeatPlan s = p;
     const auto drum = [](const PartPlan& x) { return x.part == Part::Kick || x.part == Part::Snare || x.part == Part::Hats || x.part == Part::Perc; };
-    // Sin batería (un corrido, «solo a piano»), el pulso es el del bajo y los acordes, o el del arpegio si no hay otra cosa.
-    const bool beat = std::any_of(p.parts.begin(), p.parts.end(), drum), low = p.find(Part::Bass) || p.find(Part::Chords);
-    std::erase_if(s.parts, [&](const PartPlan& x) { return !(beat ? drum(x) : low ? x.part == Part::Bass || x.part == Part::Chords : x.part == Part::Arp); });
+    // Sin batería (un corrido, «solo a piano») se le da entera: con el bajo y los acordes solos la red se iba del tempo (133,45 pidiendo 134), y así va clavada.
+    if (std::none_of(p.parts.begin(), p.parts.end(), drum)) return s;
+    if (!p.find(Part::Chords) && !p.find(Part::Pad) && !p.find(Part::Arp) && !p.find(Part::Lead) && !p.find(Part::Counter)) {   // «solo batería», «sin melodía»: los acordes no se han pedido
+        std::erase_if(s.parts, [&](const PartPlan& x) { return !drum(x) && x.part != Part::Bass; });
+        return s;
+    }
+    std::erase_if(s.parts, [&](const PartPlan& x) { return !drum(x); });
     int loop = 0;
     for (const int t : p.chordTicks) loop += t;
     if (p.chords.empty() || loop <= 0) return s;
     PartPlan pad;
     pad.part = Part::Pad;
     pad.name = "Acordes guía";
-    if (const PartPlan* const like = p.find(Part::Pad) ? p.find(Part::Pad) : p.find(Part::Chords)) pad.type = like->type, pad.params = like->params, pad.preset = like->preset;
+    // Con un sonido que se sostiene: con uno que se apaga, o sin ninguno (en un dembow no hay ni colchón ni acordes), solo se le oía el acorde en la mitad de los compases.
+    if (const PartPlan* const like = p.find(Part::Pad)) pad.type = like->type, pad.params = like->params, pad.preset = like->preset;
+    else if (const InstrumentPreset* const warm = findInstrumentPreset("pad_calido")) pad.type = warm->type, pad.params = warm->params, pad.preset = warm->key;
     pad.targetLufs = -20;
     for (const SectionPlan& sec : p.sections) {
         std::vector<Note> notes;
@@ -465,7 +475,33 @@ BeatPlan skeleton(const BeatPlan& p) {
         }
         pad.notes.push_back(std::move(notes));
     }
+    // En una balada la batería no entra hasta el estribillo, y con el colchón solo no hay tempo que seguir en un minuto: ahí, el acorde se toca en cada tiempo. Las entradas de
+    // unos segundos se quedan como están, que así se han medido.
+    PartPlan pulse;
+    pulse.part = Part::Chords;
+    pulse.name = "Pulso guía";
+    if (const InstrumentPreset* const piano = findInstrumentPreset("piano_cola")) pulse.type = piano->type, pulse.params = piano->params, pulse.preset = piano->key;
+    pulse.targetLufs = -20;
+    pulse.notes.resize(p.sections.size());
+    std::vector<bool> bare;
+    for (size_t i = 0; i < p.sections.size(); ++i) {
+        size_t hits = 0;
+        for (const PartPlan& x : s.parts) hits += i < x.notes.size() ? x.notes[i].size() : 0;
+        bare.push_back(hits < size_t(p.sections[i].bars));
+    }
+    const double second = p.bpm / 60 * kTicksPerBeat;
+    bool any = false;
+    for (size_t i = 0; i < bare.size();) {
+        size_t j = i;
+        double length = 0;
+        for (; j < bare.size() && bare[j]; ++j) length += p.sections[j].bars * p.barTicks() / second;
+        for (size_t k = i; k < j && length > 12; ++k)
+            for (const Note& n : pad.notes[k])
+                for (int t = n.start; t < n.start + n.length; t += kTicksPerBeat) pulse.notes[k].push_back({t, std::min(kTicksPerBeat * 15 / 16, n.start + n.length - t), n.pitch, t % p.barTicks() == 0 ? 100 : 80}), any = true;
+        i = std::max(j, i + 1);
+    }
     s.parts.push_back(std::move(pad));
+    if (any) s.parts.push_back(std::move(pulse));
     return s;
 }
 
@@ -1147,7 +1183,7 @@ bool apply(Project& dst, const BeatBuild& b, const ApplyOptions& o, ApplyResult&
             if (!e.sidechain.empty()) now.faders.threshold = e.params[CompThr];
     info.recipe = requestToText(now);
     info.start = start;
-    if (std::any_of(info.tracks.begin(), info.tracks.end(), [](const auto& x) { return isAiPart(x.first); })) info.aiRecipe = p.beat.aiRecipe;
+    if (std::any_of(info.tracks.begin(), info.tracks.end(), [](const auto& x) { return isAiPart(x.first); })) info.aiRecipe = p.beat.aiRecipe, info.aiKey = p.beat.aiKey, info.aiOwn = p.beat.aiOwn;
     p.beat = std::move(info);
     dst = std::move(p);
     return true;
@@ -1201,10 +1237,10 @@ bool rekey(Project& p, int key, int mode, int by, const MediaPool* pool) {
     }
     p.beat.recipe = requestToText(to);
     if (hasAi(p)) {
-        if (same && !turn && moveAi(p, *pool, way)) p.beat.aiRecipe = p.beat.recipe;
+        if (same && !turn && moveAi(p, *pool, way)) aiMoved(p, way);
         else soundAi(p, false);
     }
-    p.key = projectKey(to.key, major ? pitch::Scale::Major : pitch::Scale::Minor);
+    p.key = aiSounds(p) && !p.beat.aiKey.empty() ? p.beat.aiKey : projectKey(to.key, major ? pitch::Scale::Major : pitch::Scale::Minor);
     return true;
 }
 

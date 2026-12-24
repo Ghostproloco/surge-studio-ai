@@ -66,16 +66,21 @@ TEST(ia_inventa_con_un_esqueleto_que_solo_lleva_la_forma) {
                                      "trap triste sin batería", "un bucle de dembow de 8 compases"}) {
         const BeatPlan p = planFor(phrase), s = beat::skeleton(p);
         CHECK(s.bpm == p.bpm && s.key == p.key && s.bars() == p.bars() && s.sections.size() == p.sections.size());
-        const bool beaten = p.find(Part::Kick) || p.find(Part::Snare) || p.find(Part::Hats) || p.find(Part::Perc);
-        const std::set<Part> kept = beaten ? std::set<Part>{Part::Kick, Part::Snare, Part::Hats, Part::Perc, Part::Pad} : std::set<Part>{Part::Bass, Part::Chords, Part::Arp, Part::Pad};
+        if (!p.find(Part::Kick) && !p.find(Part::Snare) && !p.find(Part::Hats) && !p.find(Part::Perc)) {   // sin batería se le da entera: es lo que le marca el tempo
+            CHECK(s.parts.size() == p.parts.size() && std::equal(s.parts.begin(), s.parts.end(), p.parts.begin(), [](const auto& a, const auto& b) { return a.part == b.part && a.notes == b.notes; }));
+            continue;
+        }
+        const std::set<Part> kept = {Part::Kick, Part::Snare, Part::Hats, Part::Perc, Part::Pad};
         CHECK(s.parts.size() >= 2);   // siempre hay algo que marca el pulso: con el colchón solo, la red no tiene tempo que seguir
         const beat::PartPlan* const pad = s.find(Part::Pad);
         CHECK(pad && pad->notes.size() == p.sections.size());
         for (const beat::PartPlan& x : s.parts) {
-            CHECK(kept.count(x.part) == 1);
-            if (x.part != Part::Pad) CHECK(p.find(x.part) && p.find(x.part)->notes == x.notes);   // golpe a golpe
+            const bool guide = x.name == "Pulso guía";   // donde pasa mucho rato sin ritmo
+            CHECK(guide || kept.count(x.part) == 1);
+            if (x.part != Part::Pad && !guide) CHECK(p.find(x.part) && p.find(x.part)->notes == x.notes);   // golpe a golpe
         }
         if (!pad) continue;
+        CHECK(!pad->preset.empty());   // con un sonido que se sostiene
         // El colchón no calla nunca, y en cada momento suenan las notas de su acorde y ninguna más.
         for (size_t k = 0; k < p.sections.size() && k < pad->notes.size(); ++k) {
             const int end = p.sections[k].bars * p.barTicks();
@@ -91,6 +96,31 @@ TEST(ia_inventa_con_un_esqueleto_que_solo_lleva_la_forma) {
             }
         }
     }
+}
+
+// En una balada la batería tarda casi un minuto en entrar, y hasta ahí la red no tenía tempo que seguir: ahora se le oye. Una entrada corta se queda sin él.
+TEST(ia_inventa_con_tempo_tambien_donde_no_hay_bateria) {
+    const BeatPlan p = planFor("balada", 1), s = beat::skeleton(p), trap = beat::skeleton(planFor("trap de 1 minuto"));
+    const auto named = [](const BeatPlan& x) { return std::any_of(x.parts.begin(), x.parts.end(), [](const beat::PartPlan& q) { return q.name == "Pulso guía"; }); };
+    CHECK(named(s) && !named(trap));
+    if (const auto x = play(s, 34)) {
+        const musicai::Pulse q = musicai::pulse(*x, p.bpm, std::max(1, p.barTicks() / beat::kTicksPerBeat), true);
+        CHECK(q.ok && std::abs(q.bpm / p.bpm - 1) < 0.002);
+    }
+}
+
+// Lo que se pide sin acordes ni melodía tampoco los lleva en el esqueleto: si no, los pondría ella.
+TEST(ia_inventa_sin_acordes_donde_no_se_han_pedido) {
+    for (const char* const phrase : {"solo batería", "solo congas", "trap sin melodía", "solo bajo", "solo un 808 y batería"}) {
+        const BeatPlan p = planFor(phrase), s = beat::skeleton(p);
+        CHECK(!s.parts.empty() && !s.find(Part::Pad) && !s.find(Part::Chords) && !s.find(Part::Lead));
+        CHECK((s.find(Part::Bass) != nullptr) == (p.find(Part::Bass) != nullptr) && beat::hasNotes(s) == (p.find(Part::Bass) != nullptr));
+    }
+    CHECK(beat::hasNotes(planFor("dembow")));
+    // Y donde sí, la red los oye en todos los compases, también en un dembow, que no trae ni colchón ni acordes.
+    const BeatPlan p = planFor("dembow", 1);
+    CHECK(!p.find(Part::Pad) && !p.find(Part::Chords));
+    if (const auto x = play(beat::skeleton(p), 26)) CHECK(musicai::judgeFree(*x, p.bpm, p.key, compose::isMinorScale(p.scale), 4, true, {musicai::chordsOf(p), nullptr}).follows > 0.9);
 }
 
 TEST(ia_inventa_lo_que_se_le_pide) {
@@ -115,6 +145,18 @@ TEST(ia_inventa_lo_que_se_le_pide) {
         CHECK(has(c, "instrumental"));
         CHECK(!j["tags"].get<std::string>().empty() && has(j["tags"], "nstrumental"));
     }
+    // Lo que no se ha pedido no se nombra, y lo que se ha quitado se dice.
+    const auto told = [&](const char* phrase) { return musicai::freeOrder(planFor(phrase), "/x/forma.wav").caption; };
+    const std::string none = told("trap sin melodía"), drums = told("solo batería"), bass = told("solo bajo"), full = told("trap oscuro"), palms = told("solo guitarra y palmas"), congas = told("solo congas"),
+                      quiet = told("trap sin batería ni bajo"), piano = told("un bucle solo a piano");
+    CHECK(has(palms, "hand claps") && !has(palms, "drums that build") && has(palms, "Nothing else plays") && !has(palms, "beat") && !has(palms, "Extra detail"));
+    CHECK(has(congas, "congas") && !has(congas, "drums that build") && !has(congas, "melody opens"));
+    CHECK(has(quiet, "no drums") && !has(quiet, "low end") && !has(piano, "beat"));
+    CHECK(has(told("drill"), "UK drill") && !has(told("drill"), "An UK"));
+    CHECK(has(none, "no melody") && !has(none, "The melody opens") && !has(none, "catchy"));
+    CHECK(has(drums, "Nothing else plays: only drums") && !has(drums, "The melody opens") && !has(drums, "bass line"));
+    CHECK(!has(bass, "only ,") && has(bass, "Nothing plays but the bass"));
+    CHECK(has(full, "catchy") && !has(full, " no melody"));   // "piano melody" no cuenta
     // La base de siempre no cambia: toda la partitura, sin parar a medias.
     musicai::Order o = musicai::orderFor(planFor("trap"));
     o.base = "/x/base.wav", o.follow = true, o.seeds = {1};
@@ -232,6 +274,5 @@ TEST(ia_inventa_los_acordes_que_suenan) {
 TEST(ia_inventa_lo_que_se_guarda) {
     // Por defecto la inventa ella, y sola si hay tarjeta. Lo elegido en una versión que no conocía «La inventa ella» no la quita del medio.
     CHECK(Settings().musicFreedom == musicai::kInvented && Settings().musicAuto == -1);
-    CHECK(beat::isWholeAi("ia") && beat::isWholeAi("ia_suya") && !beat::isWholeAi("ia_bajo") && !beat::isWholeAi("lead"));
-    CHECK(beat::isAiPart("ia_suya"));
+    CHECK(beat::isWholeAi("ia") && !beat::isWholeAi("ia_bajo") && !beat::isWholeAi("lead") && beat::isAiPart("ia_bajo") && !beat::isAiPart("lead"));
 }

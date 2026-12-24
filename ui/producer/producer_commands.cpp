@@ -478,7 +478,7 @@ void App::producerCommands() {
             for (Effect& e : t.inserts)
                 if (e.type == FxType::Tune) e.params[fxp::TuneKey] = float(turn(int(std::lround(e.params[fxp::TuneKey]))));
         if (beat::BeatRequest q; beat::currentRequest(project_, q) && q.key >= 0) project_.beat.recipe = beat::requestToText(beat::inKey(q, turn(q.key)));
-        if (same) project_.beat.aiRecipe = project_.beat.recipe;
+        if (same) beat::aiMoved(project_, n);
         endEdit();
         return r = (n > 0 ? "Subida " : "Bajada ") + std::to_string(std::abs(n)) + (std::abs(n) == 1 ? " semitono" : " semitonos"), true;
     }});

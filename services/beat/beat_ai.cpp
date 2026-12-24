@@ -29,7 +29,7 @@ void each(Project& p, bool ai, F f) {
 
 }  // namespace
 
-bool isWholeAi(const std::string& part) { return part == "ia" || part == "ia_suya"; }
+bool isWholeAi(const std::string& part) { return part == "ia"; }
 bool isAiPart(const std::string& part) { return part.rfind("ia", 0) == 0 && (part.size() == 2 || part[2] == '_'); }
 
 bool hasAi(const Project& p) {
@@ -49,6 +49,12 @@ bool aiOld(const Project& p) {
 }
 
 void soundAi(Project& p, bool ai) {
+    // El tono de la cancion es el de la que suena. Si la persona ha puesto otro por su cuenta, no se toca.
+    if (BeatRequest r; !p.beat.aiKey.empty() && requestFromText(p.beat.recipe, r)) {
+        const BeatPlan plan = compose(r);
+        const std::string own = analysis::projectKeyName(plan.key, compose::isMinorScale(plan.scale));
+        if (p.key == (ai ? own : p.beat.aiKey)) p.key = ai ? p.beat.aiKey : own;
+    }
     std::vector<std::string> mine;
     each(p, true, [&](const std::string& part, Track& t) {
         t.mute = !ai;
@@ -102,9 +108,19 @@ void removeAi(Project& p) {
     for (const std::string& id : gone) edit::removeTrack(p, id);
     std::erase_if(p.beat.tracks, [](const auto& x) { return isAiPart(x.first); });
     p.beat.aiRecipe.clear();
+    p.beat.aiKey.clear();
+    p.beat.aiOwn = false;
 }
 
-bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error) {
+void aiMoved(Project& p, int semitones) {
+    p.beat.aiRecipe = p.beat.recipe;
+    int key = 0;
+    pitch::Scale scale = pitch::Scale::Minor;
+    if (p.beat.aiKey.empty() || !pitch::parseKey(p.beat.aiKey, key, scale)) return;
+    p.beat.aiKey = analysis::projectKeyName(((key + semitones) % 12 + 12) % 12, scale != pitch::Scale::Major);
+}
+
+bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error, const AiHow& how) {
     if (dst.beat.empty() || audio.empty()) {
         error = "No hay ninguna instrumental de SURGE en la canción a la que ponerle la versión de la IA.";
         return false;
@@ -154,6 +170,8 @@ bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error) 
     }
     p.beat.tracks.insert(p.beat.tracks.begin(), mine.begin(), mine.end());
     p.beat.aiRecipe = p.beat.recipe;
+    p.beat.aiKey = how.key;
+    p.beat.aiOwn = how.own;
     soundAi(p, true);
     dst = std::move(p);
     return true;

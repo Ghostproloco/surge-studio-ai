@@ -12,6 +12,7 @@
 #include "engine/timeline/clip_grid.h"
 #include "engine/timeline/edit_time.h"
 #include "engine/timeline/midi_edit.h"
+#include "services/beat/beat.h"
 #include "services/import/import_place.h"
 #include "services/import/import_plan.h"
 #include "services/export/join_clips.h"
@@ -296,7 +297,17 @@ static edit::Source sourceOf(const App& app, const Clip& c) {
     return {frames > 0 ? frames : c.offset + c.length, it != g_tempo.end() && import::sure(it->second) ? it->second.bpm : named, named > 0};
 }
 edit::Paces paces(const App& app) {
-    return edit::paces(app.project_, [&](const Clip& c) { return sourceOf(app, c); });
+    edit::Paces p = edit::paces(app.project_, [&](const Clip& c) { return sourceOf(app, c); });
+    // La que ha tocado la IA se hizo al tempo de la canción: va con ella, sin preguntar.
+    std::vector<std::string> unknown;
+    for (std::string& id : p.unknown) {
+        const int k = edit::trackIndexOfClip(app.project_, id);
+        const auto& beat = app.project_.beat.tracks;
+        const bool hers = k >= 0 && std::any_of(beat.begin(), beat.end(), [&](const auto& x) { return x.second == app.project_.tracks[size_t(k)].id && beat::isAiPart(x.first); });
+        (hers ? p.follow : unknown).push_back(std::move(id));
+    }
+    p.unknown = std::move(unknown);
+    return p;
 }
 void alignAlone(App& app) {
     Clip* one = nullptr;

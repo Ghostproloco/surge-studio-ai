@@ -236,6 +236,7 @@ private:
     // ---- language_music.cpp: instrumentales, canciones con letra, partes, componer, instrumentos ----
     bool whole();                                                // peticiones que no se pueden partir: enlaces y letras
     bool newMusic(Clause& c);
+    bool aiSwitch(Clause& c);                                    // "vuelve a la de la IA": la que ya hay, sin hacer otra
     bool styleAlone(Clause& c);                                  // "trap", sin que se haya preguntado
     bool fitVoice(Clause& c);                                    // "que la base dure lo mismo que la voz"
     bool aiMusic(Clause& c);                                     // "que suene de verdad", "tócala con la IA", "vuelve a la de SURGE"

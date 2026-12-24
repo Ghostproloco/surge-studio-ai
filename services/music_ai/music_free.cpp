@@ -297,6 +297,7 @@ std::shared_ptr<AudioBuffer> square(const AudioBuffer& a, const Pulse& p, double
     if (std::fabs(ratio - 1) * double(a.frames) / a.sampleRate > 0.002) {   // menos de 2 ms al final no se oye: no se toca
         ClipStretch s;
         s.ratio = ratio;
+        if (std::fabs(ratio - 1) < 0.003) s.mode = 2;   // tan poco se corrige como una cinta: el tono se mueve menos de 5 centesimas y no se toca nada mas
         x = stretch::renderClip(a, s, progress);
         if (!x) return nullptr;
     } else x = std::make_shared<AudioBuffer>(a);
@@ -357,7 +358,7 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
         if (const analysis::MixKey k = keyOf(a, v.pulse.bpm, from); k.ok) {
             v.heard = k.key, v.heardMinor = k.minor, v.heardSure = double(k.confidence);
             const int relative = (key + (minor ? 3 : 9)) % 12;
-            v.asAsked = k.confidence < 0.5f || (k.key == key && k.minor == minor) || (k.key == relative && k.minor != minor) || v.follows >= 0.5;
+            v.asAsked = k.confidence < 0.5f || (k.key == key && k.minor == minor) || (k.key == relative && k.minor != minor) || v.follows >= 0.4;
             if (!v.asAsked && asked.mix) {   // ¿y en la de SURGE, que esta en el suyo, que se oye?
                 const analysis::MixKey own = keyOf(*asked.mix, bpm, 0);
                 v.asAsked = own.ok && own.key == k.key && own.minor == k.minor;
@@ -372,7 +373,10 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
     std::nth_element(sorted.begin(), sorted.begin() + long(sorted.size() * 9 / 10), sorted.end());
     const double loud = sorted[sorted.size() * 9 / 10];
     double run = 0;
-    for (size_t i = size_t(1 / e.step); i + size_t(2 / e.step) < e.level.size(); ++i) {
+    size_t last = e.level.size() - std::min(e.level.size(), size_t(2 / e.step));
+    // A una cancion se le piden unos segundos de mas para que se apague: esa cola, y el ultimo compas, pueden ir callados.
+    if (const size_t n = asked.chords.size(); n > 1 && v.chords.size() + 1 < 2 * n) last = std::min(last, size_t((from + double(n - 1) * bar) / e.step));
+    for (size_t i = size_t(1 / e.step); i < last; ++i) {
         run = e.level[i] < loud - 35 ? run + e.step : 0;
         v.silence = std::max(v.silence, run);
     }
@@ -388,13 +392,15 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
 
     const Pulse& p = v.pulse;
     const double off = std::fabs(p.bpm / bpm - 1);
-    v.usable = p.ok && p.driftMs < 15 && off < 0.06 && v.silence < 2.5 && v.asAsked;
-    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0) + (key < 0 ? 25 : !v.asAsked ? 0 : v.follows >= 0 ? 10 + 15 * v.follows : 15 + 10 * v.heardSure) +
+    // Sin batería (un corrido con acordeón y metales) no se le oye el pulso. Pero si los acordes que se le dieron caen cada uno en su compás de principio a fin, va a tempo.
+    const bool held = !p.ok && guided && v.follows >= 0.6 && v.chords.size() >= 6;
+    v.usable = (held || (p.ok && p.driftMs < 15 && off < 0.06)) && v.silence < 2.5 && v.asAsked;
+    double points = (held ? 35 : 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0)) + (key < 0 ? 25 : !v.asAsked ? 0 : v.follows >= 0 ? 10 + 15 * v.follows : 15 + 10 * v.heardSure) +
                     15 * std::clamp((v.highsDb + 40) / 18, 0.0, 1.0) + 10 * std::clamp(p.oneSure / 2, 0.0, 1.0);
     points -= 300 * std::max(0.0, off - 0.02) + 10 * std::max(0.0, v.silence - 1) + (v.shift ? 6 : 0);
     v.score = int(std::lround(std::clamp(points, 0.0, 100.0)));
-    if (!p.ok) v.notes.push_back("Sin tempo claro");
-    else if (p.driftMs >= 15) v.notes.push_back("El tempo no es constante");
+    if (!p.ok && !held) v.notes.push_back("Sin tempo claro");
+    else if (p.ok && p.driftMs >= 15) v.notes.push_back("El tempo no es constante");
     if (v.silence >= 2.5) v.notes.push_back("Se calla a ratos");
     if (v.highsDb < -34) v.notes.push_back("Suena apagada");
     return v;

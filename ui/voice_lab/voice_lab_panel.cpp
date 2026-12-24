@@ -19,6 +19,7 @@
 #include "services/util/paths.h"
 #include "services/util/sysinfo.h"
 #include "ui/app.h"
+#include "ui/beat/beat_ui.h"
 #include "services/util/gpu_detect.h"
 #include "ui/components/widgets.h"
 #include "ui/mobile/phone.h"
@@ -60,7 +61,8 @@ void App::voiceAskCard() {
     voiceAskInstall("entrenar");
 }
 
-voice::ComputePrefs App::voiceCompute() const {
+voice::ComputePrefs App::voiceCompute() {
+    beatui::ai::makeWay(*this);
     voice::ComputePrefs c;
     c.device = settings_.voiceDevice;
     c.precision = settings_.voicePrecision;

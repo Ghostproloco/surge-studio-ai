@@ -9,7 +9,8 @@
   si suena bonita.
 - Sin tarjeta tarda minutos: unos 3 por cada medio minuto de música y versión.
 - Con «Libre» a veces se calla unos segundos o cambia un acorde: por eso se piden varias versiones y esas salen las últimas.
-- Al cambiar el tono de la instrumental, el audio de la IA no cambia: vuelven a sonar las pistas de SURGE y hay que pedírsela otra vez.
+- Al cambiar el tono, el audio de la IA sube o baja con la canción. Es el mismo audio: cuanto más se mueve, más se le nota. De menor a mayor, o al revés, no puede ir: la vuelve a tocar, si es ella quien las hace,
+  o suenan las pistas de SURGE. Las otras versiones que hubiera hecho («IA 2») son del tono de antes y dejan de salir en la lista: vuelven al deshacer.
 - «Cada familia en su pista» se ha probado poco; tocándolo todo junto suena más a grupo.
 - **Lo que inventa (1.17) está medido, no escuchado**: tempo, tono, partes, silencios y agudos, con trozos de medio minuto y con el procesador. Si gusta más que lo de SURGE lo tiene que decir quien lo oiga.
 - Cuando la inventa ella cambia algún acorde: en trozos de medio minuto coincidían entre la mitad y tres de cada cuatro compases, y en la única canción entera que se ha hecho, todos. SURGE sigue enseñando los que le pidió. Para poner encima una melodía hecha con esos acordes, usa «SURGE + IA».

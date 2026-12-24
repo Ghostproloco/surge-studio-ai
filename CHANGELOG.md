@@ -13,7 +13,14 @@ Las instrumentales las inventa la IA.
 - Si aún no está instalada, se guarda lo que has pedido y lo hace al terminar de instalarse.
 - **En una canción con letra, la IA también toca la música**, con las notas de SURGE, que son las de la melodía de la voz. En la ventana de la canción tienes «La música, tocada por la IA».
 - **«Sube un tono» sube también la de la IA.** Es la misma, más arriba o más abajo. Antes se callaba y volvían los instrumentos de SURGE. De menor a mayor no puede ir: entonces la vuelve a tocar.
-- Al asistente: «que la invente la IA», «hazla desde cero con la IA». Y si las hace la IA, «hazme un trap» también se la pide.
+- **No te pisa.** Si cuando acaba estás grabando, o has cambiado notas mientras la tocaba, no cambia la música: te avisa y la pones tú. Y si le pides otra cosa mientras trabaja («más oscura»), deja la que hacía
+  y se pone con la nueva.
+- **La tarjeta, de una en una.** Si pides que cante la voz mientras la IA toca, la IA se aparta y sigue después. Antes las dos se ponían a la vez y podían quedarse sin memoria.
+- «Que suene de verdad» toca la que tienes, con lo que hayas retocado; al lado, «Que invente otra» hace una nueva.
+- Al asistente: «que la IA me invente un trap», «que la invente la IA», «vuelve a la de la IA», «vuelve a la de SURGE». Y si las hace la IA, «hazme un trap» también se la pide.
+- «Crear» varias veces seguidas ya no se queda parado cuando hay seis ideas esperando a la IA: las nuevas van por delante.
+- Un bucle muy corto (2 compases a más de 192) ya no da error con la IA.
+- Al cerrar SURGE con la IA trabajando, pregunta antes.
 - Sin tarjeta, la red grande pide 1 GB de memoria en vez de 7, y la normal, menos todavía, sin perder calidad.
 - Las peticiones a la red van ahora en frases, como las que oyó al aprender, y no en una lista de palabras.
 

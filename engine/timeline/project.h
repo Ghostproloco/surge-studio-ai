@@ -292,8 +292,9 @@ struct BeatInfo {
     std::vector<std::pair<std::string, std::string>> tracks;  // parte ("bombo", "melodia"...) -> id de pista
     std::vector<std::string> busIds, markerIds;
     // La version de la IA de musica, si la hay (services/beat, putAi): sus pistas de audio van en 'tracks' con las partes "ia...". Aqui, que receta tocaba y
-    // que pistas de SURGE se callaron al ponerla.
-    std::string aiRecipe;
+    // que pistas de SURGE se callaron al ponerla, en que tono le ha salido, si no es el de la receta ("Gm"), y si la invento ella o toca las notas de SURGE.
+    std::string aiRecipe, aiKey;
+    bool aiOwn = false;
     std::vector<std::string> hushed;
     bool empty() const { return recipe.empty(); }
     bool operator==(const BeatInfo&) const = default;

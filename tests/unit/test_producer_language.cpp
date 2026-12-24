@@ -99,6 +99,7 @@ ProducerContext context(const std::string& name) {
         add("j6", "Colchón · Pad cálido", TrackRole::Instrumental, -14, true);
         add("j7", "Melodía · Campana de cristal", TrackRole::Instrumental, -15, true);
         add("j8", "Voz", TrackRole::LeadVocal, 0);
+        if (name == "Ja") add("j0", "IA · Instrumental", TrackRole::Instrumental, 0, false, true);   // y la que ha hecho la IA, callada
         c.selectedTrack = "j1";
     } else if (name[0] == 'G') {   // una canción desde la letra que canta quien la pide: con su voz, la instrumental y la melodía de guía
         add("g1", "Voz principal", TrackRole::LeadVocal, 0);
@@ -588,7 +589,7 @@ TEST(producer_la_ia_de_musica) {
         does("J", t, {"-: music_ai.play "});
     does("J", "tócala con la IA pero más fiel", {"-: music_ai.play fiel"});
     does("J", "que la IA la toque más libre", {"-: music_ai.play libre"});
-    for (const char* t : {"que la invente la IA", "que la IA la invente desde cero", "quiero que la haga la IA desde cero", "hazla de cero con la IA"}) does("J", t, {"-: music_ai.play inventada"});
+    for (const char* t : {"que la invente la IA", "que la IA la invente desde cero", "quiero que la haga la IA desde cero", "hazla de cero con la IA", "que la IA invente la música", "invéntate una con la IA", "que la IA haga otra distinta"}) does("J", t, {"-: music_ai.play inventada"});
     for (const char* t : {"quita la IA", "vuelve a la de SURGE", "prefiero los instrumentos de SURGE", "sin la IA"}) does("J", t, {"-: music_ai.switch surge"});
     // Lo que no va de la instrumental no se confunde con esto.
     for (const char* t : {"que la voz suene de verdad", "¿eres una IA?", "¿usas inteligencia artificial?", "exporta la canción"})
@@ -604,9 +605,21 @@ TEST(producer_la_ia_de_musica) {
     does("V", "hazme un reggaetón con la IA", {"-: beat.create hazme un reggaetón", "-: music_ai.play "});
     does("V", "hazme un trap triste a 140 >> que suene de verdad", {"-: beat.create hazme un trap triste a 140", "-: music_ai.play "});
     does("V", "quiero un drill agresivo, que suene de verdad", {"-: beat.create quiero un drill agresivo", "-: music_ai.play "});
-    // Sin instrumental de SURGE no hay qué tocar: se dice y se ofrece hacerla.
+    // En una canción vacía es lo más natural del mundo: con su estilo, y que la invente ella.
+    for (const char* t : {"que la IA me invente un trap", "hazme un trap inventado por la IA", "quiero un drill hecho por la IA", "una instrumental de drill hecha por la IA", "haz que la IA me invente un reggaetón", "ponme una base de reggaetón que la haga la IA"}) {
+        const Outcome o = talkWaiting("V", t);
+        if (o.steps.size() != 2) std::printf("  «%s» hace: %s\n", t, o.text().c_str());
+        CHECK(o.steps.size() == 2 && o.steps[0].find("beat.create") != std::string::npos && o.steps[0].find("IA") == std::string::npos && o.steps[1] == "-: music_ai.play inventada");
+    }
+    CHECK(talkWaiting("J", "hazme un reggaetón inventado por la IA").steps.size() == 2);
+    // Sin instrumental de SURGE no hay qué tocar: se dice y se pregunta de qué estilo la hace.
     const Outcome o = does("D", "que la toque la IA de música", {});
-    CHECK(o.reply.ask && o.reply.ask->options.size() == 1 && o.reply.ask->options[0].request == "hazme una instrumental");
+    CHECK(o.reply.ask && o.reply.ask->options.size() > 3 && o.reply.ask->options[0].request.find("con la ia") != std::string::npos);
+    // La que ya hizo la IA, callada debajo: volver a ella no es hacer otra, ni encender su pista encima de las de SURGE.
+    for (const char* t : {"vuelve a la de la IA", "pon la de la IA", "deja la de la IA", "que suene la de la IA", "ponme otra vez la de la IA", "quiero oír la de la IA", "prefiero la versión de la IA", "me quedo con la de la IA", "que suene la IA"}) does("Ja", t, {"-: music_ai.switch ia"});
+    does("Ja", "vuelve a la de SURGE", {"-: music_ai.switch surge"});
+    for (const char* t : {"sube la de la IA", "ponle reverb a la de la IA", "hazme otra versión de la IA"})
+        for (const std::string& x : talkWaiting("Ja", t).steps) CHECK(x.find("music_ai.switch") == std::string::npos);
 }
 
 TEST(producer_lo_dudoso_se_confirma) {

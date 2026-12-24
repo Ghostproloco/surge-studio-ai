@@ -277,7 +277,7 @@ const char* moodTold(Mood m) {
         default: return "";
     }
 }
-std::string article(const std::string& s) { return (std::strchr("aeiouAEIOU", s.empty() ? 'x' : s[0]) ? "an " : "a ") + s; }
+std::string article(const std::string& s) { return (std::strchr("aeiouAEIOU", s.empty() ? 'x' : s[0]) && s.rfind("UK", 0) != 0 ? "an " : "a ") + s; }
 std::string upper(std::string s) {
     if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = char(s[0] - 'a' + 'A');
     return s;
@@ -295,6 +295,21 @@ std::string sounds(const BeatPlan& p, Part part) {
 bool playsIn(const BeatPlan& p, Part part, size_t section) {
     const PartPlan* const x = p.find(part);
     return x && section < x->notes.size() && !x->notes[section].empty();
+}
+std::string list(const std::vector<std::string>& v);
+// Los golpes que suenan, si no son una batería: "congas and hand claps". Vacío si hay bombo, caja o platos.
+std::string handsOnly(const BeatPlan& p) {
+    std::vector<std::string> out;
+    for (const Part q : {Part::Kick, Part::Snare, Part::Hats, Part::Perc})
+        if (const PartPlan* const x = playing(p, q))
+            for (const auto& section : x->notes)
+                for (const beat::Note& n : section) {
+                    const Sound s = beat::pieceSound(n.pitch);
+                    const char* const name = s == Sound::Count ? "" : wanted(s);
+                    if (!*name && q != Part::Perc) return "";
+                    if (*name && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+                }
+    return list(out);
 }
 std::string list(const std::vector<std::string>& v) {
     std::string s;
@@ -317,19 +332,16 @@ std::string story(const BeatPlan& p) {
     if (r.year >= 1960) what += " in the style of the " + std::to_string(r.year / 10 * 10) + "s";
     s = upper(article(what));
     const std::string main = !lead.empty() ? lead : !arp.empty() ? arp : chords;
-    if (!main.empty()) s += " built around a catchy " + main + " melody that repeats as the main hook";
+    const bool tune = !lead.empty() || !arp.empty();
+    if (tune) s += " built around a catchy " + main + " melody that repeats as the main hook";
+    else if (!chords.empty()) s += " built on " + chords + " chords";
     std::vector<std::string> under;
     if (!chords.empty() && chords != main) under.push_back(chords + " chords");
     if (!arp.empty() && arp != main && arp != chords) under.push_back(article(arp) + " arpeggio");
     if (!under.empty()) s += " over " + list(under);
     s += ". ";
-    if (r.only && !drums) {   // "solo a piano": que no traiga a nadie mas
-        std::vector<std::string> who;
-        for (const std::string& t : {main, chords, arp, counter, pad})
-            if (!t.empty() && std::find(who.begin(), who.end(), t) == who.end()) who.push_back(t);
-        s += "Nothing else plays: only " + list(who) + ", with no drums" + (low ? ". " : " and no bass. ");
-    }
     // El ritmo y el grave.
+    const std::string hands = drums ? handsOnly(p) : std::string();
     std::string bass = g.low;
     if (low) {
         const std::string t = timbre(playing(p, Part::Bass)->preset);
@@ -337,23 +349,44 @@ std::string story(const BeatPlan& p) {
         if (t.find("808") != std::string::npos && t.find("sliding") == std::string::npos && (r.glide || r.genre == Genre::Trap || r.genre == Genre::Drill)) bass += " that slides between notes";
         if (t.find("sub bass") != std::string::npos) bass = "a deep, round sub-bass line";
     }
-    if (drums && *g.groove) s += upper(g.groove) + (low ? ", locked in with " + bass : "") + ". ";
+    std::vector<std::string> who;
+    for (const std::string& t : {main, chords, arp, counter, pad})
+        if (!t.empty() && std::find(who.begin(), who.end(), t) == who.end()) who.push_back(t);
+    if (r.only && !drums) {   // "solo a piano": que no traiga a nadie mas
+        s += who.empty() ? "Nothing plays but the bass. " : "Nothing else plays: only " + list(who) + ", with no drums" + (low ? ". " : " and no bass. ");
+    } else if (r.only && !who.empty()) {   // "solo guitarra y palmas"
+        if (low) who.push_back("bass");
+        who.push_back(hands.empty() ? "drums" : hands);
+        s += "Nothing else plays: only " + list(who) + ". ";
+    }
+    if (!hands.empty()) s += "The rhythm comes from " + hands + " alone, with no drum kit" + (low ? ", over " + bass : "") + ". ";
+    else if (drums) s += upper(*g.groove ? g.groove : "a light, simple drum beat") + (low ? ", locked in with " + bass : "") + ". ";
     else if (low) s += upper(bass) + " holds it together" + (r.only ? "" : ", with no drums") + ". ";
+    else if (!r.only) s += "There are no drums and no bass. ";
     std::vector<std::string> extra;
     for (const Sound x : r.want)
-        if (const char* const n = wanted(x); *n) extra.push_back(n);
+        if (const char* const n = wanted(x); *n && hands.find(n) == std::string::npos) extra.push_back(n);
     if (!extra.empty()) s += "Extra detail comes from " + list(extra) + ". ";
     std::vector<std::string> back;
     for (const std::string& t : {pad, counter})
         if (!t.empty() && t != main && t != chords && std::find(back.begin(), back.end(), t) == back.end()) back.push_back(t);
     if (!back.empty()) s += upper(back.size() > 1 || !*plural(back[0]) ? list(back) + " fill the background. " : article(back[0]) + " fills the background. ");
+    if (!tune && !(r.only && !drums))   // "sin melodía", "solo batería": que no la ponga ella
+        s += !chords.empty() || !pad.empty() ? "There is no lead melody. " : low ? "There is no melody and there are no chords, only the drums and the bass. " : "Nothing else plays: " + std::string(hands.empty() ? "only drums, " : "") + "no melody, no chords and no bass. ";
     // Como avanza.
     const bool intro = !p.sections.empty() && p.sections.front().kind == SectionKind::Intro, hook = std::any_of(p.sections.begin(), p.sections.end(), [](const auto& x) { return x.kind == SectionKind::Chorus; }) && p.sections.size() > 1;
-    if (r.loop || !intro) s += "The full beat plays from the first second" + std::string(hook ? ", and the hook hits with extra layers and energy. " : ". ");
-    else if (drums) s += "The melody opens the track alone before the full beat drops in" + std::string(hook ? ", and the hook hits with extra layers and energy. " : ". ");
+    if (!hands.empty()) s += r.loop || !intro ? "It plays in full from the first second. " : tune ? "The melody opens the track alone before the rhythm comes in. " : "It starts sparse and fills out. ";
+    else if (r.loop || !intro) s += (drums ? "The full beat plays from the first second" : "It plays in full from the first second") + std::string(hook ? ", and the hook hits with extra layers and energy. " : ". ");
+    else if (drums) {
+        const bool early = playsIn(p, Part::Kick, 0) || playsIn(p, Part::Snare, 0);   // la entrada ya lleva ritmo
+        s += (tune && !early ? "The melody opens the track alone before the full beat drops in" : early ? "A lighter intro comes first, then the full beat drops in" : "A sparse intro comes first, then the full beat drops in") +
+             std::string(hook ? ", and the hook hits with extra layers and energy. " : ". ");
+    }
     if (r.density <= -1) s += "The arrangement is minimal, with lots of space. ";
     if (r.density >= 1) s += "The arrangement is busy and detailed. ";
-    s += std::string("The production is ") + (r.only && !drums ? "intimate and natural, a close recording with a warm room sound" : g.mix) + (r.bright <= -1 ? ", with a warm, dark tone" : "") + ". Purely instrumental.";
+    std::string mix = g.mix;
+    if (const size_t i = mix.find(" and a "); !low && i != std::string::npos && mix.find("low end", i) != std::string::npos) mix.resize(i);   // sin bajo no hay graves de los que presumir
+    s += "The production is " + (r.only && !drums ? std::string("intimate and natural, a close recording with a warm room sound") : mix) + (r.bright <= -1 ? ", with a warm, dark tone" : "") + ". Purely instrumental.";
     return s;
 }
 

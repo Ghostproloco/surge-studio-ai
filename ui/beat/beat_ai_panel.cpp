@@ -5,6 +5,7 @@
 // Se instala aparte de las voces (ui/voice_lab), solo cuando la persona lo pide, y no manda nada a internet.
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstring>
 
@@ -30,6 +31,7 @@
 #include "ui/fx/fx.h"
 #include "ui/mobile/phone.h"
 #include "ui/platform/file_dialogs.h"
+#include "ui/song/song_ui.h"
 #include "ui/theme/theme.h"
 #include "ui/voice_lab/voice_ui.h"
 
@@ -51,7 +53,6 @@ const char* partOf(Stem s) {
     constexpr const char* k[] = {"ia", "ia_bateria", "ia_bajo", "ia_musica"};
     return k[size_t(s)];
 }
-constexpr const char* kHers = "ia_suya";   // la inventada: se guarda con otro nombre para saber cómo rehacerle un trozo
 std::string trackName(const std::string& part) {
     for (int k = 0; k < int(Stem::Count); ++k)
         if (part == partOf(Stem(k))) return std::string("IA · ") + (k ? musicai::stemName(Stem(k)) : "Instrumental");   // delante, lo que la distingue de las de SURGE
@@ -75,7 +76,22 @@ struct Turn {
     std::vector<AiTake> made;
     std::string error;
     double perSecond = 0;
+    size_t notes = 0;                                                      // lo que tocaban los instrumentos de SURGE al pedirla, y si había algo grabado
+    bool own = false;
 };
+
+// Huella de lo que tocan los instrumentos de SURGE: si cambia, alguien los ha retocado.
+size_t notesOf(const Project& p) {
+    size_t h = 14695981039346656037ull;
+    const auto mix = [&](int64_t v) { h = (h ^ size_t(v)) * 1099511628211ull; };
+    for (const auto& [part, id] : p.beat.tracks)
+        if (const Track* const t = beat::isAiPart(part) ? nullptr : p.findTrack(id))
+            for (const Clip& c : t->clips) {
+                mix(c.start), mix(c.length), mix(c.offset);
+                for (const MidiNote& n : c.notes) mix(n.start), mix(n.length), mix(n.pitch), mix(int64_t(n.velocity * 1000));
+            }
+    return h;
+}
 
 std::shared_ptr<AudioBuffer> render(const RenderGraph& g, int64_t from, int64_t frames, const std::atomic<bool>& cancel, const std::function<void(double)>& told) {
     ExportProgress ep;
@@ -116,12 +132,16 @@ void quietEnd(AudioBuffer& b, int64_t bars) {
 }
 
 // Lo que ha inventado, listo para la canción: a su tempo, con el primer compás en la muestra cero y al nivel de la mezcla de SURGE. Y lo que se le ha oído.
-musicai::FreeVerdict settle(const Turn& t, AudioBuffer& x, const AudioBuffer& mix, bool loop) {
-    const int beats = std::max(1, t.plan.barTicks() / beat::kTicksPerBeat), laps = loop ? 2 : 1;
-    const musicai::FreeVerdict v = musicai::judgeFree(x, t.plan.bpm, t.plan.key, compose::isMinorScale(t.plan.scale), beats, true, {musicai::chordsOf(t.plan), &mix});
+int beatsOf(const BeatPlan& p) { return std::max(1, p.barTicks() / beat::kTicksPerBeat); }
+musicai::FreeVerdict judged(const Turn& t, const AudioBuffer& x, const AudioBuffer& mix) {
+    return musicai::judgeFree(x, t.plan.bpm, beat::hasNotes(t.plan) ? t.plan.key : -1, compose::isMinorScale(t.plan.scale), beatsOf(t.plan), true, {musicai::chordsOf(t.plan), &mix});
+}
+musicai::FreeVerdict settle(const Turn& t, AudioBuffer& x, const AudioBuffer& mix, int laps) {
+    const bool loop = laps > 1;
+    const musicai::FreeVerdict v = judged(t, x, mix);
     if (v.pulse.ok)
-        if (const auto y = musicai::square(x, v.pulse, t.plan.bpm, beats, t.plan.bars() * laps, loop ? 0 : beat::kAiTail - 0.5)) x = std::move(*y);
-    toStereo(x, loop ? t.frames * 2 : t.frames);
+        if (const auto y = musicai::square(x, v.pulse, t.plan.bpm, beatsOf(t.plan), t.plan.bars() * laps, loop ? 0 : beat::kAiTail - 0.5)) x = std::move(*y);
+    toStereo(x, t.frames * laps);
     if (loop) musicai::loopOnce(x, t.frames);
     musicai::matchLevel(x, mix, 0.0);
     if (!loop) quietEnd(x, t.bars);
@@ -192,12 +212,13 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
     std::vector<uint32_t> seeds;
     for (int k = 0; k < t.ask.count; ++k) seeds.push_back((uint32_t(std::hash<std::string>{}(newId())) & 0x7FFFFFFFu) | 1u);
     const bool part = t.ask.from >= 0 && t.old, loop = t.plan.request.loop && !part;
+    const int laps = loop ? musicai::lapsFor(double(t.frames) / t.rate) : 1;
     std::vector<std::vector<musicai::Made>> made;
     double took = 0;
     for (size_t k = 0; k < parts.size(); ++k) {
         const auto& [stem, sound] = parts[k];
         if (part && !hers) musicai::matchLevel(*sound, *t.old, 0.0);   // lo nuevo sale al nivel de la base que se le da: que sea el de lo que hay alrededor
-        const AudioBufferPtr net = atRate(loop ? AudioBufferPtr(musicai::loopTwice(*sound)) : AudioBufferPtr(sound), kNetRate);
+        const AudioBufferPtr net = atRate(loop ? AudioBufferPtr(musicai::loopTwice(*sound, laps)) : AudioBufferPtr(sound), kNetRate);
         const fs::path file = in / (std::string(musicai::stemKey(stem)) + ".wav");
         std::string why;
         if (!net || !writeWav(file, *net, wo, why)) return fail("No se ha podido preparar la base: " + why);
@@ -210,7 +231,7 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
             o.strength = musicai::freedoms()[size_t(t.ask.freedom)].strength;
             o.follow = true;
         } else if (part) o.base.clear();   // un trozo de la suya se guía por lo que hay alrededor
-        o.seconds = double(t.frames) / t.rate * (loop ? 2 : 1);
+        o.seconds = double(t.frames) / t.rate * laps;
         if (part) {
             const fs::path had = in / "la_que_hay.wav";
             const AudioBufferPtr now = atRate(t.old, kNetRate);
@@ -230,7 +251,7 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
         made.push_back(got);
         if (r.result.contains("took") && r.result["took"].is_number()) took += r.result["took"].get<double>();
     }
-    t.perSecond = std::max(0.0, took - 15) / std::max(1.0, double(t.frames) / t.rate * (loop ? 2 : 1) * double(seeds.size() * parts.size()));
+    t.perSecond = std::max(0.0, took - 15) / std::max(1.0, double(t.frames) / t.rate * laps * double(seeds.size() * parts.size()));
 
     // Cada versión: al nivel de lo que sustituye, y por el máster de la canción para oírla como va a sonar.
     for (size_t n = 0; n < seeds.size(); ++n) {
@@ -246,19 +267,20 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
             const auto raw = decodeMedia(pathFromUtf8(made[k][n].path), t.rate, why);
             if (!raw || cancel.load()) return fail("No se puede leer lo que ha tocado la IA: " + why);
             musicai::FreeVerdict free;
-            if (hers && !part) free = settle(t, *raw, *mix, loop);
+            if (hers && !part) free = settle(t, *raw, *mix, laps);
             else {
-                toStereo(*raw, loop ? t.frames * 2 : t.frames);
+                if (hers) free = judged(t, *raw, *mix);   // con un trozo nuevo, se mira entera otra vez
+                toStereo(*raw, t.frames * laps);
                 if (loop) musicai::loopOnce(*raw, t.frames);
                 if (!part) musicai::matchLevel(*raw, parts[k].first == Stem::All ? *mix : *parts[k].second, 0.0);   // un trozo ya viene al nivel de lo demás
                 if (!part && !loop) quietEnd(*raw, t.bars);
             }
             if (hers) {
-                take.verdict.score = free.score, take.verdict.notes = free.notes;
+                take.verdict.score = free.score, take.verdict.notes = free.notes, take.good = free.usable;
                 if (!free.asAsked) take.key = analysis::projectKeyName(free.heard, free.heardMinor), take.verdict.notes.push_back("Suena en " + beat::keyText(free.heard, free.heardMinor ? pitch::Scale::Minor : pitch::Scale::Major) + ", y no en " + t.plan.keyText());
-                if (const std::string heard = chordsHeard(free, t.plan); !heard.empty()) take.verdict.notes.push_back("Acordes que suenan: " + heard);
+                if (const std::string heard = beat::hasNotes(t.plan) ? chordsHeard(free, t.plan) : std::string(); !heard.empty()) take.verdict.notes.push_back("Acordes que suenan: " + heard);
             }
-            const std::string name = hers ? kHers : partOf(parts[k].first);
+            const std::string name = partOf(parts[k].first);
             for (size_t c = 0; c < 2; ++c)
                 for (int64_t i = 0; i < std::min(t.frames, raw->frames); ++i) sum.channels[c][size_t(i)] += raw->channels[c][size_t(i)];
             const fs::path file = out / (t.title + " " + std::to_string(take.seed) + " " + name + ".wav");
@@ -363,7 +385,14 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
         source.bpm = t->plan.bpm;
     } else {
         BeatRequest now;
-        if (!app.hasProject_ || !beat::currentRequest(app.project_, now)) return next(app);
+        const bool here = app.hasProject_ && app.project_.id == ask.project;
+        if (!here || !beat::currentRequest(app.project_, now)) {   // se ha abierto otra, o se ha quitado mientras esperaba
+            m.song = AiState();
+            if (here) app.toast("La IA no la ha tocado: la instrumental ya no está en la canción.", kYellow, 8);
+            return next(app);
+        }
+        if (std::fabs(now.bpm - app.project_.bpm) > 0.01) now = beat::atTempo(now, app.project_.bpm);   // el tempo se puede haber cambiado arriba, a mano
+        t->notes = notesOf(app.project_), t->own = beatui::hasOwnMaterial(app.project_);
         state = &m.song;
         syncPluginStates(app);
         source = app.project_;
@@ -393,6 +422,7 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
     t->title = pathToUtf8(pathFromUtf8(sanitizeFileName(t->title)));
     *state = AiState();
     state->making = true;
+    state->freedom = ask.freedom;
     state->since = ImGui::GetTime();
     state->stage = "Preparando la base";
     m.busy = ask.idea;
@@ -405,7 +435,10 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
         ui.busy = -1;
         ui.prog.reset();
         AiState* const s = ask.idea ? (app.bt_->find(ask.idea) ? &app.bt_->find(ask.idea)->ai : nullptr) : &ui.song;
-        if (s) *s = AiState(), s->error = why == "Cancelado" ? "" : why;
+        const bool quiet = std::exchange(ui.quiet, false), back = std::exchange(ui.back, false) && why == "Cancelado" && s;
+        if (s) *s = AiState(), s->error = why == "Cancelado" ? "" : why, s->asked = back;
+        if (back) return void(ui.queue.insert(ui.queue.begin(), ask));   // se ha parado para que cante la voz: sigue la primera
+        if (quiet && why == "Cancelado") return next(app);
         if (!why.empty() && why != "Cancelado") app.toast("La IA no ha podido tocarla: " + why, kRed, 12);
         if (!why.empty() && ask.tell) app.producerSay(why == "Cancelado" ? "La IA no la ha tocado: se canceló." : "La IA no ha podido tocarla: " + why, why == "Cancelado" ? kYellow : kRed), app.producerMissed();
         next(app);
@@ -442,14 +475,38 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
                 return app.toast("«" + d->plan.title + "» ya " + (t->ask.freedom == musicai::kInvented ? "la ha hecho la IA: " : "está tocada por la IA: ") + best + ". Compárala con la de SURGE en su tarjeta.", kGreen, 9);
             }
             auto& ui = app.bt_->ai;
-            if (app.project_.id != t->projectId || app.project_.beat.recipe != t->recipe) return app.toast("La IA ya ha terminado, pero la instrumental ha cambiado mientras tocaba. Vuelve a pedírsela.", kYellow, 10);
+            if (app.project_.id != t->projectId || app.project_.beat.recipe != t->recipe) {
+                const char* const late = "La IA ya ha terminado, pero la instrumental ha cambiado mientras tocaba. Vuelve a pedírsela.";
+                if (t->ask.tell) app.producerSay(late, kYellow);
+                return app.toast(late, kYellow, 10);
+            }
             if (ui.songOf != songKey(app)) ui.songTakes.clear(), ui.songOf = songKey(app);
             ui.songTakes.insert(ui.songTakes.begin(), t->made.begin(), t->made.end());
             if (ui.songTakes.size() > kTakes) ui.songTakes.resize(kTakes);
+            // Lo que se esté haciendo en la canción manda: a media toma, o con notas cambiadas mientras tocaba, la música no se cambia sola.
+            const bool invented = t->ask.freedom == musicai::kInvented, own = beatui::hasOwnMaterial(app.project_);
+            const std::string why = app.rec_.active                                     ? "estás grabando"
+                                    : notesOf(app.project_) != t->notes                 ? "has cambiado notas mientras la tocaba"
+                                    : invented && own && !t->own                        ? "ya has puesto algo encima de la de SURGE"
+                                    : invented && own && !ui.songTakes[0].key.empty()   ? "ha salido en otro tono que lo que tienes grabado"
+                                                                                        : "";
+            if (!why.empty()) {
+                ui.songTake = -1;
+                const std::string text = "Ya está la de la IA. No la he puesto porque " + why + ".";
+                app.offer(text, {{"Ponerla", [&app, key = ui.songOf] {
+                    auto& now = app.bt_->ai;
+                    if (now.songOf == key && key == songKey(app) && !now.songTakes.empty() && beatui::ai::use(app, now.songTakes[0], "La versión de la IA")) now.songTake = 0;
+                    else app.toast("La instrumental ha cambiado: vuelve a pedírsela.", kYellow, 8);
+                }}, {"Seguir con esta", [] {}}}, kViolet, 60);
+                if (t->ask.tell) app.producerSay(text + " Está en «Crear una instrumental», en «Cambiar la que hay».", kText2);
+                return;
+            }
             ui.songTake = 0;
             if (!beatui::ai::use(app, ui.songTakes[0], t->ask.from >= 0 ? "Rehacer un trozo con la IA" : "Que suene de verdad")) return;
+            const AiTake& now = ui.songTakes[0];
             const std::string done = t->ask.from >= 0 ? "Rehecho «" + t->ask.part + "»: lo demás está igual. Si no te gusta, deshaz o pídele otro."
-                                     : t->ask.freedom == musicai::kInvented ? "Ya suena la que ha inventado la IA, a tu tempo y en tu tono. Las pistas de SURGE están debajo, calladas: dime «vuelve a la de SURGE» y suenan ellas."
+                                     : t->ask.freedom == musicai::kInvented ? "Ya suena la que ha inventado la IA" + std::string(now.good && now.key.empty() ? ", a tu tempo y en tu tono" : now.good ? ", a tu tempo" : "") + (now.good ? "." : ". Esta no ha salido fina: si no te convence, pide «Otra versión».") +
+                                                                                  " Las pistas de SURGE están debajo, calladas: dime «vuelve a la de SURGE» y suenan ellas."
                                                       : "Ya suena tocada por la IA. Las pistas de SURGE están debajo, calladas, con sus notas: dime «vuelve a la de SURGE» y suenan ellas.";
             app.toast(done, kGreen, 9);
             if (t->ask.tell) app.producerSay(done, kGreen);
@@ -457,9 +514,19 @@ void launch(App& app, const MusicAiUi::Ask& ask) {
     }, stop);
 }
 
+// Delante, lo de la canción; luego, las ideas de la última vez que se pulsó «Crear».
+void enqueue(App& app, const MusicAiUi::Ask& a) {
+    auto& q = app.bt_->ai.queue;
+    const auto turn = [&](const MusicAiUi::Ask& x) {
+        const BeatIdea* const d = x.idea ? app.bt_->find(x.idea) : nullptr;
+        return !x.idea ? INT_MAX : d ? d->batch : 0;
+    };
+    q.insert(std::find_if(q.begin(), q.end(), [&](const auto& x) { return turn(x) < turn(a); }), a);
+}
+
 void next(App& app) {
     auto& m = app.bt_->ai;
-    if (m.busy >= 0 || m.queue.empty()) return;
+    if (m.busy >= 0 || m.installing || m.queue.empty() || !beatui::ai::waitsFor(app).empty()) return;
     const MusicAiUi::Ask a = m.queue.front();
     m.queue.erase(m.queue.begin());
     launch(app, a);
@@ -488,7 +555,12 @@ void afterInstall(App& app, bool ok, const std::string& error) {
     m.error = error == "Cancelado" ? "" : error;
     if (!ok) return app.toast(error == "Cancelado" ? "Instalación cancelada. Lo que ya se había bajado se guarda para la próxima." : "No se ha podido instalar la IA de música: " + error, error == "Cancelado" ? kText2 : kRed, 12);
     app.toast("IA de música instalada.", kGreen, 7);
-    for (const auto& a : std::exchange(m.waiting, {})) m.queue.push_back(a);
+    for (const auto& a : std::exchange(m.waiting, {})) {
+        BeatIdea* const d = a.idea ? app.bt_->find(a.idea) : nullptr;
+        if (a.idea ? !d : a.project != app.project_.id) continue;   // esa idea se ha quitado, o hay otra canción abierta
+        (d ? d->ai : m.song).asked = true;
+        enqueue(app, a);
+    }
     if (!m.queue.empty()) app.openWindow(&app.showBeat_);
     next(app);
 }
@@ -539,8 +611,7 @@ void progressOf(App& app, const AiState& s) {
 
 // "IA 1 · A tempo; Mismos acordes"
 std::string verdictText(const AiTake& t) {
-    std::string s = t.freedom == musicai::kInvented ? std::to_string(t.verdict.score) + " puntos de 100: va a tempo, está en su tono y no se calla" : "Se parece a la base un " + std::to_string(t.verdict.score) + " %";
-    if (t.freedom == musicai::kInvented && (!t.key.empty() || t.verdict.score < 70)) s = std::to_string(t.verdict.score) + " puntos de 100";
+    std::string s = t.freedom == musicai::kInvented ? std::to_string(t.verdict.score) + " puntos de 100" + (t.good ? ": va a tempo, está en su tono y no se calla" : "") : "Se parece a la base un " + std::to_string(t.verdict.score) + " %";
     for (const std::string& n : t.verdict.notes) s += "\n" + n;
     return s + "\n" + musicai::freedoms()[size_t(t.freedom)].name + (t.model == "large" ? " · red grande" : "");
 }
@@ -606,7 +677,7 @@ void makerBox(App& app, const BeatRequest& asked) {
     if (Maker(who) == Maker::Surge || ready(app)) {
         std::string text = says[who];
         if (Maker(who) != Maker::Surge) {
-            if (const std::string key = app.bt_->text; m.timed != key) {
+            if (const std::string key = app.bt_->readText; m.timed != key) {   // la frase ya leída: 'asked' es de esa
                 m.timed = key;
                 m.length = asked.loop ? 2 * beat::compose(asked).seconds() : beat::compose(asked).seconds();
             }
@@ -644,24 +715,67 @@ std::string describe(App& app) {
     return card + ": va justa de memoria. Si no cabe, elige «Procesador».";
 }
 
-std::string turned(App& app, bool sounded, bool tell) {
-    if (!sounded || beat::aiSounds(app.project_)) return {};
+// Lo que se le ha pedido para la canción abierta y aún no está.
+static bool coming(const App& app) {
+    const auto& m = app.bt_->ai;
+    const auto mine = [&](const std::vector<MusicAiUi::Ask>& v) { return std::any_of(v.begin(), v.end(), [&](const auto& a) { return !a.idea && a.project == app.project_.id; }); };
+    return m.song.making || mine(m.queue) || mine(m.after);
+}
+bool hers(const App& app) { return (beat::hasAi(app.project_) && beat::aiSounds(app.project_)) || coming(app); }
+int forget(App& app) {
     auto& m = app.bt_->ai;
-    if (!alone(app) || !m.after.empty()) return " El audio de la IA no puede hacer ese cambio: suenan los instrumentos de SURGE.";
+    int way = -1;
+    for (auto* const list : {&m.queue, &m.after}) {
+        for (const auto& a : *list)
+            if (!a.idea) way = a.freedom;
+        std::erase_if(*list, [](const auto& a) { return !a.idea; });
+    }
+    if (m.song.making) way = m.song.freedom, m.quiet = true, m.back = false, m.song.cancel->store(true);
+    else m.song.asked = false;
+    return way;
+}
+std::string turned(App& app, bool was, int way, bool tell) {
+    if (!was || (way < 0 && beat::aiSounds(app.project_))) return {};
+    if (way < 0 && !alone(app)) return " El audio de la IA no puede hacer ese cambio: suenan los instrumentos de SURGE.";
     MusicAiUi::Ask a;
-    a.freedom = -1, a.count = app.project_.song.empty() ? 0 : 1, a.tell = tell;
-    m.after = {a};
-    return " El audio de la IA no puede hacer ese cambio: la vuelve a tocar.";
+    a.freedom = way, a.count = app.project_.song.empty() ? 0 : 1, a.tell = tell, a.project = app.project_.id;
+    app.bt_->ai.after = {a};
+    return way < 0 ? " El audio de la IA no puede hacer ese cambio: la vuelve a tocar." : " La IA la toca ya con el cambio.";
 }
 
-void play(App& app, int id, int freedom, int count, bool tell) {
+std::string waitsFor(const App& app) {
+    if (app.voiceTrainingNow() || !app.vt_.busy.empty()) return "acabe el entrenamiento de la voz";
+    if (app.bt_->ai.state.device != "cuda" || app.settings_.musicDevice == "cpu") return {};   // con el procesador caben las dos
+    if (app.sg_ && (app.sg_->stage == SongUi::Stage::Singing || app.sg_->stage == SongUi::Stage::Mixing)) return "acabe de cantar";
+    if (app.vl_.converting || app.vl_.trying) return "acabe de cambiar la voz";
+    return app.stems_.running ? "acabe de separar las pistas" : "";
+}
+void makeWay(App& app) {
+    auto& m = app.bt_->ai;
+    if (m.busy < 0 || !onCard(app)) return;
+    const BeatIdea* const d = m.busy ? app.bt_->find(m.busy) : nullptr;
+    const AiState* const s = m.busy ? (d ? &d->ai : nullptr) : &m.song;
+    if (!s || !s->making || s->cancel->load()) return;
+    m.back = true;
+    s->cancel->store(true);
+}
+
+// Con qué manera se toca la que hay en la canción, si no se dice. La que inventó ella la vuelve a inventar; la de SURGE, con lo que la persona haya retocado, se toca tal como está.
+static int wayOf(const App& app) {
+    if (app.project_.beat.aiOwn && beat::hasAi(app.project_)) return musicai::kInvented;
+    return app.settings_.musicFreedom == musicai::kInvented ? 1 : app.settings_.musicFreedom;
+}
+
+void play(App& app, int id, int freedom, int count, bool tell, bool alone) {
     if (!look(app)) return app.toast("La IA de música funciona en la app de PC, no en el navegador.", kYellow, 7);
     auto& bt = *app.bt_;
     MusicAiUi::Ask a;
     a.idea = id;
-    a.freedom = std::clamp(freedom < 0 ? app.settings_.musicFreedom : freedom, 0, int(musicai::freedoms().size()) - 1);
+    a.project = app.project_.id;
+    a.alone = alone;
+    a.freedom = std::clamp(freedom >= 0 ? freedom : id || bt.changing ? app.settings_.musicFreedom : wayOf(app), 0, int(musicai::freedoms().size()) - 1);
     // La melodía de una canción con letra se escribió sobre los acordes de SURGE: si no se pide otra cosa, la IA toca esos.
-    if (freedom < 0 && a.freedom == musicai::kInvented && !id && !app.project_.song.recipe.empty()) a.freedom = 1;
+    if (freedom < 0 && bt.changing && a.freedom == musicai::kInvented && !id && !app.project_.song.recipe.empty()) a.freedom = 1;
     a.count = std::clamp(count <= 0 ? app.settings_.musicCount : count, 1, 4);
     a.stems = app.settings_.musicStems;
     a.tell = tell;
@@ -671,21 +785,25 @@ void play(App& app, int id, int freedom, int count, bool tell) {
     }
     AiState* const s = id ? (bt.find(id) ? &bt.find(id)->ai : nullptr) : &bt.ai.song;
     if (!s || s->making || s->asked) return;
-    if (app.voiceTrainingNow()) {   // las dos cosas a la vez no caben en la tarjeta
-        const char* const why = "Se está entrenando una voz y usa toda la tarjeta. Pausa el entrenamiento, o pídesela cuando acabe.";
-        if (tell) app.producerSay(why, kYellow), app.producerMissed();
-        return app.toast(why, kYellow, 9);
-    }
     if (!ready(app)) {   // se guarda lo pedido, y se hace en cuanto esté instalada
-        std::erase_if(bt.ai.waiting, [&](const auto& x) { return x.idea == a.idea; });
-        bt.ai.waiting.push_back(a);
+        auto& m = bt.ai;
+        std::erase_if(m.waiting, [&](const auto& x) { return x.idea == a.idea; });
+        m.waiting.push_back(a);
         if (tell) app.producerSay("Para eso falta instalar la IA de música. En su ventana dice qué se baja y si tu equipo va a ir bien; al terminar, la toca sola.", kYellow);
-        if (!app.showMusicAi_ && !bt.ai.installing) app.openWindow(&app.showMusicAi_);
-        return;
+        if (m.installing || app.showMusicAi_) return;
+        if (!alone) return app.openWindow(&app.showMusicAi_);
+        if (std::exchange(m.offered, true)) return;   // sin haberla pedido, se ofrece una vez y sin quitarle el teclado a nadie
+        const double size = musicai::findModel(m.large ? "large" : "normal")->gigabytes + musicai::kPackagesGb[m.cuda == 1 ? 1 : 0];
+        return app.offer("Para que la haga la IA falta instalarla: una vez, " + gb(size, 0) + ".", {{"Instalarla", [&app] { app.openWindow(&app.showMusicAi_); }}, {"Ahora no, que las haga SURGE", [&app] { setMaker(app, Maker::Surge); }}}, kViolet, 30);
     }
     s->asked = true;
     s->error.clear();
-    if (tell) {
+    const std::string wait = waitsFor(app);   // la tarjeta, de una en una
+    if (!wait.empty()) {
+        const std::string text = "La IA se pone en cuanto " + wait + ".";
+        if (tell) app.producerSay(text + " Te aviso aquí.", kText2);
+        else if (!alone) app.toast(text, kText2, 8);
+    } else if (tell) {
         BeatRequest now;
         musicai::Order o;
         if (beat::currentRequest(app.project_, now)) o = musicai::orderFor(beat::compose(now));
@@ -693,21 +811,25 @@ void play(App& app, int id, int freedom, int count, bool tell) {
         if (now.loop) o.seconds *= 2;
         app.producerSay("La IA la está tocando. Tardará " + about(musicai::estimate(o, onCard(app), app.settings_.musicPerSecond) * (a.stems ? 3 : 1)) + ". Sigue con lo tuyo: te aviso aquí.", kText2);
     }
-    bt.ai.queue.push_back(a);
+    enqueue(app, a);
     next(app);
 }
 
 void replay(App& app, double from, double to, const std::string& name) {
     auto& m = app.bt_->ai;
     if (!ready(app) || m.song.making || m.song.asked || to <= from) return;
+    for (const auto& [part, id] : app.project_.beat.tracks)
+        if (const Track* const t = beat::isAiPart(part) ? app.project_.findTrack(id) : nullptr; t && t->clips.size() == 1 && !app.pool_.get(t->clips[0].mediaId))
+            return app.toast("El audio de la IA se está preparando. Vuelve a pedirlo en unos segundos.", kYellow, 7);   // se acaba de cambiar de tempo o de tono
     MusicAiUi::Ask a;
     a.count = 1;
-    a.freedom = std::min(app.settings_.musicFreedom, musicai::kInvented - 1);
-    for (const auto& [part, id] : app.project_.beat.tracks)
-        if (part == kHers) a.freedom = musicai::kInvented;   // la inventó ella: el trozo, también
+    a.freedom = wayOf(app);   // como la que suena, que la manera no cambie a mitad de canción
+    a.project = app.project_.id;
+    if (a.freedom != musicai::kInvented && m.songOf == songKey(app) && m.songTake >= 0 && m.songTake < int(m.songTakes.size())) a.freedom = m.songTakes[size_t(m.songTake)].freedom;
     a.from = from, a.to = to, a.part = name;
     m.song.asked = true;
-    m.queue.push_back(a);
+    if (const std::string wait = waitsFor(app); !wait.empty()) app.toast("La IA se pone en cuanto " + wait + ".", kText2, 8);
+    enqueue(app, a);
     next(app);
 }
 
@@ -733,12 +855,12 @@ bool use(App& app, const AiTake& t, const std::string& label) {
         media.push_back(m);
     }
     Project copy = app.project_;
-    if (!beat::putAi(copy, audio, error)) return app.toast(error, kRed, 9), false;
+    // El autotune y el asistente tienen que ir en el tono que suena. Con algo grabado, el de la canción es el de lo grabado.
+    const std::string key = beatui::hasOwnMaterial(app.project_) ? std::string() : t.key;
+    if (!beat::putAi(copy, audio, error, {key, t.freedom == musicai::kInvented})) return app.toast(error, kRed, 9), false;
     for (const auto& m : media) app.pool_.add(m);
-    if (!t.key.empty() && !beatui::hasOwnMaterial(app.project_)) {   // el autotune y el asistente tienen que ir en el tono que suena
-        copy.key = t.key;
-        app.toast("Esta ha salido en otro tono, y se lo he puesto a la canción: " + t.key + ".", kText2, 9);
-    }
+    if (!key.empty()) app.toast("Esta ha salido en otro tono, y se lo he puesto a la canción: " + key + ".", kText2, 9);
+    else if (!t.key.empty()) app.toast("Esta ha salido en " + t.key + ", y lo que tienes puesto va en " + (copy.key.empty() ? std::string("otro tono") : copy.key) + ": juntas pueden desafinar. Prueba otra versión.", kYellow, 10);
     app.beginEdit(label);
     app.project_ = std::move(copy);
     app.endEdit();
@@ -758,20 +880,28 @@ float rowHeight(App& app, const BeatIdea& d) {
     return 40 * app.uiScale();
 }
 
+static std::string queued(const App& app) {
+    const std::string wait = waitsFor(app);
+    return wait.empty() ? "En cola para la IA..." : "La IA se pone en cuanto " + wait + ".";
+}
+
 void row(App& app, BeatIdea& d, float width) {
     const float s = app.uiScale(), h = 30 * s, x0 = ImGui::GetCursorScreenPos().x, y = ImGui::GetCursorScreenPos().y;
     look(app);
-    if (d.ai.making || d.ai.asked) {
+    auto& waiting = app.bt_->ai.waiting;
+    const bool saved = app.bt_->ai.installing && std::any_of(waiting.begin(), waiting.end(), [&](const auto& a) { return a.idea == d.id; });
+    if (d.ai.making || d.ai.asked || saved) {
         const float bw = h;
         ImGui::BeginChild("##ia", ImVec2(width - bw - 8 * s, h + 6 * s), 0, ImGuiWindowFlags_NoScrollbar);
         if (d.ai.making) progressOf(app, d.ai);
-        else ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("En cola para la IA...");
+        else ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("%s", saved ? "La hace en cuanto se instale." : queued(app).c_str());
         ImGui::EndChild();
         ImGui::SameLine(0, 8 * s);
         if (iconButton("parar", Icon::Cross, bw, false, false, "Que no la toque")) {
             d.ai.cancel->store(true);
             if (!d.ai.making) {
                 std::erase_if(app.bt_->ai.queue, [&](const auto& a) { return a.idea == d.id; });
+                std::erase_if(waiting, [&](const auto& a) { return a.idea == d.id; });
                 d.ai.asked = false;
             }
         }
@@ -842,7 +972,7 @@ std::function<void()> songBox(App& app, bool song) {
     std::function<void()> act;
     if (m.song.making || m.song.asked) {
         if (m.song.making) progressOf(app, m.song);
-        else ImGui::TextDisabled("En cola para la IA...");
+        else ImGui::TextDisabled("%s", queued(app).c_str());
         if (ImGui::Button("Cancelar##ia")) {
             m.song.cancel->store(true);
             if (!m.song.making) std::erase_if(m.queue, [](const auto& a) { return a.idea == 0; }), m.song.asked = false;
@@ -850,11 +980,28 @@ std::function<void()> songBox(App& app, bool song) {
         ImGui::Spacing();
         return act;
     }
+    const auto versions = [&] {   // las que ha hecho para esta: se elige cuál suena
+        if (m.songOf != songKey(app) || m.songTakes.empty() || (m.songTakes.size() == 1 && m.songTake == 0 && beat::hasAi(p))) return;
+        for (size_t k = 0; k < m.songTakes.size(); ++k) {
+            const std::string name = "IA " + std::to_string(k + 1);
+            if (k) flow(chipWidth(name.c_str(), s), 6 * s);
+            if (chip(name.c_str(), m.songTake == int(k) && beat::hasAi(p), kViolet, s, verdictText(m.songTakes[k]).c_str()) && (m.songTake != int(k) || !beat::hasAi(p))) act = [&app, k] {
+                auto& ui = app.bt_->ai;
+                if (k < ui.songTakes.size() && use(app, ui.songTakes[k], "Elegir otra versión de la IA")) ui.songTake = int(k);
+            };
+        }
+    };
     if (!beat::hasAi(p)) {
         if (primaryButton("Que suene de verdad", ImVec2(190 * s, 34 * s))) act = [&app] { play(app, 0); };
         ImGui::SetItemTooltip("La IA de música la vuelve a tocar con sonido de producción, tal como la tienes ahora, con lo que hayas retocado.\nTus pistas se quedan debajo, calladas.");
         ImGui::SameLine(0, 10 * s);
+        if (p.song.recipe.empty()) {   // con letra no: la melodía de la voz va con las notas de esta
+            if (sideButton("Que invente otra")) act = [&app] { play(app, 0, musicai::kInvented); };
+            ImGui::SetItemTooltip("La IA hace una suya con este tempo, este tono y estas partes: otra melodía, otro bajo y otros instrumentos.\nTus pistas se quedan debajo, calladas.");
+            ImGui::SameLine(0, 10 * s);
+        }
         if (sideButton("Cómo la toca...")) app.openWindow(&app.showMusicAi_);
+        versions();
         ImGui::Spacing();
         return act;
     }
@@ -876,16 +1023,7 @@ std::function<void()> songBox(App& app, bool song) {
         app.endEdit();
     };
     if (old) voiceui::note(kYellow, "Has cambiado la instrumental después: la IA toca la de antes.");
-    if (m.songOf == songKey(app) && m.songTakes.size() > 1) {
-        for (size_t k = 0; k < m.songTakes.size(); ++k) {
-            const std::string name = "IA " + std::to_string(k + 1);
-            if (k) flow(chipWidth(name.c_str(), s), 6 * s);
-            if (chip(name.c_str(), m.songTake == int(k), kViolet, s, verdictText(m.songTakes[k]).c_str()) && m.songTake != int(k)) act = [&app, k] {
-                auto& ui = app.bt_->ai;
-                if (k < ui.songTakes.size() && use(app, ui.songTakes[k], "Elegir otra versión de la IA")) ui.songTake = int(k);
-            };
-        }
-    }
+    versions();
     // Un trozo: solo si su audio está entero y en su sitio.
     int whole = 0, pieces = 0;
     for (const auto& [part, id] : p.beat.tracks)
@@ -906,13 +1044,31 @@ std::function<void()> songBox(App& app, bool song) {
 }
 
 void tick(App& app) {
-    if (auto& m = app.bt_->ai; !m.after.empty() && !app.bt_->changing) {
+    auto& m = app.bt_->ai;
+    if (m.seen != app.project_.id) {   // hay otra canción abierta: lo pedido para la de antes ya no vale
+        m.seen = app.project_.id;
+        for (auto* const list : {&m.queue, &m.after, &m.waiting}) std::erase_if(*list, [&](const auto& a) { return !a.idea && a.project != app.project_.id; });
+        if (m.song.making) m.quiet = true, m.back = false, m.song.cancel->store(true);
+        else m.song = AiState(), m.song.asked = std::any_of(m.queue.begin(), m.queue.end(), [](const auto& a) { return !a.idea; });
+    }
+    // Una canción con letra: en cuanto acaba de cantar, o si al final no canta, la IA se pone con su música. Si ya la ha tocado, no.
+    if (auto* const sg = app.sg_.get(); sg && !sg->band.empty() && sg->stage == SongUi::Stage::Idle && sg->queue.empty()) {
+        const bool sure = std::exchange(sg->bandSure, false);
+        const std::string of = std::exchange(sg->band, {});
+        const bool done = beat::aiSounds(app.project_) && !beat::aiOld(app.project_);
+        if (of == app.project_.id && (alone(app) || sure) && !done && !coming(app)) {
+            MusicAiUi::Ask a;
+            a.freedom = -1, a.count = 1, a.alone = !sure, a.project = of;   // con una basta: se puede pedir otra
+            m.after = {a};
+        }
+    }
+    if (!m.after.empty() && !app.bt_->changing && !m.song.making) {
         BeatRequest now;
         const MusicAiUi::Ask a = m.after.front();
         m.after.clear();
-        if (app.hasProject_ && beat::currentRequest(app.project_, now)) play(app, 0, a.freedom, a.count, a.tell);
+        if (app.hasProject_ && app.project_.id == a.project && beat::currentRequest(app.project_, now)) play(app, 0, a.freedom, a.count, a.tell, a.alone);
     }
-    if (!app.bt_->ai.queue.empty() && app.bt_->ai.busy < 0 && !app.bt_->ai.installing) next(app);
+    if (!m.queue.empty()) next(app);
 }
 
 void window(App& app) {
@@ -1001,7 +1157,13 @@ void window(App& app) {
         checkPython(app);
         if (m.state.outdated) voiceui::status(false, kYellow, "La que hay es de otra versión de SURGE: hay que actualizarla. La red ya bajada se aprovecha.");
         voiceui::status(m.cuda == 1 && (m.cardGb > 5.5 || m.cardGb < 0.5), kYellow, describe(app));
-        if (m.pythonChecked && !voiceui::needs(m.python, m.pythonChecked)) return ImGui::End();
+        const auto later = [&] {
+            if (sideButton("Ahora no, que las haga SURGE")) setMaker(app, Maker::Surge), app.showMusicAi_ = false;
+        };
+        if (m.pythonChecked && !voiceui::needs(m.python, m.pythonChecked)) {
+            if (!m.waiting.empty() || maker(app) != Maker::Surge) later();
+            return ImGui::End();
+        }
         voiceui::title("Qué se baja");
         if ((m.cuda == 1 && m.cardGb > 9) || m.large) {
             int big = m.large ? 1 : 0;
@@ -1032,7 +1194,7 @@ void window(App& app) {
         if (!m.pythonChecked) ImGui::SameLine(), ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("Buscando Python...");
         else if (!m.waiting.empty() || maker(app) != Maker::Surge) {
             ImGui::SameLine(0, 10 * s);
-            if (sideButton("Ahora no, que las haga SURGE")) setMaker(app, Maker::Surge), app.showMusicAi_ = false;
+            later();
         }
     }
     if (!m.error.empty()) {

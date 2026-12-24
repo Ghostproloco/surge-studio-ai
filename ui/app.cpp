@@ -360,7 +360,7 @@ void App::settle() {
 
 bool App::requestQuit() {
     settle();
-    if ((export_.running || export_.waiting || zipping_ || songui::busy(*sg_)) && !exportQuit_) {
+    if ((export_.running || export_.waiting || zipping_ || songui::busy(*sg_) || beatui::ai::busy(*this)) && !exportQuit_) {
         askExportQuit_ = true;
         return false;
     }

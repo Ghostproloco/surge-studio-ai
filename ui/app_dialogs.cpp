@@ -21,6 +21,7 @@
 #include "services/util/sysinfo.h"
 #include "services/projects/templates.h"
 #include "ui/app.h"
+#include "ui/beat/beat_ui.h"
 #include "ui/command_search.h"
 #include "ui/components/widgets.h"
 #include "ui/mobile/phone.h"
@@ -2389,15 +2390,17 @@ void App::drawQuitConfirm() {
     if (std::exchange(askExportQuit_, false)) ImGui::OpenPopup("Todavía no ha acabado");
     centreNext(460);
     if (ImGui::BeginPopupModal("Todavía no ha acabado", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        const bool singing = songui::busy(*sg_), music = beatui::ai::busy(*this);
         ImGui::TextWrapped("%s", zipping_ ? "Se está haciendo el ZIP de la canción. Si sales ahora, no se termina." : export_.running ? "Se está exportando la canción. Si sales ahora, el archivo no se termina."
-                                                    : "Está cantando la canción. Si sales ahora, lo que lleva cantado se pierde y habrá que pedírselo otra vez.");
-        const bool singing = songui::busy(*sg_);
+                                 : singing || !music ? "Está cantando la canción. Si sales ahora, lo que lleva cantado se pierde y habrá que pedírselo otra vez."
+                                 : bt_->ai.installing ? "Se está instalando la IA de música. Si sales ahora, la próxima vez sigue por donde iba."
+                                                      : "La IA de música está tocando. Si sales ahora, esa versión se pierde y habrá que pedírsela otra vez.");
         double f = export_.running && export_.progress ? export_.progress->fraction.load() : 0;
         if (!export_.running)
             for (const auto& j : jobs_.active()) f = std::max(j.progress, 0.0);
         ImGui::ProgressBar(float(f), ImVec2(-1, 0));
         ImGui::Spacing();
-        if (primaryButton("Esperar", ImVec2(130 * s, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (!export_.running && !zipping_ && !singing)) ImGui::CloseCurrentPopup();
+        if (primaryButton("Esperar", ImVec2(130 * s, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (!export_.running && !zipping_ && !singing && !music)) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
         if (sideButton("Salir sin esperar", 170 * s)) {
             exportQuit_ = true;

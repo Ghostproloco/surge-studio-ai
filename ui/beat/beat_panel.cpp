@@ -246,7 +246,7 @@ void start(App& app, BeatIdea& d) {
             x->heard = b->heard;
             x->wave = b->wave;
             x->state = b->build.ok ? State::Ready : State::Failed;
-            if (b->build.ok && beatui::ai::maker(app) != beatui::ai::Maker::Surge) beatui::ai::play(app, id);
+            if (b->build.ok && beatui::ai::maker(app) != beatui::ai::Maker::Surge) beatui::ai::play(app, id, -1, 0, false, true);
         }
         next(app);
     }, [&app, id](const std::string& why) {
@@ -266,6 +266,7 @@ void next(App& app) {
 BeatIdea ideaOf(BeatUi& bt, const BeatRequest& r, bool toSong) {
     BeatIdea d;
     d.id = bt.nextId++;
+    d.batch = bt.batch;
     d.request = r;
     d.plan = beat::compose(r);
     if (const int n = ++bt.named[d.plan.title]; n > 1) d.plan.title += " " + std::to_string(n);  // dos ideas no se llaman igual
@@ -280,12 +281,14 @@ bool inSong(const App& app, const BeatIdea& d) {
     return app.hasProject_ && d.build && currentRequest(app.project_, now) && now == d.build->plan.request;
 }
 
-// Quita las más viejas que sobran. La que suena y las que se están haciendo no se tocan.
-void trim(App& app) {
+// Quita las más viejas que sobran. La que suena, las que se están haciendo y las 'fresh' primeras, que se acaban de pedir, no se tocan.
+void trim(App& app, size_t fresh = 0) {
     auto& ideas = app.bt_->ideas;
-    for (size_t k = ideas.size(); k-- > 0 && ideas.size() > kMaxIdeas;) {
-        if (ideas[k].state == State::Making || ideas[k].ai.making || ideas[k].ai.asked || app.previewPath_ == beatui::tagOf(ideas[k])) continue;
+    for (size_t k = ideas.size(); k-- > fresh && ideas.size() > kMaxIdeas;) {
+        if (ideas[k].state == State::Making || ideas[k].ai.making || app.previewPath_ == beatui::tagOf(ideas[k])) continue;
+        if (ideas[k].ai.asked) std::erase_if(app.bt_->ai.queue, [&](const auto& a) { return a.idea == ideas[k].id; });   // la IA aún no ha empezado con ella
         BeatIdea old = ideas[k];
+        old.ai = AiState();
         const bool keep = old.state == State::Ready && !inSong(app, old);
         ideas.erase(ideas.begin() + long(k));
         if (!keep) continue;
@@ -561,6 +564,7 @@ void create(App& app) {
         if (!bt.atCursor && forVoice(app)) sizeForVoice(app, r);
     }
     std::vector<BeatIdea> fresh;
+    ++bt.batch;
     for (const BeatRequest& x : proposals(r, std::clamp(q.count > 1 ? q.count : bt.count, 1, 3))) fresh.push_back(ideaOf(bt, x, toSong));
     // Los barridos y el ambiente no son una instrumental.
     const auto sounds = [](const BeatPlan& p) { return std::any_of(p.parts.begin(), p.parts.end(), [](const PartPlan& x) { return x.part != Part::Fx && x.part != Part::Ambience; }); };
@@ -570,7 +574,7 @@ void create(App& app) {
     std::erase_if(bt.ideas, [](const BeatIdea& d) { return d.state == State::Waiting || d.state == State::Failed; });
     bt.ideas.insert(bt.ideas.begin(), fresh.begin(), fresh.end());
     bt.face = 1;
-    trim(app);
+    trim(app, fresh.size());
     next(app);
 }
 
@@ -579,9 +583,11 @@ void another(App& app, int id) {
     const BeatIdea* const d = bt.find(id);
     if (!d) return;
     const ParsedRequest q = parseRequest("otra parecida", &d->request, nextSeed(bt));
+    ++bt.batch;
     const BeatIdea fresh = ideaOf(bt, q.request, d->toSong);
-    bt.ideas.insert(bt.ideas.begin() + (d - bt.ideas.data()), fresh);
-    trim(app);
+    const size_t at = size_t(d - bt.ideas.data());
+    bt.ideas.insert(bt.ideas.begin() + long(at), fresh);
+    trim(app, at + 1);
     next(app);
 }
 
@@ -663,7 +669,7 @@ void useIdea(App& app, int id) {
     if (!app.hasProject_) app.newUntitledProject();
     if (!app.project_.song.empty()) {   // la canción se queda con su letra y su forma, y cambia de música
         app.openSong();
-        return songui::changeMusic(app, d->request);
+        return songui::changeMusic(app, d->request, d->take >= 0 && d->take < int(d->takes.size()));
     }
     ApplyOptions o;
     o.at = bt.atCursor && hasOwnMaterial(app.project_) ? app.engine_.position() : 0;  // sin nada grabado, la casilla ni se ve
@@ -1499,13 +1505,14 @@ void order(App& app, const std::string& text, bool tell) {
         if (same && ao.back.empty()) {   // solo cambia el tempo o el tono, o nada: no hay que volver a hacerla
             const bool any = along.bpm > 0 || along.key >= 0;
             if (any) {
-                const bool sounded = beat::aiSounds(P);
+                const bool hers = ai::hers(app);
+                const int way = ai::forget(app);
                 const double k = along.bpm > 0 ? P.bpm / along.bpm : 1;
                 app.beginEdit(along.key < 0 ? "Tempo de la instrumental" : along.bpm > 0 ? "Tempo y tono de la instrumental" : "Tono de la instrumental");
                 if (along.bpm > 0) faster(app, along.bpm);
                 if (along.key >= 0) beat::rekey(P, along.key, along.mode, along.by, &app.pool_);
                 app.endEdit();
-                moved += ai::turned(app, sounded, tell);
+                moved += ai::turned(app, hers, way, tell);
                 if (along.bpm > 0) app.seek(std::llround(double(app.engine_.position()) * k));
                 app.backupSoon();
             }
@@ -1537,17 +1544,27 @@ void order(App& app, const std::string& text, bool tell) {
     working(bt, has ? "Cambiando la instrumental" : "Creando la instrumental");
     const auto cancel = bt.changeCancel;
     const std::string projectId = P.id;
-    const bool fresh = q.kind != RequestKind::Change, hers = beat::hasAi(P) && beat::aiSounds(P);
+    // También es cosa de la IA si aún la está tocando: lo que lleva hecho es de la de antes, y se pone con la nueva.
+    const bool fresh = q.kind != RequestKind::Change, hers = ai::hers(app);
+    const int way = ai::forget(app);
+    const auto resume = [&app, way, tell, projectId] {   // el cambio no ha salido: sigue con la que había
+        if (way < 0 || app.project_.id != projectId) return;
+        MusicAiUi::Ask a;
+        a.freedom = way, a.count = 0, a.tell = tell, a.project = projectId;
+        app.bt_->ai.after = {a};
+    };
     heavy::beat(app, bt.changingWhat, r, bo, 0, cancel, bt.changeProgress, [=, &app](std::shared_ptr<remote::Beat> made) mutable {
         const BeatBuild& b = made->build;
         app.bt_->changing = false;
         if (cancel->load() || app.project_.id != projectId) {  // cancelado, o se abrió otro proyecto
+            resume();
             if (tell) app.producerSay("La instrumental se ha quedado sin hacer: se canceló.", kYellow), app.producerMissed();
             return;
         }
         const bool playing = app.engine_.isPlaying();
         if (voice) along = besideVoice(app, b.plan, false);
         if (!place(app, b, ao, has ? "Cambiar instrumental" : "Crear instrumental", along)) {
+            resume();
             if (tell) app.producerSay("No he podido ponerla: " + (b.error.empty() ? std::string("mira el aviso de abajo.") : b.error), kRed), app.producerMissed();
             return;
         }
@@ -1555,7 +1572,8 @@ void order(App& app, const std::string& text, bool tell) {
         // Si las hace la IA, también esta. Y si la que sonaba era la suya, el cambio es para ella.
         if (beatui::ai::alone(app) && app.bt_->ai.after.empty() && (fresh || hers)) {
             MusicAiUi::Ask a;
-            a.freedom = -1, a.count = 0, a.tell = tell;
+            a.freedom = fresh && app.project_.song.empty() ? app.settings_.musicFreedom : way, a.count = 0, a.tell = tell;   // un cambio, con la manera que llevaba
+            a.alone = !tell, a.project = projectId;
             app.bt_->ai.after = {a};
         }
         if (!playing && !has) app.fitPending_ = true;
@@ -1573,8 +1591,9 @@ void order(App& app, const std::string& text, bool tell) {
             const std::string what = b.plan.describe();   // "Trap triste · 140 BPM · Mi menor · 2:31 · Guitarra y humo"
             app.producerSay((has ? "Cambiada: " + what + "." : "Ya está en tu canción, con cada instrumento en su pista (" + std::to_string(b.plan.parts.size()) + "): " + what + ".") + more, kGreen);
         }
-    }, [&app, tell](const std::string& why) {
+    }, [&app, tell, resume](const std::string& why) {
         app.bt_->changing = false;
+        resume();
         if (tell) app.producerSay("La instrumental se ha quedado sin hacer. " + why, kRed), app.producerMissed();
     });
 }

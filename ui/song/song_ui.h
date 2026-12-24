@@ -21,7 +21,8 @@
 namespace surge {
 
 struct SongUi {
-    bool band = false;                   // en cuanto acabe de cantar, que la IA toque la música
+    std::string band;                    // en cuanto acabe de cantar, que la IA toque la música de esta canción (su Project::id)
+    bool bandSure = false;               // aunque las haga SURGE: ha elegido una idea tocada por la IA
     // ---- Lo que se escribe ----
     std::string lyrics, style;           // la letra, y la frase del estilo: los botones escriben en ella
     bool mine = false;                   // ha dicho que la letra es suya o que puede usarla
@@ -170,7 +171,7 @@ void changePhrase(App& app, const std::string& text);
 // Un cambio con palabras, ahora o en cuanto acabe lo que está haciendo.
 void request(App& app, const std::string& text);
 // La misma canción con otra instrumental (una idea elegida en «Crear una instrumental»), ahora o en cuanto acabe lo que está haciendo.
-void changeMusic(App& app, const beat::BeatRequest& music);
+void changeMusic(App& app, const beat::BeatRequest& music, bool byAi = false);   // 'byAi': la idea elegida la tocaba la IA, así que esta también
 // Canta esas líneas, o todas las que falten.
 void sing(App& app, std::vector<std::string> lines = {});
 // Otra toma de una línea, u otra melodía para ella.

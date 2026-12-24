@@ -612,7 +612,7 @@ public:
     bool diagRunning_ = false;
     std::vector<GpuAdapter> gpus_;
     bool gpusListed_ = false;
-    voice::ComputePrefs voiceCompute() const;
+    voice::ComputePrefs voiceCompute();   // lo pide cada trabajo de voz al empezar: si la IA de música tiene la tarjeta, la suelta y sigue luego
     void voiceEnsurePaths();
     void voiceRefreshInstall();
     void voiceCheckPython();

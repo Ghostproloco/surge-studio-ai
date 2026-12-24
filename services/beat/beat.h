@@ -291,6 +291,7 @@ BeatPlan compose(const BeatRequest& r);
 // Lo minimo de un plan para que otra persona (o la IA de musica) invente encima: la bateria (tempo, golpes, partes y cortes) y un colchon que sostiene todos los
 // acordes en todos los compases. Sin melodia, contramelodia, arpegios, bajo ni efectos.
 BeatPlan skeleton(const BeatPlan& p);
+bool hasNotes(const BeatPlan& p);   // lleva algo con tono: con solo batería, no se puede hablar de su tono ni de sus acordes
 
 // ---- Al proyecto ----
 // El plan en un proyecto aparte, con los faders a cero y sin medir nada ni masterizar.
@@ -360,12 +361,18 @@ bool retime(Project& p, double bpm);
 // Se puede volver a ellas cuando se quiera, y si cambia la receta suenan ellas: el audio es de la de antes.
 struct AiAudio {
     std::string mediaId, name;      // el audio, ya en el proyecto (MediaPool), y como se llama la pista
-    std::string part = "ia";        // "ia" (entera), "ia_suya" (entera, inventada por ella), "ia_bateria", "ia_bajo", "ia_musica"
+    std::string part = "ia";        // "ia" (entera), "ia_bateria", "ia_bajo", "ia_musica"
     int64_t frames = 0;             // lo que dura, a la frecuencia del proyecto
 };
 constexpr double kAiTail = 4;        // segundos que puede sonar despues del ultimo compas
 // Pone esas pistas (quitando las que hubiera) y calla las de SURGE de las mismas partes. false si no hay instrumental o no caben.
-bool putAi(Project& p, const std::vector<AiAudio>& audio, std::string& error);
+// Como ha salido. 'key': el tono ("Gm"), si no es el que se pidio: el de la cancion es entonces ese mientras suene ella, y vuelve a ser el de la receta con la de SURGE.
+// 'own': la ha inventado ella, y no son las notas de SURGE.
+struct AiHow {
+    std::string key;
+    bool own = false;
+};
+bool putAi(Project& p, const std::vector<AiAudio>& audio, std::string& error, const AiHow& how = {});
 bool isAiPart(const std::string& part);
 bool isWholeAi(const std::string& part);   // la instrumental entera en una pista
 bool hasAi(const Project& p);        // hay una version de la IA
@@ -373,6 +380,7 @@ bool aiSounds(const Project& p);     // y es la que suena
 bool aiOld(const Project& p);        // la receta ha cambiado desde que la toco
 void soundAi(Project& p, bool ai);   // que suene ella (true) o la de SURGE
 void removeAi(Project& p);
+void aiMoved(Project& p, int semitones);   // su audio se ha movido con todo lo demas, y la receta tambien: sigue siendo la de ahora
 
 // Que partes cambian entre dos peticiones (para ApplyOptions::only). Vacio: hay que cambiarlo todo.
 std::vector<Part> changedParts(const BeatRequest& before, const BeatRequest& after);

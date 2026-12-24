@@ -395,6 +395,8 @@ std::string serializeProject(const Project& p, const MediaPool& pool, const fs::
         for (const auto& [part, id] : p.beat.tracks) jt.push_back(json::array({part, id}));
         j["beat"] = {{"recipe", p.beat.recipe}, {"start", p.beat.start}, {"tracks", jt}, {"buses", p.beat.busIds}, {"markers", p.beat.markerIds}};
         if (!p.beat.aiRecipe.empty()) j["beat"]["ai"] = {{"recipe", p.beat.aiRecipe}, {"hushed", p.beat.hushed}};
+        if (!p.beat.aiRecipe.empty() && !p.beat.aiKey.empty()) j["beat"]["ai"]["key"] = p.beat.aiKey;
+        if (!p.beat.aiRecipe.empty() && p.beat.aiOwn) j["beat"]["ai"]["own"] = true;
     }
     if (!p.song.empty()) {
         json jt = json::array();
@@ -743,6 +745,8 @@ bool deserializeProject(const std::string& text, const fs::path& projectDir, Pro
                 if (x.is_string()) b.markerIds.push_back(x.get<std::string>());
             if (jb.contains("ai") && jb["ai"].is_object()) {
                 b.aiRecipe = jb["ai"].value("recipe", "");
+                b.aiKey = jb["ai"].value("key", "");
+                b.aiOwn = jb["ai"].value("own", false);
                 for (auto& x : jb["ai"].value("hushed", json::array()))
                     if (x.is_string()) b.hushed.push_back(x.get<std::string>());
             }

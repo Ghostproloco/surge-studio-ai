@@ -203,13 +203,6 @@ beat::BeatRequest inTone(const beat::BeatRequest& r, const song::KeyMove& k) { r
 // Hace la instrumental que pide la canción y lo mete todo. Sin 'music', la música se queda como está y es al momento.
 // La música de una canción nueva la toca la IA, si es quien hace las instrumentales: con las notas de SURGE, que son las de la melodía de la voz. Y la vuelve a tocar si
 // sonaba ella y la música ha cambiado. Cuando ya se ha cantado: las dos redes a la vez no caben en la tarjeta.
-void band(App& app) {
-    if (!std::exchange(app.sg_->band, false) || !beatui::ai::alone(app) || !app.bt_->ai.after.empty()) return;
-    MusicAiUi::Ask a;
-    a.freedom = -1, a.count = 1;   // con una basta: se puede pedir otra
-    app.bt_->ai.after = {a};
-}
-
 void build(App& app, const Song& s, const std::string& label, bool music, bool fresh, bool thenSing, const SongUi::Said& said = {}) {
     auto& sg = *app.sg_;
     sg.warnings.clear();
@@ -234,7 +227,8 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
     const auto cancel = sg.cancel;
     const auto progress = sg.progress;
     const std::string projectId = app.project_.id;
-    const bool hers = !fresh && beat::hasAi(app.project_) && beat::aiSounds(app.project_);
+    const bool hers = !fresh && beatui::ai::hers(app);   // también si aún la está tocando
+    if (!fresh) beatui::ai::forget(app);
     heavy::beat(app, "Creando «" + s.title + "»", s.beat, o, 0, cancel, progress, [=, &app](std::shared_ptr<remote::Beat> made) {
         const beat::BeatBuild* const b = &made->build;
         auto& sg = *app.sg_;
@@ -261,7 +255,7 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
         const bool playing = app.engine_.isPlaying();
         if (!put(app, next, b, o.only, label, fresh, follow, said)) return;
         app.backupSoon();
-        sg.band = fresh || hers;
+        sg.band = fresh || hers || sg.bandSure ? app.project_.id : std::string();   // lo hace beatui::ai::tick
         sg.tab = 0;
         if (fresh) {
             app.selectedClip_.clear();
@@ -271,7 +265,6 @@ void build(App& app, const Song& s, const std::string& label, bool music, bool f
         }
         if (thenSing) return songui::sing(app);
         tellBack(app, done);
-        band(app);
         if (fresh)
             app.offer("«" + s.title + "» ya está en tu proyecto, con cada instrumento en su pista y la melodía de la voz con su letra.",
                       {{"Oírla", [&app] { app.seek(app.sg_->now.start), app.play(); }}}, kGreen);
@@ -288,7 +281,7 @@ void question(App& app, const std::string& text, std::vector<std::pair<std::stri
     const bool talk = std::exchange(app.sg_->tell, false);
     if (talk)
         for (auto& [name, act] : choices) act = [&app, act = std::move(act)] { app.sg_->tell = true, act(); };
-    choices.push_back({"Dejarla como está", [] {}});
+    choices.push_back({"Dejarla como está", [&app] { app.sg_->bandSure = false; }});
     app.dropToasts("pregunta de la canción");
     if (talk) return app.producerQuestion(text, std::move(choices));
     app.offer(text, std::move(choices), kYellow, 40);
@@ -438,7 +431,6 @@ void finish(App& app, const std::shared_ptr<Turn>& t, const MasterPlan* plan) {
     for (const song::SungFile& f : t->files) app.pool_.add(f.media);
     if (plan) song::setSongMaster(copy, *plan);
     const bool first = t->have.empty();
-    band(app);
     app.beginEdit(t->label);
     app.project_ = std::move(copy);
     app.endEdit();
@@ -837,7 +829,8 @@ static void shift(App& app, const Song& was, const song::KeyMove& key, double bp
     Project copy = app.project_;
     if (key.any() && !song::rekey(copy, app.pool_, key, {said.semitones, said.silence}, &redo)) return fail(app, "No he podido cambiar el tono: la canción ya no está en el proyecto.");
     if (bpm > 0 && !song::retime(copy, app.pool_, bpm, &stuck)) return fail(app, "A " + beatui::bpmText(bpm) + " BPM no puede ir: pídela entre 40 y 300.");
-    const bool sounded = beat::aiSounds(app.project_);
+    const bool was0 = beatui::ai::hers(app);
+    const int way = beatui::ai::forget(app);
     app.beginEdit(label);
     app.project_ = std::move(copy);
     app.endEdit();
@@ -851,8 +844,8 @@ static void shift(App& app, const Song& was, const song::KeyMove& key, double bp
         if (said.semitones != 0) text += said.semitones > 0 ? " Tu voz sube con ella." : " Tu voz baja con ella.";
         if (said.silence) text += " Lo que habías grabado se queda callado en su pista, sin borrarse.";
         else if (!redo.empty()) text += redo.size() == 1 ? " Hay un verso que tienes que volver a grabar: está marcado en la lista." : " Hay " + std::to_string(redo.size()) + " versos que tienes que volver a grabar: están marcados en la lista.";
-        text += beatui::ai::turned(app, sounded, false);
     }
+    text += beatui::ai::turned(app, was0, way, false);
     if (bpm > 0) {
         song::OwnChange own;
         own.stretched = recorded, own.stuck = stuck;
@@ -990,8 +983,9 @@ void rewrite(App& app, int source, const std::string& text) {
     tick(app);
 }
 
-void changeMusic(App& app, const beat::BeatRequest& music) {
+void changeMusic(App& app, const beat::BeatRequest& music, bool byAi) {
     auto& sg = *app.sg_;
+    if (byAi) sg.bandSure = true;
     if (busy(sg)) {
         sg.waitingMusic = std::make_shared<const beat::BeatRequest>(music);
         sg.waitingFor = app.project_.id;
@@ -1009,7 +1003,8 @@ void changeMusic(App& app, const beat::BeatRequest& music) {
     }
     const int asked = g_questions;
     change(app, song::withMusic(s, m), "Cambiar la música de la canción", false);
-    if (g_questions == asked) app.toast(mine ? "Hago esta música con la forma de tu canción, y a tu tempo y en tu tono, que ya has cantado encima." : "Hago esta música con la forma de tu canción.", kGreen, 7);
+    if (g_questions == asked) app.toast((mine ? "Hago esta música con la forma de tu canción, y a tu tempo y en tu tono, que ya has cantado encima." : "Hago esta música con la forma de tu canción.") +
+                                            std::string(byAi ? " Luego la toca la IA con esas notas, que son las de tu melodía: no sonará igual que en la tarjeta." : ""), kGreen, 9);
 }
 
 void sing(App& app, std::vector<std::string> lines) {

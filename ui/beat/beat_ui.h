@@ -22,8 +22,9 @@ struct AiTake {
     int freedom = 1;                     // musicai::freedoms()
     std::string model;
     musicai::Verdict verdict;
+    bool good = true;                    // la inventada: va a tempo, está en su tono y no se calla (musicai::FreeVerdict::usable)
     struct Piece {
-        std::string part;                // "ia", "ia_suya" (inventada por ella), o una por familia: "ia_bateria", "ia_bajo", "ia_musica"
+        std::string part;                // "ia", o una por familia: "ia_bateria", "ia_bajo", "ia_musica"
         std::string file;                // WAV al nivel de la mezcla de SURGE, lista para la cancion
     };
     std::vector<Piece> pieces;
@@ -35,6 +36,7 @@ struct AiTake {
 // Lo que se le ha pedido y como va.
 struct AiState {
     bool asked = false, making = false;
+    int freedom = -1;                    // con que manera la esta tocando
     double since = 0;                    // cuando empezo, para decir lo que queda
     std::string stage, error;
     std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
@@ -44,7 +46,7 @@ struct AiState {
 // Una idea. Su forma se ve en cuanto se pide; se oye cuando termina de hacerse.
 struct BeatIdea {
     enum class State { Waiting, Making, Ready, Failed };
-    int id = 0;
+    int id = 0, batch = 0;               // y la vez que se pulso «Crear»: las de la ultima van por delante
     State state = State::Waiting;
     beat::BeatRequest request;
     beat::BeatPlan plan;
@@ -91,6 +93,8 @@ struct MusicAiUi {
         double from = -1, to = -1;       // solo ese trozo de la version que hay
         std::string part;                // como se llama ese trozo
         bool tell = false;               // lo ha pedido el asistente: se le contesta alli
+        bool alone = false;              // no lo ha pedido nadie: va detras de cada instrumental nueva
+        std::string project;             // si es para la cancion, para cual
     };
     std::vector<Ask> queue;              // de una en una
     std::vector<Ask> waiting;            // lo que se pidio antes de tenerla instalada
@@ -98,6 +102,9 @@ struct MusicAiUi {
     std::string timed = "?";             // la frase de la que se ha calculado lo que tarda, y cuantos segundos de musica son
     double length = 0;
     int busy = -1;                       // la idea que esta tocando (-1: ninguna)
+    bool offered = false;                // ya se ha ofrecido instalarla sin que nadie la pida: con una vez basta
+    bool quiet = false, back = false;    // lo que se esta parando: sin decir nada, y otra vez a la cola
+    std::string seen;                    // la cancion abierta la ultima vez que se miro
     // ---- La que hay en la cancion ----
     AiState song;
     std::vector<AiTake> songTakes;       // las que se han hecho para ella
@@ -114,7 +121,7 @@ struct BeatUi {
     double seconds = 0;                  // lo que tardará cada idea en este equipo
     int count = 2;                       // cuántas ideas
     std::vector<BeatIdea> ideas;         // las más nuevas, primero
-    int nextId = 1;
+    int nextId = 1, batch = 0;
     float headRoom = 0;                  // lo que ocupan los ejemplos bajo la frase
     std::map<std::string, int> named;    // cuántas ideas han salido con cada nombre
     bool toSong = true;                  // al tempo de la canción, cuando ya hay algo grabado
@@ -191,10 +198,15 @@ void setMaker(App& app, Maker m);
 bool alone(App& app);                                                     // cada una nueva la hace o la toca la IA sin pedirselo: elegida e instalada
 void makerBox(App& app, const beat::BeatRequest& asked);                  // «Quién la hace»
 // «Que suene de verdad»: la toca la IA. Sin instalar, abre la ventana que lo explica y lo hace al terminar. id 0: la que hay en la cancion.
-void play(App& app, int id, int freedom = -1, int count = 0, bool tell = false);
-// Tras un cambio de tono, si era ella la que sonaba ('sounded') y su audio no ha podido ir detrás (de menor a mayor): la vuelve a tocar, si es quien las hace.
-// Devuelve lo que hay que contar, o nada si sigue sonando.
-std::string turned(App& app, bool sounded, bool tell);
+// 'alone': no lo ha pedido nadie, va detras de una instrumental nueva; sin instalar solo se ofrece, y una vez.
+void play(App& app, int id, int freedom = -1, int count = 0, bool tell = false, bool alone = false);
+bool hers(const App& app);                                                // la musica de la cancion es cosa de la IA: suena la suya, la esta tocando o la tiene pedida
+int forget(App& app);                                                     // lo que este haciendo para la cancion ya no vale. Con que manera iba (-1: con nada)
+// Tras un cambio de tono o de tempo en una cancion que era cosa de la IA ('was', de 'hers'): si su audio no ha podido ir detras (de menor a mayor), o la estaba
+// haciendo ('way', de 'forget'), la vuelve a tocar. Devuelve lo que hay que contar, o nada si sigue sonando.
+std::string turned(App& app, bool was, int way, bool tell);
+std::string waitsFor(const App& app);                                     // a que espera para ponerse, si la tarjeta esta con la voz: "acabe de cantar". Vacio: a nada
+void makeWay(App& app);                                                   // la voz necesita la tarjeta: lo que este tocando se para y se vuelve a hacer detras
 void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)
 float rowHeight(App& app, const BeatIdea& d);                             // lo que ocupa bajo una idea
 void row(App& app, BeatIdea& d, float width);                             // versiones y boton

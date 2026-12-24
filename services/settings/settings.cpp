@@ -149,6 +149,7 @@ bool loadSettings(Settings& s, std::string& error) {
         s.musicFreedom = std::clamp(j.value("musicWay", s.musicFreedom), 0, 3);   // "musicFreedom" (hasta la 1.16) no conocia la inventada
         s.musicStems = j.value("musicStems", s.musicStems);
         s.musicAuto = std::clamp(j.value("musicAlone", s.musicAuto), -1, 1);
+        if (!j.contains("musicAlone") && j.contains("musicAuto") && j["musicAuto"].is_boolean() && j["musicAuto"].get<bool>()) s.musicAuto = 1;   // hasta la 1.16 era una casilla: quien la marcó la quiere sola
         s.musicPerSecond = std::clamp(j.value("musicPerSecond", s.musicPerSecond), 0.0, 100.0);
         s.linksFolder = j.value("linksFolder", s.linksFolder);
         s.linksMp3 = j.value("linksMp3", s.linksMp3);
