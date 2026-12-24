@@ -1123,6 +1123,10 @@ def places(run_dir, report):
         if not os.path.isdir(folder):  # entrenada a mano: cada archivo es una grabación seguida
             where = {tuple(int(v) for v in name.split("_")): (int(name.split("_")[0]), start) for name, start in (report.get("chunks") or {}).items()}
             return where, {}, {v[0]: {} for v in where.values()}
+        state = _json(os.path.join(run_dir, "auto.json")) or {}
+        now = state.get("selection") or {}
+        if ((state.get("dataset") or {}).get("selection") or now).get("key") != now.get("key"):  # se eligieron otras frases y aún no se ha entrenado con ellas
+            return {}, {}, {}
         chunks, spots = report.get("chunks"), _json(os.path.join(folder, "elegidas", "mapa.json"))
         if not chunks or not spots:
             chunks, spots = _traced(run_dir)
@@ -1132,7 +1136,6 @@ def places(run_dir, report):
             if own:
                 q = max(own, key=lambda q: q[1])
                 where[fi, ci] = q[2], q[3] + start - q[1]
-        state = _json(os.path.join(run_dir, "auto.json")) or {}
         names = {s.get("n"): (s.get("title"), re.split(r"[\\/]", str(s.get("path")))[-1]) for s in state.get("sources", []) + state.get("parked", [])}
     except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError):
         return where, {}, {}
@@ -1145,8 +1148,10 @@ def places(run_dir, report):
                     ear.update({"env": got} if isinstance(got, np.ndarray) else {k: got[k] for k in got.files})
             except (EOFError, KeyError, OSError, ValueError, zipfile.BadZipFile):  # no lleva música, o el archivo está a medias por un apagón: sin él, y lo demás igual
                 continue
-        if "env" in ear:
+        try:
             pulses[src] = pulse(ear["env"])
+        except (KeyError, IndexError, TypeError, ValueError):  # una voz sola, o golpes que no se entienden
+            continue
     return where, {k: v for k, v in pulses.items() if len(v)}, heard
 
 

@@ -36,7 +36,7 @@ def _said(t, p):
         for s in p["syl"]:
             if out:
                 a, gap = out[-1], (s[0] - out[-1][2]) * STEP
-                level = t.soft[int(a[1]): int(s[1]) + 1]
+                level = t.soft[int(min(a[1], s[1])): int(max(a[1], s[1])) + 1]
                 if gap < .025 and (gap > .005 or (s[0] - a[0]) * STEP > .28) and min(level[0], level[-1]) - level.min() < 5:
                     out[-1] = a[0], a[1], s[2]
                     continue
@@ -152,7 +152,7 @@ class _Feel:
 
     def place(self, y, d):
         """Pasos enteros, siempre hacia delante, los más creíbles, y lo que se arriesga: la parte de las sílabas que estarán en otro sitio."""
-        k, _off, p = self.near(y, d)
+        k, off, p = self.near(y, d)
         sure = p / (p.sum(1, keepdims=True) + .03 / self.beat)
         cost = -np.log(p + 1e-9)
         acc, back = cost[0], []
@@ -167,6 +167,8 @@ class _Feel:
         row, out = np.arange(len(y)), out[::-1]
         k = k[row, out]
         if (np.diff(k) < 1).any() or (out != sure.argmax(1)).any():  # dos en el mismo paso, o una empujada por la de al lado: se ha oído mal
+            return k, 1.0
+        if d == 3 and math.sqrt((off[row, out] ** 2).mean()) > 1.2 * self.jitter:  # unos tresillos que bailan más de lo suyo pueden no serlo
             return k, 1.0
         return k, float((1 - sure[row, out]).mean())
 
@@ -307,7 +309,7 @@ def _heard(q):
 def _again(a, b):
     """La misma frase otra vez (el estribillo que vuelve, una canción puesta dos veces): cae casi en los mismos pasos y suena a lo mismo. Medido con canciones
     de verdad: dos frases distintas se parecen .25, y .46 como mucho; la misma, de .57 en adelante. Solo por las notas hace falta que se parezcan más."""
-    if a["grid"] != b["grid"] or abs(len(a["at"]) - len(b["at"])) > 3 or abs(a["bpm"] / b["bpm"] - 1) > .02:
+    if a["grid"] != b["grid"] or abs(len(a["at"]) - len(b["at"])) > 3 or abs(a["bpm"] / b["bpm"] - 1) > .02 or a["heard"].shape[1] != b["heard"].shape[1]:
         return False
     if 2 * len(set(a["at"].tolist()) & set(b["at"].tolist())) < .6 * (len(a["at"]) + len(b["at"])):
         return False
@@ -414,6 +416,8 @@ def _words(flow):
         out.append("Casi siempre empieza la frase un poco antes del golpe fuerte.")
     elif late is not None and late >= .6:
         out.append("Casi siempre deja pasar el golpe fuerte y entra después.")
+    elif early is not None and sum(x["one"] and x["at"][0] == 0 for x in lines) >= .6 * len(lines):
+        out.append("Casi siempre entra justo en el golpe fuerte.")
     # Lo seguido que va, en lo que más hace: los pasos que ocuparía si todas las sílabas fueran como las más corrientes de esa canción, entre los que ocupa.
     says = [x["say"] for x in lines]
     main = max(("spoken", "melodic", "sung"), key=says.count)

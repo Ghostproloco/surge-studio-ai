@@ -263,13 +263,31 @@ class Perfil(Base):
             with broken:
                 self.assertEqual({k: v for k, v in manner.measure(takes, heard={0: {"env": np.zeros(3)}}).items() if k != "flow"}, alone)
 
+    def test_con_la_musica_o_con_la_voz(self):
+        """Manda la música, si las sílabas caen en lo que se ha contado en ella. Si no la hay, o está mal contada, la voz."""
+        takes, g, _real = persona(plan(np.random.default_rng(34), [(4, x) for x in RAP], 30), seed=34)
+        ts, alone = manner.study(takes), bars.Grid(g.beats, 4, None, 0, "voice")
+        with mock.patch.object(bars, "grid_by_voice", return_value=alone) as voice:
+            with mock.patch.object(bars, "grid", return_value=g):
+                self.assertIs(flow.grids(ts, {0: {"env": np.zeros(9)}})[0], g)
+                voice.assert_not_called()
+            for wrong in (None, bars.Grid(np.arange(0, 400) * 60 / 131.7, 4, 0, 1.0)):
+                with mock.patch.object(bars, "grid", return_value=wrong):
+                    self.assertIs(flow.grids(ts, {0: {"env": np.zeros(9), "bpm": 92.0}})[0], alone)
+            on, weights, hint = voice.call_args[0]
+            self.assertEqual((len(on), hint, bool((np.diff(on) >= 0).all())), (len(weights), 92.0, True))
+            self.assertTrue(1 <= weights.min() and 1.2 < weights.max() <= 3)
+            voice.return_value = None
+            self.assertEqual(flow.grids(ts, {0: {}, 3: {}}), {})
+
     def test_en_palabras(self):
         line = {"say": "spoken", "bpm": 92.0, "grid": 4, "one": True, "at": [-1, 0, 1, 2, 3, 4, 5, 6], "on": [1], "end": 8}
         f = {"v": 1, "triplet": 0.0, "early": .8, "late": .1, "lines": [line] * 10}
         self.assertEqual(flow.words(f), ["Casi siempre empieza la frase un poco antes del golpe fuerte.", "Rapea seguido, casi sin huecos."])
         self.assertEqual(flow.words(dict(f, triplet=.34, early=.2)), ["Mete tresillos en una de cada tres frases.", "Rapea seguido, casi sin huecos."])
         self.assertEqual(flow.words(dict(f, triplet=.7, early=.1, late=.7)), ["Va casi siempre en tresillos.", "Casi siempre deja pasar el golpe fuerte y entra después."])
-        self.assertEqual(flow.words(dict(f, early=.4, lines=[dict(line, say="sung", at=[0, 4, 8, 12])] * 10)), [])
+        self.assertEqual(flow.words(dict(f, early=.4, lines=[dict(line, say="sung", at=[2, 6, 10, 14])] * 10)), [])
+        self.assertEqual(flow.words(dict(f, early=.1, lines=[dict(line, at=[0, 1, 3, 5, 6, 8, 9, 11])] * 10)), ["Casi siempre entra justo en el golpe fuerte.", "Rapea seguido, casi sin huecos."])
         for x in np.arange(.14, .6, .01):
             self.assertRegex(flow.words(dict(f, triplet=float(x)))[0], "^Mete tresillos en una de cada (dos|tres|cuatro|cinco|seis|siete) frases.$")
         rap = {"format": 1, "seconds": 90, "kind": {"spoken": 1.0}, "pace": {"spoken": {"rate": 6.4, "slow": 5, "fast": 7, "n": 400}}}
@@ -347,6 +365,10 @@ class Entrenamiento(unittest.TestCase):
         self.apunta()
         self.assertEqual(manner.places(self.d, old), ({}, {}, {}))
         self.state["selection"]["files"].reverse()
+        self.state["dataset"] = {"selection": dict(self.state["selection"], key="otra")}
+        self.apunta()
+        self.assertEqual((manner.places(self.d, old), manner.places(self.d, rep)), (({}, {}, {}),) * 2)
+        del self.state["dataset"]
         self.apunta()
         self.assertEqual(manner.places(self.d, old)[0], again[0])
         for gone in (self.me.sub("elegidas", "voz_002.wav"), self.me.sub("frases", "005_b0001.json"), self.me.sub("limpias", "009_b0000.wav"), os.path.join(self.d, "auto.json")):
