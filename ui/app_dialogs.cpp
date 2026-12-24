@@ -1771,7 +1771,10 @@ void App::registerCommands() {
          }},
         {"voice.train", "Entrenar una voz con vídeos, archivos o clips", "[enlaces]", [this](const std::string& a, std::string& r) {
              openVoiceLab("entrenar");
-             if (!a.empty()) va_.links.text = a, va_.pasting = true;
+             if (!a.empty() && va_.run == VoiceAuto::Run::None) {   // para una voz nueva: con otra a medias, los enlaces acababan en ella
+                 if (va_.hasCur || va_.finished) voiceAutoNew();
+                 va_.links.text = a, va_.pasting = true;
+             }
              r = "Entrenar una voz";
              return true;
          }},

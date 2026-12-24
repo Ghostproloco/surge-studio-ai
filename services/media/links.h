@@ -38,6 +38,11 @@ struct Link {
     std::vector<std::string> warnings;
 
     bool isList() const { return !videos.empty(); }
+    int chosen() const {   // de una lista, los vídeos marcados que se pueden bajar
+        int n = 0;
+        for (const Video& v : videos) n += v.chosen && v.available;
+        return n;
+    }
     // Se puede bajar: ni es una lista, ni está hecho, ni ha fallado sin arreglo.
     bool pending() const { return !isList() && (state == State::Ready || state == State::Cancelled || (state == State::Failed && retry != "no")); }
     bool busy() const { return state == State::Looking || state == State::Waiting || state == State::Downloading || state == State::Converting; }

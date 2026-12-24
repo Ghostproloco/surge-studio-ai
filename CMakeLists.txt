@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(SurgeStudioAI
-    VERSION 1.14.0
+    VERSION 1.14.1
     DESCRIPTION "SURGE STUDIO AI - estacion de trabajo de audio digital"
     LANGUAGES C CXX)
 

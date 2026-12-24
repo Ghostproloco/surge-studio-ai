@@ -55,7 +55,7 @@ void App::voiceAskCard() {
     if (voiceTrainingNow()) {
         vl_.cardAfterPause = true;
         voiceAutoPause();
-        return void(toast("En cuanto se pause se instala el motor de tu tarjeta. Lo hecho no se pierde.", kGreen, 8));
+        return void(toast("Se pausa, se instala el motor de tu tarjeta y sigue solo donde estaba. No tienes que hacer nada más.", kGreen, 10));
     }
     voiceAskInstall("entrenar");
 }
@@ -119,6 +119,7 @@ void App::voiceAskInstall(const char* after) {
 void App::voiceStartInstall() {
     if (voiceTrainingNow()) return void(toast("Hay un entrenamiento en marcha: páusalo, instala el motor y dale a seguir. Lo hecho no se pierde.", kYellow, 9));
     if (vl_.converting) return void(toast("Espera a que termine la conversión.", kYellow, 6));
+    if (lt_.installing || lt_.checking) return void(toast("Se están poniendo las herramientas de enlaces: espera un momento y vuelve a darle.", kYellow, 6));   // van en el mismo Python
     if (vl_.installing || !vl_.python.usable()) return;
     voiceEnsurePaths();
     vl_.installing = true;
@@ -153,6 +154,7 @@ void App::voiceStartInstall() {
             vl_.hwChecked = false;
             voiceRefreshInstall();
             const std::string after = std::exchange(vl_.afterInstall, {});
+            const bool goOn = std::exchange(vl_.goOnAfter, false);   // se pausó un entrenamiento para esto: sigue solo, haya ido bien o no
             if (ok && flavor == "cuda" && vl_.install.device != "cuda") {
                 toast("El motor está puesto, pero tu NVIDIA no se puede usar con el controlador que tienes: actualízalo en nvidia.com y reinicia. Mientras tanto irá con el procesador, mucho más despacio.", kYellow, 20);
                 if (!after.empty()) vl_.wantTab = after;
@@ -161,8 +163,9 @@ void App::voiceStartInstall() {
                 if (!after.empty()) vl_.wantTab = after;
             } else {
                 vl_.installError = err;
-                toast(err == "Cancelado" ? "Instalación cancelada" : "No se pudo instalar el motor de voz", kYellow, 6);
+                toast(err == "Cancelado" ? "Instalación cancelada" : goOn ? "No se pudo poner el motor de tu NVIDIA. Sigo con el de antes." : "No se pudo instalar el motor de voz", kYellow, 8);
             }
+            if (goOn && vl_.install.installed && va_.paused && va_.hasCur) voiceAutoStart(false);
         };
     }, [this](const std::string& why) {
         vl_.installing = vl_.hwChecked = false;

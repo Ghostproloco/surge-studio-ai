@@ -1,5 +1,18 @@
 # Cambios
 
+## 1.14.1-alpha.1 (en desarrollo)
+Entrenar una voz, sin sustos.
+
+- **Un entrenamiento a medias no se tira nunca sin preguntar.** Si una canción no bajó la primera vez, o añadías otra, o subías la calidad, al darle a «Seguir entrenando» podía borrarse todo lo hecho y empezar de
+  cero. Ahora sigue donde estaba y lo dice: lo nuevo entra después, con «Añadir audio y mejorarla». Si prefieres empezar otra vez con todo, hay una casilla. Vale también para los que dejaste a medias con la 1.14.0.
+- **El motor de tu NVIDIA se pone solo**: se pausa el entrenamiento, se instala y sigue sin que tengas que volver. Antes se quedaba esperando un clic.
+- **Si se para por un error, avisa** aunque estés en otra ventana, y el icono parpadea. Antes no se enteraba nadie.
+- **Los enlaces que faltan no se olvidan**: si no se pueden bajar ahora, pregunta si poner las herramientas o seguir sin ellos. Los vídeos marcados de una lista cuentan sin tener que darle a «Añadir».
+- **Actualizar la herramienta de descarga desde «Entrenar»**, cuando YouTube cambia y los vídeos dejan de bajar.
+- Al añadir canciones a una voz ya entrenada, sus voces nuevas vienen marcadas: solo quitas las que no sean de esa persona. Y se puede volver atrás desde esa pregunta para cambiar los audios.
+- «Seguir sin quitar la música» se recuerda, y lo que cambias con el entrenamiento en pausa se guarda al cerrar o al pasar a otra voz.
+- Al acabar o preguntar, Voice Lab ya no se abre delante de lo que estés escribiendo.
+
 ## 1.14.0-alpha.1 – 24-12-2026 (desarrollo hacia la 2.0)
 Tus instrumentales, con sonido de producción.
 

@@ -132,7 +132,7 @@ fs::path autoOutput(Training& t, const fs::path& modelsDir) {
 }
 
 json makeAutoRequest(const Paths& p, const Training& t, const AutoDraft& d, const json& consent, const fs::path& output,
-                     const std::string& version, const json& answer, bool planOnly) {
+                     const std::string& version, const json& answer, bool planOnly, bool restart) {
     json src = json::array();
     for (const auto& s : d.sources) {
         if (s.file().empty()) continue;
@@ -160,7 +160,31 @@ json makeAutoRequest(const Paths& p, const Training& t, const AutoDraft& d, cons
               {"cancel_file", pathToUtf8(autoCancelFile(t))}};
     if (answer.is_object() && !answer.empty()) r["answer"] = answer;
     if (planOnly) r["stop_after"] = "analyze";
+    if (restart) r["restart"] = true;
     return r;
+}
+
+static std::string plainPath(std::string p) {   // en Windows da igual la barra y la mayúscula
+    for (char& c : p) c = c == '\\' ? '/' : char(std::tolower(static_cast<unsigned char>(c)));
+    return p;
+}
+
+bool AutoState::knows(const std::string& path) const { return std::find(audios.begin(), audios.end(), plainPath(path)) != audios.end(); }
+
+AutoState readAutoState(const fs::path& dir) {
+    AutoState out;
+    std::string text, err;
+    if (!readFileToString(dir / "auto.json", text, err)) return out;
+    const json j = json::parse(text, nullptr, false);
+    if (!j.is_object()) return out;
+    const auto part = [&](const char* k) { return j.contains(k) && j[k].is_object() ? j[k] : json::object(); };
+    const json train = part("train");
+    std::error_code ec;
+    out.half = !(j.contains("trained") && j["trained"].is_object()) && flag(part("dataset"), "done") && num(train, "global_step") > 0 && fs::exists(dir / "checkpoints" / "latest.pt", ec);
+    if (train.contains("last") && train["last"].is_object()) out.epochs = int(num(train["last"], "epoch"));
+    out.stems = str(part("accepted"), "stems_model");
+    for (const auto& s : list(j, "sources")) out.audios.push_back(plainPath(str(s, "path")));
+    return out;
 }
 
 bool AutoStatus::apply(const json& ev, std::vector<AutoSource>& sources) {
@@ -223,7 +247,8 @@ bool parseQuestion(const json& ev, AutoQuestion& out) {
     out.megabytes = num(ev, "download_mb");
     for (const auto& s : list(ev, "speakers")) {
         AutoSpeaker a;
-        a.id = str(s, "id"), a.seconds = num(s, "seconds"), a.tone = num(s, "tone_hz"), a.chosen = flag(s, "chosen_before");
+        a.id = str(s, "id"), a.seconds = num(s, "seconds"), a.tone = num(s, "tone_hz");
+        a.chosen = flag(s, "chosen_before") || (out.songs && flag(s, "new"));   // con canciones se quitan las que sobran: lo recién añadido viene marcado
         a.audios = s.contains("audios") ? int(num(s, "audios")) : int(list(s, "sources").size());
         for (const auto& m : list(s, "samples")) a.samples.push_back({str(m, "path"), str(m, "title"), str(m, "at"), num(m, "seconds")});
         if (!a.id.empty()) out.speakers.push_back(std::move(a));

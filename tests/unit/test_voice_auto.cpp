@@ -188,6 +188,10 @@ TEST(voz_guiada_preguntas_y_respuestas) {
     CHECK(q.canContinue && q.usable == 120 && q.speakers.empty());
     CHECK(parseQuestion(json::parse(R"({"event":"need","what":"stems_model","message":"Hace falta descargar...","download_mb":80})"), q) && q.megabytes == 80);
     CHECK(!parseQuestion(json::parse(R"({"event":"need","what":"otra cosa"})"), q) && !q);
+    // Al añadir canciones, los grupos nuevos vienen marcados y los que ya se quitaron siguen quitados.
+    CHECK(parseQuestion(json::parse(R"({"event":"need","what":"speaker","songs":true,"message":"x","speakers":[{"id":"C","seconds":80,"chosen_before":false,"new":true},{"id":"A","seconds":90,"chosen_before":true},{"id":"B","seconds":40,"chosen_before":false}]})"), q));
+    CHECK(q.speakers[0].chosen && q.speakers[1].chosen && !q.speakers[2].chosen);
+    CHECK(parseQuestion(json::parse(questionToJson(q).dump()), q) && q.speakers[0].chosen && !q.speakers[2].chosen);
     // Con canciones vienen todas marcadas, para quitar las que no; y lo que se quita sigue quitado al volver a abrir.
     CHECK(parseQuestion(json::parse(R"({"event":"need","what":"speaker","songs":true,"message":"x","speakers":[{"id":"A","seconds":90,"sources":["1","2"]},{"id":"B","seconds":40,"sources":["3"]}]})"), q));
     CHECK(q.songs && q.speakers[0].chosen && q.speakers[1].chosen && q.speakers[0].audios == 2);
@@ -210,4 +214,27 @@ TEST(voz_guiada_final_y_tiempos) {
     CHECK(q.size() == 3 && q[1].id == "good" && q[1].eta < 0);
     readQualityTimes(json::parse(R"({"status":"plan","qualities":[{"id":"fast","minutes":5,"eta_seconds":3600},{"id":"best","minutes":40,"eta_seconds":36000},{"id":"x"}]})"), q);
     CHECK(q[0].eta == 3600 && q[1].eta < 0 && q[2].eta == 36000);
+}
+
+TEST(voz_a_medias_no_se_empieza_de_cero) {
+    const fs::path dir = workFolder("a medias");
+    std::error_code ec;
+    fs::create_directories(dir / "checkpoints", ec);
+    std::string err;
+    CHECK(!readAutoState(dir).half && readAutoState(dir).stems.empty());   // recién creada
+    const auto put = [&](const char* text) { return writeFileAtomic(dir / "auto.json", text, err); };
+    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120,"last":{"epoch":12}},"trained":null,"accepted":{"stems_model":"skip"},"sources":[{"path":"C:\\Cosas\\Uno.wav"}]})"));
+    CHECK(!readAutoState(dir).half);   // sin punto de control no hay nada que seguir
+    CHECK(writeFileAtomic(dir / "checkpoints" / "latest.pt", "x", err));
+    const AutoState a = readAutoState(dir);
+    CHECK(a.half && a.epochs == 12 && a.stems == "skip" && a.knows("c:/cosas/UNO.wav") && !a.knows("C:/Cosas/Dos.wav"));
+    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"trained":{"goal":600}})") && !readAutoState(dir).half);   // terminada
+    CHECK(put(R"({"dataset":{"done":false},"train":null})") && !readAutoState(dir).half);
+    CHECK(put("esto no es json") && !readAutoState(dir).half);
+    // Empezar otra vez solo viaja si se ha pedido.
+    AutoDraft d;
+    Training t;
+    t.meta = json::object();
+    CHECK(!makeAutoRequest(Paths(), t, d, json(), dir, "1", json(), false).contains("restart"));
+    CHECK(makeAutoRequest(Paths(), t, d, json(), dir, "1", json(), false, true).value("restart", false));
 }

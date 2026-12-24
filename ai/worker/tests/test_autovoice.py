@@ -371,6 +371,58 @@ class RecorridoTest(Base):
             self.assertFalse(any("anteriores" in t for t in r["tips"]), r["tips"])
             self.assertEqual(len(os.listdir(os.path.join(self.d, "anteriores"))), 1)
 
+    def a_medias(self, fuentes=("ana",), **kw):
+        """Entrena y pausa a la mitad. Devuelve los pasos dados."""
+        def aviso(ev):
+            if ev["event"] == "auto" and ev["phase"] == "train" and ev["phase_value"] >= 0.5:
+                open(self.pausa, "w").close()
+
+        r = self.corre(self.pide(fuentes, minutes=0.6, epochs=4, **kw), Herramientas(aviso))
+        self.assertEqual((r["status"], r["phase"]), ("paused", "train"))
+        self.assertGreater(self.h.cuenta["pasos"], 0)
+        return self.h.cuenta["pasos"]
+
+    def test_lo_que_se_anade_a_medias_no_tira_lo_entrenado(self):
+        """Un enlace que fallo y ahora baja, otra calidad o quitar la musica: antes se borraba todo sin avisar y se empezaba de cero."""
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            for viejo in (False, True):  # tambien uno que se dejo a medias con la version anterior, que no lo apuntaba
+                with self.subTest(version_anterior=viejo):
+                    shutil.rmtree(self.d, ignore_errors=True)
+                    dados = self.a_medias()
+                    if viejo:
+                        st = self.estado()
+                        for k in ("selection", "made", "quality"):
+                            del st["dataset"][k]
+                        with open(os.path.join(self.d, "auto.json"), "w") as g:
+                            json.dump(st, g)
+                    pide = lambda **k: self.pide(("ana", "ana con musica"), minutes=0.6, epochs=4, **k)
+                    r = self.corre(pide())
+                    todos = dados + self.h.cuenta["pasos"]
+                    self.assertEqual((r["status"], list(r["by_source"]), sum(self.cuenta_bloques.values())), ("done", ["ana"], 0))
+                    self.assertEqual(todos % 4, 0, "se tenia que seguir donde estaba")
+                    self.assertGreater(dados, self.h.cuenta["pasos"] - 2)
+                    self.assertTrue(any("donde iba" in e.get("message", "") for e in self.h.eventos if e["event"] == "notice"))
+                    self.assertEqual({v["id"]: v["state"] for v in r["sources"]}["ana con musica"], "later")
+                    self.assertIn("«ana con musica» no ha entrado", r["tips"][0])
+                    # Al mejorarla despues si entra, y entonces se entrena otra vez.
+                    r = self.corre(pide())
+                    self.assertEqual((r["status"], sorted(r["by_source"])), ("done", ["ana", "ana con musica"]))
+                    self.assertGreaterEqual(self.h.cuenta["pasos"], todos)
+
+    def test_empezar_otra_vez_solo_si_se_pide(self):
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            self.a_medias()
+            r = self.corre(self.pide(("ana", "ana con musica"), quality="good", minutes=1.4, epochs=4, restart=True))
+            self.assertEqual((r["status"], sorted(r["by_source"])), ("done", ["ana", "ana con musica"]))
+            self.assertEqual(self.h.cuenta["pasos"] % 4, 0)
+            self.assertTrue(any("empieza otra vez" in e.get("message", "") for e in self.h.eventos if e["event"] == "notice"))
+
+    def test_mas_calidad_a_medias_son_mas_vueltas(self):
+        with mock.patch.object(autovoice, "MIN_SECONDS", 20.0):
+            dados = self.a_medias()
+            r = self.corre(self.pide(("ana",), minutes=1.1, epochs=6))
+            self.assertEqual((r["status"], (dados + self.h.cuenta["pasos"]) % 6, sum(self.cuenta_bloques.values())), ("done", 0, 0))
+
     def auto_train(self):
         """Lo que se calcula que tardara el entrenamiento, con lo que hay apuntado ahora."""
         return self.vivo.forecast()["train"]
@@ -564,6 +616,26 @@ class PreguntasTest(Base):
             r = self.corre(self.pide(answer={"speaker": ids, "more_audio": "continue"}))
             self.assertEqual(r["status"], "done")
             self.assertEqual(len(self.estado()["speaker"]["chosen"]), 16)  # no ha quitado ninguna: las que no se veian tampoco sobran
+
+    def test_los_grupos_nuevos_se_dicen(self):
+        """Al anadir canciones a una voz ya contestada, los grupos nuevos vienen senalados: la ventana los marca, y se quitan los que no sean."""
+        self.canciones(3)
+        self.corre(self.pide(("ana",)))
+        ids = [s["id"] for s in self.h.eventos[-1]["speakers"]]
+        self.assertFalse(any(s["new"] for s in self.h.eventos[-1]["speakers"]))  # la primera vez no hay de antes
+        self.corre(self.pide(("ana",), answer={"speaker": ids[:1], "more_audio": "continue"}))
+        antes = {r for v in self.estado()["speaker"]["refs"].values() for r in v}
+
+        def reparte(ph):  # lo de antes, en sus grupos; lo nuevo, en otro
+            for i, p in enumerate(p for p in ph if p["label"] != pick.OUT):
+                p["speaker"] = (p["src"] * 31 + p["block"] * 7 + p["i"]) % 3 if p["ref"] in antes else 9
+            return True
+
+        with mock.patch.object(pick, "group_speakers", reparte), mock.patch.object(pick, "main_groups", lambda g, *a, **k: g):
+            r = self.corre(self.pide(("ana", "ana con musica"), minutes=2, answer=None))
+        q = self.h.eventos[-1]["speakers"]
+        self.assertEqual((r["status"], r["what"]), ("need", "speaker"))
+        self.assertEqual([(s["sources"], s["chosen_before"]) for s in q if s["new"]], [(["ana con musica"], False)])
 
     def test_se_puede_volver_a_elegir_la_voz(self):
         self.corre(self.pide(("ana", "leo"), answer=None))

@@ -556,7 +556,8 @@ public:
         std::shared_ptr<std::atomic<bool>> cancel;
         bool confirmInstall = false, confirmUninstall = false;
         bool hasCard = false;       // hay una NVIDIA que sirve (se mira al leer el motor instalado)
-        bool cardAfterPause = false;
+        bool cardAfterPause = false;  // en cuanto se pause el entrenamiento, poner el motor de la tarjeta
+        bool goOnAfter = false;       // y al acabar, seguir entrenando solo
         bool wantInstall = false;   // se ha pedido desde otra pestaña: en cuanto se sepa si hay Python, se enseña qué se baja
         bool flavorChosen = false;  // ya se ha decidido si el de la tarjeta o el del procesador
         std::string afterInstall;   // pestaña a la que volver al acabar
@@ -695,6 +696,9 @@ public:
         nlohmann::json answer;   // respuesta para la próxima vez
         voice::AutoDone done;
         Run startWhenKnown = Run::None;  // se ha dado a empezar y falta saber si las herramientas de enlaces están puestas
+        voice::AutoState disk;   // lo que hay hecho en su carpeta
+        bool restart = false;    // la persona prefiere empezar otra vez, con lo añadido
+        bool withoutLinks = false;  // ... o seguir sin los enlaces que no se pueden bajar ahora
         bool finished = false, paused = false, confirmNew = false;
         std::string error;
         double pauseAt = -1;     // cuándo se pidió la pausa (-1 = no)
@@ -723,6 +727,7 @@ public:
     void voiceAutoPause();
     void voiceAutoTick();
     void voiceAutoShutdown();
+    void voiceAutoLook();                               // vuelve a mirar qué hay hecho en su carpeta
     bool voiceAutoSave();                               // apunta lo elegido en entrenamiento.json
 
     // Voice Lab: entrenamiento (fase 6). El hilo del trabajo escribe en

@@ -58,8 +58,9 @@ std::string draftMissing(const AutoDraft& d, bool more = false);
 // Permiso tal como lo pide el trabajador, con la huella del documento. 'folder': donde está el documento.
 bool autoConsent(const AutoDraft& d, const fs::path& folder, nlohmann::json& out, std::string& error);
 // 'answer': respuesta a la última pregunta (nulo si no hay). 'planOnly': medir y escuchar, sin entrenar.
+// 'restart': lo ha pedido la persona; sin eso, un entrenamiento a medias no se empieza nunca de cero.
 nlohmann::json makeAutoRequest(const Paths& p, const Training& t, const AutoDraft& d, const nlohmann::json& consent,
-                               const fs::path& output, const std::string& version, const nlohmann::json& answer, bool planOnly);
+                               const fs::path& output, const std::string& version, const nlohmann::json& answer, bool planOnly, bool restart = false);
 fs::path autoPauseFile(const Training& t);
 fs::path autoCancelFile(const Training& t);
 bool isGuided(const Training& t);
@@ -89,6 +90,16 @@ void addEpoch(nlohmann::json& history, const nlohmann::json& epoch);
 std::vector<float> learningCurve(const nlohmann::json& history);
 
 // Lo que el trabajador no puede decidir solo.
+// Lo que el trabajador ha dejado apuntado en la carpeta (auto.json) y la ventana necesita antes de lanzarlo otra vez.
+struct AutoState {
+    bool half = false;                // hay un entrenamiento a medias: se sigue donde iba, y lo que se añada entra después
+    int epochs = 0;                   // vueltas que lleva
+    std::string stems;                // lo contestado sobre quitar la música: "accept", "skip" o nada
+    std::vector<std::string> audios;  // los que ya conoce
+    bool knows(const std::string& path) const;
+};
+AutoState readAutoState(const fs::path& trainingDir);
+
 struct AutoSpeaker {
     struct Sample {
         std::string path, title, at;

@@ -65,6 +65,7 @@ void App::linksCheck(bool online) {
 }
 
 void App::linksInstall(bool update) {
+    if (vl_.installing) return void(toast("Se está instalando el motor de voz: espera a que acabe.", kYellow, 6));   // van en el mismo Python
     if (lt_.checking || lt_.installing || lk_.getting || va_.links.getting || platform::kIsWeb) return;
     voiceEnsurePaths();
     lt_.installing = true;

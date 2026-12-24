@@ -78,7 +78,7 @@ CHECKPOINTS = ("latest.pt", "best.pt", "preview.wav", "preview_real.wav")  # lo 
 TRAINED_FILES = ("dataset", "dataset.json"), ("checkpoints", "latest.pt")  # sin esto no se puede volver a guardar la voz
 
 STATES = {"waiting": "En espera", "listening": "Escuchando", "ready": "Escuchado", "cleaning": "Limpiando", "done": "Limpio",
-          "enough": "Limpio (con esto basta)", "failed": "No se puede usar"}
+          "enough": "Limpio (con esto basta)", "later": "Entra al mejorar la voz", "failed": "No se puede usar"}
 UNUSED = "No ha hecho falta"  # "enough" sin haber limpiado nada de el
 
 
@@ -119,6 +119,8 @@ class AutoVoice:
         self._partial = 0.0  # segundos de trabajo ya hechos del bloque que se esta limpiando
         self._steps_now = 0
         self._ready = False  # hay una voz terminada que ya cumple lo que se pide
+        self._keep = False  # habia un entrenamiento a medias: se acaba con sus frases
+        self._late = []  # audios que llegaron con el ya empezado
         self._shown, self._last_emit, self._message = 0.0, 0.0, ""
 
     # ------------------------------------------------------------ ajustes
@@ -206,6 +208,7 @@ class AutoVoice:
         t, work = self.s["timing"], key_of(self.goal(), self.epochs(), sorted([s["n"], s["opts"]] for s in srcs))
         self._shown = t.get("shown", 0.0) if t.get("work") == work else 0.0
         t["work"] = work
+        self._look_half_done(old)
         ans = self.req.get("answer") or {}
         if ans.get("more_audio") == "continue":
             self.s["accepted"]["more_audio"] = True
@@ -215,9 +218,26 @@ class AutoVoice:
             self._answer_speaker(ans["speaker"])
         self._see_what_is_new(errors)
 
+    def _look_half_done(self, old):
+        """Un entrenamiento a medias se acaba con las frases con las que empezo. Cambiarlas (un audio mas, otra calidad) obliga a
+        tirar horas de trabajo y empezar de cero, y eso solo lo decide la persona («restart»). Lo nuevo entra al mejorar la voz."""
+        ds, tr = self.s["dataset"] or {}, self.s["train"] or {}
+        if self.s["trained"] or not ds.get("done") or not tr.get("global_step"):
+            return
+        if ds.get("key") == self._dataset_key():  # lo ultimo que se eligio es lo que se esta entrenando
+            by = (self.s["selection"] or {}).get("by") or {}
+            ds.setdefault("selection", self.s["selection"])
+            ds.setdefault("quality", old.get("quality"))
+            ds.setdefault("made", {"audios": {str(s["n"]): _audio(s) for s in old["sources"] if s.get("done") or str(s["n"]) in by},
+                                   "how": [self.sr_name, self.mode], "speaker": (old.get("speaker") or {}).get("chosen")})
+        there = all(os.path.isfile(os.path.join(self.dir, *f)) for f in (("dataset", "dataset.json"), ("checkpoints", "latest.pt")))
+        self._keep = bool(ds.get("made") and there and not self.req.get("restart"))
+
     def _see_what_is_new(self, errors):
         """Mira si la voz ya terminada vale para lo que se pide ahora o que hay que volver a escuchar o a limpiar."""
         srcs, trained = self.s["sources"], self.s["trained"]
+        if self._keep:
+            return  # ahora solo se entrena: ya se mirara al mejorarla
         able = self.tools.can_separate() or self.req.get("accept_stems_license") or self.s["accepted"].get("stems_model") == "accept"
         deaf = {s["n"] for s in srcs if s.get("blind") and able}  # se escucharon sin poder quitarles la musica, y ahora se puede
         # Una voz terminada vale para lo mismo o para menos: ni se repite ni se cambia por una peor.
@@ -424,7 +444,7 @@ class AutoVoice:
         que costaria esa calidad empezando el entrenamiento de cero."""
         sp, sel = self.s["speed"], self.s.get("selection") or {}
         out = {"analyze": sum(self._listen_time(s) for s in self._alive() if not s.get("plan"))}
-        picked = quality is None and self.s["phase"] in ("dataset", "train", "export")
+        picked = quality is None and (self._keep or self.s["phase"] in ("dataset", "train", "export"))
         # Lo ya entrenado solo descuenta si las frases son las mismas: con otros audios u otra calidad se empieza de cero.
         same = quality is None and (picked or sel.get("from") == self._choice()) and (self.s.get("dataset") or {}).get("key") == self._dataset_key()
         if picked:
@@ -543,6 +563,8 @@ class AutoVoice:
             with self._in("export"):
                 out = self._export()
             return self._finish(out)
+        if self._keep and self.req.get("stop_after") != "analyze":
+            return self._carry_on()
         self._probe_files()
         self._check_disk()
         with self._in("measure"):
@@ -563,6 +585,27 @@ class AutoVoice:
             look, must = False, True
         with self._in("dataset"):
             self._dataset()
+        with self._in("train"):
+            self._train()
+        with self._in("export"):
+            out = self._export()
+        return self._finish(out)
+
+    def _carry_on(self):
+        """Sigue un entrenamiento a medias donde estaba, sin volver a mirar los audios."""
+        ds = self.s["dataset"]
+        self.s["selection"] = ds["selection"]
+        for s in self.s["sources"]:
+            s["state"] = "done" if s.get("done") else "enough"
+            if ds["made"]["audios"].get(str(s["n"])) != _audio(s):
+                s["state"] = "later"
+                self._late.append(s["title"])
+        if self._late:
+            self.tools.emit(event="notice", message="Sigo con la voz que estaba a medias, donde iba. %s después: cuando acabe, pulsa «Añadir audio y mejorarla»."
+                            % ("«%s» entra" % self._late[0] if len(self._late) == 1 else "Los %d audios nuevos entran" % len(self._late)))
+        self._check_disk()
+        with self._in("measure"):
+            self._measure(clean_too=False)
         with self._in("train"):
             self._train()
         with self._in("export"):
@@ -607,7 +650,7 @@ class AutoVoice:
         goal, sel, ds = self.goal(), self.s.get("selection") or {}, self.s.get("dataset") or {}
         total = min(2.0 * goal, sum(s.get("seconds", 0.0) for s in self._alive()))
         need = 0.35e9 + self.tools.checkpoint_bytes(self.dir) + self.tools.download_bytes()
-        same = sel.get("done") and sel.get("from") == self._choice()
+        same = self._keep or sel.get("done") and sel.get("from") == self._choice()
         had = sel.get("seconds", 0.0) if sel.get("done") else 0.0  # se borra antes de hacer lo nuevo: su sitio se aprovecha
         if not same:
             need += max(0.0, total - sum(self._clean_seconds(s)[0] for s in self._alive())) * 150e3 + max(0.0, min(goal, total) - had) * 150e3
@@ -619,14 +662,14 @@ class AutoVoice:
             raise UserError("No hay sitio en el disco: hacen falta %s GB y quedan %s GB. Libera espacio y vuelve a intentarlo."
                             % tuple(("%.1f" % (v / 1e9)).replace(".", ",") for v in (need, free)))
 
-    def _measure(self):
+    def _measure(self, clean_too=True):
         """Baja lo que falte y cronometra este ordenador: separar un tramo, analizar 4 s y dos pasos de entrenamiento."""
         self.tell(0.0, "Comprobando que está todo.", force=True)
         self.tools.check_ready()
         srcs = self._alive()
         # Hace falta separar si algun audio se va a escuchar (o se escucho sin poder comprobar si lleva musica) o si ya se
         # sabe que la lleva.
-        wants = any(s["opts"]["music"] != "no" if not s.get("plan") or s.get("blind") else any(s["sep"]) for s in srcs)
+        wants = clean_too and any(s["opts"]["music"] != "no" if not s.get("plan") or s.get("blind") else any(s["sep"]) for s in srcs)
         if wants and not self.tools.stems_ready():
             ok = "accept" if self.req.get("accept_stems_license") else self.s["accepted"].get("stems_model")
             if ok is None:
@@ -980,7 +1023,7 @@ class AutoVoice:
         new = [g for g in big if votes[g["speaker"]] == [0.0, 0.0]]
         short = not more and sum(g["seconds"] for g in groups if g["speaker"] in mine) < min(self.goal(), RECOMMENDED_SECONDS)
         if new and (short or not mine or any(g["share"] >= NEW_VOICE_SHARE for g in new)):
-            raise self._ask_who(ph, [g for g in groups if g in big or g["speaker"] in mine], mine, unsure)
+            raise self._ask_who(ph, [g for g in groups if g in big or g["speaker"] in mine], mine, unsure, {g["speaker"] for g in new})
         first = sp["chosen"][0]
         sp["refs"][first] = sorted(set(sp["refs"][first]) | {p["ref"] for p in ph if p.get("speaker") in mine and p["ref"] not in owner})
         return mine
@@ -989,7 +1032,7 @@ class AutoVoice:
     def _refs(ph, g):
         return [p["ref"] for p in ph if p.get("speaker") == g["speaker"]]
 
-    def _ask_who(self, ph, big, mine, unsure):
+    def _ask_who(self, ph, big, mine, unsure, fresh=()):
         """Prepara la pregunta: por cada voz, cuanto habla y hasta tres trozos para escucharla."""
         for f in os.listdir(self.sub("muestras")):
             os.remove(self.sub("muestras", f))
@@ -1010,7 +1053,7 @@ class AutoVoice:
                 s = view[p["src"]]
                 samples.append({"path": f, "source": s["id"], "title": s["title"], "start": p["start"], "at": clock(p["start"]), "seconds": round(len(x) / sr, 1)})
             people.append({"id": g["id"], "seconds": g["seconds"], "minutes": round(g["seconds"] / 60, 1), "share": g["share"], "tone_hz": g["f0"],
-                           "sources": [view[n]["id"] for n in g["sources"]], "chosen_before": g["speaker"] in mine, "samples": samples})
+                           "sources": [view[n]["id"] for n in g["sources"]], "chosen_before": g["speaker"] in mine, "new": g["speaker"] in fresh, "samples": samples})
         self.s["speaker"] = {"refs": {g["id"]: self._refs(ph, g) for g in everyone}, "chosen": None, "shown": [g["id"] for g in big]}
         songs = songs and len(people) > 1
         if songs:
@@ -1108,13 +1151,15 @@ class AutoVoice:
             # Otras frases: el entrenamiento que hubiera era de otro dataset y no se puede continuar.
             if self.s["trained"]:
                 self.tools.emit(event="notice", message="La voz se entrena otra vez desde el principio con los audios de ahora. La que ya tenías se guarda hasta que termine.")
+            elif (self.s["train"] or {}).get("global_step"):
+                self.tools.emit(event="notice", message="El entrenamiento empieza otra vez desde el principio, con los audios de ahora.")
             if os.path.isdir(out):
                 shutil.rmtree(out)
             for f in CHECKPOINTS:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(os.path.join(self.dir, "checkpoints", f))
             os.makedirs(out)
-            self.s["dataset"] = ds = {"key": key, "done": False}
+            self.s["dataset"] = ds = {"key": key, "done": False, "selection": sel, "made": self._made_of(), "quality": self.quality}
             self.s["train"] = self.s["trained"] = None
             self.save()
         if ds.get("done"):
@@ -1202,6 +1247,9 @@ class AutoVoice:
 
     def _advice(self, sel, before):
         """Que se puede hacer para que la voz salga mejor. before: con que se hizo la que ya habia, si es la misma."""
+        if self._late:
+            return ["%s en esta voz porque ya se estaba entrenando. Para usarlo%s, pulsa «Añadir audio y mejorarla»."
+                    % (("«%s» no ha entrado" % self._late[0], "") if len(self._late) == 1 else ("%d audios no han entrado" % len(self._late), "s"))]
         best, more = self.quality == "best", any(s.get("mine", 1.0) >= 0.1 for s, _ in self._order())
         if self._ready:
             if [self.goal(), self.epochs()] != [before["goal"], before["epochs"]]:
@@ -1281,7 +1329,9 @@ class AutoVoice:
         if not self._ready:
             for s in self.s["sources"]:
                 s.pop("owed", None)
-            self.s["trained"] = dict(self._made_of(), goal=self.goal(), epochs=self.epochs(), label=QUALITIES[self.quality]["label"])
+            # Si se ha acabado una a medias, cuenta con lo que se empezo: lo que llego despues sigue siendo nuevo para la proxima vez.
+            made, q = (self.s["dataset"]["made"], self.s["dataset"].get("quality") or self.quality) if self._keep else (self._made_of(), self.quality)
+            self.s["trained"] = dict(made, goal=self.goal(q) if self._keep else self.goal(), epochs=self.epochs(), label=QUALITIES[q]["label"])
         self.save()
         tips = self._advice(sel, before)
         if sel["regular_seconds"] > 0.3 * sel["seconds"]:
