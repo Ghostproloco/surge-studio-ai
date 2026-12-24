@@ -751,7 +751,7 @@ TEST(voz_carpeta_de_entrenamiento) {
     const fs::path other = tempDir("voz_train_otra");
     voice::Training c;
     CHECK(voice::createTraining(other, "Otra voz", "", "40k", json::object(), c, err));
-    CHECK(voice::listTrainings({other, root}).size() == 3 && voice::listTrainings({root, root}).size() == 2);
+    CHECK(voice::listTrainings(std::vector<fs::path>{other, root}).size() == 3 && voice::listTrainings(std::vector<fs::path>{root, root}).size() == 2);
     // Un nombre que ya está en la otra carpeta tampoco vale: las dos voces se guardarían en el mismo archivo.
     voice::Training again;
     CHECK(voice::createTraining(root, "Otra voz", "", "40k", json::object(), again, err, {other}));

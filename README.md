@@ -3,7 +3,7 @@
 **Tu estudio. Tu voz. Tu sonido.**
 
 Programa para hacer canciones: grabar, crear instrumentales, cantar con tu voz entrenada, mezclar y masterizar. Hecho por
-**RICJURAM STUDIOS**. En desarrollo: **1.14**; publicada: la 1.13. Lo que aún no está aparece marcado como **PENDIENTE**: no hay botones de
+**RICJURAM STUDIOS**. Publicada: la **1.14**. Lo que aún no está aparece marcado como **PENDIENTE**: no hay botones de
 adorno ni resultados simulados. Lo que falta por probar está en `KNOWN_ISSUES.md`.
 
 ## Qué hace

@@ -1,6 +1,6 @@
 # Estado del desarrollo
 
-**Versión:** 1.13.0-alpha.1 publicada; en desarrollo 1.14.0-alpha.1 (rama `development/surge-2.0`, ver `SURGE_2_PROGRESS.md`) · **Fecha:** 23-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
+**Versión:** 1.14.0-alpha.1 publicada (rama `development/surge-2.0`, ver `SURGE_2_PROGRESS.md`) · **Fecha:** 24-12-2026 · **Plataformas:** Windows 11 x64 (prioridad), Linux.
 
 ## Implementado en la v0.1
 | Área | Detalle |

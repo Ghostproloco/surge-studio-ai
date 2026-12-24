@@ -1,6 +1,6 @@
 # Cambios
 
-## 1.14.0-alpha.1 (en desarrollo)
+## 1.14.0-alpha.1 – 24-12-2026 (desarrollo hacia la 2.0)
 Tus instrumentales, con sonido de producción.
 
 ### IA de música («Que suene de verdad»)
@@ -43,7 +43,6 @@ Tus instrumentales, con sonido de producción.
 - **Dice que las canciones normales valen**: la música se quita sola al entrenar, y ahora lo pone donde se añaden los audios.
 - **Cerrar SURGE mientras bajan los vídeos ya no pierde lo rellenado**: el nombre, el permiso, los audios bajados y los enlaces que faltaban siguen ahí al volver.
 - **Avisa antes de bajar gigas** si a tu Windows le faltan las librerías de Visual C++ de Microsoft, con el botón para ponerlas.
-
 - **El entrenamiento va fuera de «Documentos»**: esa carpeta suele estar en OneDrive, que subía gigas a la nube y podía cortarlo. Los que ya tenías siguen saliendo en la lista. La voz terminada sí se guarda en Documentos.
 - **Si vas con el procesador teniendo una NVIDIA, te lo dice donde se ve**, con el botón para poner su motor. Se pausa, se instala y sigue donde estaba.
 - **La barra de la instalación se mueve de verdad** («Bajando 1.230 de 2.300 MB»), y si se corta, el motor que ya tenías sigue funcionando.
@@ -54,7 +53,7 @@ Tus instrumentales, con sonido de producción.
 - **Quita la música también cuando es casi todo batería.** En trap y reggaetón creía que aquello era ruido y no música: no la separaba, y la voz se entrenaba con el ritmo dentro. Ahora reconoce el pulso.
 - **Ya no tira la voz buena.** Con canciones normales (música fuerte, reverb, dobles) dejaba fuera dos tercios de la voz, y la mitad de las canciones no daba nada. Ahora se aprovecha casi todo y va primero lo más limpio.
 - **Pregunta una sola vez, y al final.** Una misma persona sale en varios grupos (más aguda, más grave, en otra canción): vienen todos marcados y solo quitas las colaboraciones. Antes la pregunta podía repetirse sin fin.
-- **Lo que hay que preguntar, al principio**, contigo delante. Si te necesita después, la ventana se pone delante y su icono parpadea.
+- **Lo que hay que preguntar, al principio**, contigo delante. Si te necesita después, sale un aviso con un botón que lleva allí, y el icono de SURGE parpadea en la barra de tareas.
 - **Se puede cambiar de idea**: volver a elegir la voz, o quitar la música si dijiste que no.
 - **En un PC con buena tarjeta la voz aprende lo mismo que en los demás**: antes daba menos pasos cuanta más memoria tenía.
 - **Los enlaces que no bajaron siguen en la lista** y se vuelven a intentar al darle a seguir.

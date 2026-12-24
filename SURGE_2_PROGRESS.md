@@ -1,7 +1,7 @@
 # Progreso hacia SURGE STUDIO AI 2.0
 
-Versión actual de la rama `development/surge-2.0`: **1.14.0-alpha.1** (no publicada).
-Última versión publicada: **1.13.0-alpha.1** (legendcourt.com/surge, 23-12-2026).
+Versión actual de la rama `development/surge-2.0`: **1.14.0-alpha.1**.
+Última versión publicada: **1.14.0-alpha.1** (legendcourt.com/surge, 24-12-2026).
 
 Estados permitidos: Pendiente · En desarrollo · Implementada sin probar · Probada automáticamente ·
 Probada manualmente · Validada en Windows · Bloqueada por dependencia · Experimental · Completada.

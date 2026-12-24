@@ -60,7 +60,7 @@ static void saveMeta(App& app) {
 }
 
 void App::voiceTrainRefresh() {
-    vt_.list = voice::listTrainings({trainRoot(), voice::trainingsRoot(defaultDocumentsDirectory())});  // hasta la 1.13 iban a Documentos
+    vt_.list = voice::listTrainings(std::vector<fs::path>{trainRoot(), voice::trainingsRoot(defaultDocumentsDirectory())});  // hasta la 1.13 iban a Documentos
     vt_.listed = true;
     if (vt_.hasCur) return;
     for (const auto& t : vt_.list)
