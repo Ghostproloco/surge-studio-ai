@@ -1,5 +1,6 @@
 """Pruebas del ritmo de una persona (python -m unittest desde ai/worker): de sílabas puestas en sitios conocidos del compás, con su temblor, su adelanto y sus
 fallos de oído, tienen que salir esos mismos sitios. Sin modelos ni grabaciones."""
+import io
 import json
 import os
 import sys
@@ -15,7 +16,8 @@ from surge_voice import autovoice, bars, dataset, flow, manner
 from surge_voice.wavstream import WavWriter
 
 # Frases de rap y de estribillo, por el paso en el que entra cada sílaba. Con (3, ...) van en tresillos.
-RAP = [[-1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13], [-2, 0, 1, 2, 4, 5, 6, 8, 10, 12], [-3, -2, 0, 2, 3, 4, 6, 7, 8, 11, 12], [0, 1, 3, 4, 6, 7, 8, 9, 12, 13], [-1, 0, 2, 3, 4, 5, 6, 8, 9, 10, 12]]
+RAP = [[-1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 13], [-2, 0, 1, 2, 4, 5, 6, 8, 10, 12], [-3, -2, 0, 2, 3, 4, 6, 7, 8, 11, 12], [0, 1, 3, 4, 6, 7, 8, 9, 12, 13],
+       [-1, 0, 2, 3, 4, 5, 6, 8, 9, 10, 12]]
 CORO = [[0, 3, 6, 8, 11, 14], [-2, 0, 4, 6, 8, 12], [2, 4, 7, 8, 12, 14, 16]]
 TRES = [[0, 1, 2, 3, 4, 5, 6, 8, 9], [-1, 0, 1, 2, 3, 5, 6, 7, 8, 9], [-2, -1, 0, 2, 3, 4, 5, 6, 8]]
 
@@ -147,7 +149,8 @@ class Pasos(Base):
     def test_todo_a_corcheas(self):
         """A 145, con 32 ms de temblor, una semicorchea dura 103 ms y se fallaría una de cada nueve. Pero si en la canción todo va a corcheas, se aprende de ella."""
         r = np.random.default_rng(9)
-        t, g, real = persona(plan(r, [(4, [2 * v for v in x]) for x in ([0, 1, 2, 4, 5, 6, 8, 10], [-1, 0, 2, 3, 4, 6, 7, 8], [1, 2, 3, 5, 6, 8, 9, 10])], 40), bpm=145, every=2, jitter=.032, seed=9)
+        slow = [(4, [2 * v for v in x]) for x in ([0, 1, 2, 4, 5, 6, 8, 10], [-1, 0, 2, 3, 4, 6, 7, 8], [1, 2, 3, 5, 6, 8, 9, 10])]
+        t, g, real = persona(plan(r, slow, 40), bpm=145, every=2, jitter=.032, seed=9)
         lines = flow._lines(manner.study(t), 0, g)
         self.assertGreater(np.mean([v == w for q, (_d, at, _e) in zip(lines, real) for v, w in zip(q["at"].tolist(), at)]), .97)
         # A ese tempo, ir 60 ms por detrás parece ir 43 por delante y todo una semicorchea más tarde.
@@ -162,7 +165,8 @@ class Pasos(Base):
         self.assertFalse({"early", "late"} & set(f))
 
     def test_tres_por_cuatro(self):
-        t, g, _real = persona(plan(np.random.default_rng(11), [(4, [0, 2, 4, 6, 8, 10]), (4, [-2, 0, 3, 4, 6, 8]), (4, [4, 5, 6, 8, 10])], 40), num=3, bpm=120, spoken=False, seed=11)
+        waltz = [(4, [0, 2, 4, 6, 8, 10]), (4, [-2, 0, 3, 4, 6, 8]), (4, [4, 5, 6, 8, 10])]
+        t, g, _real = persona(plan(np.random.default_rng(11), waltz, 40), num=3, bpm=120, spoken=False, seed=11)
         f = self.cumple(mide(t, g))
         self.assertEqual({x["num"] for x in f["lines"]}, {3})
 
@@ -183,7 +187,7 @@ class Muestra(Base):
         r = np.random.default_rng(13)
         p = plan(r, [(4, x) for x in RAP], 30)
         t, g, _real = persona(p, seed=13)
-        bad = [persona([(4, [0, 2, 2.35, 4, 6, 8])] * 40, seed=14)[0][k] for k in range(32, 36)] + [persona([(4, [.5, 1.6, 3.4, 4.5, 6.6, 7.5])] * 40, seed=15)[0][k] for k in range(37, 40)]
+        bad = persona([(4, [0, 2, 2.35, 4, 6, 8])] * 40, seed=14)[0][32:36] + persona([(4, [.5, 1.6, 3.4, 4.5, 6.6, 7.5])] * 40, seed=15)[0][37:]
         with mock.patch.object(flow, "_again", return_value=False):
             f = self.cumple(mide(t + bad, bars.Grid(np.arange(0, 200) * 60 / 92, 4, 0, 1.0)))
         self.assertLessEqual(len(f["lines"]), 30)
@@ -262,8 +266,8 @@ class Perfil(Base):
         self.assertTrue(all(not x["one"] for x in flow_["lines"]))
         self.assertNotIn("flow", manner.measure(takes, heard={}))
         self.assertNotIn("flow", manner.measure(takes, heard={5: {}}))  # de esa canción no hay ninguna frase
-        for broken in (mock.patch.object(bars, "grid_by_voice", side_effect=ValueError()), mock.patch.object(flow, "_lines", side_effect=RuntimeError()), mock.patch.object(sys, "stderr", open(os.devnull, "w"))):
-            with broken:
+        for broken in (mock.patch.object(bars, "grid_by_voice", side_effect=ValueError()), mock.patch.object(flow, "_lines", side_effect=RuntimeError())):
+            with broken, mock.patch.object(sys, "stderr", io.StringIO()):
                 self.assertEqual({k: v for k, v in manner.measure(takes, heard={0: {"env": np.zeros(3)}}).items() if k != "flow"}, alone)
 
     def test_con_la_musica_o_con_la_voz(self):
@@ -290,7 +294,8 @@ class Perfil(Base):
         self.assertEqual(flow.words(dict(f, triplet=.34, early=.2)), ["Mete tresillos en una de cada tres frases.", "Rapea seguido, casi sin huecos."])
         self.assertEqual(flow.words(dict(f, triplet=.7, early=.1, late=.7)), ["Va casi siempre en tresillos.", "Casi siempre deja pasar el golpe fuerte y entra después."])
         self.assertEqual(flow.words(dict(f, early=.4, lines=[dict(line, say="sung", at=[2, 6, 10, 14])] * 10)), [])
-        self.assertEqual(flow.words(dict(f, early=.1, lines=[dict(line, at=[0, 1, 3, 5, 6, 8, 9, 11])] * 10)), ["Casi siempre entra justo en el golpe fuerte.", "Rapea seguido, casi sin huecos."])
+        self.assertEqual(flow.words(dict(f, early=.1, lines=[dict(line, at=[0, 1, 3, 5, 6, 8, 9, 11])] * 10)),
+                         ["Casi siempre entra justo en el golpe fuerte.", "Rapea seguido, casi sin huecos."])
         for x in np.arange(.14, .6, .01):
             self.assertRegex(flow.words(dict(f, triplet=float(x)))[0], "^Mete tresillos en una de cada (dos|tres|cuatro|cinco|seis|siete) frases.$")
         rap = {"format": 1, "seconds": 90, "kind": {"spoken": 1.0}, "pace": {"spoken": {"rate": 6.4, "slow": 5, "fast": 7, "n": 400}}}
@@ -300,8 +305,9 @@ class Perfil(Base):
         """La voz puede venir de otra persona: un ritmo estropeado no quita lo demás ni para nada."""
         good = manner.measure(persona(plan(np.random.default_rng(31), [(4, x) for x in RAP], 20), seed=31)[0])
         plain = manner.aplicar(good)
-        for bad in (None, 3, "x", [], {}, {"lines": 4}, {"lines": [1, 2]}, {"lines": [{}] * 12, "triplet": "a"}, {"lines": [{"say": 4, "at": []}] * 12, "triplet": 0}, {"lines": [{"at": [1]}] * 9, "triplet": float("nan")},
-                    {"lines": [{"say": "spoken", "at": ["a", None, 3]}] * 9, "triplet": .3}, {"lines": [None] * 9, "triplet": 1e9}, {"lines": {"a": 1}, "triplet": -4}):
+        for bad in (None, 3, "x", [], {}, {"lines": 4}, {"lines": [1, 2]}, {"lines": [{}] * 12, "triplet": "a"}, {"lines": [{"say": 4, "at": []}] * 12, "triplet": 0},
+                    {"lines": [{"at": [1]}] * 9, "triplet": float("nan")}, {"lines": [{"say": "spoken", "at": ["a", None, 3]}] * 9, "triplet": .3},
+                    {"lines": [None] * 9, "triplet": 1e9}, {"lines": {"a": 1}, "triplet": -4}):
             self.assertEqual(manner.aplicar(dict(good, flow=bad)), plain)
             self.assertIsInstance(manner.told(dict(good, flow=bad))["words"], list)
 
@@ -315,8 +321,9 @@ class Entrenamiento(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.d = os.path.join(t.name, "Mi voz")
-        self.me = types.SimpleNamespace(stop=types.SimpleNamespace(check=lambda: None), tell=lambda *a, **k: self.said.append(a), sub=lambda *p: os.path.join(self.d, "auto", *p),
-                                        tools=types.SimpleNamespace(log=lambda text: self.said.append(text)), _mark=autovoice.AutoVoice._mark)
+        self.me = types.SimpleNamespace(stop=types.SimpleNamespace(check=lambda: None), tell=lambda *a, **k: self.said.append(a),
+                                        sub=lambda *p: os.path.join(self.d, "auto", *p), _mark=autovoice.AutoVoice._mark,
+                                        tools=types.SimpleNamespace(log=lambda text: self.said.append(text)))
         self.said = []
         for x in ("limpias", "elegidas", "frases", "niveles"):
             os.makedirs(self.me.sub(x))
@@ -374,7 +381,8 @@ class Entrenamiento(unittest.TestCase):
         del self.state["dataset"]
         self.apunta()
         self.assertEqual(manner.places(self.d, old)[0], again[0])
-        for gone in (self.me.sub("elegidas", "voz_002.wav"), self.me.sub("frases", "005_b0001.json"), self.me.sub("limpias", "009_b0000.wav"), os.path.join(self.d, "auto.json")):
+        for gone in (self.me.sub("elegidas", "voz_002.wav"), self.me.sub("frases", "005_b0001.json"), self.me.sub("limpias", "009_b0000.wav"),
+                     os.path.join(self.d, "auto.json")):
             os.rename(gone, gone + "x")
             self.assertEqual(manner.places(self.d, old), ({}, {}, {}), gone)
             os.rename(gone + "x", gone)
@@ -395,7 +403,8 @@ class Entrenamiento(unittest.TestCase):
     def test_entrenada_a_mano(self):
         """Sin la carpeta «auto», cada archivo es una grabación seguida: se sabe el segundo de cada frase."""
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(manner.places(d, {"chunks": {"0_0": .5, "0_3": 9.25, "2_1": 4.0}}), ({(0, 0): (0, .5), (0, 3): (0, 9.25), (2, 1): (2, 4.0)}, {}, {0: {}, 2: {}}))
+            self.assertEqual(manner.places(d, {"chunks": {"0_0": .5, "0_3": 9.25, "2_1": 4.0}}),
+                             ({(0, 0): (0, .5), (0, 3): (0, 9.25), (2, 1): (2, 4.0)}, {}, {0: {}, 2: {}}))
             self.assertEqual(manner.places(d, {}), ({}, {}, {}))
 
     def test_se_apunta_lo_que_se_oye(self):
