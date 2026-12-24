@@ -223,7 +223,7 @@ class Muestra(Base):
         r = np.random.default_rng(19)
         p = plan(r, [(4, x) for x in RAP], 40)
         t, g, _real = persona(p, seed=19)
-        self.assertIsNone(mide(t, g, least=120.0))
+        self.assertIsNone(mide(t, g, least=flow.VOICE))
         self.assertIsNone(mide(t[:5], g))
         self.assertIsNone(mide([], g))
         self.assertIsNone(mide(t, {}))

@@ -17,7 +17,7 @@ from .manner import STEP
 FORMAT = 1
 MOST, EACH = 96, 48              # frases que se guardan, y de cada manera de decir
 FEW, MANY, SPAN = 3, 18, 4       # sílabas de una frase, y los compases que puede durar
-VOICE, LINES, TIGHT = 120.0, 8, .30  # s de voz, frases buenas y lo pegadas que han de ir para decir algo
+VOICE, LINES, TIGHT = 100.0, 8, .30  # s de voz (sin los silencios: los hay en dos minutos de frases limpias), frases buenas y lo pegadas que han de ir para decir algo
 EARLY, REST = 1.5, 2.5           # pulsos: lo que puede adelantarse al «uno» la entrada de una frase, y el descanso tras el que la siguiente ya no va seguida
 SURE = .9                        # con la voz sola, lo seguro que ha de estar el uno para creérselo: con .8 se ha visto fallar dos veces de tres
 APART = .45                      # s de silencio tras los que lo que viene ya es otra cosa
