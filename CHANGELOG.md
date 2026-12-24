@@ -4,7 +4,8 @@
 La IA compone, y lleva melodía.
 
 - **La IA compone de verdad.** En la alpha.1, las canciones enteras que inventaba salían casi sin melodía: batería, bajo y acordes quietos. La red toca lo que lee en su partitura, y esa partitura no la escribía ella.
-  Ahora sí: compone la canción entera (la melodía, los acordes, el gancho) y después la toca. En las pruebas, la melodía es suya y el tempo sale clavado o constante, y entonces se cuadra.
+  Ahora sí: compone la canción entera (la melodía, los acordes, el gancho) y después la toca. En las pruebas, la melodía es suya y va en su tono. El tempo sale clavado o se cuadra después; si se va
+  demasiado, esa versión no vale.
 - **Es una pieza más que se baja: 3,7 GB.** Si ya tenías la IA instalada, «Bajarla» está al lado de «Quién la hace». Mientras no la tengas, la IA hace su versión de la de SURGE, con su melodía.
 - **SURGE escucha si llevan melodía.** Una sin nada encima puede ir perfecta de tempo y de tono, y antes salía con 95 puntos. Ahora no vale.
 - **Si la IA no saca una buena, no te quita la que tienes.** Con tarjeta lo intenta otra vez sola, a partir de la melodía de SURGE. Si tampoco sale, te lo dice, sigue sonando la de SURGE y eliges.

@@ -57,7 +57,15 @@ Trozos de 27 segundos, dos semillas de cada uno, sin elegir:
 | Reguetón, la menor | 92 → 92,00 | 3 ms | el suyo | 0,39, una guitarra grave | no | 0,52 | 85 |
 | | 92 → 90,01, constante | 7 ms | el suyo | 0,60 | no | 0,30 | 75 |
 
-@CANCIONES@
+Y dos canciones enteras, una de cada, a la primera:
+
+| | BPM pedido → oído | Deriva | Tono | Melodía, contra la de SURGE | Callada | ¿Vale? |
+|---|---|---|---|---|---|---|
+| Trap de 1:29, fa# menor | 140 → 149,99, constante | 3 ms | el suyo | 1,21 | nada | no: va a otro tempo |
+| Reguetón de 1:39, la menor | 92 → 89,99, constante | 5 ms | el suyo | 0,86 | 1 s | sí, 96 puntos |
+
+El tempo es lo que peor lleva: cuando no lo clava, se va a uno redondo de ese género y se queda en él. Hasta un 6 % se cuadra estirando; más, no vale. Por eso se le piden dos versiones, y si ninguna sirve entra la red de
+seguridad.
 
 Los acordes son suyos, no los que escribe SURGE: se enseñan los que suenan (`harmonyOf`). Y las partes también: van en el orden pedido, pero cada una dura lo que ella quiere. Por eso, en una canción con letra, donde la
 melodía de la voz está escrita sobre los acordes de SURGE, se usa «SURGE + IA».

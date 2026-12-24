@@ -132,6 +132,7 @@ def make(worker, req):
                 raise ValueError("Para rehacer un trozo hace falta el audio y un trozo de medio segundo o más.")
         facts, language = (req.get("bpm", 0), req.get("key", ""), str(req.get("meter", ""))), req.get("language", "")
         lap("start")
+        scores = []
         if plan:
             from .planner import write
 
