@@ -1,9 +1,9 @@
 // La forma: cuántos compases pide cada línea a este tempo y qué partes sin voz hacen falta alrededor.
 //
 // Una línea ocupa el hueco (medio compás, uno, dos o cuatro) en el que se canta a la velocidad cómoda del género y queda
-// aire para respirar. Todas las de una parte usan el mismo hueco, salvo las que se salen mucho, y cada estrofa se
-// completa hasta un múltiplo de cuatro compases: ese sobrante es donde respira la voz y contestan los adornos o la
-// melodía de la instrumental.
+// aire para respirar; si se sabe el ritmo de quien la canta, el que le suele durar a ella un verso así de largo. Todas las
+// de una parte usan el mismo hueco, salvo las que se salen mucho, y cada estrofa se completa hasta un múltiplo de cuatro
+// compases: ese sobrante es donde respira la voz y contestan los adornos o la melodía de la instrumental.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -60,9 +60,19 @@ double idealFill(Delivery d, const FlowDef& f, SectionKind k) {
 
 struct Fit {
     double rate, rateMax, ideal, bar, breath;   // breath: el mínimo para tomar aire
-    // Lo mal que va una línea de 'n' sílabas en 'bars' compases.
-    double cost(double n, double bars) const {
-        const double t = bars * bar, fill = n / rate / t, x = std::log2(fill / ideal);
+    const OwnFlow* own = nullptr;               // y cuánto le duran a quien canta sus propios versos
+    Delivery how = Delivery::Sung;
+    double tick = 0;                            // segundos de un pulso
+    mutable std::map<double, double> hers = {};   // por número de sílabas, en segundos: cuesta de calcular
+    // Lo mal que va una línea de 'n' sílabas en 'bars' compases: por el género y, si se sabe ('mine'), por cómo los diría ella, sin salirse de lo que el género admite.
+    double cost(double n, double bars, bool mine = true) const {
+        const double t = bars * bar, fill = n / rate / t;
+        double x = std::log2(fill / ideal);
+        if (mine && own && own->known()) {
+            const auto [it, fresh] = hers.try_emplace(n);
+            if (fresh) it->second = spanFor(*own, how, n) * tick;
+            x += own->weight * (std::clamp(std::log2(it->second / t), x - 1.0, x + 1.0) - x);
+        }
         double c = x * x * (x > 0 ? 1.6 : 1.0);
         const double fast = n / std::max(0.05, t - breath);
         if (fast > rateMax) c += 4.0 + 12.0 * (fast / rateMax - 1.0);
@@ -225,6 +235,8 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
         if (c < best) best = c, base = b;
     }
     std::vector<double> bars = barsFor(base);
+    const std::vector<double> asNew = bars;
+    const double baseNew = base;
     if (held.size() == n && std::any_of(held.begin(), held.end(), [](const HeldLine& h) { return h.bars > 0; })) {
         std::map<double, int> often;
         for (const HeldLine& h : held)
@@ -246,6 +258,7 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
             if (i + 1 < n && bars[i + 1] < 1) ++i;
             else bars[i] = 1;
         }
+        if (fit.own && fit.own->known() && bars == asNew) base = baseNew;   // queda como recién hecha: también lo que se avisa
     }
     std::vector<LineSlot> out;
     double at = 0;
@@ -260,7 +273,7 @@ std::vector<LineSlot> planLines(const LyricSection& s, const Fit& fit, bool walt
         out.push_back(x);
         at += bars[i];
         const bool last = i + 1 == n;
-        if (bars[i] > base && fit.cost(w[i], base) > 1.2 && (bars[i] >= 4 || !fit.fits(w[i], base))) {
+        if (bars[i] > base && fit.cost(w[i], base, false) > 1.2 && (bars[i] >= 4 || !fit.fits(w[i], base))) {
             const std::string fix = cutText(lyrics, l, splitPoint(l));
             Notice note{NoticeKind::TooLong, l.source, "La línea «" + l.text + "» es larga para este tempo: " + std::to_string(l.syllables.size()) + " sílabas no caben con calma en " +
                                                            seconds(base * fit.bar) + " s. Le he dado el doble de compases.", {}, fix};
@@ -365,6 +378,7 @@ HeldForm heldForm(const SongRequest& r, const Lyrics& l, const FlowDef& f, const
 std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const FlowDef& f, double bpm, int num, int den, const HeldForm& held, std::vector<Notice>& notices) {
     const double bar = 60.0 / bpm * 4.0 * num / den;
     const bool waltz = num == 3;
+    const OwnFlow own = r.ownFlow ? ownFlow(r.singer.flow, bpm, num) : OwnFlow{};
     std::vector<FormPart> out;
     const auto lasted = [&](SectionKind k, int bars) {
         const auto it = held.silent.find(k);
@@ -392,7 +406,7 @@ std::vector<FormPart> planSong(const SongRequest& r, const Lyrics& l, const Flow
             continue;
         }
         const Delivery d = deliveryOf(r, f, s.kind, s.delivery);
-        Fit fit{rateOf(r, f, s.kind, d), double(f.rateMax) * (1 + 0.05 * r.pace), idealFill(d, f, s.kind), bar, d == Delivery::Sung ? 0.42 : 0.30};
+        Fit fit{rateOf(r, f, s.kind, d), double(f.rateMax) * (1 + 0.05 * r.pace), idealFill(d, f, s.kind), bar, d == Delivery::Sung ? 0.42 : 0.30, &own, d, 60.0 / bpm / beat::kTicksPerBeat / (1 + 0.13 * r.pace)};
         p.lines = planLines(s, fit, waltz, i < held.lines.size() ? held.lines[i] : std::vector<HeldLine>{}, i < held.bars.size() ? held.bars[i] : 0, r.lyrics, p.bars, notices);
         // La letra que se repite dura lo mismo.
         out.push_back(std::move(p));

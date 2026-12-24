@@ -310,11 +310,11 @@ static void voiceCard(App& app, const voice::VoiceCard& c, ImVec2 size) {
     if (c.info.is_object() && !bad) {
         const int sr = c.info.value("sample_rate", 0);
         if (sr > 0) facts += (facts.empty() ? "" : "   ") + std::to_string(sr / 1000) + " kHz";
-        if (c.hasManner()) facts += (facts.empty() ? "" : "   ") + std::string("a su manera");
     } else if (vl.inspecting.count(c.path)) {
         facts = "Leyendo...";
     }
     dl->AddText(ImVec2(x, ly + lh + 5 * s), col(kTextOff), fitText(facts.c_str(), w).c_str());
+    if (!bad && c.hasManner()) dl->AddText(ImVec2(x, ly + 2 * (lh + 5 * s)), col(kText2), fitText(c.hasFlow() ? "A su manera y con su ritmo" : "A su manera", w).c_str());
     // Botones, abajo.
     const float bh = 28 * s;
     ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * s, b.y - bh - 11 * s));
@@ -381,7 +381,7 @@ void libraryTab(App& app) {
             }
     const float gap = 10 * s, avail = ImGui::GetContentRegionAvail().x;
     const int cols = std::max(1, int((avail + gap) / (262 * s + gap)));
-    const ImVec2 size((avail - gap * float(cols - 1)) / float(cols), 132 * s);
+    const ImVec2 size((avail - gap * float(cols - 1)) / float(cols), 146 * s);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
     int i = 0;
     auto place = [&]() {

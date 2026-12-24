@@ -119,19 +119,25 @@ bool voiceRows(App& app, SongRequest& r, const Song& now, bool self) {
         if (const int at = &r != &app.sg_->asked && &now == &app.sg_->now.song ? songui::tuneVoice(app) : -1; at >= 0)
             if (const int v = row("Autotune", "autotune", at, mine, 3, s, "Se lo pone a la pista de tu voz, en el tono de la canción"); v >= 0 && v != at) songui::tuneVoice(app, v);
     } else if (const int v = row("Autotune", "autotune", tuneStep(r.tune), tune, 4, s, "Cuánto se nota la afinación. «Natural» deja los pequeños deslices de una voz de verdad."); v >= 0) r.tune = tuneAt(v);
-    if (const voice::VoiceCard* const c = self ? nullptr : songui::singer(app); c && !c->hasManner()) {
-        if (app.vl_.manner.model == c->path) {
-            small("Mirando cómo canta la persona de esta voz... " + std::to_string(int(100 * app.vl_.manner.value->load())) + " %");
-        } else if (app.voiceCanLearnManner(c->path)) {
-            small("Esta voz canta con la manera del estilo: aún no se le ha mirado cómo canta la persona.");
-            if (ui::smallButton("Mirar cómo canta")) app.voiceLearnManner(std::string(c->path));
-            ImGui::SetItemTooltip("Se mide en las frases con las que se entrenó. Son unos minutos y no la entrena otra vez.");
-        }
-    } else if (c) {
+    const voice::VoiceCard* const c = self ? nullptr : songui::singer(app);
+    if (c && c->hasManner()) {
         constexpr const char* own[] = {"La suya", "La del estilo"};
         std::string tip = "La suya: con su vibrato, sus ataques y la velocidad a la que canta, medidos al entrenarla.";
         for (const std::string& w : c->mannerWords()) tip += "\n" + w;
         if (const int v = row("Manera", "manera", r.ownWay ? 0 : 1, own, 2, s, tip.c_str()); v >= 0) r.ownWay = v == 0;
+    }
+    if (c && c->hasFlow()) {
+        constexpr const char* flow[] = {"El suyo", "El del estilo"};
+        const int now = song::hasFlow(r) ? 0 : 1;
+        if (const int v = row("Ritmo", "suritmo", now, flow, 2, s, "El suyo: dice tus palabras como en sus canciones, entrando, apoyándose y respirando donde lo hace la persona.\nEl del estilo: como se suele cantar ese género.");
+            v >= 0 && v != now) songui::setFlow(app, r, v == 0);
+    }
+    if (c && app.vl_.manner.model == c->path) {
+        small("Mirando cómo canta la persona de esta voz... " + std::to_string(int(100 * app.vl_.manner.value->load())) + " %");
+    } else if (c && app.voiceCanLearnManner(c->path)) {
+        small(c->hasManner() ? "Va con el ritmo del estilo: el de esta persona aún no se ha mirado." : "Esta voz canta con la manera del estilo: aún no se ha mirado cómo canta la persona.");
+        if (ui::smallButton(c->hasManner() ? "Que copie también su ritmo" : "Mirar cómo canta")) app.voiceLearnManner(std::string(c->path));
+        ImGui::SetItemTooltip("Se mide en las frases con las que se entrenó. Son unos minutos y no la entrena otra vez.");
     }
     if (const int v = row("Letra", "ritmo", r.pace + 1, pace, 3, s, "Suelta: más aire entre las palabras. Apretada: más sílabas por compás."); v >= 0) r.pace = v - 1;
     if (const int v = row("Acento", "acento", int(r.accent), accent, 2, s, "De España distingue la zeta: «corazón», «cielo»"); v >= 0) r.accent = song::Accent(v);
@@ -399,6 +405,7 @@ void styleColumn(App& app) {
         if (q.tune != was.tune) k.tune = q.tune < 0 ? 3 : tuneStep(q.tune) - 1;
         if (q.pace != was.pace) k.pace = q.pace;
         if (q.ownWay != was.ownWay) k.way = q.ownWay;
+        if (q.ownFlow != was.ownFlow) k.flow = q.ownFlow;
         if (q.voice.mid != was.voice.mid) k.who = song::singerOf(q.voice);
         k.transpose += q.transpose - was.transpose;
         songui::read(app, true);

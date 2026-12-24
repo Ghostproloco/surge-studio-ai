@@ -1,0 +1,32 @@
+# El ritmo de quien canta (1.18): «su flow» es cómo reparte las palabras por el compás, no el de la batería. Lo mismo vale escrito en la ventana de la canción.
+Su ritmo	S	que la cante con su ritmo	^-: song\.change que la cante con su ritmo$ && seguro
+Su ritmo	S	hazla con su ritmo	^-: song\.change hazla con su ritmo$ && seguro
+Su ritmo	S	que lleve su flow	^-: song\.change que lleve su flow$ && seguro
+Su ritmo	S	ponle su flow	^-: song\.change ponle su flow$ && seguro
+Su ritmo	S	ponle su ritmo	^-: song\.change ponle su ritmo$ && seguro
+Su ritmo	S	quiero que cante con su mismo ritmo	^-: song\.change quiero que cante con su mismo ritmo$ && seguro
+Su ritmo	S	quiero que cante con el mismo ritmo que canta la persona	^-: song\.change && seguro
+Su ritmo	S	que copie su ritmo	^-: song\.change que copie su ritmo$ && seguro
+Su ritmo	S	copia su ritmo	^-: song\.change copia su ritmo$ && seguro
+Su ritmo	S	cántala con mi flow	^-: song\.change cántala con mi flow$ && seguro
+Su ritmo	S	que la cante con mi mismo ritmo	^-: song\.change && seguro
+Su ritmo	S	con su flow	^-: song\.change con su flow$ && seguro
+Su ritmo	S	que tenga el flow de la persona	^-: song\.change que tenga el flow de la persona$ && seguro
+Su ritmo	S	que la cante como canta él	^-: song\.change que la cante como canta él$ && seguro
+Su ritmo	S	sin su flow	^-: song\.change sin su flow$ && seguro
+Su ritmo	S	quítale su ritmo	^-: song\.change quítale su ritmo$ && seguro
+Su ritmo	S	no copies su ritmo	^-: song\.change no copies su ritmo$ && seguro
+Su ritmo	S	que no copie su ritmo	^-: song\.change que no copie su ritmo$ && seguro
+Su ritmo	S	que no la cante con su flow	^-: song\.change que no la cante con su flow$ && seguro
+Su ritmo	S	con el ritmo del estilo	^-: song\.change con el ritmo del estilo$ && seguro
+Su ritmo	S	cántala con el ritmo del estilo	^-: song\.change cántala con el ritmo del estilo$ && seguro
+Su ritmo	S	más lenta y con su flow	^-: song\.change más lenta, con su flow$ && seguro
+Su ritmo	S	que la cante con su ritmo y sin coros	^-: song\.change && seguro
+Su ritmo	S	¿canta con su ritmo?	=se aprende también con qué ritmo canta && [Ponerle su ritmo] ^-: song\.change con su ritmo$
+Su ritmo	S	¿la voz entrenada copia también el ritmo?	=se aprende también con qué ritmo canta && [Ponerle su ritmo] ^-: song\.change con su ritmo$
+Su ritmo	S	ponle más ritmo	^-: song\.change
+Su ritmo	S	el ritmo de la batería no me gusta	?
+Su ritmo	J	con su flow	? && =canciones desde la letra
+Su ritmo	D	que copie mi ritmo	? && =canciones desde la letra
+Su ritmo	D	¿al entrenar mi voz copia también mi ritmo?	=se aprende también con qué ritmo canta
+Su ritmo	D	entrena mi voz y que copie mi ritmo	^-: voice\.train && =se aprende también con qué ritmo canta

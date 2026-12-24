@@ -77,7 +77,8 @@ bool Song::operator==(const Song& o) const {
            gone == o.gone && kept == o.kept && cuts == o.cuts;
 }
 
-Stage::Stage(const Song& song) : s(song), f(flowFor(song.request)), bar(song.barTicks()) {
+Stage::Stage(const Song& song)
+    : s(song), own(song.request.ownFlow ? ownFlow(song.request.singer.flow, song.bpm, song.num) : OwnFlow{}), f(leaning(flowFor(song.request), own, song.barTicks())), bar(song.barTicks()) {
     h.chords = song.chords;
     h.ticks = song.chordTicks;
     h.key = song.key;
@@ -245,7 +246,17 @@ struct Tune {
     std::vector<int> at, pitch;      // de cada sílaba: pulsos desde el principio del hueco, y nota
     int stressAt = -1000000;
     int width = 0;                   // pulsos del hueco
+    std::vector<float> lean;         // con el ritmo de la persona: en qué sílabas se apoya (2) y en cuáles no (1)
+    std::vector<int> spare;          // los sitios de su frase que a esta línea le han sobrado: a otra con más sílabas le valen
+    std::vector<int> phrases;        // de cuáles de sus frases sale
     bool empty() const { return at.empty(); }
+};
+// Una frase de la persona en el hueco de un verso, en pasos de su rejilla.
+struct Idea {
+    PhraseSteps her;
+    int step = 240;                  // pulsos de un paso (320: tresillos)
+    std::vector<int> phrases;        // cuál es, o cuáles si son varias seguidas
+    double good = 0;
 };
 
 struct LineJob {
@@ -261,6 +272,8 @@ struct LineJob {
     bool exact = false;              // o de las mismas sobre otros acordes: el ritmo no se toca, solo las notas
     uint32_t seed = 1;
     int tries = 24;
+    const std::vector<Idea>* ideas = nullptr;   // con qué frases suyas se puede decir, si ya se ha pensado
+    const std::vector<int>* used = nullptr;     // cuántas melodías de esta canción han salido ya de cada una
 };
 
 const std::vector<std::array<float, 5>>& contoursFor(SectionKind k, bool spoken) {
@@ -284,6 +297,7 @@ double tailSeconds(Delivery d, SectionKind k, double beat) {
     if (d == Delivery::Melodic) return chorus ? 0.75 : 0.45;
     return chorus ? std::max(1.35, 1.8 * beat) : std::max(0.85, 1.3 * beat);   // en lo lento se sostiene más
 }
+constexpr int kOver = beat::kTicksPerBeat * 3 / 2;   // lo que puede pasarse una línea de su hueco si la siguiente entra tarde
 double breathSeconds(Delivery d) { return d == Delivery::Spoken ? 0.24 : d == Delivery::Melodic ? 0.30 : 0.40; }
 
 // Lo que hay que dejar entre la última sílaba de una línea y la primera de la siguiente: su cola y el aire. Apurando, menos.
@@ -330,7 +344,15 @@ class Writer {
                 }
         }
         const int tries = t.model ? (best.empty() ? 1 : 0) : std::max(1, t.tries);
-        for (int k = 0; k < tries; ++k) {
+        // Una melodía nueva para alguien cuyo ritmo se sabe sale de una frase suya: con ella se prueban las mismas veces. Si no se puede decir, con la siguiente.
+        if (!t.model && st_.own.known())
+            for (const Idea& idea : t.ideas ? *t.ideas : ideasFor(t))
+                for (int k = 0; k < tries && (k == 0 || !best.empty()) && (best.empty() || best.phrases == idea.phrases); ++k) {
+                    double score = -1e18;
+                    Tune x = attempt(t, mixSeed(t.seed, 0x900u + uint32_t(k)), score, &idea);
+                    if (!x.empty() && score > top) top = score, best = std::move(x);
+                }
+        for (int k = 0; k < tries && (t.model || best.empty() || !st_.own.known()); ++k) {
             double score = -1e18;
             Tune x = attempt(t, mixSeed(t.seed, 0x900u + uint32_t(k)), score);
             if (!x.empty() && score > top) top = score, best = std::move(x);
@@ -359,6 +381,7 @@ class Writer {
             const SungNote& stay = *std::max_element(o.notes[i].begin(), o.notes[i].end(), [](const SungNote& a, const SungNote& b) { return a.length < b.length; });
             x.at.push_back(o.notes[i][0].start - o.from);
             x.pitch.push_back(stay.pitch + shift);
+            x.lean.push_back(o.line.syllables[i].stress ? 2.0f : 1.0f);
             if (int(i) == stressed) x.stressAt = x.at.back();
         }
         if (x.empty()) return x;
@@ -391,10 +414,47 @@ class Writer {
         g.pace = 0.86f + 0.06f * float(rng.below(6));
         g.echo = rng.below(3) == 0;
         g.drag = 0.6f + 0.25f * float(rng.below(5));
+        // De quien se sabe cómo entra, por donde entra: antes del uno, en él o después.
+        if (st_.own.known() && double(mixSeed(seed, 0x13) % 1000u) < 1000.0 * st_.own.weight) {
+            std::vector<int> hers;
+            for (const OwnPhrase& p : st_.own.lines)
+                if (p.one && std::abs(int(p.say) - int(l.delivery)) < 2) hers.push_back(p.at[0]);
+            if (!hers.empty()) g.start = int(std::lround(double(hers[mixSeed(seed, 0x14) % hers.size()]) / step));
+        }
         return g;
     }
 
-    Tune attempt(const LineJob& t, uint32_t seed, double& score) const {
+    // Entre qué pasos se puede cantar esta línea, la fuerza de cada uno y la velocidad que pide el género.
+    RhythmIn frameFor(const LineJob& t, int step, bool triplet, bool tight, const Groove& groove, std::vector<float>& strong, bool hers = false) const {
+        const SungLine& l = *t.line;
+        const bool spoken = l.delivery == Delivery::Spoken;
+        RhythmIn in;
+        in.line = &l.line;
+        in.perBeat = beat::kTicksPerBeat / step;
+        in.perBar = st_.bar / step;
+        const int closest = int(std::ceil(double(t.free - l.from) / step - 1e-9));
+        in.earliest = std::max({closest, (hers ? -3 : -1) * beat::kTicksPerBeat / step, -(l.from / step), -(std::min(t.lead, 1 << 20) / step)});
+        const double end = hers ? closing(l.delivery, false) * (tight ? 0.5 : 0.7) : closing(l.delivery, tight);   // ella no deja más aire del que necesita
+        in.latest = int(std::floor(double(l.to - l.from - t.reserve - st_.ticksOf(end)) / step));
+        strong.resize(size_t(in.perBar));
+        for (int i = 0; i < in.perBar; ++i) strong[size_t(i)] = step == 120 ? (i % 2 ? 0.0f : st_.f.strong[size_t(i / 2)]) : st_.strongAt(l.section, st_.sectionStart(l.section) + i * step, triplet);
+        in.strong = strong.data();
+        in.groove = groove;
+        in.groove.triplet = triplet;
+        // Velocidad: la del género, sin dejar el hueco medio vacío ni apretarlo.
+        const double stepSec = st_.secondsOf(step), room = double(in.latest - std::max(0, in.groove.start));
+        double pace = 1.0 / (rateOf(st_.s.request, st_.f, t.kind, l.delivery) * stepSec);
+        if (triplet) pace = std::min(pace, 1.25);
+        const double weight = std::max(1.0, lineWeight(l.line) - 1.0);
+        pace = std::min(pace * (spoken ? 1.1 : 1.3), std::max(pace, 0.80 * room / weight));
+        in.pace = std::clamp(pace, 1.0, std::max(1.0, 0.97 * room / weight));
+        in.steady = l.delivery == Delivery::Sung ? 2.6 : l.delivery == Delivery::Melodic ? 1.7 : 1.25;
+        in.hold = !spoken && (t.kind == SectionKind::Chorus || t.kind == SectionKind::Bridge) ? 0.45 : 0.0;
+        if (st_.own.known()) in.least = std::max(1, int(std::ceil(kShortest / stepSec - 1e-6))), in.together = (l.delivery == Delivery::Sung ? 0.8 : 0.6) / stepSec;
+        return in;
+    }
+
+    Tune attempt(const LineJob& t, uint32_t seed, double& score, const Idea* idea = nullptr) const {
         const SungLine& l = *t.line;
         const Line& text = l.line;
         const int n = int(text.syllables.size());
@@ -407,33 +467,28 @@ class Writer {
         std::vector<int> at;
         double flow = 0;
         int step = 0, perBeat = 4;
+        // Encima de una frase de la persona, o de la primera línea que cantó esta melodía con ella.
+        const PhraseSteps her = idea ? idea->her : t.model && !t.exact && !t.other && !t.model->lean.empty() && st_.own.known() ? stepsOf(*t.model) : PhraseSteps{};
+        if (!her.at.empty()) {
+            step = idea ? idea->step : triplet ? 320 : 240;
+            triplet = step == 320;
+            perBeat = beat::kTicksPerBeat / step;
+            std::vector<float> strong;
+            for (int pass = 0; pass < 2 && at.empty(); ++pass) {
+                const RhythmIn in = frameFor(t, step, triplet, pass > 0, t.model ? t.model->groove : grooveFor(t, seed, step), strong, true);
+                at = followPhrase(in, her, &flow);
+                x.groove = in.groove;
+            }
+            if (at.empty() && idea) return {};
+            if (!at.empty()) x.groove.start = at[0];
+        }
         // Primero en la rejilla que toca; si no cabe, en una más fina.
         for (int pass = 0; pass < 3 && at.empty(); ++pass) {
             if (pass > 0) triplet = false;
             step = triplet ? 320 : pass == 2 ? 120 : 240;
             perBeat = beat::kTicksPerBeat / step;
-            RhythmIn in;
-            in.line = &text;
-            in.perBeat = perBeat;
-            in.perBar = st_.bar / step;
-            const int closest = int(std::ceil(double(t.free - l.from) / step - 1e-9));
-            in.earliest = std::max({closest, -4 * 240 / step, -(l.from / step), -(std::min(t.lead, 1 << 20) / step)});
-            in.latest = int(std::floor(double(width - t.reserve - st_.ticksOf(closing(l.delivery, pass > 0))) / step));
-            std::vector<float> strong(size_t(in.perBar));
-            for (int i = 0; i < in.perBar; ++i) strong[size_t(i)] = step == 120 ? (i % 2 ? 0.0f : st_.f.strong[size_t(i / 2)]) : st_.strongAt(l.section, st_.sectionStart(l.section) + i * step, triplet);
-            in.strong = strong.data();
-            in.groove = t.model ? t.model->groove : grooveFor(t, seed, step);
-            in.groove.triplet = triplet;
-            // Velocidad: la del género, sin dejar el hueco medio vacío ni apretarlo.
-            const double stepSec = st_.secondsOf(step), room = double(in.latest - std::max(0, in.groove.start));
-            double pace = 1.0 / (rateOf(st_.s.request, st_.f, t.kind, l.delivery) * stepSec);
-            if (triplet) pace = std::min(pace, 1.25);
-            const double weight = std::max(1.0, lineWeight(text) - 1.0);
-            pace = std::min(pace * (spoken ? 1.1 : 1.3), std::max(pace, 0.80 * room / weight));
-            pace = std::clamp(pace, 1.0, std::max(1.0, 0.97 * room / weight));
-            in.pace = pace;
-            in.steady = l.delivery == Delivery::Sung ? 2.6 : l.delivery == Delivery::Melodic ? 1.7 : 1.25;
-            in.hold = !spoken && (t.kind == SectionKind::Chorus || t.kind == SectionKind::Bridge) ? 0.45 : 0.0;
+            std::vector<float> strong;
+            RhythmIn in = frameFor(t, step, triplet, pass > 0, t.model ? t.model->groove : grooveFor(t, seed, step), strong);
             std::vector<int> model;
             if (t.model && t.model->width == width) {
                 for (int m : t.model->at) model.push_back(int(std::lround(double(m) / step)));
@@ -476,7 +531,15 @@ class Writer {
             q.strong = st_.strongAt(l.section, st_.sectionStart(l.section) + q.start, x.groove.triplet);
             x.at.push_back(at[size_t(i)] * step);
             if (i == stressed) x.stressAt = x.at.back();
+            if (!st_.own.known()) continue;
+            const auto here = std::find(her.at.begin(), her.at.end(), at[size_t(i)]);
+            const bool lean = here != her.at.end() && her.lean[size_t(here - her.at.begin())] >= 2;
+            x.lean.push_back(lean || s.stress ? 2.0f : 1.0f);
+            if (lean) q.strong = std::max(q.strong, st_.own.lean);   // para la melodía, ese sitio es tan fuerte como un pulso
         }
+        for (size_t k = 0; k < her.at.size(); ++k)
+            if (std::find(at.begin(), at.end(), her.at[k]) == at.end()) x.spare.push_back(her.at[k] * step);
+        if (idea) x.phrases = idea->phrases;
         x.shape = shapeFor(t, seed);
         x.shape.keep = t.exact ? 0.6f : 1.0f;
         std::vector<int> model;
@@ -499,6 +562,92 @@ class Writer {
         return x;
     }
 
+    // El ritmo de una línea ya puesta, para que otra con otras palabras lo siga: los mismos sitios y, si le faltan, los que a ella le sobraban.
+    PhraseSteps stepsOf(const Tune& t) const {
+        const int step = t.groove.triplet ? 320 : 240;
+        std::vector<std::pair<int, float>> v;
+        for (size_t i = 0; i < t.at.size(); ++i) v.push_back({int(std::lround(double(t.at[i]) / step)), t.lean[i]});
+        for (const int at : t.spare) v.push_back({int(std::lround(double(at) / step)), 0.5f});
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; });
+        v.erase(std::unique(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), v.end());
+        PhraseSteps p;
+        p.strong = st_.own.lean;
+        for (const auto& [at, lean] : v) p.at.push_back(at), p.lean.push_back(lean);
+        return p;
+    }
+
+  public:
+    // Las frases de la persona con las que mejor se dice esta línea: parecido número de sílabas, los acentos de las palabras donde ella se apoya, la misma manera de
+    // decir y a su velocidad. Cambian con la semilla y procuran no repetir una que ya haya salido en la canción. Vacío: que salga del estilo, inclinado hacia ella.
+    std::vector<Idea> ideasFor(const LineJob& t, size_t count = 2) const {
+        const SungLine& l = *t.line;
+        const int n = int(l.line.syllables.size()), width = l.to - l.from;
+        const auto chance = [&](uint32_t salt) { return double(mixSeed(t.seed, salt) % 1000u) / 1000.0; };
+        const std::vector<OwnPhrase>& all = st_.own.lines;
+        if (n < 3 || chance(0x31) >= st_.own.weight) return {};
+        const bool three = chance(0x32) < st_.own.triplet[l.delivery == Delivery::Sung ? 0 : l.delivery == Delivery::Melodic ? 1 : 2];
+        const auto away = [&](const OwnPhrase& p) { return std::abs(int(p.say) - int(l.delivery)); };
+        const bool any = std::any_of(all.begin(), all.end(), [&](const OwnPhrase& p) { return (p.step == 320) == three && away(p) < 2; });
+        struct Try {
+            Idea idea;
+            double cost = 0, rough = 0;
+        };
+        std::vector<Try> tries;
+        for (size_t i = 0; i < all.size(); ++i) {
+            const OwnPhrase& p = all[i];
+            if (any && ((p.step == 320) != three || away(p) > 1)) continue;
+            const double taste = double(mixSeed(t.seed, 0x4000u + uint32_t(i)) % 1000u) / 1000.0;
+            const double cost = 0.35 * away(p) + (p.haste > 0 ? 1.4 : 0.8) * p.haste * p.haste + (t.used ? 0.4 * (*t.used)[i] : 0.0) - 0.5 * taste;
+            for (int move = p.one ? 0 : -1; move <= (p.one ? 0 : 2); ++move) {
+                const int by = move * p.beat;
+                if (!p.one && 2 * (p.at[0] + by) < -3 * p.beat) continue;
+                const auto offer = [&](const std::vector<int>& at, const std::vector<float>& lean, std::vector<int> phrases, int takes) {
+                    Try x;
+                    x.idea.step = p.step, x.idea.phrases = std::move(phrases), x.idea.her.strong = st_.own.lean;
+                    for (size_t k = 0; k < at.size(); ++k)
+                        if (at[k] + by < width) x.idea.her.at.push_back((at[k] + by) / p.step), x.idea.her.lean.push_back(lean[k]);
+                    const int m = int(x.idea.her.at.size());
+                    if (m < 3) return;
+                    x.cost = cost + 0.05 * std::abs(move) + 0.5 * std::fabs(std::log2(double(takes) / width));   // que llene el hueco como llenaría el suyo
+                    x.rough = x.cost + (m < n ? 0.16 * (n - m) : 0.05 * (m - n));
+                    tries.push_back(std::move(x));
+                };
+                offer(p.at, p.lean, {int(i)}, p.takes);
+                // Si se queda corta, con otra detrás: como quien dice el verso en dos veces.
+                if (int(p.at.size()) + 2 > n) continue;
+                for (uint32_t c = 0; c < 2; ++c) {
+                    const size_t j = mixSeed(t.seed, 0x5000u + uint32_t(i) * 8u + c) % all.size();
+                    const OwnPhrase& q = all[j];
+                    if (q.step != p.step || q.beat != p.beat || q.one != p.one || away(q) > 1) continue;
+                    const int unit = q.one ? q.bar : q.beat, least = p.at.back() + std::max(p.beat, p.end - p.at.back());
+                    int at0 = q.one && p.next > 0 ? p.next : 0;
+                    while (at0 + q.at[0] < least) at0 += unit;
+                    std::vector<int> at = p.at;
+                    std::vector<float> lean = p.lean;
+                    for (const int a : q.at) at.push_back(a + at0);
+                    lean.insert(lean.end(), q.lean.begin(), q.lean.end());
+                    offer(at, lean, {int(i), int(j)}, at0 + q.takes);
+                }
+            }
+        }
+        std::stable_sort(tries.begin(), tries.end(), [](const Try& a, const Try& b) { return a.rough < b.rough; });
+        if (tries.size() > 28) tries.resize(28);
+        std::vector<float> strong;
+        for (Try& x : tries) {
+            double good = 0;
+            LineJob like = t;   // como si la de detrás entrara igual: quien entra tarde acaba tarde
+            like.reserve = std::max(-kOver, -x.idea.her.at[0] * x.idea.step);
+            const RhythmIn in = frameFor(like, x.idea.step, x.idea.step == 320, false, Groove{t.seed}, strong, true);
+            x.idea.good = followPhrase(in, x.idea.her, &good).empty() ? -1e9 : good - x.cost;
+        }
+        std::stable_sort(tries.begin(), tries.end(), [](const Try& a, const Try& b) { return a.idea.good > b.idea.good; });
+        std::vector<Idea> out;
+        for (Try& x : tries)
+            if (out.size() < count && x.idea.good > 0.2 && std::none_of(out.begin(), out.end(), [&](const Idea& o) { return o.phrases[0] == x.idea.phrases[0] || o.step != x.idea.step; })) out.push_back(std::move(x.idea));
+        return out;
+    }
+
+  private:
     Shape shapeFor(const LineJob& t, uint32_t seed) const {
         Shape s;
         if (t.model) {
@@ -554,6 +703,12 @@ class Writer {
         return s;
     }
 };
+
+// ¿Va en tresillos una melodía nueva? Los del género, o los de quien la canta en la medida en que se le conozcan.
+bool threes(const Stage& st, Delivery d, uint32_t seed) {
+    const float usual = d != Delivery::Sung ? st.f.triplet : 0.0f, w = float(st.own.weight), hers = float(st.own.triplet[d == Delivery::Sung ? 0 : d == Delivery::Melodic ? 1 : 2]);
+    return float(seed % 1000u) < (st.own.known() ? usual + w * (hers - usual) : usual) * 1000.0f;
+}
 
 // ---- Lo que dura cada nota ----
 // Con todas las líneas puestas: finales, respiraciones, comas, cambios de acorde y fuerza.
@@ -691,6 +846,15 @@ void swingLine(const Stage& st, SungLine& l) {
             q.start = a;
             q.length = std::max(30, b - a);
         }
+    if (!st.own.known()) return;
+    // El balanceo se come parte de las cortas: con el ritmo de quien va seguido, que a ninguna le falte para decirse, si hasta la siguiente hay sitio.
+    int next = INT_MAX;
+    for (size_t i = l.notes.size(); i-- > 0;) {
+        if (l.notes[i].empty()) continue;
+        SungNote& q = l.notes[i].back();
+        q.length = std::max(q.length, std::min(l.notes[i][0].start + st.ticksOf(kShortest), next) - q.start);
+        next = l.notes[i][0].start;
+    }
 }
 
 std::string titleOf(const Lyrics& l, const Song& s) {
@@ -888,8 +1052,8 @@ namespace {
 
 // 'was': cómo era antes, si es la misma canción con algún cambio. Las líneas que dicen lo mismo encima de los mismos acordes se
 // quedan nota por nota ('kept'), movidas si ha cambiado el tono. Sobre otros acordes conservan el ritmo y se adaptan las notas
-// ('adapted'). Y las que han cambiado de palabras siguen la melodía que había en su sitio.
-Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, std::set<std::string>& adapted) {
+// ('adapted'). Y las que han cambiado de palabras siguen la melodía que había en su sitio. 'anew': las melodías se escriben otra vez, sobre la misma música.
+Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, std::set<std::string>& adapted, bool anew = false) {
     Song s;
     s.request = r;
     if (was) s.gone = was->gone;
@@ -994,6 +1158,7 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
         s.low = std::min(s.low, int(g.spoken) - 5), s.high = std::max(s.high, int(g.spoken) + 6);
 
     // ---- Las melodías ----
+    if (anew) was = nullptr;
     const Stage st(s);
     const Writer w(st, g);
     std::map<std::string, const SungLine*> twins;         // cómo era cada línea
@@ -1039,6 +1204,35 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
     }
     std::map<std::string, Tune> tunes;                    // por nombre, tamaño del hueco y manera de decir
     std::map<std::string, std::string> byText;            // la misma frase en otra parte canta lo mismo
+    std::map<std::string, std::vector<Idea>> ideas;       // con qué frases de la persona se escribe cada melodía nueva
+    std::vector<int> used(st.own.lines.size(), 0);        // y cuántas han salido ya de cada una
+    const auto nameOf = [](const Role& x) {
+        uint32_t v = 17;
+        for (char c : x.tune) v = mixSeed(v, uint32_t((unsigned char)c));
+        return v;
+    };
+    const auto seedOf = [&](uint32_t name) { return mixSeed(mixSeed(r.seeds.melody, name), mixSeed(r.seeds.rhythm, name ^ 0x55u)); };
+    const auto keyFor = [](const SungLine& l, const Role& x) { return x.tune + "/" + std::to_string(l.to - l.from) + "/" + deliveryKey(l.delivery); };
+    const auto rolesOf = [&](const SungLine& l) {
+        const SongSection& sec = s.sections[size_t(l.section)];
+        return assignTunes(lyr.sections[size_t(sec.lyric)], f, sec.kind, l.delivery, mixSeed(r.seeds.melody, 0x600u + uint32_t(sec.kind)));
+    };
+    const auto wordsOf = [](const SungLine& l) { return plainText(l.line.text) + "/" + std::to_string(l.to - l.from); };
+    // Se piensa una sola vez, y a veces antes de tiempo: quien entra antes del uno necesita que la línea de delante acabe pronto.
+    const auto ideasOf = [&](SungLine& l, const Role& x) -> const std::vector<Idea>& {
+        const auto [it, fresh] = ideas.try_emplace(keyFor(l, x));
+        if (!fresh) return it->second;
+        LineJob job;
+        job.line = &l;
+        job.kind = s.sections[size_t(l.section)].kind;
+        job.free = l.from - 3 * beat::kTicksPerBeat;
+        job.seed = seedOf(nameOf(x));
+        job.used = &used;
+        it->second = w.ideasFor(job);
+        if (!it->second.empty())
+            for (int k : it->second[0].phrases) ++used[size_t(k)];
+        return it->second;
+    };
     for (VoicePart& part : s.parts) {
         // Partes ya escritas con esa misma letra: se copian.
         std::map<std::pair<int, int>, size_t> written;    // (letra, línea) -> índice
@@ -1051,13 +1245,11 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
         for (size_t i = 0; i < part.lines.size(); ++i) {
             SungLine& l = part.lines[i];
             const SongSection& sec = s.sections[size_t(l.section)];
-            const LyricSection& ls = lyr.sections[size_t(sec.lyric)];
             const size_t lineNo = lineNumber(l.id);
             origin[i] = i;
-            const std::vector<Role> roles = assignTunes(ls, f, sec.kind, l.delivery, mixSeed(r.seeds.melody, 0x600u + uint32_t(sec.kind)));
-            const auto tuneKey = [&](const Role& x) { return x.tune + "/" + std::to_string(l.to - l.from) + "/" + deliveryKey(l.delivery); };
+            const std::vector<Role> roles = rolesOf(l);
             if (kept.count(l.id)) {
-                if (const std::string key = tuneKey(roles[lineNo]); !tunes.count(key)) {   // para las líneas nuevas que la acompañen
+                if (const std::string key = keyFor(l, roles[lineNo]); !tunes.count(key)) {   // para las líneas nuevas que la acompañen
                     LineJob like;
                     like.line = &l;
                     like.kind = sec.kind;
@@ -1095,22 +1287,18 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
                 }
             }
             Role role = roles[lineNo];
-            const std::string text = plainText(l.line.text) + "/" + std::to_string(l.to - l.from);
+            const std::string text = wordsOf(l);
             if (const auto t = byText.find(text); t != byText.end()) role.tune = t->second;
-            const std::string key = tuneKey(role);
+            const std::string key = keyFor(l, role);
             Tune* model = nullptr;
             if (const auto t = tunes.find(key); t != tunes.end()) model = &t->second;
-            const uint32_t name = [&] {
-                uint32_t v = 17;
-                for (char c : role.tune) v = mixSeed(v, uint32_t((unsigned char)c));
-                return v;
-            }();
+            const uint32_t name = nameOf(role);
             LineJob job;
             job.line = &l;
             job.kind = sec.kind;
-            job.free = freeFrom;
+            job.free = st.own.known() ? hardFrom : freeFrom;   // quien va seguido respira lo justo entre un verso y otro
             job.cadence = role.cadence;
-            job.seed = mixSeed(mixSeed(r.seeds.melody, name), mixSeed(r.seeds.rhythm, name ^ 0x55u));
+            job.seed = seedOf(name);
             job.tries = sec.kind == SectionKind::Chorus ? 40 : 24;
             // La que ocupa el sitio de otra sigue su melodía; una nueva, la de sus hermanas.
             Tune old;
@@ -1124,13 +1312,24 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
             }
             if (!old.empty()) model = &old, job.other = !job.exact;
             job.model = model;
-            if (!model) l.triplet = f.triplet > 0 && l.delivery != Delivery::Sung && float(mixSeed(r.seeds.rhythm, name ^ 0x7171u) % 1000u) < f.triplet * 1000.0f;
+            if (!model) l.triplet = threes(st, l.delivery, mixSeed(r.seeds.rhythm, name ^ 0x7171u));
+            if (!model && st.own.known()) job.ideas = &ideasOf(l, role);
             // La anacrusa de la línea siguiente, si se va a copiar de otra ya escrita.
             if (i + 1 < part.lines.size()) {
                 const SungLine& nx = part.lines[i + 1];
                 const auto o = written.find(keyOf(nx));
                 if (kept.count(nx.id)) job.reserve = std::max(0, l.to - nx.start());
                 else if (o != written.end() && nx.from == l.to) job.reserve = std::max(0, part.lines[o->second].from - part.lines[o->second].start());
+                else if (st.own.known() && nx.from == l.to) {   // y si es de quien coge carrerilla, la que se sabe que va a coger, mientras esta quepa bien
+                    Role after = rolesOf(nx)[lineNumber(nx.id)];
+                    if (const auto t = byText.find(wordsOf(nx)); t != byText.end()) after.tune = t->second;
+                    int early = 0;   // negativo: entra tarde, y esta puede acabar encima de su compás
+                    if (const auto t = twins.find(nx.id); t != twins.end()) early = t->second->from - t->second->start();
+                    else if (const auto q = tunes.find(keyFor(nx, after)); q != tunes.end()) early = -q->second.at[0];
+                    else if (const auto& x = ideasOf(part.lines[i + 1], after); !x.empty()) early = -x[0].her.at[0] * x[0].step;
+                    const double need = double(l.line.syllables.size()) / (1.1 * rateOf(r, f, sec.kind, l.delivery)) + closing(l.delivery, false);
+                    job.reserve = std::clamp(early, -kOver, std::max(0, l.to - l.from - st.ticksOf(need)));
+                }
             }
             // Y la suya: si esta frase va a volver, no puede quitarle el sitio a la que tenga delante cada vez.
             for (size_t j = i + 1; j < part.lines.size(); ++j) {
@@ -1231,7 +1430,7 @@ bool rewriteLine(Song& s, const std::string& lineId, uint32_t seed, bool repeats
     job.seed = mixSeed(seed ? seed : 1, 0xA1);
     job.tries = 40;
     const std::vector<std::vector<SungNote>> before = l->notes;
-    l->triplet = st.f.triplet > 0 && l->delivery != Delivery::Sung && float(mixSeed(seed, 0x7171u) % 1000u) < st.f.triplet * 1000.0f;
+    l->triplet = threes(st, l->delivery, mixSeed(seed, 0x7171u));
     if (w.write(job).empty()) {
         l->notes = before;
         return false;
@@ -1333,6 +1532,7 @@ SongRequest withMusic(const Song& s, beat::BeatRequest music) {
 
 Song recompose(const SongRequest& asked, const Song& before) {
     std::set<std::string> kept, adapted;
+    bool anew = false;
     const bool known = before.ok && !before.parts.empty();
     SongRequest r = asked;
     // Subir o bajar la canción mueve también el tono que se hubiera pedido.
@@ -1342,12 +1542,18 @@ Song recompose(const SongRequest& asked, const Song& before) {
     if (known) {
         const voice::VoiceRange &v = r.voice, &w = before.request.voice;
         const bool same = v.low == w.low && v.mid == w.mid && v.high == w.high;
-        if (same && r.seeds == before.request.seeds) r.singer = before.request.singer;
-        else if (!same && r.singer == before.request.singer) r = forVoice(r, r.voice, {});
+        if (same && r.seeds == before.request.seeds) {
+            // Quitarle o ponerle su ritmo sí es escribirla otra vez, si es eso lo que se pide: con lo demás que se le haya medido después, no.
+            const voice::SingerHabits::Flow flow = r.singer.flow;
+            r.singer.flow = before.request.singer.flow;
+            anew = hasFlow(r) != hasFlow(before.request) || (r.ownFlow && flow.known() && !hasFlow(before.request) && r.singer == before.request.singer);
+            r.singer = before.request.singer;
+            if (anew && r.ownFlow && flow.known()) r.singer.flow = flow;
+        } else if (!same && r.singer == before.request.singer) r = forVoice(r, r.voice, {});
         // Con otra melodía o en otro género ya no hay nada que conservar.
         if (!(r.seeds == before.request.seeds) || r.beat.genre != before.request.beat.genre) r.heldVerse = r.heldChorus = Delivery::Auto;
     }
-    Song s = write(r, known ? &before : nullptr, kept, adapted);
+    Song s = write(r, known ? &before : nullptr, kept, adapted, anew);
     if (!s.ok || !known) return s;
     const Song written = s;
     const std::map<std::string, const SungLine*> twins = twinsOf(s, before);

@@ -77,8 +77,9 @@ json requestOut(const SongRequest& r) {
     json j = {{"lyrics", r.lyrics}, {"beat", beat::requestToText(r.beat)}, {"accent", accentKey(r.accent)}, {"verse", deliveryKey(r.verse)}, {"chorus", deliveryKey(r.chorus)},
             {"voice", json::array({r.voice.low, r.voice.mid, r.voice.high})}, {"seeds", json::array({r.seeds.rhythm, r.seeds.melody, r.seeds.parts})}, {"transpose", r.transpose},
             {"pace", r.pace}, {"doubles", r.doubles}, {"harmonies", r.harmonies}, {"adlibs", r.adlibs}, {"tune", r.tune}, {"repeat", r.repeatChorus}};
-    if (r.singer.known()) j["singer"] = voice::habitsToJson(r.singer);
+    if (r.singer.known() || r.singer.flow.known()) j["singer"] = voice::habitsToJson(r.singer);
     if (!r.ownWay) j["own_way"] = false;
+    if (!r.ownFlow) j["own_flow"] = false;
     if (r.heldVerse != Delivery::Auto) j["held_verse"] = deliveryKey(r.heldVerse);
     if (r.heldChorus != Delivery::Auto) j["held_chorus"] = deliveryKey(r.heldChorus);
     return j;
@@ -100,6 +101,7 @@ bool requestIn(const json& j, SongRequest& r) {
     r.repeatChorus = std::clamp(j.value("repeat", -1), -1, 1);
     r.singer = voice::habitsFrom(j.value("singer", json()));
     r.ownWay = j.value("own_way", true);
+    r.ownFlow = j.value("own_flow", true);
     deliveryFromKey(j.value("held_verse", ""), r.heldVerse);
     deliveryFromKey(j.value("held_chorus", ""), r.heldChorus);
     return true;

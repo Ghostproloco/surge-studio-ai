@@ -437,6 +437,7 @@ void ended(App& app, const voice::WorkerResult& r, bool planOnly) {
         va.finished = true;
         m["status"] = "trained";
         m["result"] = r.result;
+        m["result"]["flow"] = voice::loadCard(pathFromUtf8(va.done.output)).hasFlow();   // su ritmo ya se ha mirado: si no se distingue, no se ofrece otra vez
         app.voiceKeep(pathFromUtf8(va.done.output), va.cur, va.draft.rights, pathFromUtf8(va.done.preview));
         callForYou(app, "Tu voz «" + va.draft.name + "» está lista.", "Oírla", kGreen);
     } else if (st == "need" && va.ask) {
@@ -564,9 +565,15 @@ static const voice::Training* trainingOf(App& app, const std::string& model) {
     return nullptr;
 }
 
+static bool flowKnown(App& app, const std::string& model) {
+    const auto c = std::find_if(app.vl_.voices.begin(), app.vl_.voices.end(), [&](const auto& v) { return v.path == model; });
+    return c != app.vl_.voices.end() && c->hasFlow();
+}
+
 bool App::voiceCanLearnManner(const std::string& model) {
     const voice::Training* const t = trainingOf(*this, model);
-    return t && !t->meta["result"].contains("manner");
+    // Su ritmo se mira desde la 1.18. Si se ha mirado y no se distingue, no se vuelve a ofrecer.
+    return t && (!t->meta["result"].contains("manner") || (!t->meta["result"].contains("flow") && !flowKnown(*this, model)));
 }
 
 void App::voiceLearnManner(const std::string& model) {
@@ -597,17 +604,21 @@ void App::voiceLearnManner(const std::string& model) {
         }
         voice::Training now;   // como esté ahora en el disco: solo cambia lo que se sabe de ella
         std::string err;
+        json result = r.result;
+        const bool flow = result["flow"] = voice::loadCard(pathFromUtf8(model)).hasFlow(), had = t.meta["result"].contains("manner");
         if (voice::loadTraining(t.dir, now, err)) {
-            now.meta["result"] = r.result;
+            now.meta["result"] = result;
             voice::saveTraining(now, err);
             if (va_.hasCur && va_.cur.dir == t.dir && va_.run == Run::None) {
-                va_.cur.meta["result"] = r.result;
+                va_.cur.meta["result"] = result;
                 if (va_.finished) va_.done = d;
             }
             voiceKeep(pathFromUtf8(model), now, voice::draftFromJson(now.meta.value("auto", json::object())).rights, {}, false);
         }
         vt_.listed = false;
-        toast(d.words.empty() ? "En las frases de «" + name + "» no se distingue una manera de cantar: canta con la del estilo." : "Ya sé cómo canta «" + name + "». Las canciones que le hagas las cantará así.", kGreen, 8);
+        toast(d.words.empty() && !flow ? "En las frases de «" + name + "» no se distingue una manera de cantar: canta con la del estilo."
+              : had && !flow           ? "En las frases de «" + name + "» no se distingue un ritmo claro: sus canciones llevan el del estilo. Con más canciones suyas puede salir."
+                                       : "Ya sé cómo canta «" + name + "»" + (flow ? " y con qué ritmo" : "") + ". Las canciones que le hagas las cantará así.", kGreen, 8);
     };
     jobs_.submit("Mirando cómo canta «" + name + "»", [=, this](Job& job) -> std::function<void()> {
         std::atomic<bool> stop{false};
@@ -1534,7 +1545,7 @@ static void finished(App& app) {
         ImGui::TextUnformatted("Así canta");
         ImGui::PopFont();
         for (const auto& t : va.done.words) note(kText2, t);
-        note(kTextOff, "Cuando le hagas una canción, la cantará a su manera.");
+        note(kTextOff, flowKnown(app, va.done.output) ? "Cuando le hagas una canción, la cantará a su manera y con su ritmo." : "Cuando le hagas una canción, la cantará a su manera.");
         ImGui::Spacing();
     }
     for (const auto& tip : va.done.tips) note(kText2, tip);
@@ -1548,13 +1559,14 @@ static void finished(App& app) {
     }
     ImGui::SetItemTooltip("Vuelve a entrenar con lo que ya hay y lo que añadas. La voz de ahora se guarda hasta que termine la nueva.");
     ImGui::SameLine();
-    if (!va.done.learned) {   // entrenada antes de que se mirara
+    if (const bool rhythm = va.done.learned; !rhythm || app.voiceCanLearnManner(va.done.output)) {   // entrenada antes de que se mirara, eso o su ritmo
         const bool looking = app.vl_.manner.model == va.done.output;
         ImGui::BeginDisabled(!app.vl_.manner.model.empty());
-        const std::string label = looking ? "Mirando cómo canta... " + std::to_string(int(100 * app.vl_.manner.value->load())) + " %###manera" : "Que cante a su manera###manera";
+        const std::string label = (looking ? "Mirando cómo canta... " + std::to_string(int(100 * app.vl_.manner.value->load())) + " %" : std::string(rhythm ? "Que copie también su ritmo" : "Que cante a su manera")) + "###manera";
         if (sideButton(label.c_str())) app.voiceLearnManner(va.done.output);
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Mira en sus frases cómo canta: el vibrato, cómo pasa de una nota a otra, por dónde se mueve su voz.\nSe guarda con ella para cuando le hagas canciones. Son unos minutos: no la entrena otra vez.");
+        ImGui::SetItemTooltip(rhythm ? "Mira en sus frases cómo reparte las palabras por el compás: dónde entra, dónde se apoya, cuándo respira.\nLas canciones que le hagas irán con su ritmo. Son unos minutos: no la entrena otra vez."
+                                     : "Mira en sus frases cómo canta: el vibrato, cómo pasa de una nota a otra, por dónde se mueve su voz y con qué ritmo.\nSe guarda con ella para cuando le hagas canciones. Son unos minutos: no la entrena otra vez.");
         ImGui::SameLine();
     }
     if (sideButton("Entrenar otra voz")) app.voiceAutoNew();

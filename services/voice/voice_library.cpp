@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -148,6 +149,40 @@ std::vector<std::string> VoiceCard::mannerWords() const {
     return out;
 }
 
+// Una frase de su ritmo. false si no se entiende: la voz puede venir de otra persona y traer cualquier cosa.
+static bool phraseFrom(const json& j, SingerHabits::Phrase& p) {
+    if (!j.is_object()) return false;
+    const auto whole = [&](const char* k, int other) { return j.contains(k) && j[k].is_number_integer() ? int(std::clamp<int64_t>(j[k].get<int64_t>(), -1000, 1000)) : other; };
+    const auto list = [&](const char* k, size_t most) {
+        std::vector<int> v;
+        if (const auto x = j.find(k); x != j.end() && x->is_array() && x->size() <= most)
+            for (const json& i : *x) v.push_back(i.is_number_integer() ? int(std::clamp<int64_t>(i.get<int64_t>(), -1000, 1000)) : INT_MIN);
+        return v;
+    };
+    const auto rising = [](const std::vector<int>& v) { return std::adjacent_find(v.begin(), v.end(), [](int a, int b) { return a >= b; }) == v.end(); };
+    const std::string say = text(j, "say");
+    p.say = say == "sung" ? 0 : say == "melodic" ? 1 : say == "spoken" ? 2 : -1;
+    p.bpm = j.contains("bpm") && j["bpm"].is_number() ? j["bpm"].get<double>() : 0;
+    p.grid = whole("grid", 0), p.num = whole("num", 4), p.at = list("at", 18), p.on = list("on", 18);
+    if (p.say < 0 || !(p.bpm >= 80 && p.bpm < 160) || (p.grid != 3 && p.grid != 4) || (p.num != 3 && p.num != 4) || p.at.size() < 3 || p.on.empty() || !rising(p.at) || !rising(p.on)) return false;
+    if (p.at[0] < -1000 || p.on[0] < 0 || size_t(p.on.back()) >= p.at.size() || p.at.back() - p.at[0] > 4 * p.num * p.grid) return false;
+    p.one = j.contains("one") && j["one"].is_boolean() && j["one"].get<bool>();
+    if (p.one ? 2 * p.at[0] < -3 * p.grid || 2 * p.at[0] > 5 * p.grid : p.at[0] < 0 || p.at[0] >= p.grid) return false;
+    p.end = std::clamp(whole("end", 0), p.at.back() + 1, p.at.back() + p.num * p.grid);
+    const double bars = j.contains("bars") && j["bars"].is_number() ? j["bars"].get<double>() : 0;
+    p.bars = bars > 0 && bars <= 8 ? bars : 0;
+    return true;
+}
+
+bool VoiceCard::hasFlow() const {
+    if (!hasManner()) return false;
+    const json& m = info["manner"];   // sin copiarlo: se pide en cada fotograma
+    const auto f = m.find("flow");
+    if (f == m.end() || !f->is_object() || !f->contains("lines") || !(*f)["lines"].is_array()) return false;
+    SingerHabits::Phrase p;
+    return std::any_of((*f)["lines"].begin(), (*f)["lines"].end(), [&](const json& x) { return phraseFrom(x, p); });
+}
+
 SingerHabits habitsFrom(const json& m) {
     SingerHabits h;
     const auto num = [](const json& j, const char* k, double lo, double hi) {
@@ -155,8 +190,16 @@ SingerHabits habitsFrom(const json& m) {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : 0.0;
     };
     const auto part = [](const json& j, const char* k) { return j.is_object() && j.contains(k) && j[k].is_object() ? j[k] : json(); };
+    if (const json f = part(m, "flow"); num(f, "v", 0, 9) == 1 && f.contains("lines") && f["lines"].is_array()) {   // vale solo, sin lo demás
+        SingerHabits::Phrase p;
+        for (const json& x : f["lines"])
+            if (h.flow.lines.size() < 96 && phraseFrom(x, p)) h.flow.lines.push_back(p);
+        if (h.flow.known())
+            h.flow.songs = int(num(f, "songs", 0, 1e6)), h.flow.n = int(num(f, "n", 0, 1e6)), h.flow.tight = num(f, "tight", 0, 1), h.flow.tempo = num(f, "tempo", 0, 160),
+            h.flow.triplet = num(f, "triplet", 0, 1), h.flow.early = num(f, "early", 0, 1), h.flow.late = num(f, "late", 0, 1);
+    }
+    if (num(m, "seconds", 0, 1e6) <= 0) return h;
     h.seconds = num(m, "seconds", 0, 1e6);
-    if (h.seconds <= 0) return {};
     h.sungSeconds = num(m, "sung_seconds", 0, 1e6);
     if (const json r = part(m, "range"); r.is_object()) {
         h.low = num(r, "low", 0, 127), h.from = num(r, "from", 0, 127), h.to = num(r, "to", 0, 127), h.high = num(r, "high", 0, 127);
@@ -183,13 +226,24 @@ SingerHabits habitsFrom(const json& m) {
 }
 
 json habitsToJson(const SingerHabits& h) {
-    if (!h.known()) return {};
-    const auto pace = [](const SingerHabits::Pace& p) { return json{{"rate", p.rate}, {"fast", p.fast}, {"n", p.n}}; };
-    json shapes = json::array();
-    for (const auto& s : h.shapes) shapes.push_back(json::array({json::array({s[0], s[1], s[2], s[3], s[4]}), s[5]}));
-    return {{"seconds", h.seconds}, {"sung_seconds", h.sungSeconds}, {"range", {{"low", h.low}, {"from", h.from}, {"to", h.to}, {"high", h.high}, {"top", h.top}, {"bottom", h.bottom}}},
-            {"talk", {{"mid", h.talk}}}, {"kind", {{"spoken", h.spoken}}}, {"pace", {{"sung", pace(h.sung)}, {"melodic", pace(h.melodic)}, {"spoken", pace(h.rap)}}},
-            {"tunes", {{"same", h.same}, {"third", h.wide}, {"melisma_end", h.melisma}, {"n", h.moves}, {"shapes", shapes}}}};
+    json out;
+    if (h.known()) {
+        const auto pace = [](const SingerHabits::Pace& p) { return json{{"rate", p.rate}, {"fast", p.fast}, {"n", p.n}}; };
+        json shapes = json::array();
+        for (const auto& s : h.shapes) shapes.push_back(json::array({json::array({s[0], s[1], s[2], s[3], s[4]}), s[5]}));
+        out = {{"seconds", h.seconds}, {"sung_seconds", h.sungSeconds}, {"range", {{"low", h.low}, {"from", h.from}, {"to", h.to}, {"high", h.high}, {"top", h.top}, {"bottom", h.bottom}}},
+               {"talk", {{"mid", h.talk}}}, {"kind", {{"spoken", h.spoken}}}, {"pace", {{"sung", pace(h.sung)}, {"melodic", pace(h.melodic)}, {"spoken", pace(h.rap)}}},
+               {"tunes", {{"same", h.same}, {"third", h.wide}, {"melisma_end", h.melisma}, {"n", h.moves}, {"shapes", shapes}}}};
+    }
+    if (!h.flow.known()) return out;
+    json lines = json::array();
+    constexpr const char* say[] = {"sung", "melodic", "spoken"};
+    for (const SingerHabits::Phrase& p : h.flow.lines) {
+        lines.push_back({{"say", say[p.say]}, {"bpm", p.bpm}, {"grid", p.grid}, {"num", p.num}, {"one", p.one}, {"at", p.at}, {"on", p.on}, {"end", p.end}});
+        if (p.bars > 0) lines.back()["bars"] = p.bars;
+    }
+    out["flow"] = {{"v", 1}, {"songs", h.flow.songs}, {"n", h.flow.n}, {"tight", h.flow.tight}, {"tempo", h.flow.tempo}, {"triplet", h.flow.triplet}, {"early", h.flow.early}, {"late", h.flow.late}, {"lines", std::move(lines)}};
+    return out;
 }
 
 std::string VoiceCard::error() const { return text(info, "error"); }

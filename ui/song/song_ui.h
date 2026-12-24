@@ -38,6 +38,7 @@ struct SongUi {
         int transpose = 0;               // semitonos
         int who = -1;                    // de quién es la voz, si la canta la persona: su sitio en song::singers()
         int way = -1;                    // 0 con la manera del estilo, 1 con la suya
+        int flow = -1;                   // y el ritmo: 0 el del estilo, 1 el suyo
         bool operator==(const Choices&) const = default;
     } pick;
     song::SongRequest said;              // lo que decía la frase la última vez: si cambia, manda sobre el botón
@@ -188,6 +189,8 @@ void rewrite(App& app, int source, const std::string& text);
 const SongUi::Rewrite* rewritten(const SongUi& sg, int source);
 // La petición, con lo que se sabe ahora de cómo canta la voz elegida. 'other': y con su registro, aunque se hubiera escrito para otra.
 void forSinger(App& app, song::SongRequest& r, bool other);
+// Que vaya con el ritmo de la voz elegida, o con el del estilo. false: esa voz no lo trae.
+bool setFlow(App& app, song::SongRequest& r, bool own);
 // Cambia la canción que hay por otra petición. 'label' es el nombre del paso de deshacer.
 void change(App& app, const song::SongRequest& r, const std::string& label, bool thenSing);
 void changePhrase(App& app, const std::string& text);

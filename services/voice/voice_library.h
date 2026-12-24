@@ -64,6 +64,25 @@ struct SingerHabits {
     double melisma = 0;                // finales de frase con más de una nota
     int moves = 0;                     // pasos oídos
     std::vector<std::array<float, 6>> shapes;                  // por dónde sube y baja una frase (cinco alturas en semitonos) y cuántas van así
+    // Su ritmo: unas cuantas frases suyas de verdad, solo con el paso del compás en el que cae cada sílaba. Ni notas ni palabras.
+    struct Phrase {
+        int say = 0;                   // 0 cantada, 1 melódica, 2 rapeada
+        double bpm = 0;                // el tempo en el que se cuenta (80..160)
+        int grid = 4, num = 4;         // pasos por pulso (4 semicorcheas, 3 tresillos) y pulsos por compás
+        bool one = true;               // se sabe cuál es el uno del compás; si no, solo vale el sitio dentro del pulso
+        std::vector<int> at, on;       // el paso de cada sílaba, contado desde el uno, y en cuáles se apoya
+        int end = 0;                   // en qué paso se calla
+        double bars = 0;               // compases hasta la siguiente, si va seguida (0: no se sabe)
+        bool operator==(const Phrase&) const = default;
+    };
+    struct Flow {
+        int songs = 0, n = 0;          // de cuántas canciones y cuántas sílabas sale
+        double tight = 0, tempo = 0;   // lo pegadas que van al compás, y a qué tempo canta más
+        double triplet = 0, early = 0, late = 0;   // parte de sus frases en tresillos, que entran antes del uno y que entran tarde
+        std::vector<Phrase> lines;
+        bool known() const { return !lines.empty(); }
+        bool operator==(const Flow&) const = default;
+    } flow;
     bool known() const { return seconds > 0; }
     bool operator==(const SingerHabits&) const = default;
 };
@@ -84,6 +103,7 @@ struct VoiceCard {
     bool rangeFromModel() const;
     nlohmann::json manner() const;  // su perfil de canto, o nulo si la voz es de antes
     bool hasManner() const { return info.is_object() && info.contains("manner") && info["manner"].is_object(); }
+    bool hasFlow() const;           // y su ritmo
     std::vector<std::string> mannerWords() const;   // lo mismo, dicho en palabras
     std::string error() const;      // motivo por el que el modelo no se puede usar, o vacío
     bool hasIndex() const;

@@ -167,6 +167,7 @@ struct SongRequest {
     voice::VoiceRange voice;                  // registro de la voz entrenada (Hz); sin él, uno medio
     voice::SingerHabits singer;               // cómo canta la persona de esa voz, si se midió al entrenarla
     bool ownWay = true;                       // cantarla a su manera; si no, con la del estilo
+    bool ownFlow = true;                      // escribirla con su ritmo (singer.flow); si no, con el del estilo
     Delivery heldVerse = Delivery::Auto, heldChorus = Delivery::Auto;   // al pasarla a otra voz (forVoice), cómo se decía: rapee o no quien venga
     SongSeeds seeds;
     static constexpr int kMaxTranspose = 12;
@@ -178,9 +179,11 @@ struct SongRequest {
     int repeatChorus = -1;                    // repetir el estribillo al final si la letra es corta (-1 decide, 0 no, 1 sí)
     bool operator==(const SongRequest& o) const;
 };
+inline bool hasFlow(const SongRequest& r) { return r.ownFlow && r.singer.flow.known(); }   // ¿va con el ritmo de quien la canta?
 // Lo que la frase del estilo dice de la voz ("rapeado", "con autotune", "sin coros", "con acento de España"). Añade lo
 // entendido a 'said' y devuelve la frase sin esas palabras, que es la que se pasa a beat::parseRequest.
 std::string readVoiceWords(const std::string& style, SongRequest& r, std::vector<std::string>& said);
+int flowAsked(const std::string& phrase);   // ¿pide el ritmo de quien canta («con su flow», 1) o el del estilo («sin su flow», 0)? -1: no dice nada de eso
 // Todo en uno: la letra y una frase con el estilo. 'summary' recibe lo que se ha entendido, para enseñarlo.
 SongRequest requestFrom(const std::string& lyrics, const std::string& style, uint32_t seed, std::string* summary = nullptr);
 // La misma canción para otra voz: su registro y su manera, y cada parte dicha como estaba (lo cantado no pasa a rapeado porque quien venga rapee).

@@ -258,6 +258,7 @@ private:
     bool mood(Clause& c);                                        // "más oscura", sin decir de quién: de la música que hay
     bool otherMusic(Clause& c) { return changeMusic(c); }
     bool song(Clause& c);
+    bool ownRhythm(Clause& c);                                   // "que la cante con su ritmo", "sin su flow": el de quien canta o el del estilo
     std::string songPart(const Clause& c) const;                 // "Verso 2", "Estribillo, línea 3"; "" si no habla de ninguna
     bool lyric();                                                // pedir una letra, una rima o cambiar un verso: la letra la pone la persona
     std::string beatWords(std::string text, bool tell = true);   // lo mismo con palabras que conoce quien hace las instrumentales

@@ -8,6 +8,8 @@
 //     --voz grave|media|aguda     registro de la voz que la va a cantar (media por defecto)
 //     --rango 98,139,233   lo mismo con sus notas grave, media y aguda en Hz
 //     --modelo ARCHIVO     voz entrenada (.surgevoice o .pth) que irá en cantar.json; su permiso tiene que estar en regla
+//     --perfil ARCHIVO     cómo canta quien la va a cantar, en JSON: su manera (el «manner» del manifiesto de su voz) o solo su ritmo («flow»)
+//     --sin-ritmo          con el ritmo del estilo, aunque se sepa el suyo
 //     --base CARPETA       modelos del motor de voz          --guia CARPETA   voz guía
 //     --otra v1-2=7        otra melodía para esa línea (se puede repetir); el número es su semilla
 //     --lineas v1-2,c1-1   cantar.json solo con esas líneas
@@ -35,6 +37,7 @@
 #include "services/midi/smf.h"
 #include "services/projects/project_io.h"
 #include "services/song/song.h"
+#include "services/song/song_internal.h"
 #include "services/util/paths.h"
 
 #ifdef _WIN32
@@ -97,6 +100,10 @@ void showSong(const song::Song& s) {
     for (const song::VoicePart& p : s.parts) std::printf(" %s(%zu)", p.name.c_str(), p.lines.size());
     std::printf("\n  Voz de %s a %s · %.1f sílabas por segundo (la línea más rápida, %.1f) · acentos en parte fuerte %.0f %% · notas del acorde %.0f %%\n", midiNoteName(m.low).c_str(),
                 midiNoteName(m.high).c_str(), m.rateMean, m.rateMax, m.stressStrong, m.chordStrong);
+    if (!s.request.singer.flow.known()) return;
+    const song::FlowGap g = song::flowGap(s, s.request.singer.flow);
+    std::printf("  Escrita con el ritmo %s: queda a %.2f del suyo (0: igual; 1: nada que ver). Sitios del compás %.2f · acentos %.2f · huecos %.2f · entradas %.2f · tresillos %.2f\n",
+                song::hasFlow(s.request) ? "de quien la canta" : "del estilo", g.mean(), g.places, g.leans, g.gaps, g.starts, g.triplets);
 }
 
 bool writeText(const std::filesystem::path& path, const std::string& text) {
@@ -226,7 +233,7 @@ bool make(const song::Song& s, const Options& o, const std::filesystem::path& di
 int usage() {
     std::fprintf(stderr,
                  "Uso: surge_song letra.txt \"trap triste con piano\" CARPETA [--semilla N] [--voz grave|media|aguda] [--rango 98,139,233]\n"
-                 "     [--modelo VOZ] [--base CARPETA] [--guia CARPETA] [--otra v1-2=7] [--lineas v1-2,c1-1] [--propuestas N]\n"
+                 "     [--modelo VOZ] [--perfil ARCHIVO] [--sin-ritmo] [--base CARPETA] [--guia CARPETA] [--otra v1-2=7] [--lineas v1-2,c1-1] [--propuestas N]\n"
                  "     [--leer] [--solo-plan] [--voces] [--hilos N]\n");
     return 2;
 }
@@ -241,7 +248,7 @@ int main(int argc, char** argv) {
     nlohmann::json manner;
     uint32_t seed = 1;
     int count = 1;
-    bool onlyRead = false;
+    bool onlyRead = false, flow = true;
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& a = args[i];
         const auto value = [&]() -> std::string { return i + 1 < args.size() ? args[++i] : std::string(); };
@@ -251,10 +258,17 @@ int main(int argc, char** argv) {
             const std::vector<std::string> v = split(value(), ',');
             if (v.size() == 3) range = {std::atof(v[0].c_str()), std::atof(v[1].c_str()), std::atof(v[2].c_str())};
             if (!range.known()) return usage();
-        } else if (a == "--manera") {
-            std::ifstream f(pathFromUtf8(value()), std::ios::binary);
+        } else if (a == "--perfil" || a == "--manera") {
+            const std::string path = value();
+            std::ifstream f(pathFromUtf8(path), std::ios::binary);
             manner = nlohmann::json::parse(f, nullptr, false);
-        } else if (a == "--modelo") o.card = voice::loadCard(pathFromUtf8(value()));
+            if (manner.is_object() && manner.contains("lines")) manner = {{"flow", manner}};
+            if (const voice::SingerHabits h = voice::habitsFrom(manner); !h.known() && !h.flow.known()) {
+                std::fprintf(stderr, "%s no es un perfil de canto. Tiene que ser el JSON de «manner» o el de «flow».\n", path.c_str());
+                return 1;
+            }
+        } else if (a == "--sin-ritmo") flow = false;
+        else if (a == "--modelo") o.card = voice::loadCard(pathFromUtf8(value()));
         else if (a == "--base") o.baseDir = value();
         else if (a == "--guia") o.guideDir = value();
         else if (a == "--otra") others.push_back(value());
@@ -289,6 +303,7 @@ int main(int argc, char** argv) {
     if (!range.known() && !o.card.path.empty()) range = o.card.range();
     if (manner.is_object()) o.card.info["manner"] = manner;
     r.singer = voice::habitsFrom(o.card.manner());
+    r.ownFlow = r.ownFlow && flow;
     if (range.known()) r.voice = range;   // si no, lo que diga el estilo («con voz de mujer») o un registro medio
     std::printf("%s\n", said.c_str());
     const std::vector<song::SongRequest> ideas = count > 1 ? song::proposals(r, count) : std::vector<song::SongRequest>{r};

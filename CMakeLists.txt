@@ -150,6 +150,7 @@ add_library(surge_core STATIC
     services/song/song_styles.cpp
     services/song/song_form.cpp
     services/song/song_flow.cpp
+    services/song/song_person.cpp
     services/song/song_melody.cpp
     services/song/song_compose.cpp
     services/song/song_voices.cpp
@@ -437,6 +438,7 @@ if(SURGE_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/unit/test_song_lyrics.cpp
         tests/unit/test_song.cpp
         tests/unit/test_song_manner.cpp
+        tests/unit/test_song_flow.cpp
         tests/unit/test_song_voices.cpp
         tests/unit/test_song_recorded.cpp
         tests/unit/test_vst3.cpp

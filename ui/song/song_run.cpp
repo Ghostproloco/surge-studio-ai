@@ -631,6 +631,14 @@ std::vector<std::string> changedLines(const Song& before, const Song& after) {
     return out;
 }
 
+// Lo que se sabe de cómo canta esa voz y se ha pedido usar: su manera, su ritmo, las dos cosas o ninguna.
+voice::SingerHabits habitsOf(const voice::VoiceCard& c, const SongRequest& r) {
+    voice::SingerHabits all = voice::habitsFrom(c.manner()), out;
+    if (r.ownWay) out = all;
+    out.flow = r.ownFlow ? std::move(all.flow) : voice::SingerHabits::Flow{};
+    return out;
+}
+
 // Lo escrito, convertido en una petición: la frase del estilo, y encima lo elegido con los botones.
 SongRequest requestOf(App& app) {
     auto& sg = *app.sg_;
@@ -652,6 +660,7 @@ SongRequest requestOf(App& app) {
     if (r.pace != was.pace) k.pace = -2;
     if (r.voice.mid != was.voice.mid) k.who = -1;
     if (r.ownWay != was.ownWay) k.way = -1;
+    if (r.ownFlow != was.ownFlow) k.flow = -1;
     sg.said = r;
     sg.said.lyrics.clear();
     if (k.accent >= 0) r.accent = song::Accent(k.accent);
@@ -662,12 +671,13 @@ SongRequest requestOf(App& app) {
     if (k.tune >= 0) r.tune = tunes[k.tune];
     if (k.pace >= -1) r.pace = k.pace;
     if (k.way >= 0) r.ownWay = k.way == 1;
+    if (k.flow >= 0) r.ownFlow = k.flow == 1;
     r.transpose = std::clamp(r.transpose + k.transpose, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
     if (k.who >= 0 && size_t(k.who) < song::singers().size()) r.voice = song::singers()[size_t(k.who)].range;
     // La voz entrenada trae su propio registro: manda sobre lo que diga la frase.
     if (const voice::VoiceCard* c = sg.sing ? songui::singer(app) : nullptr) {
         if (const voice::VoiceRange range = c->range(); range.known()) r.voice = range;
-        if (r.ownWay) r.singer = voice::habitsFrom(c->manner());   // y cómo canta: registro cómodo, velocidad y dibujo de sus frases
+        r.singer = habitsOf(*c, r);   // y cómo canta: registro cómodo, velocidad, dibujo de sus frases y su ritmo
     }
     if (sg.toSong && app.hasProject_ && beatui::hasOwnMaterial(app.project_)) {
         r.beat.bpm = app.project_.bpm;
@@ -762,9 +772,9 @@ void read(App& app, bool now) {
     const voice::VoiceCard* const c = sg.sing ? singer(app) : nullptr;
     const voice::VoiceRange range = c ? c->range() : voice::VoiceRange{};
     const bool own = sg.toSong && app.hasProject_ && beatui::hasOwnMaterial(app.project_);
-    const bool knows = c && c->hasManner();
-    char tail[260];
-    std::snprintf(tail, sizeof tail, "\x1f%d %d %d %d %d %d %d %d %d%d\x1f%.1f %.1f %.1f\x1f%.3f %s\x1f%u", sg.pick.accent, sg.pick.verse, sg.pick.chorus, sg.pick.backing, sg.pick.tune, sg.pick.pace, sg.pick.transpose, sg.pick.who, sg.pick.way, knows,
+    const int knows = c ? int(c->hasManner()) + 2 * int(c->hasFlow()) : 0;
+    char tail[270];
+    std::snprintf(tail, sizeof tail, "\x1f%d %d %d %d %d %d %d %d %d %d%d\x1f%.1f %.1f %.1f\x1f%.3f %s\x1f%u", sg.pick.accent, sg.pick.verse, sg.pick.chorus, sg.pick.backing, sg.pick.tune, sg.pick.pace, sg.pick.transpose, sg.pick.who, sg.pick.way, sg.pick.flow, knows,
                   range.low, range.mid, range.high, own ? app.project_.bpm : 0.0, own ? app.project_.key.substr(0, 40).c_str() : "", sg.seed);
     const std::string key = sg.lyrics + "\x1f" + sg.style + tail;
     const double t = ImGui::GetTime();
@@ -864,10 +874,20 @@ void forSinger(App& app, SongRequest& r, bool other) {
     const voice::VoiceCard* const c = singer(app);
     if (!c) return;
     const voice::VoiceRange v = c->range();
-    const voice::SingerHabits habits = r.ownWay ? voice::habitsFrom(c->manner()) : voice::SingerHabits{};
+    const voice::SingerHabits habits = habitsOf(*c, r);
     if (other) r = song::forVoice(r, v.known() ? v : r.voice, habits);
     // La misma voz es la que la cantó, aunque se haya vuelto a entrenar y su registro ya no sea idéntico.
     else if (app.sg_->now.song.sungBy == c->path || (v.low == r.voice.low && v.mid == r.voice.mid && v.high == r.voice.high)) r.singer = habits;
+}
+
+bool setFlow(App& app, SongRequest& r, bool own) {
+    if (own) {
+        const voice::VoiceCard* const c = singer(app);
+        if (!c || !c->hasFlow()) return false;
+        r.singer.flow = voice::habitsFrom(c->manner()).flow;
+    }
+    r.ownFlow = own;
+    return true;
 }
 
 void change(App& app, const SongRequest& asked, const std::string& label, bool thenSing) {
@@ -927,10 +947,19 @@ static void ask(App& app, const std::string* lyrics, const std::string& phrase) 
     if (words) r.lyrics = *lyrics;
     if (!blank(phrase)) {
         std::vector<std::string> voice;
+        const bool lacks = song::flowAsked(phrase) == 1 && !setFlow(app, r, true), flow = r.ownFlow;   // «con su ritmo»: el de la voz elegida, si lo trae
         const std::string rest = song::readVoiceWords(phrase, r, voice);
         const beat::BeatRequest music = song::musicOf(sg.now.song);
         beat::ParsedRequest q = beat::parseRequest(rest, &music, nextSeed(sg));
         const bool nothing = q.kind == beat::RequestKind::Nothing;
+        if (lacks) {
+            const std::string why = singer(app) ? "De esta voz aún no se sabe con qué ritmo canta. Si la entrenaste aquí, se le puede mirar en «Cómo canta»." : "El ritmo lo trae una voz entrenada: elígela primero en la canción.";
+            app.toast(why, kYellow, 9);
+            r.ownFlow = flow;
+            std::erase(voice, "Ritmo: el suyo");
+            std::replace(voice.begin(), voice.end(), std::string("Voz: a su manera y con su ritmo"), std::string("Voz: a su manera"));
+            if (nothing && voice.empty() && !lyrics) return tellBack(app, why, kYellow);
+        }
         other = !nothing || !voice.empty();
         // Con algo ya cantado encima, un ambiente no mueve los acordes ni el tempo sin que se pidan.
         held = !nothing && !song::ownVoice(app.project_, sg.now.song, &app.pool_).lines.empty() && song::holdMusic(sg.now.song, q, q.request);

@@ -36,7 +36,7 @@ SongSeeds SongSeeds::from(uint32_t seed) {
 
 bool SongRequest::operator==(const SongRequest& o) const {
     return lyrics == o.lyrics && beat == o.beat && accent == o.accent && verse == o.verse && chorus == o.chorus && voice.low == o.voice.low && voice.mid == o.voice.mid &&
-           voice.high == o.voice.high && singer == o.singer && ownWay == o.ownWay && heldVerse == o.heldVerse && heldChorus == o.heldChorus && seeds == o.seeds && transpose == o.transpose && pace == o.pace && doubles == o.doubles && harmonies == o.harmonies && adlibs == o.adlibs &&
+           voice.high == o.voice.high && singer == o.singer && ownWay == o.ownWay && ownFlow == o.ownFlow && heldVerse == o.heldVerse && heldChorus == o.heldChorus && seeds == o.seeds && transpose == o.transpose && pace == o.pace && doubles == o.doubles && harmonies == o.harmonies && adlibs == o.adlibs &&
            tune == o.tune && repeatChorus == o.repeatChorus;
 }
 
@@ -44,6 +44,7 @@ SongRequest forVoice(SongRequest r, const voice::VoiceRange& range, const voice:
     const FlowDef was = flowFor(r);
     r.voice = range;
     r.singer = habits;
+    r.singer.flow = {};   // la melodía es la que había, con el ritmo con el que se escribió: con el de quien viene, si se pide
     const FlowDef now = flowFor(r);
     if (now.verse != was.verse) r.heldVerse = was.verse;
     if (now.chorus != was.chorus) r.heldChorus = was.chorus;
@@ -68,6 +69,7 @@ struct Phrase {
     std::string words;   // sin tildes, en minúsculas
     const char* said;    // lo que se enseña
     void (*set)(SongRequest&);
+    std::vector<std::string> each = {};   // las mismas, una a una
 };
 
 // De más larga a más corta: gana la primera que encaja.
@@ -132,10 +134,33 @@ const std::vector<Phrase>& phrases() {
         for (const char* w : {"con acento latino", "acento latino", "acento mexicano", "acento colombiano", "acento argentino", "acento caribeno", "acento puertorriqueno", "acento dominicano",
                               "acento venezolano", "acento chileno", "acento peruano"})
             v.push_back({w, "Acento: latino", [](SongRequest& r) { r.accent = Accent::Latin; }});
-        for (const char* w : {"a su manera", "a su manera de cantar", "con su manera de cantar", "con su manera", "como canta el", "como canta ella", "con su flow", "con su estilo de cantar"})
+        for (const char* w : {"a su manera", "a su manera de cantar", "con su manera de cantar", "con su manera", "con su estilo de cantar"})
             v.push_back({w, "Voz: a su manera", [](SongRequest& r) { r.ownWay = true; }});
+        for (const char* w : {"como canta el", "como canta ella", "como canta la persona", "como la canta el", "como la canta ella", "como lo canta el", "como lo canta ella", "como la cantaria el", "como la cantaria ella",
+                              "como lo cantaria el", "como lo cantaria ella", "igual que canta el", "igual que canta ella"})
+            v.push_back({w, "Voz: a su manera y con su ritmo", [](SongRequest& r) { r.ownWay = r.ownFlow = true; }});
         for (const char* w : {"sin su manera de cantar", "sin su manera", "con la manera del estilo", "a la manera del estilo"})
             v.push_back({w, "Voz: con la manera del estilo", [](SongRequest& r) { r.ownWay = false; }});
+        // Su ritmo: cómo reparte las palabras por el compás. Cada cual lo llama de una forma, y la voz puede ser la de quien lo pide.
+        const auto rhythm = [&](const std::string& w, bool own) {
+            if (own) v.push_back({w, "Ritmo: el suyo", [](SongRequest& r) { r.ownFlow = true; }});
+            else v.push_back({w, "Ritmo: el del estilo", [](SongRequest& r) { r.ownFlow = false; }});
+        };
+        const std::initializer_list<const char*> does = {"lleve ", "tenga ", "copie ", "use ", "siga ", "imite ", "coja "};
+        for (const std::string its : {"su ", "mi "})
+            for (const char* what : {"ritmo", "flow", "mismo ritmo", "mismo flow", "propio ritmo", "propio flow", "ritmo de cantar", "fraseo", "cadencia", "forma de rapear", "manera de rapear"}) {
+                for (const char* how : {"con ", "ponle ", "dale ", "metele ", "copia ", "copiale ", "usa ", "sigue ", "imita "}) rhythm(how + its + what, true);
+                for (const char* how : {"sin ", "quitale ", "no copies ", "no uses ", "que no cante con ", "que no la cante con ", "no quiero que cante con ", "no quiero que la cante con "}) rhythm(how + its + what, false);
+                for (const char* how : does) rhythm("que " + (how + its) + what, true), rhythm("que no " + (how + its) + what, false);
+            }
+        for (const std::string what : {"ritmo", "flow", "mismo ritmo", "mismo flow"}) {
+            for (const char* whose : {" que canta el", " que canta ella", " que canta", " de la persona", " de el", " de ella"}) {
+                rhythm("con el " + what + whose, true);
+                for (const char* how : does) rhythm("que " + (how + ("el " + what)) + whose, true);
+            }
+            for (const char* whose : {" del estilo", " del genero"}) rhythm("con el " + what + whose, false), rhythm(what + whose, false);
+        }
+        rhythm("a su ritmo", true), rhythm("a su flow", true);
         // Quién canta. Vale mientras no se elija una voz entrenada, que trae su propio registro.
         const auto singer = [&](std::initializer_list<const char*> how, const char* said, void (*set)(SongRequest&)) {
             for (const char* w : how) v.push_back({w, said, set}), v.push_back({std::string("con ") + w, said, set});
@@ -150,8 +175,13 @@ const std::vector<Phrase>& phrases() {
         singer({"voz grave de hombre", "voz de hombre grave", "voz masculina grave", "voz grave"}, "Voz: grave", [](SongRequest& r) { r.voice = singers()[3].range; });
         singer({"voz aguda de hombre", "voz de hombre aguda", "voz masculina aguda"}, "Voz: de hombre, aguda", [](SongRequest& r) { r.voice = voice::rangeForRegister("media"); });
         singer({"voz aguda"}, "Voz: aguda", [](SongRequest& r) { r.voice = voice::rangeForRegister("aguda"); });
-        const auto words = [](const std::string& s) { return std::count(s.begin(), s.end(), ' '); };
-        std::stable_sort(v.begin(), v.end(), [&](const Phrase& a, const Phrase& b) { return words(a.words) > words(b.words); });
+        for (Phrase& p : v) {
+            p.each.resize(1);
+            for (const char c : p.words)
+                if (c == ' ') p.each.emplace_back();
+                else p.each.back() += c;
+        }
+        std::stable_sort(v.begin(), v.end(), [](const Phrase& a, const Phrase& b) { return a.each.size() > b.each.size(); });
         return v;
     }();
     return k;
@@ -185,11 +215,7 @@ std::string readVoiceWords(const std::string& style, SongRequest& r, std::vector
     }
     std::vector<bool> used(w.size(), false);
     for (const Phrase& p : phrases()) {
-        std::vector<std::string> want(1);
-        for (char c : p.words) {
-            if (c == ' ') want.emplace_back();
-            else want.back() += c;
-        }
+        const std::vector<std::string>& want = p.each;
         for (size_t i = 0; i + want.size() <= w.size(); ++i) {
             bool same = true;
             for (size_t k = 0; k < want.size() && same; ++k) same = !used[i + k] && w[i + k].plain == want[k];
@@ -208,6 +234,14 @@ std::string readVoiceWords(const std::string& style, SongRequest& r, std::vector
         if (!rest.empty() && rest.back() != ' ') rest += ' ';
     }
     return trimmed(rest);
+}
+
+int flowAsked(const std::string& phrase) {
+    SongRequest yes, no;
+    std::vector<std::string> said;
+    yes.ownFlow = true, no.ownFlow = false;
+    readVoiceWords(phrase, yes, said), readVoiceWords(phrase, no, said);
+    return yes.ownFlow != no.ownFlow ? -1 : int(yes.ownFlow);   // si no lo nombra, cada una se queda como estaba
 }
 
 SongRequest requestFrom(const std::string& lyrics, const std::string& style, uint32_t seed, std::string* summary) {

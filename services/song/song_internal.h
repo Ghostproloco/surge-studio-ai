@@ -157,10 +157,58 @@ struct RhythmIn {
     const std::vector<int>* model = nullptr;        // dónde empieza cada sílaba de la melodía que se imita
     int modelStress = -1000;                        // y dónde cae su último acento
     double grip = 1;                                // cuánto se agarra a ella (0: solo mandan las palabras)
+    int least = 1;                                  // los pasos que dura como poco una sílaba
+    double together = 1e9;                          // y los que puede haber como mucho entre dos de la misma palabra
 };
 // Paso en el que empieza cada sílaba. Vacío si no caben. 'score': lo bueno que es el reparto (media por sílaba).
 std::vector<int> placeSyllables(const RhythmIn& in, double* score = nullptr);
 int lastStress(const Line& l);     // índice de la última sílaba acentuada
+// Una frase de la persona puesta en el hueco de un verso, en pasos de su rejilla.
+struct PhraseSteps {
+    std::vector<int> at;           // dónde le cae cada sílaba
+    std::vector<float> lean;       // 2: ahí se apoya; 1: ahí cae una sílaba; 0.5: un sitio suyo que se puede dejar vacío
+    float strong = 0.9f;           // lo que vale para un acento un sitio en el que se apoya
+};
+// Lo mismo, con el ritmo de esa frase: otras palabras, dichas donde ella diría las suyas.
+std::vector<int> followPhrase(const RhythmIn& in, const PhraseSteps& her, double* score = nullptr);
+
+// ---- El ritmo de la persona (song_person.cpp) ----
+// Una frase suya, contada al tempo de esta canción: en pulsos como los de las notas, desde el uno de su compás.
+struct OwnPhrase {
+    Delivery say = Delivery::Sung;
+    std::vector<int> at;           // dónde cae cada sílaba (negativo: anacrusa)
+    std::vector<float> lean;       // como en PhraseSteps
+    int end = 0;                   // cuándo se calla
+    int beat = 960, bar = 3840;    // lo que duran su pulso y su compás
+    int next = 0;                  // dónde está el uno de la que le sigue (0: no se sabe)
+    int takes = 3840;              // lo que ocupa con el descanso de detrás: hasta la siguiente o, si no se sabe, a ojo
+    int step = 240;                // 320: va en tresillos
+    bool one = true;               // se sabe cuál es el uno; si no, se puede correr por pulsos enteros
+    double haste = 0;              // cuánto más deprisa que ella sale, en octavas (0: igual)
+};
+struct OwnFlow {
+    std::vector<OwnPhrase> lines;
+    double weight = 0;             // 0..1: cuánto manda, según las frases que se le hayan oído
+    float lean = 0.9f;             // lo fuerte que es para un acento el sitio en el que se apoya, si no es de los fuertes del compás
+    bool known() const { return !lines.empty(); }
+    std::array<double, 3> triplet{};                 // de cada manera de decir (cantada, melódica, rapeada), la parte de sus frases en tresillos
+};
+OwnFlow ownFlow(const voice::SingerHabits::Flow& f, double bpm, int num);
+// Cuánto le dura un verso de n sílabas con el descanso de detrás, en pulsos. 0: no se sabe.
+double spanFor(const OwnFlow& own, Delivery d, double n);
+// El género, inclinado hacia ella: dónde se apoya dentro del compás.
+FlowDef leaning(FlowDef f, const OwnFlow& own, int bar);
+// Lo lejos que queda el ritmo de una canción del de una persona diciendo versos de ese largo: 0, igual; 1, nada en común.
+struct FlowGap {
+    double places = 0;             // en qué sitios del compás caen las sílabas
+    double leans = 0;              // y las que se acentúan
+    double gaps = 0;               // cuánto hay de cada una a la siguiente
+    double starts = 0;             // dónde entra cada frase
+    double triplets = 0;           // cuántas van en tresillos
+    int lines = 0;
+    double mean() const { return (places + leans + gaps + starts + triplets) / 5; }
+};
+FlowGap flowGap(const Song& s, const voice::SingerHabits::Flow& f);
 
 // ---- Melodía ----
 // Los acordes de la canción, contados desde el principio de cada parte.
@@ -210,6 +258,7 @@ double hookScore(const std::vector<Slot>& slots, const std::vector<int>& pitches
 // Lo que hace falta para escribir una línea, sacado de la canción (vale también para una abierta de un proyecto).
 struct Stage {
     const Song& s;
+    const OwnFlow own;                 // el ritmo de quien canta, si se ha pedido y se sabe
     const FlowDef f;
     Harmony h;
     int bar = 3840;                    // pulsos por compás

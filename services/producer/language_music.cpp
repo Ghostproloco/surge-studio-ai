@@ -707,7 +707,8 @@ bool Reader::changeMusic(const Clause& c, bool strict) {
             const Token& x = c.t[i + 1];
             if (c.t[i].w == "que" && !x.wish && (x.verb == Do::Sound || x.verb == Do::Annoy || x.w == "parece" || x.w == "parecen" || x.w == "esta" || x.w == "da" || x.w == "me")) end = i;
         }
-    std::string text = beatWords(said(c, 0, end), false);
+    std::string text = said(c, 0, end);
+    if (!ctx_.song || song::flowAsked(text) < 0) text = beatWords(text, false);   // «ponle su flow» no es «ponle flow»
     const std::string command = ctx_.song ? "song.change" : "beat.create", change = std::string("Cambiar la ") + (ctx_.song ? "canción" : "instrumental") + ": ";
     // "cámbiame solo la batería, la quiero más agresiva": se lee entero, que lo segundo habla de lo primero
     const bool more = !r_.plan.steps.empty() && r_.plan.steps.back().command == command && r_.plan.steps.back().text.rfind(change, 0) == 0;
@@ -728,7 +729,7 @@ bool Reader::changeMusic(const Clause& c, bool strict) {
     if (!q.notUnderstood.empty() && !rest.empty()) {
         if (strict || (q.understood.empty() && list.empty())) return false;
         for (const std::string& w : q.notUnderstood)   // "cámbiame la melodía, que está muy fea": lo de fea ya se sabe
-            if (std::none_of(c.t.begin(), c.t.end(), [&](const Token& x) { return said(x.at, x.end) == w && (x.kind == Kind::Poor || x.kind == Kind::Nice || x.kind == Kind::Filler || x.kind == Kind::Degree || x.kind == Kind::Compose || x.verb == Do::Like || x.verb == Do::Change || x.verb == Do::Add || x.verb == Do::Make || x.verb == Do::Leave || x.verb == Do::Want); })) doubt(w);
+            if (std::none_of(c.t.begin(), c.t.end(), [&](const Token& x) { return said(x.at, x.end) == w && (x.kind == Kind::Poor || x.kind == Kind::Nice || x.kind == Kind::Filler || x.kind == Kind::Degree || x.kind == Kind::Compose || x.verb == Do::Like || x.verb == Do::Change || x.verb == Do::Add || x.verb == Do::Make || x.verb == Do::Leave || x.verb == Do::Want || (x.verb == Do::Sing && !list.empty())); })) doubt(w);
     }
     c.see(0, c.size());
     if (music)
@@ -756,6 +757,26 @@ bool Reader::changeMusic(const Clause& c, bool strict) {
 }
 
 // ------------------------------------------------------------------------------------------------------ La canción con letra
+
+// Cómo reparte las palabras por el compás quien la canta. Va delante de casi todo: «su ritmo» no es el del bombo, ni «que lo copie» es duplicar una pista.
+bool Reader::ownRhythm(Clause& c) {
+    const int own = song::flowAsked(said(c, 0, c.size()));
+    const bool named = c.any({"ritmo", "flow", "cadencia", "fraseo", "forma de rapear", "manera de rapear"}), trains = c.verb({Do::Train}) || c.any({"voz entrenada", "la persona"});
+    if (std::any_of(c.t.begin(), c.t.end(), [](const Token& x) { return x.kind == Kind::Track && x.val != "voz" && x.val != "voces" && x.w != "ritmo"; })) return false;   // "que el bajo siga su ritmo"
+    const std::vector<Option> go = {{"Entrenar una voz", "entrena mi voz"}, {"Abrir «Canción desde la letra»", "abre canción desde la letra"}};
+    if (c.question) {   // "¿al entrenar mi voz copia también el ritmo?", "¿puede cantar con mi mismo flow?"
+        if (!named || (own < 0 && !trains)) return false;
+        c.done();
+        say("Sí. Al entrenar una voz se aprende también con qué ritmo canta la persona: dónde entra, dónde se apoya, dónde respira y si va en tresillos. Las canciones que le hagas dicen tu letra así. Se quita y se pone en «Cómo canta», en la fila «Ritmo».");
+        r_.ask = Question{"", ctx_.song ? std::vector<Option>{{"Ponerle su ritmo", "con su ritmo"}} : go};
+        return true;
+    }
+    if (own < 0) return false;
+    if (ctx_.song) return changeMusic(c);
+    c.done();
+    if (!r_.plan.steps.empty() && r_.plan.steps.back().command.rfind("voice.", 0) == 0) return say("Al entrenarla se aprende también con qué ritmo canta."), true;   // "entrena mi voz, y que copie mi ritmo"
+    return ask("Eso va con las canciones desde la letra: eliges una voz entrenada, y dice tus palabras con su ritmo.", go), true;
+}
 
 std::string Reader::songPart(const Clause& c) const {
     if (const size_t says = std::min({c.find("que dice"), c.find("donde dice"), c.find("donde digo"), c.find("donde pone"), c.find("donde canto"), c.find("donde canta")}); says < c.size()) {
