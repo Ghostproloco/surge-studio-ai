@@ -220,8 +220,11 @@ Hacen falta unos 15 GB libres (22 con la red grande). Python no: si no lo hay, l
 11. Lo importante: oír la misma idea con SURGE y con la IA, sin mirar cuál es cuál, y decir cuál suena mejor y por qué.
 12. **Que la invente** (1.17): «Quién la hace», «La IA», y «Crear» con dos ideas. Primero suenan las de SURGE y luego salen las suyas en la misma tarjeta. Con el metrónomo puesto, tienen que ir a tempo de principio
     a fin. Apuntar cuánto tarda cada una.
-13. Con la IA sin instalar, pulsar «Crear»: se abre su ventana, y al acabar de instalarse hace lo que se había pedido. «Ahora no, que las haga SURGE» la cierra y no vuelve a salir.
+13. Con la IA sin instalar, pulsar «Crear»: sale un aviso con «Instalarla», una sola vez, y al acabar de instalarse hace lo que se había pedido. Con «Ahora no, que las haga SURGE» no vuelve a salir.
 14. Una canción con letra: al acabar de cantar, la IA toca su música sola. La voz tiene que seguir casando con los acordes.
+15. Con la tarjeta: mientras la IA toca, pedir otra toma de un verso. La voz canta ya, y la IA sigue después sin dar error de memoria. Mirar la memoria de la tarjeta en el Administrador de tareas.
+16. «Hazme un trap» y, mientras la IA lo toca, grabar la voz. La música no cambia a media toma: al acabar sale un aviso con «Ponerla».
+17. Con la de la IA sonando, «Sube un tono»: tiene que ser la misma, más aguda, sin sonar rota. Probar también con cuatro semitonos.
 
 ## 6. Canción real "DA OTRA VUELTA"
 

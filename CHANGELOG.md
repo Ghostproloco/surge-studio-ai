@@ -1,16 +1,16 @@
 # Cambios
 
-## 1.17.0-alpha.1 (en desarrollo)
+## 1.17.0-alpha.1 – 24-12-2026 (instalador de prueba)
 Las instrumentales las inventa la IA.
 
 ### IA de música
 - **La IA inventa la instrumental.** Hasta ahora volvía a tocar lo que componía SURGE. Ahora SURGE solo le da la forma (el tempo, el tono, los acordes y dónde entra cada parte), y la melodía, el bajo, los
   instrumentos y el sonido los pone ella. Es lo que más suena a producción.
 - **Lo eliges arriba, en «Quién la hace»**: «La IA», «SURGE + IA» (SURGE compone las notas y la IA las toca, como antes) o «SURGE» (al momento y con cada nota a mano). Con una tarjeta NVIDIA viene puesta la IA.
-- **Va clavada.** Sin esa forma, la red se iba del tempo y del tono que le pedías. Con ella, pidiendo 92 y 140 BPM salen 91,99 y 140,01. Después SURGE la escucha y la cuadra, para que empiece en el uno y puedas
-  cantar encima.
+- **Va clavada.** Sin esa forma, la red se iba del tempo y del tono que le pedías. Con ella, en los nueve estilos probados (trap, reguetón, R&B, drill, boom bap, afrobeat, house, balada y corrido) el tempo salió a
+  menos de 0,05 BPM del pedido. Después SURGE la escucha y la cuadra, para que empiece en el uno y puedas cantar encima.
 - Primero suena la de SURGE, al momento; en cuanto la IA acaba, sale en la misma tarjeta para compararlas en el mismo punto de la canción.
-- Si aún no está instalada, se guarda lo que has pedido y lo hace al terminar de instalarse.
+- Si aún no está instalada, te lo ofrece una vez, sin quitarte el teclado; guarda lo que has pedido y lo hace al terminar de instalarse.
 - **En una canción con letra, la IA también toca la música**, con las notas de SURGE, que son las de la melodía de la voz. En la ventana de la canción tienes «La música, tocada por la IA».
 - **«Sube un tono» sube también la de la IA.** Es la misma, más arriba o más abajo. Antes se callaba y volvían los instrumentos de SURGE. De menor a mayor no puede ir: entonces la vuelve a tocar.
 - **No te pisa.** Si cuando acaba estás grabando, o has cambiado notas mientras la tocaba, no cambia la música: te avisa y la pones tú. Y si le pides otra cosa mientras trabaja («más oscura»), deja la que hacía
