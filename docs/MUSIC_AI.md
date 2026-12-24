@@ -54,7 +54,21 @@ Solo con texto, la red se va del tempo y del tono que se le piden, y en medio mi
 | Su partitura en cuatro pasos | 140,01 | 2 ms | el pedido | 40 % | −3,3 dB | 2,0 s |
 | **Las dos cosas** | 140,01 | 1 ms | el pedido o su relativo | 75 % | −0,8 dB | 0,8 s |
 
+Una canción entera sale mejor que los trozos. Un reggaetón de 1:39 pedido a 92 en la menor:
+
+| | BPM | Deriva | Compases con su acorde | La base entra | Callada por dentro / al final |
+|---|---|---|---|---|---|
+| Solo texto | 90,00 | 3 ms | 14 % | compás 9 | 3,5 s / 5,5 s |
+| **Con el esqueleto** | 92,00 | 2 ms | 100 % | compás 5, donde se pidió | 0 / 0,8 s |
+| SURGE | 92,00 | 2 ms | 100 % | compás 5 | 0 / 1,4 s |
+
+Los pasos llevan la corrección del programa oficial de la red (DCW, con su fuerza de fábrica): en el trap subió de 67 a 75 % los compases con su acorde, y en el reggaetón no cambió nada. Tocando sobre una base no se
+usa, porque aquello se midió sin ella.
+
 La red cambia a veces algún acorde. Por eso, en una canción con letra, donde la melodía de la voz está escrita sobre los de SURGE, se usa «SURGE + IA».
+
+El tono lo dice el mismo detector que mira las canciones que se importan (`dsp/analysis/tempo_key.h`). Contar qué parte de las notas es de la escala, que es lo que se hacía al principio, daba «otro tono» a un trap que
+estaba en el suyo: el ruido y los glides del 808 cuentan como notas de fuera.
 
 ## Cuando toca la de SURGE, paso a paso
 

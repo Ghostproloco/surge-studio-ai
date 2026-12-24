@@ -336,7 +336,7 @@ class WholeTest(unittest.TestCase):
         # El audio de la base no llega a la red: solo su partitura.
         got = []
 
-        def compose(texts, words, length, seeds, start, strength, part, old, like, scores, lead, told):
+        def compose(texts, words, length, seeds, start, strength, part, old, like, scores, lead, told, fix=False):
             got.append((len(texts), start, len(scores), lead))
             for v in (0.2, 0.6, 1):
                 told(v)

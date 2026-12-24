@@ -12,7 +12,7 @@
 - Al cambiar el tono de la instrumental, el audio de la IA no cambia: vuelven a sonar las pistas de SURGE y hay que pedírsela otra vez.
 - «Cada familia en su pista» se ha probado poco; tocándolo todo junto suena más a grupo.
 - **Lo que inventa (1.17) está medido, no escuchado**: tempo, tono, partes, silencios y agudos, con trozos de medio minuto y con el procesador. Si gusta más que lo de SURGE lo tiene que decir quien lo oiga.
-- Cuando la inventa ella cambia algún acorde: en las pruebas coincidían tres de cada cuatro compases. SURGE sigue enseñando los que le pidió. Para poner encima una melodía hecha con esos acordes, usa «SURGE + IA».
+- Cuando la inventa ella cambia algún acorde: en trozos de medio minuto coincidían entre la mitad y tres de cada cuatro compases, y en la única canción entera que se ha hecho, todos. SURGE sigue enseñando los que le pidió. Para poner encima una melodía hecha con esos acordes, usa «SURGE + IA».
 
 ## Desde la 1.0
 
