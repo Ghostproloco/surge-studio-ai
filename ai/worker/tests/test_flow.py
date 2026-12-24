@@ -280,12 +280,38 @@ class Perfil(Base):
                 voice.assert_not_called()
             for wrong in (None, bars.Grid(np.arange(0, 400) * 60 / 131.7, 4, 0, 1.0)):
                 with mock.patch.object(bars, "grid", return_value=wrong):
-                    self.assertIs(flow.grids(ts, {0: {"env": np.zeros(9), "bpm": 92.0}})[0], alone)
+                    got = flow.grids(ts, {0: {"env": np.zeros(9), "bpm": 92.0}})[0]
+                    self.assertEqual(got.by, "voice")
+                    self.assertLess(np.abs(got.step(g.beats[4:120], 4) % 4 - 4 * np.round(got.step(g.beats[4:120], 4) % 4 / 4)).max(), .4)
             on, tone, hint = voice.call_args[0]  # cuándo entra cada sílaba, su altura y lo que dice el nombre del archivo
             self.assertEqual((len(on), hint, bool((np.diff(on) >= 0).all())), (len(tone), 92.0, True))
             self.assertTrue(40 < np.nanmin(tone) and np.nanmax(tone) < 60)
             voice.return_value = None
             self.assertEqual(flow.grids(ts, {0: {}, 3: {}}), {})
+
+    def test_un_puente_callado_no_corre_el_pulso(self):
+        """Con la voz sola, donde casi no se canta no se oye por dónde va el pulso: lo de antes y lo de después tienen que quedar en la misma rejilla."""
+        r, takes = np.random.default_rng(2), []
+        for count, first, every, jitter in ((26, 2, 1, .03), (3, 32, 4, .06), (26, 44, 1, .03)):
+            takes += persona(plan(r, [(4, x) for x in RAP + CORO], count), first=first, every=every, jitter=jitter, lag=.02, seed=200 + len(takes) // 26 + (count == 3))[0]
+        ts, beat = manner.study(takes), 60 / 92
+        on = np.sort(np.concatenate([flow._starts(t, flow._said(t, p)) for t in ts for p in t.phrases]))
+
+        def moved(g):
+            """Parte de las sílabas que caen en otro sitio que las demás."""
+            off = on / beat * 4 - g.step(on, 4)
+            return 1 - max(np.mean(np.abs((off - v + 2) % 4 - 2) < .5) for v in np.arange(0, 4, .1))
+
+        self.assertLess(moved(flow.grids(ts, {0: {}})[0]), .02)
+        n = np.arange(200)
+        slips = bars.Grid((n - np.clip((n - 80) / 40, 0, 1) / 4) * beat, 4, None, 0, "voice", .7)  # una rejilla que resbala una semicorchea a mitad de camino
+        self.assertGreater(moved(slips), .3)
+        steady = flow._steady(slips, on)
+        self.assertLess(moved(steady), .02)
+        self.assertEqual((steady.by, steady.one, steady.firm, round(steady.bpm)), ("voice", None, .7, 92))
+        faster = lambda t: t - .00012 * t ** 2  # quien de verdad va cada vez más deprisa se queda con la suya
+        real = bars.Grid(faster(n * beat), 4, None, 0, "voice")
+        self.assertIs(flow._steady(real, faster(on)), real)
 
     def test_en_palabras(self):
         line = {"say": "spoken", "bpm": 92.0, "grid": 4, "one": True, "at": [-1, 0, 1, 2, 3, 4, 5, 6], "on": [1], "end": 8}

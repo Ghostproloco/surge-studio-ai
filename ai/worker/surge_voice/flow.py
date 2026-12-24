@@ -19,7 +19,7 @@ MOST, EACH = 96, 48              # frases que se guardan, y de cada manera de de
 FEW, MANY, SPAN = 3, 18, 4       # sílabas de una frase, y los compases que puede durar
 VOICE, LINES, TIGHT = 100.0, 8, .30  # s de voz (sin los silencios: los hay en dos minutos de frases limpias), frases buenas y lo pegadas que han de ir para decir algo
 EARLY, REST = 1.5, 2.5           # pulsos: lo que puede adelantarse al «uno» la entrada de una frase, y el descanso tras el que la siguiente ya no va seguida
-SURE = .9                        # con la voz sola, lo seguro que ha de estar el uno para creérselo: con .8 se ha visto fallar dos veces de tres
+STEADY = .0015                   # lo que puede fallar el tempo de una voz sola: .0011 como mucho, medido con veinte canciones
 APART = .45                      # s de silencio tras los que lo que viene ya es otra cosa
 JITTER, DRIFT = .028, .012       # s: lo que baila cada sílaba, y lo que se adelanta o se atrasa una frase entera
 RISK = .10                       # parte de las sílabas de una frase que puede estar en otro sitio sin que se tire la frase entera
@@ -63,21 +63,33 @@ def grids(ts, heard):
         on, tone, g = on[order], tone[order], None
         try:
             g = bars.grid(ear, on) if "env" in ear else None
-            if g is None or _fits(g, on) < .2:  # sin música, o la voz no cuadra con lo que se ha contado en ella
-                g = bars.grid_by_voice(on, tone, ear.get("bpm")) or g
+            if g is None or _fits(g.step(on, 1)).max() < .2:  # sin música, o la voz no cuadra con lo que se ha contado en ella
+                sung = bars.grid_by_voice(on, tone, ear.get("bpm"))
+                g = _steady(sung, on) if sung else g
         except (ArithmeticError, IndexError, KeyError, TypeError, ValueError):  # una canción que no se deja contar no quita las demás
             pass
         if g is not None:
-            if g.by == "voice" and g.sure < SURE:
-                g.one = None
             out[src] = g
     return out
 
 
-def _fits(grid, on):
-    """Lo que se juntan las sílabas en los sitios de una rejilla (0: al azar), en semicorcheas, en corcheas o en tresillos."""
-    x = np.asarray(grid.step(on, 4)) / 4
-    return max(float(abs(np.exp(2j * np.pi * d * x).mean())) for d in (4, 2, 3))
+def _fits(x):
+    """Lo que se juntan las sílabas (x: en qué pulso cae cada una) en corcheas, en tresillos y en semicorcheas. 0: al azar."""
+    return np.array([abs(np.exp(2j * np.pi * d * x).mean()) for d in (2, 3, 4)])
+
+
+def _steady(g, on):
+    """La rejilla de una voz sola, toda al mismo tempo. bars la tuerce para seguir a quien canta, y donde casi no se canta puede resbalar: de ahí en adelante todo
+    cae una semicorchea más allá (pasaba en 5 de 20 canciones; así, en ninguna). Si a un tempo fijo las sílabas no caen casi igual de bien, se deja como estaba."""
+    t, bent = on - on[0], g.step(on, 1)
+    f = max(g.bpm / 60 * (1 + np.arange(-STEADY, STEADY, 1.5 / (g.bpm * t[-1]))), key=lambda f: _fits(f * t).sum())
+    fits = _fits(f * t)
+    if fits.sum() < .7 * _fits(bent).sum():
+        return g
+    d = 3 if fits[1] > fits[2] else 4
+    x = f * t - np.angle(np.exp(2j * np.pi * d * f * t).mean()) / (2 * np.pi * d)  # las sílabas, encima de los pasos
+    x = x + np.bincount(np.round((bent - x) * d).astype(int) % d, minlength=d).argmax() / d  # y el pulso, donde caía en casi toda la canción
+    return bars.Grid(on[0] + (np.arange(np.floor(x[0]) - 1, np.ceil(x[-1]) + 2) - x[0]) / f, g.num, None, 0.0, "voice", g.firm)
 
 
 def _tones(t, syl):
