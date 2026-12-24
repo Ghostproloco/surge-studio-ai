@@ -34,7 +34,7 @@ import time
 
 import numpy as np
 
-from . import clean, manner, pick
+from . import bars, clean, manner, pick
 from .autobase import (card_failed, EngineError, Need, Paused, Stop, UserError, check_consent, clock, consent_for_model, eta_text, file_name, free_path, human_time,
                        key_of, minutes_text, no_memory, now_iso, only_one, read_json, replace, write_json)
 from .wavstream import WavError, WavReader, WavWriter, wav_info
@@ -848,28 +848,42 @@ class AutoVoice:
         s["clean"], s["with"] = CLEAN_VERSION, self.s["separator"]
         self._recover(s)
 
-    def _beats(self, s, rep):
-        """Golpes de la musica cada 10 ms, si es una cancion: con ellos se sabe si canta por delante o por detras del pulso."""
-        path = self.sub("niveles", "%03d_golpes.npy" % s["n"])
+    def _beats(self, s, rep, again=False):
+        """Lo que hace falta para contar la musica, si es una cancion: sus golpes cada 10 ms (con ellos se sabe si canta por delante o por detras del pulso)
+        y, aparte, donde empieza cada compas (con eso, el ritmo de sus frases). again: ya habia algo y se quiere mas; si falla, sigue valiendo."""
+        paths = [self.sub("niveles", name % s["n"]) for name in manner.HEARD]
         try:
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(path)
+            for path in () if again else paths:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
             if not rep.get("music"):
                 return
-            src, ear = clean.Source(s["path"]), manner.Hits()
+            src, ear = clean.Source(s["path"]), bars.Ear()
             try:
                 for a in range(0, int(src.seconds), 30):
                     self.stop.check()
                     ear.feed(pick.to16k(src.read(src.grid(a), 30 * src.sr).mean(axis=0), src.sr))
             finally:
                 src.close()
-            with open(path + ".tmp", "wb") as f:
-                np.save(f, ear.done())
-            replace(path + ".tmp", path)
+            heard = ear.done()
+            for path, write in zip(paths, (lambda f: np.save(f, heard["env"]), lambda f: np.savez(f, **heard))):
+                with open(path + ".tmp", "wb") as f:
+                    write(f)
+                replace(path + ".tmp", path)
         except Paused:
             raise
         except Exception as e:  # noqa: BLE001 (es un extra: sin el pulso se entrena igual, y antes esto paraba el entrenamiento o dejaba fuera la cancion)
             self.tools.log("pulso de %s: %r" % (s["title"], e))
+
+    def _hear_again(self):
+        """Las voces entrenadas antes de la 1.18 no llevan apuntado donde empieza cada compas. Si sus canciones siguen en el disco se vuelven a escuchar; si no,
+        el ritmo sale de los golpes que hubiera o de la voz sola."""
+        by = (self.s.get("selection") or {}).get("by") or {}
+        for s in self.s["sources"]:
+            if str(s["n"]) in by and (s.get("report") or {}).get("music") and not os.path.isfile(self.sub("niveles", manner.HEARD[1] % s["n"])) \
+                    and os.path.isfile(s["path"]) and self._mark(s["path"]) == s.get("mark"):
+                self.tell(0.0, "Escuchando el ritmo de «%s»." % s["title"], force=True)
+                self._beats(s, s["report"], again=True)
 
     def _noise_limit(self):
         """Separar la voz quita el ruido mejor que el reductor, pero cuesta mucho mas. Con una GPU sale a cuenta
@@ -1461,15 +1475,15 @@ class AutoVoice:
                 return out
             k += 1
 
-    def _export_key(self, out, inside=("manner",)):
-        """inside: lo que se guarda con la voz ademas de ella. Hasta la 1.15, nada."""
+    def _export_key(self, out, inside=("manner", "flow")):
+        """inside: lo que se guarda con la voz ademas de ella. Hasta la 1.15, nada; hasta la 1.17, su manera de cantar sin el ritmo."""
         return key_of(self.s["dataset"]["key"], self.s["train"].get("epochs"), self.s["train"].get("global_step"), out, self.name, self.consent, *inside)
 
     def _exported(self, whole=False):
         """La voz ya esta guardada tal como se pide. whole: y con todo lo que se le guarda ahora."""
         ex = self.s.get("export") or {}
         out = self._output(ex)
-        keys = [self._export_key(out)] + ([] if whole else [self._export_key(out, ())])
+        keys = [self._export_key(out)] + ([] if whole else [self._export_key(out, ("manner",)), self._export_key(out, ())])
         return ex.get("key") in keys and os.path.isfile(out)
 
     def _has_files(self):
@@ -1481,6 +1495,7 @@ class AutoVoice:
         key = self._export_key(out)
         if self._exported(whole=True) or self._exported() and not self._has_files():
             return ex["result"]
+        self._hear_again()
         self.tell(0.0, "Guardando la voz.", force=True)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         kept = self._keep_old(ex, out)

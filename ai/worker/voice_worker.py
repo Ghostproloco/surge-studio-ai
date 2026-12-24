@@ -676,8 +676,8 @@ def _manner(run_dir, ds_dir, fl, must=False):
 
     progress("Aprendiendo su manera de cantar", 0.05)
     try:
-        where, pulses = manner.places(run_dir, fl.get("report") or {})
-        return manner.told(manner.measure(manner.takes_of(ds_dir, fl["train"] + fl["val"], where), pulses))
+        where, pulses, heard = manner.places(run_dir, fl.get("report") or {})
+        return manner.told(manner.measure(manner.takes_of(ds_dir, fl["train"] + fl["val"], where), pulses, heard))
     except Exception as e:  # noqa: BLE001
         if must:
             raise
@@ -687,8 +687,8 @@ def _manner(run_dir, ds_dir, fl, must=False):
 
 def cmd_manner(req):
     """El perfil de canto de unas grabaciones sueltas, para enseñarle a una voz ya entrenada cómo canta su dueño: {"inputs", "base_dir"}. No hay que
-    entrenar nada: basta con el tono."""
-    from surge_voice import manner
+    entrenar nada: basta con el tono, y el ritmo sale de cuándo entra cada sílaba."""
+    from surge_voice import bars, manner
     from surge_voice.audio_io import read_wav
     from surge_voice.pipeline import Converter, resample
 
@@ -700,7 +700,8 @@ def cmd_manner(req):
         audio = audio.mean(axis=1) if audio.ndim == 2 else audio
         take = conv.prepare(audio, sr, True, {}, lambda v, i=i: progress("Escuchando cómo canta", (i + v) / len(req["inputs"])))
         takes.append({"x": resample(audio, sr, 16000), "f0": conv.sung(take), "src": i})
-    emit(event="result", manner=manner.told(manner.measure(takes)))
+    heard = {i: {"bpm": bars.tempo_in_name(os.path.basename(path))} for i, path in enumerate(req["inputs"])}
+    emit(event="result", manner=manner.told(manner.measure(takes, heard=heard)))
 
 
 def cmd_export(req):

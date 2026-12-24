@@ -8,9 +8,14 @@ necesita la letra ni la partitura, y no es una huella de voz: dice cómo canta, 
 
 Cada medida lleva cuántas veces se ha visto («n»). aplicar() se fía de ella según eso y rellena lo demás con lo del género:
 con dos minutos cantados casi todo es suyo; con unos segundos, casi nada cambia.
+
+El ritmo con el que canta («flow») lo saca flow.py de las mismas tomas. No es para aplicar(): lo usa quien compone la canción.
 """
 import json
 import math
+import re
+import sys
+import zipfile
 
 import numpy as np
 import scipy.fft as sfft
@@ -970,9 +975,10 @@ def pulse(env, low=62.0, high=190.0):
     return (k + first + np.polyval(drift, k)) * beat * STEP + HIT
 
 
-def measure(takes, pulses=None):
+def measure(takes, pulses=None, heard=None):
     """takes: [{"x": voz a 16 kHz, "f0": Hz cada 10 ms (0 = sordo), "src": nº de grabación, "at": segundo en el que empieza}].
-    pulses: {src: segundos de cada pulso de la música}, si se conocen. Devuelve el perfil (dict listo para JSON)."""
+    pulses: {src: segundos de cada pulso de la música}, si se conocen. heard: {src: lo que se oyó de su música (bars.py), o vacío si es una voz sola}, de las
+    grabaciones en las que «at» es de verdad: de ellas sale el ritmo. Devuelve el perfil (dict listo para JSON)."""
     ts = study(takes)
     if not ts:
         return {"format": FORMAT, "seconds": 0}
@@ -992,9 +998,20 @@ def measure(takes, pulses=None):
     a, b, c = _edges(ts)
     more = {"pace": {k: v for k, v in pace.items() if v} or None, "range": _reach(ts), "vibrato": _vibrato_of(ts), "slide": _slide_of(ts), "attack": _attack(a),
             "release": _release(b, c), "tuning": _tuning(ts), "force": _force(ph), "breath": _breaths(ts), "talk": _talk(spoken), "tunes": _tune_habits(sung),
-            "pulse": _against(ts, pulses) if pulses else None}
+            "pulse": _against(ts, pulses) if pulses else None, "flow": _rhythm(ts, heard) if heard else None}
     out.update({k: v for k, v in more.items() if v})
     return _finite(out)
+
+
+def _rhythm(ts, heard):
+    """El ritmo de sus frases (flow.py). Es un extra: si algo falla, lo demás del perfil vale igual."""
+    from . import flow
+
+    try:
+        return flow.measure(ts, flow.grids(ts, heard))
+    except Exception as e:  # noqa: BLE001
+        print("flow: %r" % e, file=sys.stderr, flush=True)
+        return None
 
 
 def _finite(v):
@@ -1025,6 +1042,7 @@ def study(takes):
 
 # ------------------------------------------------------------------------------------------------ desde un entrenamiento
 PIECE, NORM = 3.4, (.675, .25)  # avance de los trozos de dataset.py (PER - OVERLAP) y cómo iguala el nivel de cada uno
+HEARD = "%03d_golpes.npy", "%03d_compas.npz"  # lo que se oyó de cada canción al entrenar: sus golpes y, desde la 1.18, lo que hace falta para contar sus compases
 
 
 def _wav16(path):
@@ -1089,35 +1107,102 @@ def _join(x, f, h, key, where, n):
     if all(z is not None for z in h):  # HuBERT da una trama menos por trozo: se repite la última para que no se descoloquen
         feat = np.concatenate([np.pad(z, ((0, max(0, len(y) // 320 - len(z))), (0, 0)), mode="edge")[: len(y) // 320] for z, y in zip(h, x)])
     f = [np.pad(g, (0, max(0, len(y) // HOP - len(g))))[: len(y) // HOP + (i + 1 == len(x))] for i, (y, g) in enumerate(zip(x, f))]
-    src, at = (where or {}).get(key, (key[0], 30.0 * n))
+    src, at = (where or {}).get(key, (-1 - key[0] if where else key[0], 30.0 * n))  # sin apuntar: que no caiga en la canción que lleva ese número
     return {"x": np.concatenate(x), "f0": np.concatenate(f), "src": src, "at": at, "feat": feat}
 
 
 def places(run_dir, report):
-    """De qué audio y de qué segundo salió cada frase del dataset, y los pulsos de cada canción, si el entrenamiento los apuntó (autovoice.py).
-    Devuelve (where, pulses) para takes_of() y measure(); vacíos si no se sabe."""
+    """De qué audio y de qué segundo salió cada frase del dataset, los pulsos de cada canción y lo que hace falta para contarla, si el entrenamiento lo apuntó
+    (autovoice.py). Devuelve (where, pulses, heard) para takes_of() y measure(); vacíos si no se sabe."""
     import os
 
-    folder, where, pulses = os.path.join(run_dir, "auto"), {}, {}
+    from . import bars
+
+    folder, where, pulses, heard, names = os.path.join(run_dir, "auto"), {}, {}, {}, {}
     try:
-        with open(os.path.join(folder, "elegidas", "mapa.json"), encoding="utf-8") as f:
-            spots = json.load(f)
-        for name, start in (report.get("chunks") or {}).items():
+        if not os.path.isdir(folder):  # entrenada a mano: cada archivo es una grabación seguida
+            where = {tuple(int(v) for v in name.split("_")): (int(name.split("_")[0]), start) for name, start in (report.get("chunks") or {}).items()}
+            return where, {}, {v[0]: {} for v in where.values()}
+        chunks, spots = report.get("chunks"), _json(os.path.join(folder, "elegidas", "mapa.json"))
+        if not chunks or not spots:
+            chunks, spots = _traced(run_dir)
+        for name, start in chunks.items():
             fi, ci = (int(v) for v in name.split("_"))
             own = [q for q in spots if q[0] == fi and q[1] - .3 <= start <= q[1] + q[4]]
             if own:
                 q = max(own, key=lambda q: q[1])
                 where[fi, ci] = q[2], q[3] + start - q[1]
-        for src in {v[0] for v in where.values()}:
-            path = os.path.join(folder, "niveles", "%03d_golpes.npy" % src)
-            if os.path.isfile(path):
-                try:
-                    pulses[src] = pulse(np.load(path, allow_pickle=False))
-                except (EOFError, OSError, ValueError, IndexError):  # vacío o a medias por un apagón: sin el pulso de esa canción, y lo demás igual
-                    continue
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        return where, {}
-    return where, {k: v for k, v in pulses.items() if len(v)}
+        state = _json(os.path.join(run_dir, "auto.json")) or {}
+        names = {s.get("n"): (s.get("title"), re.split(r"[\\/]", str(s.get("path")))[-1]) for s in state.get("sources", []) + state.get("parked", [])}
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError):
+        return where, {}, {}
+    for src in {v[0] for v in where.values()}:
+        ear = heard[src] = {"bpm": next((v for v in map(bars.tempo_in_name, names.get(src, ())) if v), None)}
+        for name in HEARD:
+            try:
+                with open(os.path.join(folder, "niveles", name % src), "rb") as f:
+                    got = np.load(f, allow_pickle=False)
+                    ear.update({"env": got} if isinstance(got, np.ndarray) else {k: got[k] for k in got.files})
+            except (EOFError, KeyError, OSError, ValueError, zipfile.BadZipFile):  # no lleva música, o el archivo está a medias por un apagón: sin él, y lo demás igual
+                continue
+        if "env" in ear:
+            pulses[src] = pulse(ear["env"])
+    return where, {k: v for k, v in pulses.items() if len(v)}, heard
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _traced(run_dir):
+    """Las voces de la 1.14 y la 1.15 no apuntaban de dónde salía cada frase, pero en su carpeta sigue todo lo que hizo falta para juntarlas: las medidas y el audio
+    de cada una (frases/ y limpias/) y los archivos que quedaron (elegidas/), por orden y con un silencio exacto detrás de cada frase. Se mira cuál es cada una.
+    Devuelve lo mismo que se apunta ahora: ({trozo del dataset: segundo de su archivo}, [archivo, segundo, canción, segundo de la canción, duración]); vacíos si
+    algo no casa: vale más no saberlo que ponerla en otro sitio."""
+    import os
+
+    from . import dataset, pick
+    from .audio_io import read_wav
+    from .wavstream import WavReader
+
+    folder, state = os.path.join(run_dir, "auto"), _json(os.path.join(run_dir, "auto.json")) or {}
+    files = ((state.get("dataset") or {}).get("selection") or state.get("selection") or {}).get("files") or []
+    rate = int(str((_json(os.path.join(run_dir, "dataset", "dataset.json")) or {}).get("sample_rate", "40k"))[:-1]) * 1000
+    pool = []
+    for name in (f for f in os.listdir(os.path.join(folder, "frases")) if f.endswith(".json")):
+        pool += [(p["src"], p["start"], p["len"], p["block"], p["at"]) for p in (_json(os.path.join(folder, "frases", name)) or {}).get("phrases", []) if p.get("len")]
+    pool.sort()
+
+    def is_it(piece, phrase):
+        """Si lo que suena ahí es esa frase, tenga el volumen que tenga."""
+        src, _start, size, block, at = phrase
+        with WavReader(os.path.join(folder, "limpias", "%03d_b%04d.wav" % (src, block))) as r:
+            y = r.read(at, size)[:, 0]
+        return len(y) == len(piece) and float(piece @ y) > .99 * float(np.linalg.norm(piece) * np.linalg.norm(y))
+
+    chunks, spots, made, k = {}, [], set(), 0
+    for fi, path in enumerate(files):
+        x, sr = read_wav(os.path.join(folder, "elegidas", re.split(r"[\\/]", path)[-1]))
+        x = x.mean(axis=1) if x.ndim == 2 else x
+        gap, at = int(pick.SILENCE * sr), 0
+        while at < len(x):
+            fits = lambda q: at + q[2] + gap <= len(x) and not x[at + q[2]: at + q[2] + gap].any() and is_it(x[at: at + q[2]], q)
+            j = next((j for j in range(k, len(pool)) if fits(pool[j])), None)
+            if j is None:
+                return {}, []
+            src, start, size = pool[j][:3]
+            spots.append([fi, at / sr, src, start, size / sr])
+            at, k = at + size + gap, j + 1
+        for ci, (a, b, loud) in enumerate(dataset.split_on_silence(dataset.resample(x, sr, rate), rate)):
+            if loud >= dataset.MIN_SOUND:
+                chunks["%d_%d" % (fi, ci)] = a / rate
+                made |= {"%03d_%03d_%02d.wav" % (fi, ci, i) for i in range(len(dataset.pieces_of(b - a, rate)))}
+    have = {f for f in os.listdir(os.path.join(run_dir, "dataset", "1_16k")) if f[0].isdigit()}
+    return (chunks, spots) if have and have <= made else ({}, [])  # si no, las frases son de otra vez que se eligieron
 
 
 # ------------------------------------------------------------------------------------------------ del perfil a la canción
@@ -1159,7 +1244,9 @@ def heard_tune(p):
 
 def told(perfil):
     """El perfil con lo mismo dicho en palabras («words»): es lo que se enseña en la ficha de la voz."""
-    return dict(perfil, words=aplicar(perfil)["why"])
+    from . import flow
+
+    return dict(perfil, words=aplicar(perfil)["why"] + flow.words(perfil.get("flow")))
 
 
 def aplicar(perfil, style=None, asked=()):

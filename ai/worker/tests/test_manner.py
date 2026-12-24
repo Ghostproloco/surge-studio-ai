@@ -263,13 +263,14 @@ class Entrenamiento(unittest.TestCase):
             env = np.zeros(4000, np.uint8)
             env[::50] = 200
             np.save(os.path.join(d, "auto", "niveles", "007_golpes.npy"), env)
-            where, pulses = manner.places(d, {"chunks": {"1_4": 5.75}})
+            where, pulses, heard = manner.places(d, {"chunks": {"1_4": 5.75}})
             self.assertEqual(where[1, 4][0], 7)
             self.assertAlmostEqual(where[1, 4][1], 40.2, delta=.01)
             self.assertAlmostEqual(np.median(np.diff(pulses[7])), .5, delta=.51)
+            self.assertEqual((list(heard), heard[7]["env"].tolist(), heard[7]["bpm"]), ([7], env.tolist(), None))
             t = manner.takes_of(os.path.join(d, "dataset"), ids, where)
             open(os.path.join(d, "auto", "niveles", "007_golpes.npy"), "w").close()  # un apagón lo dejó vacío: sin el pulso, y las frases siguen en su sitio
-            self.assertEqual(manner.places(d, {"chunks": {"1_4": 5.75}}), (where, {}))
+            self.assertEqual(manner.places(d, {"chunks": {"1_4": 5.75}}), (where, {}, {7: {"bpm": None}}))
         self.assertEqual(len(t), 1)
         self.assertEqual(t[0]["src"], 7)
         n = min(len(t[0]["x"]), len(x))
