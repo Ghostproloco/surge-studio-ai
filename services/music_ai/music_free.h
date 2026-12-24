@@ -26,7 +26,8 @@ struct Pulse {
 };
 // 'asked': el tempo pedido; se busca a menos de 'within' de el.
 // Donde esta el primer uno. Base: se hizo a partir de una que empieza en la muestra cero, y es el golpe de rejilla mas cercano al principio. Start: la compuso ella y empieza por el
-// principio, pero puede entrar un poco antes o despues: es el pulso mas cercano. Search: no se sabe, y se busca donde cambian los acordes.
+// principio, pero puede entrar hasta un pulso y medio antes o despues: se busca ahi por los acordes, el bajo, el bombo, la palmada y donde cambian las partes. Search: no se sabe nada, y
+// se busca en todo el compas donde cambian los acordes.
 enum class One { Search, Start, Base };
 Pulse pulse(const AudioBuffer& a, double asked, int beatsPerBar = 4, One one = One::Search, double within = 0.08);
 

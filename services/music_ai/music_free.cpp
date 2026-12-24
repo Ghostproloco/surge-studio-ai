@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <numeric>
+#include <tuple>
 
 #include "dsp/analysis/tempo_key.h"
 #include "dsp/util/fft.h"
@@ -27,7 +28,9 @@ std::vector<float> hann(int n) {
 }
 
 struct Ear {
-    std::vector<double> hits, low;                 // golpes cada 'step' segundos, y solo los graves
+    std::vector<double> hits, low, snare;          // golpes cada 'step' segundos; solo los graves; y solo de 1,3 a 4 kHz, donde chasquean la caja y la palmada
+    std::vector<std::vector<double>> look;         // como suena cada decima, para ver donde cambian las partes: 40 zonas, y cuanto golpea en cuatro
+    double lookStep = 0;
     std::vector<std::array<double, 12>> notes, bass;
     double step = 0, noteStep = 0, seconds = 0, highsDb = 0;
     std::vector<double> level;                     // dB cada 'step'
@@ -126,17 +129,27 @@ Ear listen(const AudioBuffer& a) {
     }
     e.highsDb = 10 * std::log10(high / all + 1e-9);
     e.hits.assign(band.size(), 0.0);
-    e.low.assign(band.size(), 0.0);
+    e.low = e.snare = e.hits;
     for (auto& q : band)
         for (double& v : q) v = std::log10(1 + 1e5 * v / top);
-    for (size_t i = 3; i < band.size(); ++i)
+    constexpr size_t kLow = 5, kCrack = 13, kAir = 24;
+    const size_t slow = std::max<size_t>(1, size_t(std::lround(0.1 / e.step)));
+    e.lookStep = double(slow) * e.step;
+    e.look.assign(band.size() / slow, std::vector<double>(size_t(kBands) + 4, 0.0));
+    for (size_t i = 0; i < band.size(); ++i) {
+        std::array<double, 4> zone{};
         for (size_t b = 0; b < size_t(kBands); ++b) {
-            const double up = std::max(0.0, band[i][b] - band[i - 3][b]);
+            const double up = i < 3 ? 0.0 : std::max(0.0, band[i][b] - band[i - 3][b]);
             e.hits[i] += up;
-            if (b < 5) e.low[i] += up;
+            if (b < kLow) e.low[i] += up;
+            if (b >= kCrack && b < kAir) e.snare[i] += up;
+            zone[b < kLow ? 0 : b < kCrack ? 1 : b < kAir ? 2 : 3] += up;
+            if (i / slow < e.look.size()) e.look[i / slow][b] += band[i][b] / double(slow);
         }
-    whiten(e.hits, int(0.5 / e.step));
-    whiten(e.low, int(0.5 / e.step));
+        if (i / slow < e.look.size())
+            for (size_t q = 0; q < 4; ++q) e.look[i / slow][size_t(kBands) + q] += zone[q] / double(slow);
+    }
+    for (std::vector<double>* const v : {&e.hits, &e.low, &e.snare}) whiten(*v, int(0.5 / e.step));
     return e;
 }
 
@@ -181,6 +194,151 @@ std::pair<double, std::string> chordOf(const Ear& e, double from, double to) {
             const double s = (c[r] + c[(r + (minor ? 3 : 4)) % 12] + c[(r + 7) % 12]) / (n * std::sqrt(3.0)) + 0.15 * b[r] / all;
             if (s > best.first) best = {s, std::string(kNames[r]) + (minor ? "m" : "")};
         }
+    return best;
+}
+
+// La media de una medida entre dos segundos, sin sumar cada vez.
+struct Spans {
+    std::vector<std::vector<double>> sum;
+    double step;
+    template <class Row>
+    Spans(const std::vector<Row>& v, double every) : sum(v.size() + 1, std::vector<double>(v.empty() ? 0 : v[0].size(), 0.0)), step(every) {
+        for (size_t i = 0; i < v.size(); ++i)
+            for (size_t k = 0; k < v[i].size(); ++k) sum[i + 1][k] = sum[i][k] + v[i][k];
+    }
+    std::vector<double> operator()(double from, double to) const {
+        const int n = int(sum.size()) - 1, a = std::clamp(int(std::lround(from / step)), 0, n - 1), b = std::max(a + 1, std::clamp(int(std::lround(to / step)), 0, n));
+        std::vector<double> m(sum[0].size());
+        for (size_t k = 0; k < m.size(); ++k) m[k] = (sum[size_t(b)][k] - sum[size_t(a)][k]) / (b - a);
+        return m;
+    }
+};
+double middle(std::vector<double> v) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    return v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+}
+
+// Los cambios grandes de la canción (entra la batería, empieza el estribillo): en cuáles de esos instantes caen. Como mucho doce, separados dos compases.
+std::vector<int> partsOf(const Ear& e, const std::vector<double>& at, double beat) {
+    constexpr int kPerBeat = 4, kMost = 12;
+    std::vector<std::vector<double>> v = e.look;
+    if (v.empty()) return {};
+    const size_t wide = v[0].size(), bands = wide - 4;
+    for (auto& row : v)
+        for (size_t k = bands; k < wide; ++k) row[k] = std::sqrt(row[k]);
+    for (const auto& [from, to, weight] : {std::tuple{size_t(0), bands, 1.0}, std::tuple{bands, wide, 2.0}}) {   // las dos mitades, en desviaciones de lo normal
+        const double n = double(v.size() * (to - from));
+        double all = 0, var = 0;
+        for (const auto& row : v)
+            for (size_t k = from; k < to; ++k) all += row[k] / n;
+        for (const auto& row : v)
+            for (size_t k = from; k < to; ++k) var += (row[k] - all) * (row[k] - all) / n;
+        for (auto& row : v)
+            for (size_t k = from; k < to; ++k) row[k] *= weight / (std::sqrt(var) + 1e-6);
+    }
+    const Spans s(v, e.lookStep);
+    const auto jump = [&](double t, double beats) {
+        const auto a = s(t - beats * beat, t), b = s(t, t + beats * beat);
+        double sum = 0;
+        for (size_t k = 0; k < wide; ++k) sum += (b[k] - a[k]) * (b[k] - a[k]);
+        return std::sqrt(sum / double(wide));
+    };
+    const double end = double(v.size()) * e.lookStep;
+    std::vector<double> big, sharp, some;
+    for (const double t : at) {
+        big.push_back(t < 2 * beat || t > end - 2 * beat ? 0.0 : jump(t, 4));
+        sharp.push_back(jump(t, 0.5) + jump(t, 1) + jump(t, 2));
+        if (big.back() > 0) some.push_back(big.back());
+    }
+    const double usual = middle(some);
+    for (double& x : some) x = std::fabs(x - usual);
+    const double least = usual + 3 * middle(some);
+    std::vector<int> out;
+    std::vector<double> left = big;
+    const int n = int(at.size());
+    while (int(out.size()) < kMost) {
+        const int i = int(std::max_element(left.begin(), left.end()) - left.begin());
+        if (left[size_t(i)] <= least) break;
+        int best = std::max(0, i - 2 * kPerBeat);
+        double top = -1;   // el sitio exacto: donde el corte es más limpio
+        for (int k = best; k < std::min(n, i + 2 * kPerBeat + 1); ++k)
+            if (const double x = big[size_t(k)] > 0.75 * big[size_t(i)] ? sharp[size_t(k)] : 0; x > top) top = x, best = k;
+        out.push_back(best);
+        std::fill(left.begin() + std::max(0, i - 8 * kPerBeat), left.begin() + std::min(n, i + 8 * kPerBeat + 1), 0.0);
+    }
+    return out;
+}
+
+// Dónde empieza el primer compás de lo que compone ella. Casi siempre es el pulso más cercano al principio, pero no siempre: un trap entró casi un pulso después, y la rejilla quedaba corrida. Un
+// compás suelto engaña (un acorde que se adelanta, un relleno de batería); se suma lo que dicen todos, y solo se va lejos si está muy claro. Son las pistas de
+// ai/worker/surge_voice/bars.py con sus mismos pesos, que se ajustaron con canciones de uno conocido.
+double firstBar(const Ear& e, double grid, double beat, int beats) {
+    enum { Chord1, Chord2, Chord4, Bass1, Bass2, Kick, Snare, Hit, kClues };
+    constexpr double kWeight[kClues] = {1.4, 1.7, 0.5, 0.9, 1.8, 1.85, -0.4, 1.5}, kMost[kClues] = {1.5, 1.5, 1.5, 1.5, 1.5, 3, 1.5, 3};   // el bombo del uno suele ir más fuerte: que se vea
+    constexpr double kOtherBeats = 1.5, kPart = 0.53;   // que haya golpe también en los demás pulsos, y cada parte que empieza ahí
+    constexpr double kFar = 2.5, kReach = 1.5;          // lo que cuesta cada pulso que se aleje del principio, y hasta dónde se busca
+    const double six = beat / 4, bar = beats * beat, near = std::remainder(grid, six);
+    const size_t n = size_t(4 * beats);
+    std::vector<double> at;
+    for (int k = int(std::ceil((0.3 - grid) / six)); grid + k * six <= e.seconds - 0.3; ++k) at.push_back(grid + k * six);
+    const size_t bars = at.size() / n;
+    if (bars < 2 || e.notes.empty() || e.bass.empty()) return near;
+
+    std::vector<std::array<double, 12>> notes = e.notes;
+    for (size_t p = 0; p < 12; ++p) {   // sin la mitad de lo que suena siempre
+        double mean = 0;
+        for (const auto& c : notes) mean += c[p] / double(notes.size());
+        for (auto& c : notes) c[p] -= 0.5 * mean;
+    }
+    const Spans chords(notes, e.noteStep), deep(e.bass, e.noteStep);
+    // Si entre golpe y golpe no se sostiene ninguna nota (una batería sola), lo que parecen acordes es ruido: ahí mandan los golpes.
+    std::vector<double> held;
+    for (const auto& c : e.notes) held.push_back(std::accumulate(c.begin(), c.end(), 0.0));
+    std::sort(held.begin(), held.end());
+    const double trust = std::clamp((held[held.size() / 2] / (held[held.size() * 9 / 10] + 1e-9) - 0.05) / 0.15, 0.0, 1.0);
+    const auto turn = [&](const Spans& s, double t, double k) {   // cuánto cambia: los k segundos de antes contra los de después
+        const auto a = s(t - 0.96 * k, t - 0.04 * k), b = s(t + 0.04 * k, t + 0.96 * k);
+        double ab = 0, aa = 0, bb = 0;
+        for (size_t i = 0; i < a.size(); ++i) ab += a[i] * b[i], aa += a[i] * a[i], bb += b[i] * b[i];
+        return 1 - ab / (std::sqrt(aa * bb) + 1e-9);
+    };
+    const auto hit = [&](const std::vector<double>& v, double t) {
+        double m = 0;
+        for (long i = std::lround(t / e.step), k = i - 3; k <= i + 3; ++k) m = std::max(m, v[size_t(std::clamp(k, 0L, long(v.size()) - 1))]);
+        return m;
+    };
+    std::array<std::vector<double>, kClues> clue;
+    for (const double t : at) {
+        const double say[kClues] = {turn(chords, t, beat), turn(chords, t, 2 * beat), turn(chords, t, 4 * beat), turn(deep, t, beat), turn(deep, t, 2 * beat), hit(e.low, t), hit(e.snare, t), hit(e.hits, t)};
+        for (size_t c = 0; c < kClues; ++c) clue[c].push_back(say[c]);
+    }
+    std::vector<std::array<double, kClues>> mean(n);
+    for (size_t c = 0; c < kClues; ++c) {   // en desviaciones de lo normal en esta canción, y sin que mande un momento suelto
+        std::vector<double>& v = clue[c];
+        std::vector<double> s = v;
+        std::sort(s.begin(), s.end());
+        const double pos = 0.97 * double(s.size() - 1), top = s[size_t(pos)] + (pos - std::floor(pos)) * (s[std::min(s.size() - 1, size_t(pos) + 1)] - s[size_t(pos)]);
+        double all = 0, var = 0;
+        for (double& x : v) x = std::min(x, top), all += x / double(v.size());
+        for (const double x : v) var += (x - all) * (x - all) / double(v.size());
+        for (size_t i = 0; i < n; ++i) {
+            double sum = 0;
+            for (size_t b = 0; b < bars; ++b) sum += (v[b * n + i] - all) / (std::sqrt(var) + 1e-9);
+            mean[i][c] = std::clamp((c <= Bass2 ? trust : 1.0) * sum / double(bars), -kMost[c], kMost[c]);
+        }
+    }
+    std::vector<int> starts(n, 0);
+    for (const int k : partsOf(e, at, beat)) ++starts[size_t(k) % n];
+    double best = near, top = -1e9;
+    for (size_t i = 0; i < n; ++i) {
+        const double t = std::remainder(at[i], bar);
+        if (std::fabs(t) > kReach * beat) continue;
+        double s = kPart * std::min(starts[i], 5) - kFar * std::fabs(t) / beat;
+        for (size_t c = 0; c < kClues; ++c) s += kWeight[c] * mean[i][c];
+        for (size_t b = 1; b < size_t(beats); ++b) s += kOtherBeats / (beats - 1) * mean[(i + 4 * b) % n][Hit];
+        if (s > top) top = s, best = t;
+    }
     return best;
 }
 
@@ -250,17 +408,8 @@ Pulse pulseOf(const Ear& e, double asked, int beats, double within, One one) {
     beat0 = std::fmod(beat0, beat);
     p.ok = p.clear > 5 && p.onGrid > 0.6;
     if (one != One::Search) {
-        p.one = std::remainder(grid, six);
+        p.one = one == One::Base ? std::remainder(grid, six) : firstBar(e, grid, beat, beats);
         p.oneSure = 2;
-        if (one == One::Base) return p;
-        // Empieza por el principio, o casi: solo se va a otra semicorchea si marca el pulso bastante mejor.
-        double top = -1;
-        for (const double first = p.one; const int q : {0, -1, 1, -2, 2}) {
-            const double t = first + q * six;
-            if (std::fabs(t) > 0.51 * beat) continue;
-            const double s = marks(t < 0 ? t + beat : t) * (1 - 0.35 * std::fabs(t) / (beat / 2));
-            if (s > top) top = s, p.one = t;
-        }
         return p;
     }
 

@@ -143,10 +143,29 @@ TEST(ia_inventa_se_le_oye_el_tempo_y_se_cuadra) {
         const musicai::Pulse q = musicai::pulse(*y, bpm, 4, musicai::One::Base);
         CHECK(q.ok && std::abs(q.bpm / bpm - 1) < 0.0005 && std::abs(q.one) < 0.008);
     }
-    // La que compone ella empieza por el principio, pero puede entrar un poco tarde: el uno es el pulso, no la semicorchea que caiga más cerca.
+    // La que compone ella puede entrar un poco tarde: el uno es el pulso, no la semicorchea que caiga más cerca.
     for (const double late : {0.0, 0.03, 0.09, 0.13}) CHECK_NEAR(musicai::pulse(drums(92, 30, late), 92, 4, musicai::One::Start).one, late, 0.008);
     // Un tempo que va y viene se nota: 45 ms arriba y abajo no se cuadran estirando.
     CHECK(musicai::pulse(drums(100, 34, 0, 0.045), 100, 4, musicai::One::Base).driftMs > 25);
+}
+
+// Lo que compone ella no siempre empieza en el pulso más cercano al principio: un trap entró casi un pulso después. Aquí, con mezclas de SURGE, que se sabe
+// dónde empiezan, quitándoles un trozo a propósito para que el uno caiga a esos pulsos del principio.
+TEST(ia_inventa_se_le_oye_donde_empieza) {
+    for (const auto& [phrase, beats] : {std::pair{"trap oscuro a 140 en fa menor con campanas", 4}, std::pair{"reggaetón romántico a 92 con guitarra", 4}, std::pair{"house a 124", 4}, std::pair{"corrido tumbado", 3}}) {
+        const BeatPlan p = planFor(phrase);
+        const auto mix = play(p, 40);
+        CHECK(mix != nullptr);
+        if (!mix) continue;
+        const double beat = 60.0 / p.bpm;
+        for (const double one : {0.67, -0.5}) {
+            const auto cut = std::ptrdiff_t((one > 0 ? beats - one : -one) * beat * 48000);
+            AudioBuffer x = *mix;
+            for (auto& ch : x.channels) ch.erase(ch.begin(), ch.begin() + cut);
+            x.frames -= cut;
+            CHECK_NEAR(musicai::pulse(x, p.bpm, beats, musicai::One::Start).one, one * beat, 0.02);
+        }
+    }
 }
 
 // De un bucle que compone ella se coge la vuelta de en medio, y al volver a empezar no hay salto.
