@@ -1473,7 +1473,7 @@ class AutoVoice:
         req = {"run_dir": self.dir, "name": self.name, "creator": str(self.req.get("creator") or ""), "consent": consent_for_model(self.consent),
                "app_version": str(self.req.get("app_version") or ""), "output": out,
                "export_dir": self.req.get("export_dir") or os.path.join(self.dir, "export", stem + " (RVC)")}
-        res = self.tools.export(req, lambda ev: self.tell(ev["value"]) if ev.get("event") == "progress" else None)
+        res = self.tools.export(req, lambda ev: self.tell(ev["value"], (ev.get("stage") or "Guardando la voz") + ".") if ev.get("event") == "progress" else None)
         self.s["export"] = {"key": key, "output": out, "dataset": self.s["dataset"]["key"], "result": res, "kept": kept}
         self.tell(1.0, "Voz guardada.", force=True)
         return res
