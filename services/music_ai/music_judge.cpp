@@ -156,6 +156,7 @@ const std::vector<Freedom>& freedoms() {
         {"fiel", "Fiel", "Las mismas notas y los mismos golpes, con mejor sonido.", 0.65},
         {"equilibrada", "Equilibrada", "La misma canción tocada de nuevo: cambia detalles y sonidos.", 0.8},
         {"libre", "Libre", "Se queda con el ritmo y los acordes, y lo demás lo inventa.", 0.9},
+        {"inventada", "La inventa ella", "SURGE solo le da el tempo, el tono y las partes: la melodía, los acordes y el sonido son de la IA. Es lo que más suena a producción.", 1.0},
     };
     return k;
 }

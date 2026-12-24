@@ -32,6 +32,7 @@ struct Freedom {
     double strength;
 };
 const std::vector<Freedom>& freedoms();
+constexpr int kInvented = 3;   // en freedoms(): no toca la de SURGE, se inventa otra con su tempo, su tono y sus partes (freeOrder)
 
 // Lleva lo que devuelve la red al nivel de la base, sin pasarse de 'ceilingDb': asi se comparan las dos sin que gane la que suena mas fuerte.
 void matchLevel(AudioBuffer& heard, const AudioBuffer& base, double ceilingDb = -1.0);

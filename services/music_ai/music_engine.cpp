@@ -181,12 +181,25 @@ Order orderFor(const beat::BeatPlan& plan, Stem stem) {
     return o;
 }
 
+Order freeOrder(const beat::BeatPlan& plan, const std::string& shape) {
+    Order o = orderFor(plan);
+    o.caption = story(plan);
+    o.tags = shots(plan);
+    o.base = shape;
+    // Se parte de puro ruido y la partitura solo manda en la primera mitad de los pasos. Medido: con dos no coge el tempo; con cuatro, sí, y la melodía es suya.
+    o.strength = 1.0;
+    o.follow = true;
+    o.lead = 4;
+    return o;
+}
+
 json makeRequest(const voice::Paths& p, const Order& o, const fs::path& outDir, const std::string& name) {
     json j = {{"folder", pathToUtf8(p.base)}, {"model", o.model}, {"device", voice::normalizeDevice(o.device)}, {"out", pathToUtf8(outDir)}, {"name", name},
               {"caption", o.caption}, {"tags", o.tags}, {"key", o.key}, {"meter", o.meter}, {"bpm", o.bpm}, {"seconds", o.seconds}, {"seeds", json::array()}};
     for (const uint32_t s : o.seeds) j["seeds"].push_back(s & 0x7FFFFFFFu);
     if (o.seeds.empty()) j["seeds"].push_back(1);
     if (!o.base.empty()) j["base"] = {{"path", o.base}, {"strength", std::clamp(o.strength, 0.3, 1.0)}, {"follow", o.follow}};
+    if (!o.base.empty() && o.follow && o.lead > 0) j["base"]["lead"] = o.lead;
     if (!o.old.empty() && o.from >= 0 && o.to > o.from) j["part"] = {{"path", o.old}, {"from", o.from}, {"to", o.to}};
     if (o.write && o.base.empty()) j["write"] = true;
     return j;

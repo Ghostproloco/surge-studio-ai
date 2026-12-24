@@ -172,6 +172,18 @@ class AskTest(unittest.TestCase):
             self.assertTrue(all(a - b > 0.03 for a, b in zip(s, s[1:])), s)
         self.assertGreater(len(engine.steps_from(0.92)), len(engine.steps_from(0.65)))
 
+    def test_the_official_correction(self):
+        """Lo que cambia despacio se aleja de lo limpio al principio; el detalle, al final. En medio de nada, no hace nada."""
+        if torch is None:
+            self.skipTest("sin PyTorch")
+        clean = torch.randn(1, 7, 64, generator=torch.Generator().manual_seed(1))
+        self.assertLess(float((engine.correct(clean, clean, 0.5) - clean).abs().max()), 1e-6)
+        slow, quick = torch.full((1, 8, 64), 0.4), 0.4 * torch.tensor([1.0, -1.0]).repeat(4).view(1, 8, 1).expand(1, 8, 64)
+        clean = torch.randn(1, 8, 64, generator=torch.Generator().manual_seed(2))
+        for t in (1.0, 0.75, 0.3):
+            self.assertLess(float((engine.correct(clean + slow, clean, t) - clean - slow * (1 + engine.LOW * t)).abs().max()), 1e-5)
+            self.assertLess(float((engine.correct(clean + quick, clean, t) - clean - quick * (1 + engine.HIGH * (1 - t))).abs().max()), 1e-5)
+
     def test_windows(self):
         """Los trozos cubren todo sin repetir ni saltarse nada, y ninguno pide mas memoria de la cuenta."""
         for n in (1, 100, 232, 233, 256, 300, 857, 3750, 15000):
@@ -307,6 +319,32 @@ class WholeTest(unittest.TestCase):
         self.assertLess(np.abs(free - far).mean(), np.abs(free - near).mean())  # cuanto mas libre, menos queda de la base
         _, (score,) = self.make(base={"path": self.base, "strength": 0.9, "follow": True})
         self.assertGreater(np.abs(score - far).mean(), 1e-6)
+
+    def test_only_the_shape(self):
+        """Desde cero, con la partitura del esqueleto solo al principio: ni la copia entera ni va por libre, y despues ya no la oye."""
+        shape = {"path": self.base, "strength": 1.0, "follow": True}
+        asked, read = [], engine.Engine.read
+        with mock.patch.object(engine.Engine, "read", lambda box, prompts, tags: asked.append(prompts) or read(box, prompts, tags)):
+            _, (some,) = self.make(base=dict(shape, lead=4))
+            _, (all_,) = self.make(base=shape)
+        self.assertEqual([[p.split("\n")[1] for p in x] for x in asked], [[engine.ORDER["score"], engine.ORDER["make"]], [engine.ORDER["score"]]])
+        _, (free,) = self.make()
+        for a, b in ((some, all_), (some, free), (all_, free)):
+            self.assertGreater(np.abs(a - b).mean(), 1e-6)
+        _, (every,) = self.make(base=dict(shape, lead=8))  # en los ocho pasos es lo mismo que siempre
+        self.assertLess(np.abs(every - all_).max(), 1e-4)
+        # El audio de la base no llega a la red: solo su partitura.
+        got = []
+
+        def compose(texts, words, length, seeds, start, strength, part, old, like, scores, lead, told):
+            got.append((len(texts), start, len(scores), lead))
+            for v in (0.2, 0.6, 1):
+                told(v)
+            return [torch.zeros(1, length, 64)]
+
+        with mock.patch.object(engine.Engine, "compose", side_effect=compose):
+            self.make(base=dict(shape, lead=4))
+        self.assertEqual(got, [(2, None, 1, 4)])
 
     def test_only_a_part(self):
         _, (x,) = self.make(part={"path": self.base, "from": 0.8, "to": 1.6})

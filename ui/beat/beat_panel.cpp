@@ -246,7 +246,7 @@ void start(App& app, BeatIdea& d) {
             x->heard = b->heard;
             x->wave = b->wave;
             x->state = b->build.ok ? State::Ready : State::Failed;
-            if (b->build.ok && app.settings_.musicAuto && beatui::ai::ready(app)) beatui::ai::play(app, id);
+            if (b->build.ok && beatui::ai::alone(app)) beatui::ai::play(app, id);
         }
         next(app);
     }, [&app, id](const std::string& why) {

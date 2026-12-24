@@ -90,7 +90,8 @@ def _wav(path, seconds, start=0.0):
 
 def make(worker, req):
     """Hace la musica pedida, una version por semilla.
-    base: {"path", "from", "strength", "follow"}: la instrumental de SURGE; cuanto se aleja de ella y si ademas se le da su partitura.
+    base: {"path", "from", "strength", "follow", "lead"}: la instrumental de SURGE, o su esqueleto; cuanto se aleja de ella y si ademas se le da su
+    partitura, y en cuantos pasos (0: en todos). Con strength 1 se parte de ruido: de la base solo queda lo que diga la partitura.
     part: {"path", "from", "to"}: rehace solo ese trozo de ese audio, que es la version que ya hay. Sin 'base', se guia por lo de alrededor.
     like: un audio al que parecerse en el timbre. write: que la escriba el planificador."""
     from surge_voice.audio_io import write_wav_float
@@ -139,8 +140,9 @@ def make(worker, req):
                 scores.append(box.score(codes=codes))
             lap("write")
         _say(worker, "Leyendo lo que pides", 0.33 if plan else 0.02)
-        follow = plan or bool(base and base.get("follow"))
-        text, words = box.read(e.asked(e.ORDER["part" if part else "score" if follow else "make"], req["caption"], seconds, *facts), req.get("tags", ""))
+        follow, lead = plan or bool(base and base.get("follow")), max(0, int(base.get("lead", 0))) if base else 0
+        ways = ["part" if part else "score" if follow else "make"] + (["make"] if follow and lead and not part else [])
+        texts, words = box.read([e.asked(e.ORDER[w], req["caption"], seconds, *facts) for w in ways], req.get("tags", ""))
         lap("read")
         start = like = old = None
         if base:
@@ -152,7 +154,8 @@ def make(worker, req):
             like = box.listen(_wav(req["like"], 30))
         lap("listen")
         what, lo = "Tocando" if len(seeds) == 1 else "Tocando %d versiones" % len(seeds), 0.35 if plan else 0.2
-        pieces = box.compose(text, words, length, seeds, start, float(base.get("strength", 0.8)) if base else 1.0, span, old, like, scores,
+        strength = float(base.get("strength", 0.8)) if base else 1.0
+        pieces = box.compose(texts, words, length, seeds, start if strength < 1 or part else None, strength, span, old, like, scores, lead,
                              lambda v: _say(worker, what, lo + (0.7 - lo) * v))
         lap("play")
         audios = box.play(pieces, lambda v: _say(worker, "Pasándolo a sonido", 0.7 + 0.29 * v))

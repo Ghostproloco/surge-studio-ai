@@ -948,7 +948,7 @@ void App::producerCommands() {
     }});
 
     // ---- La IA de música ----
-    commands_.push_back({"music_ai.play", "Que suene de verdad: la IA de música toca la instrumental, en tu PC", "fiel, equilibrada o libre; opcional", [=, this](const std::string& a, std::string& r) {
+    commands_.push_back({"music_ai.play", "Que suene de verdad: la IA de música toca la instrumental, en tu PC", "inventada, libre, equilibrada o fiel; opcional", [=, this](const std::string& a, std::string& r) {
         if (platform::kIsWeb) return r = "La IA de música va en la app de PC, no en el navegador", false;
         beat::BeatRequest now;
         if (!bt_->changing && !needProject(r)) return false;

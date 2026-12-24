@@ -137,6 +137,7 @@ add_library(surge_core STATIC
     services/beat/beat_project.cpp
     services/beat/beat_ai.cpp
     services/music_ai/music_prompt.cpp
+    services/music_ai/music_free.cpp
     services/music_ai/music_judge.cpp
     services/music_ai/music_engine.cpp
     services/song/song_spanish.cpp

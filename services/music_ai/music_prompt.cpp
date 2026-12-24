@@ -234,4 +234,147 @@ std::string keyName(const BeatPlan& p) {
 
 std::string meter(const BeatPlan& p) { return p.den == 8 ? "6" : std::to_string(p.num); }
 
+// ---- Para inventarla desde cero ----
+// El mismo plan, contado como estan escritos los textos con los que aprendio la red: un parrafo en ingles con que es, que toca la melodia, el ritmo, el fondo, como
+// avanza y como esta mezclada; y las partes, con lo que suena en cada una.
+namespace {
+
+struct Telling {
+    const char *kind, *groove, *low, *mix;
+};
+// Orden de Genre.
+constexpr std::array<Telling, size_t(Genre::Count)> kTold = {{
+    {"modern trap instrumental", "crisp, rapid-fire hi-hats that roll in triplets, a hard, punchy kick and a sharp, snappy clap on the third beat", "a deep, booming 808 bass that slides between notes",
+     "loud, bright and punchy, a polished modern hip-hop mix with crisp highs and a heavy, clean low end"},
+    {"reggaeton instrumental", "a classic dembow drum machine beat with a punchy kick and sharp, cracking snares, moved along by shakers and Latin percussion", "a deep, round sub-bass line",
+     "bright, warm and polished, a loud, radio-ready Latin urban mix with crisp highs and a tight, clean low end"},
+    {"modern perreo reggaeton instrumental", "a hard-hitting dembow beat with a tight club kick, cracking snares and crisp percussion", "a heavy, sustained sub-bass",
+     "loud, bright and clean, a modern Latin club mix with crisp highs and a powerful low end"},
+    {"Dominican dembow instrumental", "a fast, raw dembow drum loop with a relentless kick and snare and busy percussion", "a heavy, bouncing bass", "loud, bright and energetic, a punchy street-party mix"},
+    {"UK drill instrumental", "syncopated drill hi-hats with triplet rolls, hard off-beat snares and a punchy kick", "a sliding, distorted 808 bass",
+     "dark, wide and punchy, a modern drill mix with crisp highs and a heavy low end"},
+    {"90s boom bap hip-hop instrumental", "a dusty, swinging drum break with a thick kick, a cracking snare and loose hi-hats", "a warm, round bass line", "gritty but clear, a classic hip-hop mix with warm analog saturation"},
+    {"contemporary R&B instrumental", "a laid-back groove with a soft, deep kick, crisp finger snaps, rimshots and delicate hi-hats", "a warm, round bass line",
+     "polished, wide and intimate, a modern radio-ready mix with crisp, airy highs and a deep, clean low end"},
+    {"Afrobeats instrumental", "a bouncy, syncopated Afrobeats groove with shakers, congas, rim clicks and a soft, deep kick", "a warm, melodic bass line", "bright, clean and modern, a light, danceable mix with crisp percussion"},
+    {"corrido tumbado instrumental", "", "an upright tololoche bass that plucks the downbeats", "close and natural, a clear studio recording of real acoustic instruments with crisp string attack"},
+    {"house instrumental", "a driving four-on-the-floor kick, off-beat open hi-hats, tight claps and shuffled percussion", "a deep, groovy bass line", "wide, bright and clean, a club-ready mix with sidechain pump"},
+    {"modern pop instrumental", "tight pop drums with a big snare and crisp hi-hats", "a solid, round bass", "glossy, bright and wide, a radio-ready pop mix"},
+    {"lo-fi hip-hop instrumental", "soft, dusty drums with a lazy swing, a muted kick and a gentle snare", "a mellow, round bass", "warm and cozy, a lo-fi mix with tape saturation and a touch of vinyl crackle"},
+    {"ballad instrumental", "gentle, restrained drums that build slowly", "a soft, warm bass", "intimate and cinematic, with natural reverb and a wide, detailed sound"},
+}};
+const char* moodTold(Mood m) {
+    switch (m) {
+        case Mood::Dark: return "dark, moody";
+        case Mood::Sad: return "melancholic, emotional";
+        case Mood::Romantic: return "romantic, warm";
+        case Mood::Happy: return "uplifting, joyful";
+        case Mood::Aggressive: return "aggressive, hard-hitting";
+        case Mood::Chill: return "smooth, relaxed";
+        case Mood::Epic: return "epic, cinematic";
+        case Mood::Party: return "energetic, danceable";
+        case Mood::Dreamy: return "dreamy, atmospheric";
+        default: return "";
+    }
+}
+std::string article(const std::string& s) { return (std::strchr("aeiouAEIOU", s.empty() ? 'x' : s[0]) ? "an " : "a ") + s; }
+std::string upper(std::string s) {
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = char(s[0] - 'a' + 'A');
+    return s;
+}
+// Lo que lee como una voz ("choir", "vocal pad") pide voces: en una instrumental para cantar encima se dice con otras palabras.
+std::string noVoices(std::string t) {
+    for (const auto& [from, to] : {std::pair{"dark choir pad", "dark atmospheric pad"}, {"airy vocal pad", "airy synth pad"}, {"choir pad", "wide atmospheric pad"}})
+        if (t == from) return to;
+    return t;
+}
+std::string sounds(const BeatPlan& p, Part part) {
+    const PartPlan* const x = playing(p, part);
+    return x ? noVoices(timbre(x->preset)) : "";
+}
+bool playsIn(const BeatPlan& p, Part part, size_t section) {
+    const PartPlan* const x = p.find(part);
+    return x && section < x->notes.size() && !x->notes[section].empty();
+}
+std::string list(const std::vector<std::string>& v) {
+    std::string s;
+    for (size_t i = 0; i < v.size(); ++i) s += (i == 0 ? "" : i + 1 == v.size() ? " and " : ", ") + v[i];
+    return s;
+}
+const char* plural(const std::string& t) { return t.size() > 1 && t.back() == 's' && t.substr(t.size() - 2) != "ss" ? "" : "s"; }
+
+}  // namespace
+
+std::string story(const BeatPlan& p) {
+    const beat::BeatRequest& r = p.request;
+    const Telling& g = kTold[size_t(r.genre)];
+    const std::string lead = sounds(p, Part::Lead), chords = sounds(p, Part::Chords), arp = sounds(p, Part::Arp), counter = sounds(p, Part::Counter), pad = sounds(p, Part::Pad);
+    const bool drums = hasStem(p, Stem::Drums), low = playing(p, Part::Bass);
+    std::string mood = moodTold(r.mood), s;
+    if (r.mood2 != Mood::None && r.mood2 != r.mood && *moodTold(r.mood2)) mood += std::string(mood.empty() ? "" : ", ") + moodTold(r.mood2);
+    // Que es y quien lleva la melodia.
+    std::string what = mood + (mood.empty() ? "" : " ") + (r.only && !drums ? "stripped-down " : "") + g.kind;
+    if (r.year >= 1960) what += " in the style of the " + std::to_string(r.year / 10 * 10) + "s";
+    s = upper(article(what));
+    const std::string main = !lead.empty() ? lead : !arp.empty() ? arp : chords;
+    if (!main.empty()) s += " built around a catchy " + main + " melody that repeats as the main hook";
+    std::vector<std::string> under;
+    if (!chords.empty() && chords != main) under.push_back(chords + " chords");
+    if (!arp.empty() && arp != main && arp != chords) under.push_back(article(arp) + " arpeggio");
+    if (!under.empty()) s += " over " + list(under);
+    s += ". ";
+    if (r.only && !drums) {   // "solo a piano": que no traiga a nadie mas
+        std::vector<std::string> who;
+        for (const std::string& t : {main, chords, arp, counter, pad})
+            if (!t.empty() && std::find(who.begin(), who.end(), t) == who.end()) who.push_back(t);
+        s += "Nothing else plays: only " + list(who) + ", with no drums" + (low ? ". " : " and no bass. ");
+    }
+    // El ritmo y el grave.
+    std::string bass = g.low;
+    if (low) {
+        const std::string t = timbre(playing(p, Part::Bass)->preset);
+        if (!t.empty()) bass = r.bass > 0 ? "a huge " + t : article(t);
+        if (t.find("808") != std::string::npos && t.find("sliding") == std::string::npos && (r.glide || r.genre == Genre::Trap || r.genre == Genre::Drill)) bass += " that slides between notes";
+        if (t.find("sub bass") != std::string::npos) bass = "a deep, round sub-bass line";
+    }
+    if (drums && *g.groove) s += upper(g.groove) + (low ? ", locked in with " + bass : "") + ". ";
+    else if (low) s += upper(bass) + " holds it together" + (r.only ? "" : ", with no drums") + ". ";
+    std::vector<std::string> extra;
+    for (const Sound x : r.want)
+        if (const char* const n = wanted(x); *n) extra.push_back(n);
+    if (!extra.empty()) s += "Extra detail comes from " + list(extra) + ". ";
+    std::vector<std::string> back;
+    for (const std::string& t : {pad, counter})
+        if (!t.empty() && t != main && t != chords && std::find(back.begin(), back.end(), t) == back.end()) back.push_back(t);
+    if (!back.empty()) s += upper(back.size() > 1 || !*plural(back[0]) ? list(back) + " fill the background. " : article(back[0]) + " fills the background. ");
+    // Como avanza.
+    const bool intro = !p.sections.empty() && p.sections.front().kind == SectionKind::Intro, hook = std::any_of(p.sections.begin(), p.sections.end(), [](const auto& x) { return x.kind == SectionKind::Chorus; }) && p.sections.size() > 1;
+    if (r.loop || !intro) s += "The full beat plays from the first second" + std::string(hook ? ", and the hook hits with extra layers and energy. " : ". ");
+    else if (drums) s += "The melody opens the track alone before the full beat drops in" + std::string(hook ? ", and the hook hits with extra layers and energy. " : ". ");
+    if (r.density <= -1) s += "The arrangement is minimal, with lots of space. ";
+    if (r.density >= 1) s += "The arrangement is busy and detailed. ";
+    s += std::string("The production is ") + (r.only && !drums ? "intimate and natural, a close recording with a warm room sound" : g.mix) + (r.bright <= -1 ? ", with a warm, dark tone" : "") + ". Purely instrumental.";
+    return s;
+}
+
+std::string shots(const BeatPlan& p) {
+    std::array<int, size_t(SectionKind::Count)> total{}, seen{};
+    for (const beat::SectionPlan& x : p.sections) ++total[size_t(x.kind)];
+    constexpr const char* k[] = {"Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Outro"};
+    std::string out;
+    for (size_t i = 0; i < p.sections.size(); ++i) {
+        const beat::SectionPlan& x = p.sections[i];
+        const size_t kind = size_t(x.kind);
+        const int n = ++seen[kind];
+        std::string who;
+        for (const Part q : {Part::Lead, Part::Arp, Part::Chords, Part::Pad})
+            if (who.empty() && playsIn(p, q, i)) who = sounds(p, q);
+        std::string about = x.kind == SectionKind::Chorus ? "Instrumental Drop" : x.kind == SectionKind::Verse ? "Instrumental" : who;
+        for (size_t j = 0; j < about.size(); ++j)
+            if ((j == 0 || about[j - 1] == ' ') && about[j] >= 'a' && about[j] <= 'z') about[j] = char(about[j] - 'a' + 'A');
+        out += std::string(out.empty() ? "" : "\n\n") + "[" + k[kind] + (x.kind == SectionKind::Verse && total[kind] > 1 ? " " + std::to_string(n) : "") + (about.empty() ? "" : " - " + about) + "]";
+    }
+    return out.empty() ? "[Instrumental]" : out;
+}
+
 }  // namespace surge::musicai

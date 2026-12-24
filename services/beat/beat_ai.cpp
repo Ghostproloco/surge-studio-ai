@@ -12,7 +12,7 @@ namespace {
 
 // Las partes de SURGE a las que sustituye cada pista de la IA.
 bool covers(const std::string& ai, const std::string& part) {
-    if (ai == "ia") return true;
+    if (isWholeAi(ai)) return true;
     const auto is = [&](std::initializer_list<Part> l) { return std::any_of(l.begin(), l.end(), [&](Part q) { return part == partKey(q); }); };
     if (ai == "ia_bateria") return is({Part::Kick, Part::Snare, Part::Hats, Part::Perc});
     if (ai == "ia_bajo") return is({Part::Bass});
@@ -27,6 +27,7 @@ void each(Project& p, bool ai, F f) {
 
 }  // namespace
 
+bool isWholeAi(const std::string& part) { return part == "ia" || part == "ia_suya"; }
 bool isAiPart(const std::string& part) { return part.rfind("ia", 0) == 0 && (part.size() == 2 || part[2] == '_'); }
 
 bool hasAi(const Project& p) {
@@ -107,7 +108,7 @@ bool putAi(Project& dst, const std::vector<AiAudio>& audio, std::string& error) 
             // Si la musica de SURGE baja mientras alguien canta, esta tambien.
             const auto ours = [&](const std::string& id) { return std::any_of(p.beat.tracks.begin(), p.beat.tracks.end(), [&](const auto& x) { return x.second == id; }); };
             for (const Bus& b : p.buses)
-                if ((a.part == "ia" || a.part == "ia_musica") && std::find(p.beat.busIds.begin(), p.beat.busIds.end(), b.id) != p.beat.busIds.end())
+                if ((isWholeAi(a.part) || a.part == "ia_musica") && std::find(p.beat.busIds.begin(), p.beat.busIds.end(), b.id) != p.beat.busIds.end())
                     for (const Effect& e : b.inserts)
                         if (!e.sidechain.empty() && !ours(e.sidechain) && p.findTrack(e.sidechain)) t.inserts.push_back(e), t.inserts.back().id = newId();
         }

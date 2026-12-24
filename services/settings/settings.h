@@ -68,9 +68,9 @@ struct Settings {
     std::string musicDevice = "auto";     // auto | cpu | cuda
     std::string musicModel = "auto";      // auto | normal | large
     int musicCount = 2;                   // versiones por idea
-    int musicFreedom = 1;                 // cuanto se aleja de la base (musicai::freedoms)
+    int musicFreedom = 3;                 // como la toca (musicai::freedoms): por defecto, la inventa ella
     bool musicStems = false;              // cada familia de instrumentos en su pista
-    bool musicAuto = false;               // toca sola cada idea nueva
+    int musicAuto = -1;                   // toca sola cada idea nueva: 0 no, 1 si, -1 si va con tarjeta
     double musicPerSecond = 0;            // segundos de calculo por segundo de musica, medidos la ultima vez
     // Audio desde enlaces.
     std::string linksFolder;              // vacio = Documentos/SURGE STUDIO AI/Audio de enlaces

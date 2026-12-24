@@ -3,8 +3,10 @@
 Trabaja por etapas y con una sola red cargada cada vez: las palabras, el audio de partida, la musica y el sonido. Asi cabe en
 una tarjeta de 6 GB y, sin tarjeta, en un ordenador con 16 GB de memoria.
 
-Tres maneras de pedirla:
+Cuatro maneras de pedirla:
 - con palabras, desde cero;
+- desde cero, pero con la forma de una canción: se parte de ruido y solo en los primeros pasos se le da la partitura de un esqueleto (el pulso y
+  los acordes). Con eso basta para que vaya a tempo, en su tono y entre cada parte donde toca; la melodía, el bajo y el sonido son suyos;
 - sobre una base (la que hace SURGE con sus notas): se le echa ruido encima y la red la vuelve a tocar. 'strength' dice cuanto:
   con 0,6 se parece mucho; con 0,9 solo quedan el ritmo y los acordes;
 - rehacer un trozo de un audio y dejar lo demas como esta."""
@@ -59,6 +61,23 @@ def steps_from(strength, steps=STEPS, shift=SHIFT):
         return grid
     s = max(0.05, float(strength))
     return [s] + [t for t in grid if t < s - 0.04]  # un paso diminuto no aporta nada y tarda como los demas
+
+
+LOW, HIGH = 0.05, 0.02  # cuanto se corrige cada banda en cada paso, como en el programa oficial
+
+
+def correct(x, clean, t):
+    """La correccion del programa oficial (DCW): con pocos pasos, la red se queda corta en lo que cambia despacio y en el detalle. x: el paso siguiente;
+    clean: como acabaria desde aqui. Los dos (1, pasos, 64). Se separan en dos bandas (Haar) y las de x se alejan un poco de las de clean."""
+    import torch
+
+    n, half = x.shape[1], math.sqrt(0.5)
+    if n % 2:
+        x, clean = (torch.cat([k, torch.zeros_like(k[:, -1:])], 1) for k in (x, clean))
+    slow, quick = lambda k: (k[:, ::2] + k[:, 1::2]) * half, lambda k: (k[:, ::2] - k[:, 1::2]) * half
+    a, b = slow(x), quick(x)
+    a, b = a + LOW * t * (a - slow(clean)), b + HIGH * (1 - t) * (b - quick(clean))
+    return torch.stack([(a + b) * half, (a - b) * half], 2).flatten(1, 2)[:, :n]
 
 
 def memory():
@@ -180,19 +199,19 @@ class Engine:
         return self.fill(lambda: m.AceStepAudioTokenDetokenizer(**TOKENS), files, prefix)
 
     # ------------------------------------------------------------ etapas
-    def read(self, prompt, tags):
-        """Lee la peticion y las partes de la cancion."""
+    def read(self, prompts, tags):
+        """Lee la peticion y las partes de la cancion. prompts: una o varias peticiones para las mismas partes. Devuelve una lectura de cada una y la de las partes."""
         torch = self.torch
         from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3Model
 
         net = self.fill(lambda: Qwen3Model(Qwen3Config(rope_theta=1000000, **TEXT)), "text/model.safetensors")
         tok = PreTrainedTokenizerFast(tokenizer_file=self.path("text/tokenizer.json"))
-        a = tok(prompt, truncation=True, max_length=256, return_tensors="pt").input_ids.to(self.device)
+        ids = [tok(p, truncation=True, max_length=256, return_tensors="pt").input_ids.to(self.device) for p in prompts]
         b = tok(sung(tags), truncation=True, max_length=2048, return_tensors="pt").input_ids.to(self.device)
-        text, words = net(input_ids=a).last_hidden_state.cpu(), net.get_input_embeddings()(b).cpu()
+        texts, words = [net(input_ids=a).last_hidden_state.cpu() for a in ids], net.get_input_embeddings()(b).cpu()
         del net
         self.free()
-        return text, words
+        return texts, words
 
     def listen(self, audio, told=None):
         """Un audio (canales, muestras) como lo entiende la red: (1, pasos, 64)."""
@@ -222,40 +241,45 @@ class Engine:
         self.free()
         return out
 
-    def compose(self, text, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), told=None):
+    def compose(self, texts, words, length, seeds, start=None, strength=1.0, part=None, old=None, like=None, scores=(), lead=0, told=None):
         """Los pasos de ruido a musica. Devuelve una pieza por semilla.
         start: el audio de partida; like: un audio al que parecerse en el timbre; scores: la partitura que tiene que seguir (de 'score'), una para
-        todas o una por semilla; part: (desde, hasta) en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar."""
+        todas o una por semilla; lead: en cuantos pasos la sigue (0: en todos; en los demas va suelta, con la ultima de 'texts'); part: (desde, hasta)
+        en pasos, si solo se rehace ese trozo de 'old'. Lo de alrededor lo oye, para enlazar."""
         torch, dev, dt = self.torch, self.device, self.dtype
         quiet, net = self._silence(), self._words_net()
         timbre = (like if like is not None else quiet)[:, :750].to(dev, dt)
         yes = lambda x: torch.ones(x.shape[:2], dtype=torch.bool, device=dev)
-        text, words = text.to(dev, dt), words.to(dev, dt)
-        known, mask = net(text_hidden_states=text, text_attention_mask=yes(text), lyric_hidden_states=words, lyric_attention_mask=yes(words),
-                          refer_audio_acoustic_hidden_states_packed=timbre, refer_audio_order_mask=torch.zeros(1, dtype=torch.long, device=dev))
+        words, known = words.to(dev, dt), []
+        for text in (x.to(dev, dt) for x in texts):
+            known.append(net(text_hidden_states=text, text_attention_mask=yes(text), lyric_hidden_states=words, lyric_attention_mask=yes(words),
+                             refer_audio_acoustic_hidden_states_packed=timbre, refer_audio_order_mask=torch.zeros(1, dtype=torch.long, device=dev))[0])
         del net
         self.free()
-        ground = quiet.repeat(1, length // quiet.shape[1] + 1, 1)[:, :length].clone()
+        ground = quiet.repeat(1, length // quiet.shape[1] + 1, 1)[:, :length]
         make = torch.ones(1, length, 1)
         if part:
             make[:] = 0
             make[:, part[0]:part[1]] = 1
             start = start if start is None else torch.where(make > 0.5, start[:, :length], old[:, :length])
         net, grid, out = self._music_net(), steps_from(1.0 if start is None else strength), []
+        around = lambda g: torch.cat([torch.where(make > 0.5, g, old[:, :length]) if part else g, make.expand(-1, -1, 64)], -1).to(dev, dt)
+        alone = around(ground)
         for n, seed in enumerate(seeds):
+            guided = None
             if scores:
-                follow = scores[min(n, len(scores) - 1)][:, :length]
-                ground[:, :follow.shape[1]] = follow
-            if part:
-                ground = torch.where(make > 0.5, ground, old[:, :length])
-            context = torch.cat([ground, make.expand(-1, -1, 64)], -1).to(dev, dt)
+                follow, g = scores[min(n, len(scores) - 1)][:, :length], ground.clone()
+                g[:, :follow.shape[1]] = follow
+                guided = around(g)
             noise = torch.randn((1, length, 64), generator=torch.Generator().manual_seed(int(seed)))
             x = noise if grid[0] >= 1 else grid[0] * noise + (1 - grid[0]) * start[:, :length]
             x = x.to(dev, dt)
             for i, t in enumerate(grid):
-                when = torch.full((1,), t, device=dev, dtype=dt)
-                v = net(hidden_states=x, timestep=when, timestep_r=when, encoder_hidden_states=known, context_latents=context, return_dict=False)[0]
-                x = (x.float() + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v.float()).to(dt)
+                when, led = torch.full((1,), t, device=dev, dtype=dt), guided is not None and (not lead or i < lead)
+                v = net(hidden_states=x, timestep=when, timestep_r=when, encoder_hidden_states=known[0 if led or guided is None else -1],
+                        context_latents=guided if led else alone, return_dict=False)[0].float()
+                x = x.float()
+                x = correct(x + ((grid[i + 1] if i + 1 < len(grid) else 0.0) - t) * v, x - t * v, t).to(dt)
                 if told:
                     told((n + (i + 1) / len(grid)) / len(seeds))
             if not torch.isfinite(x).all():

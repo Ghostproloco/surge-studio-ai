@@ -438,6 +438,36 @@ double secondsSince(std::chrono::steady_clock::time_point t) { return std::chron
 
 }  // namespace
 
+BeatPlan skeleton(const BeatPlan& p) {
+    BeatPlan s = p;
+    std::erase_if(s.parts, [](const PartPlan& x) { return x.part != Part::Kick && x.part != Part::Snare && x.part != Part::Hats && x.part != Part::Perc; });
+    int loop = 0;
+    for (const int t : p.chordTicks) loop += t;
+    if (p.chords.empty() || loop <= 0) return s;
+    PartPlan pad;
+    pad.part = Part::Pad;
+    pad.name = "Acordes guía";
+    if (const PartPlan* const like = p.find(Part::Pad) ? p.find(Part::Pad) : p.find(Part::Chords)) pad.type = like->type, pad.params = like->params, pad.preset = like->preset;
+    pad.targetLufs = -20;
+    for (const SectionPlan& sec : p.sections) {
+        std::vector<Note> notes;
+        const int end = sec.bars * p.barTicks();
+        for (int at = 0, i = 0; at < end; i = (i + 1) % int(p.chords.size())) {   // el ciclo de acordes empieza con cada parte
+            const int length = std::min(p.chordTicks[size_t(i)], end - at);
+            const compose::Chord& c = p.chords[size_t(i)];
+            const int root = c.bass >= 0 ? c.bass : c.root;
+            notes.push_back({at, length, 48 + root - (root > 7 ? 12 : 0), 84});                              // la raíz, grave
+            for (const int pc : compose::chordPitchClasses(c)) notes.push_back({at, length, 60 + pc, 76});   // y el acorde apretado, por el do central
+            at += length;
+        }
+        pad.notes.push_back(std::move(notes));
+    }
+    s.parts.push_back(std::move(pad));
+    return s;
+}
+
+Project sketch(const BeatPlan& p, int sampleRate) { return makeProject(p, sampleRate); }
+
 double estimateBuildSeconds(const BeatRequest& r, const BuildOptions& o) {
     const BeatPlan plan = compose(r);
     const double tracks = double(o.only.empty() ? plan.parts.size() : std::min(o.only.size() + 1, plan.parts.size()));

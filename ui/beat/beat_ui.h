@@ -23,7 +23,7 @@ struct AiTake {
     std::string model;
     musicai::Verdict verdict;
     struct Piece {
-        std::string part;                // "ia", o una por familia: "ia_bateria", "ia_bajo", "ia_musica"
+        std::string part;                // "ia", "ia_suya" (inventada por ella), o una por familia: "ia_bateria", "ia_bajo", "ia_musica"
         std::string file;                // WAV al nivel de la mezcla de SURGE, lista para la cancion
     };
     std::vector<Piece> pieces;
@@ -182,6 +182,7 @@ namespace ai {
 bool look(App& app);
 bool ready(App& app);
 bool busy(const App& app);
+bool alone(App& app);                                                     // cada idea nueva la toca sin pedirselo
 // «Que suene de verdad»: la toca la IA. Sin instalar, abre la ventana que lo explica y lo hace al terminar. id 0: la que hay en la cancion.
 void play(App& app, int id, int freedom = -1, int count = 0, bool tell = false);
 void replay(App& app, double from, double to, const std::string& name);   // solo ese trozo de la version que hay (segundos)

@@ -789,7 +789,7 @@ void duckMusic(Project& p, const std::string& voiceTrack, double peakDb) {
     };
     put(b->inserts);
     for (const auto& [part, track] : p.beat.tracks)   // y la que ha tocado la IA, que no pasa por ese bus
-        if (Track* const t = part == "ia" || part == "ia_musica" ? p.findTrack(track) : nullptr) put(t->inserts);
+        if (Track* const t = beat::isWholeAi(part) || part == "ia_musica" ? p.findTrack(track) : nullptr) put(t->inserts);
 }
 
 // Huella de cómo está mezclada una pista. Si no ha cambiado desde que la puso el programa, la puede volver a ajustar; si la

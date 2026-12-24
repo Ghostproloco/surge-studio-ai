@@ -20,6 +20,9 @@ bool hasStem(const beat::BeatPlan& p, Stem s);
 std::string caption(const beat::BeatPlan& p, Stem s = Stem::All);
 // Las partes de la cancion, cada una con su etiqueta: "[Intro]\n[Instrumental]\n\n[Verse 1]\n..."
 std::string tags(const beat::BeatPlan& p);
+// Lo mismo para que la invente ella desde cero: un parrafo que cuenta la cancion, y las partes con lo que suena en cada una ("[Intro - Glass Bell]").
+std::string story(const beat::BeatPlan& p);
+std::string shots(const beat::BeatPlan& p);
 std::string keyName(const beat::BeatPlan& p);  // "G# minor"
 std::string meter(const beat::BeatPlan& p);    // "4", "3" o "6"
 

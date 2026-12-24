@@ -146,9 +146,9 @@ bool loadSettings(Settings& s, std::string& error) {
         s.musicModel = j.value("musicModel", s.musicModel);
         if (s.musicModel != "normal" && s.musicModel != "large") s.musicModel = "auto";
         s.musicCount = std::clamp(j.value("musicCount", s.musicCount), 1, 4);
-        s.musicFreedom = std::clamp(j.value("musicFreedom", s.musicFreedom), 0, 2);
+        s.musicFreedom = std::clamp(j.value("musicWay", s.musicFreedom), 0, 3);   // "musicFreedom" (hasta la 1.16) no conocia la inventada
         s.musicStems = j.value("musicStems", s.musicStems);
-        s.musicAuto = j.value("musicAuto", s.musicAuto);
+        s.musicAuto = std::clamp(j.value("musicAlone", s.musicAuto), -1, 1);
         s.musicPerSecond = std::clamp(j.value("musicPerSecond", s.musicPerSecond), 0.0, 100.0);
         s.linksFolder = j.value("linksFolder", s.linksFolder);
         s.linksMp3 = j.value("linksMp3", s.linksMp3);
@@ -213,9 +213,9 @@ std::string settingsText(const Settings& s) {
     j["musicDevice"] = s.musicDevice;
     j["musicModel"] = s.musicModel;
     j["musicCount"] = s.musicCount;
-    j["musicFreedom"] = s.musicFreedom;
+    j["musicWay"] = s.musicFreedom;
     j["musicStems"] = s.musicStems;
-    j["musicAuto"] = s.musicAuto;
+    j["musicAlone"] = s.musicAuto;
     j["musicPerSecond"] = s.musicPerSecond;
     j["linksFolder"] = s.linksFolder;
     j["linksMp3"] = s.linksMp3;
