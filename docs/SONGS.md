@@ -43,6 +43,15 @@ tiempos fuertes. Los versos que riman o se repiten comparten dibujo, y lo más a
 Una voz guía sintética canta la partitura y la voz entrenada pone su timbre, su afinación y su manera de decir (`ai/worker/surge_voice/{guide,expression,singer,commands_sing}.py`). La guía y sus
 herramientas se descargan la primera vez (148 MB) y se comprueban con su huella. Voz principal, coros, dobles y adornos salen en pistas distintas, ya colocadas en la mezcla.
 
+### A su manera (1.16)
+Al entrenar una voz se mide cómo canta esa persona (`ai/worker/surge_voice/manner.py`), en las mismas frases limpias con las que aprende: vibrato, paso de una nota a otra, cómo coge y suelta las notas, afinación,
+fuerza de cada sílaba, respiraciones, velocidad, registro y los dibujos por los que suele moverse. Va con la voz, en el manifiesto (`manner`), y se dice en palabras. Son cuentas: no guarda ninguna melodía.
+- **La melodía** se escribe donde canta cómoda, a su velocidad, y una de cada dos frases sube y baja por donde suelen ir las suyas (`flowFor` y `registerFor`).
+- **Al cantar**, cada nota larga, cada paso y cada final toma como modelo uno suyo parecido (`expression.py`, `Manner`).
+- Cuanto más se le ha oído, más manda. Con unos segundos casi no cambia nada, y sin medidas se canta como siempre, muestra a muestra.
+- Lo pedido con palabras o botones manda sobre su manera. «Cómo canta», «Manera» la quita.
+- Las voces entrenadas antes de la 1.16 la aprenden con «Que cante a su manera», en su entrenamiento, o con «Mirar cómo canta», en la canción. No hace falta entrenar otra vez ni tener los audios originales.
+
 ### Retocar
 - **Un verso**: oírlo, otra toma, otra melodía o cambiar su letra. Los que se repiten se cambian a la vez.
 - **Todo**: «más lenta», «con piano», «sin coros», estrofas rapeadas, más o menos autotune, otra altura. Más lenta, otra voz u otra altura conservan la melodía. Si ya has grabado encima, pedir otro ambiente no mueve el tempo ni los acordes.

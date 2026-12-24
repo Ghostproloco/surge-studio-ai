@@ -33,7 +33,7 @@ cp "$BUILD/ai_worker/music_worker.py" "$BUILD/ai_worker/requirements-music.txt" 
 mkdir -p "$OUT/ai_worker/surge_music"
 cp "$BUILD"/ai_worker/surge_music/*.py "$OUT/ai_worker/surge_music/"
 mkdir -p "$OUT/ai_worker/surge_voice"
-cp "$BUILD"/ai_worker/surge_voice/*.py "$OUT/ai_worker/surge_voice/"
+cp "$BUILD"/ai_worker/surge_voice/*.py "$BUILD/ai_worker/surge_voice/sonidos.npz" "$OUT/ai_worker/surge_voice/"
 # Codigo de Demucs (MIT) para separar pistas, con su licencia. Sin pesos de modelos.
 mkdir -p "$OUT/ai_worker/surge_voice/demucs"
 cp "$BUILD"/ai_worker/surge_voice/demucs/*.py "$BUILD/ai_worker/surge_voice/demucs/LICENSE" "$OUT/ai_worker/surge_voice/demucs/"

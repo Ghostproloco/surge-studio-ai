@@ -77,7 +77,7 @@ bool Song::operator==(const Song& o) const {
            gone == o.gone && kept == o.kept && cuts == o.cuts;
 }
 
-Stage::Stage(const Song& song) : s(song), f(flowDef(song.beat.genre)), bar(song.barTicks()) {
+Stage::Stage(const Song& song) : s(song), f(flowFor(song.request)), bar(song.barTicks()) {
     h.chords = song.chords;
     h.ticks = song.chordTicks;
     h.key = song.key;
@@ -130,6 +130,20 @@ Register registerFor(const SongRequest& r, const FlowDef& f) {
     g.verse = float(g.lo) + w * 0.40f;
     g.chorus = float(g.lo) + w * (gentle ? 0.60f : 0.66f);
     g.spoken = float(g.lo) + w * 0.34f;
+    // Si se le ha oído cantar no hay que suponer nada: el verso va donde pasa más tiempo, el estribillo por encima, y no pasa de la nota más aguda en la
+    // que se ha quedado de verdad.
+    if (const voice::SingerHabits& s = r.singer; s.sungSeconds >= 8 && s.high > s.low) {
+        const float know = float(s.sungSeconds / (s.sungSeconds + 20.0)), up = float(t);
+        double top = std::max(s.top, s.high), floor = std::min(std::max(s.bottom, s.low - 2.0), s.from - 1.0);
+        top = std::max(top, floor + 10.0);
+        const double chorus = std::min(s.to + (gentle ? -0.5 : 0.5), top - 4.0), verse = std::min(std::max(s.from + 0.35 * (s.to - s.from), floor + 3.0), chorus - 1.5);
+        const auto near = [&](float rule, double own) { return rule + know * (float(own) + up - rule); };
+        g.lo = int(std::lround(near(float(g.lo), floor)));
+        g.hi = std::max(g.lo + 9, int(std::lround(near(float(g.hi), top))));
+        g.verse = near(g.verse, verse);
+        g.chorus = near(g.chorus, chorus);
+        g.spoken = near(g.spoken, s.talk > 0 ? s.talk : verse - 2.0);
+    } else if (r.singer.talk > 0) g.spoken = 0.5f * (g.spoken + float(r.singer.talk) + float(t));
     return g;
 }
 
@@ -490,6 +504,20 @@ class Writer {
         const auto& c = contoursFor(t.kind, spoken);
         s.seed = mixSeed(seed, 0x22);
         s.contour = c[size_t(rng.below(int(c.size())))];
+        // De cada dos melodías, una sube y baja por donde suelen ir sus frases (el dibujo a grandes rasgos: cinco alturas, ninguna melodía suya).
+        if (const auto& own = st_.s.request.singer.shapes; !spoken && !own.empty() && mixSeed(seed, 0x23) % 2u == 0) {
+            float pick = float(mixSeed(seed, 0x24) % 1000u) / 1000.0f, all = 0;
+            for (const auto& x : own) all += x[5];
+            const auto* use = &own.back();
+            for (const auto& x : own)
+                if ((pick -= x[5] / std::max(0.01f, all)) <= 0) {
+                    use = &x;
+                    break;
+                }
+            float wide = 1.0f;
+            for (size_t i = 0; i < 5; ++i) wide = std::max(wide, std::fabs((*use)[i]));
+            for (size_t i = 0; i < 5; ++i) s.contour[i] = (*use)[i] / wide;
+        }
         for (float& v : s.contour) v += 0.15f * float(rng.below(5) - 2) / 2.0f;
         if (l.line.question) s.contour[4] = 0.7f;   // las preguntas suben
         const bool chorus = t.kind == SectionKind::Chorus || t.kind == SectionKind::Outro;
@@ -710,7 +738,7 @@ SingStyle styleFor(const SongRequest& r, const FlowDef& f) {
     return s;
 }
 
-Register registerOf(const Song& s) { return registerFor(s.request, flowDef(s.beat.genre)); }
+Register registerOf(const Song& s) { return registerFor(s.request, flowFor(s.request)); }
 
 // ---- Al cambiar algo ----
 // ¿Es la misma canción con cambios? Con otro género, otra semilla o las palabras más apretadas ya es otra. El tempo puede
@@ -862,7 +890,10 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
     const Lyrics lyr = readLyrics(r.lyrics, r.accent);
     s.notices = lyr.notices;
     if (!lyr.ok()) return fail(lyr.error);
-    const FlowDef& f = flowDef(r.beat.genre);
+    const FlowDef f = flowFor(r);
+    // Cuántos compases ocupa cada verso lo decide el género; dentro de ellos, las sílabas van a la velocidad de quien canta.
+    FlowDef even = f;
+    even.rateVerse = flowDef(r.beat.genre).rateVerse, even.rateChorus = flowDef(r.beat.genre).rateChorus, even.rateMax = flowDef(r.beat.genre).rateMax;
     const Register g = registerFor(r, f);
     s.low = g.lo;
     s.high = g.hi;
@@ -882,7 +913,7 @@ Song write(const SongRequest& r, const Song* was, std::set<std::string>& kept, s
             const voice::VoiceRange &x = r.voice, &y = old->request.voice;
             if (x.low == y.low && x.mid == y.mid && x.high == y.high) b.key = mod12(old->key + r.transpose - old->request.transpose);
         }
-        const std::vector<FormPart> form = planSong(r, lyr, f, first.bpm, first.num, first.den, was ? heldForm(r, lyr, f, *was, first.bpm) : HeldForm{}, s.notices);
+        const std::vector<FormPart> form = planSong(r, lyr, even, first.bpm, first.num, first.den, was ? heldForm(r, lyr, even, *was, first.bpm) : HeldForm{}, s.notices);
         if (form.size() > 60) return fail("La canción tiene demasiadas partes (más de 60). Quita alguna.");
         b.sections.clear();
         b.sectionBars.clear();
@@ -1292,6 +1323,14 @@ Song recompose(const SongRequest& asked, const Song& before) {
     SongRequest r = asked;
     // Subir o bajar la canción mueve también el tono que se hubiera pedido.
     if (known && r.beat.key >= 0 && r.beat.key == before.request.beat.key) r.beat.key = mod12(r.beat.key + r.transpose - before.request.transpose);
+    // Con la misma voz, la canción sigue con los hábitos con los que se escribió: si se le ha medido (o vuelto a medir) la manera de cantar
+    // después, cambia cómo la canta, no las notas. Con otra melodía, sí. Y si la voz es otra, los de la de antes no valen.
+    if (known) {
+        const voice::VoiceRange &v = r.voice, &w = before.request.voice;
+        const bool same = v.low == w.low && v.mid == w.mid && v.high == w.high;
+        if (same && r.seeds == before.request.seeds) r.singer = before.request.singer;
+        else if (!same && r.singer == before.request.singer) r.singer = {};
+    }
     Song s = write(r, known ? &before : nullptr, kept, adapted);
     if (!s.ok || !known) return s;
     const Song written = s;

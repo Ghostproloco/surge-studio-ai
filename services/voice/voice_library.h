@@ -5,6 +5,7 @@
 // el registro (grave, media, aguda) si el modelo no lo dice, y los datos leídos por el motor para no volver a leerlos.
 // Si hay permiso por escrito se copia al lado ("Mi voz.surgevoice.permiso.pdf") para que viaje con la voz.
 // Los modelos no se modifican nunca. No dibuja nada.
+#include <array>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,29 @@ VoiceRange rangeForRegister(const std::string& reg);
 // "grave" por debajo de 135 Hz, "media" hasta 190 y "aguda" por encima (nota central al hablar o cantar).
 std::string registerOf(const VoiceRange& r);
 
+// Cómo canta la persona de la voz, medido al entrenarla (ai/worker/surge_voice/manner.py, «manner» en el manifiesto). Aquí solo está lo que
+// le hace falta a quien compone; lo demás (vibrato, pasos entre notas, ataques...) lo usa quien canta. Son medidas, no melodías suyas.
+struct SingerHabits {
+    struct Pace {
+        double rate = 0, fast = 0;     // sílabas por segundo: las de siempre y las de sus frases rápidas
+        int n = 0;                     // sílabas oídas
+        bool operator==(const Pace&) const = default;
+    };
+    double seconds = 0, sungSeconds = 0;                       // lo que se le ha oído, y de eso, cantando
+    double low = 0, from = 0, to = 0, high = 0, top = 0, bottom = 0;   // notas MIDI: dónde está el 5, 25, 75 y 95 % de lo cantado, techo y suelo
+    double talk = 0;                   // nota central rapeando
+    double spoken = 0;                 // parte de lo oído que va rapeado o hablado
+    Pace sung, melodic, rap;
+    double same = 0, wide = 0;         // de cada nota a la siguiente: parte que se repite y parte que salta una tercera o más
+    double melisma = 0;                // finales de frase con más de una nota
+    int moves = 0;                     // pasos oídos
+    std::vector<std::array<float, 6>> shapes;                  // por dónde sube y baja una frase (cinco alturas en semitonos) y cuántas van así
+    bool known() const { return seconds > 0; }
+    bool operator==(const SingerHabits&) const = default;
+};
+SingerHabits habitsFrom(const nlohmann::json& manner);         // lo que no se entienda se queda sin saber
+nlohmann::json habitsToJson(const SingerHabits& h);            // con la misma forma, para guardarlo en la canción
+
 struct VoiceCard {
     std::string path;  // modelo (.surgevoice o .pth), UTF-8
     std::string name;
@@ -58,6 +82,9 @@ struct VoiceCard {
     bool surgevoice = false;
     VoiceRange range() const;       // el del modelo o, si no lo dice, el elegido a mano
     bool rangeFromModel() const;
+    nlohmann::json manner() const;  // su perfil de canto, o nulo si la voz es de antes
+    bool hasManner() const { return info.is_object() && info.contains("manner") && info["manner"].is_object(); }
+    std::vector<std::string> mannerWords() const;   // lo mismo, dicho en palabras
     std::string error() const;      // motivo por el que el modelo no se puede usar, o vacío
     bool hasIndex() const;
 };

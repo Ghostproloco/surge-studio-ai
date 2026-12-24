@@ -699,6 +699,8 @@ public:
         Run startWhenKnown = Run::None;  // se ha dado a empezar y falta saber si las herramientas de enlaces están puestas
         voice::AutoState disk;   // lo que hay hecho en su carpeta
         bool restart = false;    // la persona prefiere empezar otra vez, con lo añadido
+        bool goBack = false;     // lo había pedido, y prefiere seguir la que estaba a medias
+        bool onlyManner = false; // solo mirarle cómo canta a la que ya está hecha
         bool withoutLinks = false;  // ... o seguir sin los enlaces que no se pueden bajar ahora
         bool finished = false, paused = false, confirmNew = false;
         std::string error, statusWas;   // cómo estaba antes de lanzarlo
@@ -725,6 +727,8 @@ public:
     void voiceAutoAddLinks(const std::vector<const links::Link*>& list);  // vídeos ya bajados, desde «Audio desde enlaces»
     void voiceAutoStart(bool planOnly);
     void voiceAutoAnswer(const nlohmann::json& answer);
+    void voiceLearnManner();                           // a la voz terminada que hay abierta, mirarle cómo canta
+    bool voiceLearnManner(const std::string& model, bool ask);   // a esa voz, si se entrenó aquí. ask: solo decir si se puede
     void voiceAutoPause();
     void voiceAutoTick();
     void voiceAutoShutdown();

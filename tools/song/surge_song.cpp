@@ -238,6 +238,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> plain, others;
     Options o;
     voice::VoiceRange range;
+    nlohmann::json manner;
     uint32_t seed = 1;
     int count = 1;
     bool onlyRead = false;
@@ -250,6 +251,9 @@ int main(int argc, char** argv) {
             const std::vector<std::string> v = split(value(), ',');
             if (v.size() == 3) range = {std::atof(v[0].c_str()), std::atof(v[1].c_str()), std::atof(v[2].c_str())};
             if (!range.known()) return usage();
+        } else if (a == "--manera") {
+            std::ifstream f(pathFromUtf8(value()), std::ios::binary);
+            manner = nlohmann::json::parse(f, nullptr, false);
         } else if (a == "--modelo") o.card = voice::loadCard(pathFromUtf8(value()));
         else if (a == "--base") o.baseDir = value();
         else if (a == "--guia") o.guideDir = value();
@@ -283,6 +287,8 @@ int main(int argc, char** argv) {
     std::string said;
     song::SongRequest r = song::requestFrom(text, plain[1], seed, &said);
     if (!range.known() && !o.card.path.empty()) range = o.card.range();
+    if (manner.is_object()) o.card.info["manner"] = manner;
+    r.singer = voice::habitsFrom(o.card.manner());
     if (range.known()) r.voice = range;   // si no, lo que diga el estilo («con voz de mujer») o un registro medio
     std::printf("%s\n", said.c_str());
     const std::vector<song::SongRequest> ideas = count > 1 ? song::proposals(r, count) : std::vector<song::SongRequest>{r};

@@ -134,6 +134,63 @@ bool VoiceCard::rangeFromModel() const {
     return info.is_object() && info.contains("range") && parseRange(info["range"], r);
 }
 
+json VoiceCard::manner() const {
+    return info.is_object() && info.contains("manner") && info["manner"].is_object() ? info["manner"] : json();
+}
+
+std::vector<std::string> VoiceCard::mannerWords() const {
+    std::vector<std::string> out;
+    const json m = manner();
+    if (m.is_object() && m.contains("words") && m["words"].is_array())
+        for (const json& w : m["words"])
+            if (w.is_string() && out.size() < 8 && w.get_ref<const std::string&>().size() < 240) out.push_back(w.get<std::string>());
+    return out;
+}
+
+SingerHabits habitsFrom(const json& m) {
+    SingerHabits h;
+    const auto num = [](const json& j, const char* k, double lo, double hi) {
+        const double v = j.is_object() && j.contains(k) && j[k].is_number() ? j[k].get<double>() : 0.0;
+        return std::isfinite(v) ? std::clamp(v, lo, hi) : 0.0;
+    };
+    const auto part = [](const json& j, const char* k) { return j.is_object() && j.contains(k) && j[k].is_object() ? j[k] : json(); };
+    h.seconds = num(m, "seconds", 0, 1e6);
+    if (h.seconds <= 0) return {};
+    h.sungSeconds = num(m, "sung_seconds", 0, 1e6);
+    if (const json r = part(m, "range"); r.is_object()) {
+        h.low = num(r, "low", 0, 127), h.from = num(r, "from", 0, 127), h.to = num(r, "to", 0, 127), h.high = num(r, "high", 0, 127);
+        h.top = num(r, "top", 0, 127), h.bottom = num(r, "bottom", 0, 127);
+        if (!(h.low >= 24 && h.from >= h.low && h.to >= h.from && h.high >= h.to)) h.low = h.from = h.to = h.high = h.top = h.bottom = h.sungSeconds = 0;
+    }
+    h.talk = num(part(m, "talk"), "mid", 0, 127);
+    h.spoken = num(part(m, "kind"), "spoken", 0, 1);
+    const json p = part(m, "pace");
+    const auto pace = [&](const char* k) { const json x = part(p, k); return SingerHabits::Pace{num(x, "rate", 0, 12), num(x, "fast", 0, 14), int(num(x, "n", 0, 1e6))}; };
+    h.sung = pace("sung"), h.melodic = pace("melodic"), h.rap = pace("spoken");
+    const json t = part(m, "tunes");
+    h.same = num(t, "same", 0, 1), h.wide = std::min(1.0, num(t, "third", 0, 1) + num(t, "leap", 0, 1)), h.melisma = num(t, "melisma_end", 0, 1), h.moves = int(num(t, "n", 0, 1e6));
+    if (t.is_object() && t.contains("shapes") && t["shapes"].is_array())
+        for (const json& s : t["shapes"]) {
+            if (!s.is_array() || s.size() != 2 || !s[0].is_array() || s[0].size() != 5 || !s[1].is_number() || h.shapes.size() >= 4) continue;
+            std::array<float, 6> v{};
+            bool fine = true;
+            for (size_t i = 0; i < 5; ++i) fine = fine && s[0][i].is_number(), v[i] = fine ? std::clamp(s[0][i].get<float>(), -12.0f, 12.0f) : 0.0f;
+            v[5] = std::clamp(s[1].get<float>(), 0.0f, 1.0f);
+            if (fine) h.shapes.push_back(v);
+        }
+    return h;
+}
+
+json habitsToJson(const SingerHabits& h) {
+    if (!h.known()) return {};
+    const auto pace = [](const SingerHabits::Pace& p) { return json{{"rate", p.rate}, {"fast", p.fast}, {"n", p.n}}; };
+    json shapes = json::array();
+    for (const auto& s : h.shapes) shapes.push_back(json::array({json::array({s[0], s[1], s[2], s[3], s[4]}), s[5]}));
+    return {{"seconds", h.seconds}, {"sung_seconds", h.sungSeconds}, {"range", {{"low", h.low}, {"from", h.from}, {"to", h.to}, {"high", h.high}, {"top", h.top}, {"bottom", h.bottom}}},
+            {"talk", {{"mid", h.talk}}}, {"kind", {{"spoken", h.spoken}}}, {"pace", {{"sung", pace(h.sung)}, {"melodic", pace(h.melodic)}, {"spoken", pace(h.rap)}}},
+            {"tunes", {{"same", h.same}, {"third", h.wide}, {"melisma_end", h.melisma}, {"n", h.moves}, {"shapes", shapes}}}};
+}
+
 std::string VoiceCard::error() const { return text(info, "error"); }
 
 bool VoiceCard::hasIndex() const {
@@ -162,7 +219,8 @@ json readManifestInfo(const fs::path& model) {
     const json rvc = man.value("rvc", json::object());
     if (!rvc.is_object() || !rvc.contains("sample_rate") || !rvc["sample_rate"].is_number_integer()) return {};
     json info = {{"version", text(rvc, "version")}, {"sample_rate", rvc["sample_rate"]}, {"speakers", 1}, {"f0", true}};
-    if (man.contains("range") && man["range"].is_object()) info["range"] = man["range"];
+    for (const char* k : {"range", "manner"})
+        if (man.contains(k) && man[k].is_object()) info[k] = man[k];
     if (man.contains("files") && man["files"].is_object() && man["files"].contains("model.index")) info["index"] = {{"embedded", true}};
     for (const char* k : {"name", "creator", "created_at", "app", "consent", "training"})
         if (man.contains(k)) info["surgevoice"][k] = man[k];

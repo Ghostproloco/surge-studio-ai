@@ -126,7 +126,7 @@ def prepare_audio(inputs, sr, out_dir, progress=lambda v: None, cancelled=lambda
     bh, ah = signal.butter(N=5, Wn=48, btype="high", fs=sr)
     rep = {"files": len(inputs), "input_seconds": 0.0, "sound_seconds": 0.0, "kept_seconds": 0.0,
            "clipped_pieces": 0, "clipped_seconds": 0.0, "short_seconds": 0.0, "silent_files": 0,
-           "unreadable": [], "pieces": 0}
+           "unreadable": [], "pieces": 0, "chunks": {}}
     ids = []
     for fi, path in enumerate(inputs):
         if cancelled():
@@ -148,6 +148,7 @@ def prepare_audio(inputs, sr, out_dir, progress=lambda v: None, cancelled=lambda
                 rep["short_seconds"] += (e - s) / sr
                 continue
             rep["sound_seconds"] += (e - s) / sr
+            rep["chunks"]["%d_%d" % (fi, ci)] = round(s / sr, 2)  # donde empieza cada frase: asi se sabe luego de que cancion era
             for pi, (a, b) in enumerate(pieces_of(e - s, sr)):
                 orig = x[s + a : s + b]
                 if is_clipped(orig):

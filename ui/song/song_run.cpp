@@ -642,6 +642,7 @@ SongRequest requestOf(App& app) {
     if (r.tune != was.tune) k.tune = -1;
     if (r.pace != was.pace) k.pace = -2;
     if (r.voice.mid != was.voice.mid) k.who = -1;
+    if (r.ownWay != was.ownWay) k.way = -1;
     sg.said = r;
     sg.said.lyrics.clear();
     if (k.accent >= 0) r.accent = song::Accent(k.accent);
@@ -651,11 +652,14 @@ SongRequest requestOf(App& app) {
     constexpr float tunes[] = {0.1f, 0.35f, 0.9f, -1.0f};
     if (k.tune >= 0) r.tune = tunes[k.tune];
     if (k.pace >= -1) r.pace = k.pace;
+    if (k.way >= 0) r.ownWay = k.way == 1;
     r.transpose = std::clamp(r.transpose + k.transpose, -SongRequest::kMaxTranspose, SongRequest::kMaxTranspose);
     if (k.who >= 0 && size_t(k.who) < song::singers().size()) r.voice = song::singers()[size_t(k.who)].range;
     // La voz entrenada trae su propio registro: manda sobre lo que diga la frase.
-    if (const voice::VoiceCard* c = sg.sing ? songui::singer(app) : nullptr)
+    if (const voice::VoiceCard* c = sg.sing ? songui::singer(app) : nullptr) {
         if (const voice::VoiceRange range = c->range(); range.known()) r.voice = range;
+        if (r.ownWay) r.singer = voice::habitsFrom(c->manner());   // y cómo canta: registro cómodo, velocidad y dibujo de sus frases
+    }
     if (sg.toSong && app.hasProject_ && beatui::hasOwnMaterial(app.project_)) {
         r.beat.bpm = app.project_.bpm;
         r.beat.fixedBpm = true;
@@ -749,8 +753,9 @@ void read(App& app, bool now) {
     const voice::VoiceCard* const c = sg.sing ? singer(app) : nullptr;
     const voice::VoiceRange range = c ? c->range() : voice::VoiceRange{};
     const bool own = sg.toSong && app.hasProject_ && beatui::hasOwnMaterial(app.project_);
-    char tail[220];
-    std::snprintf(tail, sizeof tail, "\x1f%d %d %d %d %d %d %d %d\x1f%.1f %.1f %.1f\x1f%.3f %s\x1f%u", sg.pick.accent, sg.pick.verse, sg.pick.chorus, sg.pick.backing, sg.pick.tune, sg.pick.pace, sg.pick.transpose, sg.pick.who,
+    const bool knows = c && c->hasManner();
+    char tail[260];
+    std::snprintf(tail, sizeof tail, "\x1f%d %d %d %d %d %d %d %d %d%d\x1f%.1f %.1f %.1f\x1f%.3f %s\x1f%u", sg.pick.accent, sg.pick.verse, sg.pick.chorus, sg.pick.backing, sg.pick.tune, sg.pick.pace, sg.pick.transpose, sg.pick.who, sg.pick.way, knows,
                   range.low, range.mid, range.high, own ? app.project_.bpm : 0.0, own ? app.project_.key.substr(0, 40).c_str() : "", sg.seed);
     const std::string key = sg.lyrics + "\x1f" + sg.style + tail;
     const double t = ImGui::GetTime();
@@ -840,6 +845,14 @@ static void shift(App& app, const Song& was, const song::KeyMove& key, double bp
     app.toast(text, stuck || !redo.empty() ? kYellow : kGreen, 9);
     if (thenSing) return songui::sing(app);
     tellBack(app, text);
+}
+
+void forSinger(App& app, SongRequest& r, bool other) {
+    const voice::VoiceCard* const c = singer(app);
+    if (!c) return;
+    const voice::VoiceRange v = c->range();
+    if (other && v.known()) r.voice = v;
+    if (v.low == r.voice.low && v.mid == r.voice.mid && v.high == r.voice.high) r.singer = r.ownWay ? voice::habitsFrom(c->manner()) : voice::SingerHabits{};
 }
 
 void change(App& app, const SongRequest& asked, const std::string& label, bool thenSing) {
@@ -994,6 +1007,22 @@ void sing(App& app, std::vector<std::string> lines) {
     if (lines.empty()) return app.toast("Esta voz ya la ha cantado entera.", kText2, 4), tellBack(app, "Esa voz ya la ha cantado entera. Si algo no te gusta, pídeme otra toma.", kText2);
     if (const std::set<std::string> gone = song::astray(app.project_); std::any_of(lines.begin(), lines.end(), [&](const std::string& id) { return gone.count(id) != 0; })) return askShape(app, true);
     perform(app, s, s, lines, {}, "Poner las voces");
+}
+
+void againAll(App& app) {
+    auto& sg = *app.sg_;
+    if (busy(sg)) return;
+    if (const std::string why = blocked(app); !why.empty()) return app.toast(why, kYellow, 7);
+    look(app, true);
+    if (!singer(app) || !sg.now.has) return;
+    if (!sg.tools.ready) return install(app, [&app] { againAll(app); });
+    const Song before = sg.now.song;
+    Song s = before;
+    std::vector<std::string> lines;
+    for (const song::SungLine* l : verses(before))
+        if (song::anotherTake(s, l->id)) lines.push_back(l->id);
+    if (const std::set<std::string> gone = song::astray(app.project_); std::any_of(lines.begin(), lines.end(), [&](const std::string& id) { return gone.count(id) != 0; })) return askShape(app, true);
+    if (!lines.empty()) perform(app, before, s, lines, {}, "Cantarla otra vez");
 }
 
 void again(App& app, const std::string& line, bool melody) {

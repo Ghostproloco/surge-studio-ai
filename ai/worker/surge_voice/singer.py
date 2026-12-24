@@ -22,6 +22,7 @@ from scipy import ndimage, signal
 
 from . import expression as ex
 from . import guide as gd
+from . import manner
 from .autobase import UserError, no_memory, replace
 from .natural import _smooth, frame_level
 from .wavstream import WavWriter
@@ -68,7 +69,7 @@ class Line:
         self.id, self.part, self.role = str(data.get("id", "")), part, role
         self.text = str(data.get("text") or self.id)
         self.delivery = data.get("delivery") if data.get("delivery") in gd.MODES else "sung"
-        calm = ex.Style(**dict(vars(style), vibrato=style.vibrato * CALM.get(role, 1.0)))
+        calm = ex.Style(**dict(vars(style), vibrato=style.vibrato * CALM.get(role, 1.0), soft=CALM.get(role, 1.0)))
         # Los coros de una misma línea comparten guía y tiempos, como un coro ensayado; cada uno, con sus notas y su tono.
         self.key = (seed, role if role == "harmony" else part, self.id, count, int(data.get("take") or 0))
         self.score = ex.read_syllables(data)
@@ -81,7 +82,7 @@ class Line:
             gap = float(gap) if gap is not None else UNKNOWN_GAP if before is None else self.score[0]["notes"][0][0] - before
             # Al repetir solo esta línea, la app cambia el audio desde que ha pasado el 35 % del hueco: el aire va detrás.
             free = .65 * gap - (self.score[0]["notes"][0][0] - first)
-            self.breath = ex.breath_before(first, free, calm.breath, self.air, last - first)
+            self.breath = ex.breath_before(first, free, calm.breath, self.air, last - first, calm.me)
         begin = min(first, self.breath[0] if self.breath else first) - gd.LEAD
         self.at = math.floor(begin * RATE)  # en tramas de 10 ms desde el principio de la pista: puede ser negativo
         self.frames = math.ceil((last + ex.TAIL + .15) * RATE) - self.at
@@ -304,7 +305,9 @@ class Singer:
     def __init__(self, req, say, half=None, seal=lambda: None):
         self.req, self.say, self.half, self.seal = req, say, half if half is not None else [], seal
         self.warnings, self.failures, self.lines = [], [], []
-        self.style = ex.Style.read(req.get("style"))
+        # La voz trae medido cómo canta (manner.py): encima del estilo de la canción, su manera. Lo que se haya pedido manda.
+        self.how = manner.aplicar(req.get("manner"), dict(vars(ex.Style.read(req.get("style")))), req.get("asked") or ())
+        self.style = ex.Style.read(dict(self.how["style"], own=self.how["own"]))
         self.out_sr = int(req.get("out_sr") or 48000)
         if self.out_sr % RATE or not 8000 <= self.out_sr <= 192000:
             raise UserError("No se puede cantar a %d Hz. Usa 44100 o 48000." % self.out_sr)
@@ -403,7 +406,7 @@ class Singer:
         publish([track for track, _ in out])  # todas a la vez y al final: si se cancela antes, no cambia ninguna
         self.half.clear()
         self._progress("Terminado", 1.0)
-        return {"parts": [o for _, o in out], "warnings": self.failures + self.warnings, "failed": len(self.failures), **place}
+        return {"parts": [o for _, o in out], "warnings": self.failures + self.warnings, "failed": len(self.failures), "manner": self.how["why"], **place}
 
     def _sing_guide(self, open_guide):
         if not self.lines:

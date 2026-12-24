@@ -164,6 +164,8 @@ struct SongRequest {
     Accent accent = Accent::Latin;
     Delivery verse = Delivery::Auto, chorus = Delivery::Auto;
     voice::VoiceRange voice;                  // registro de la voz entrenada (Hz); sin él, uno medio
+    voice::SingerHabits singer;               // cómo canta la persona de esa voz, si se midió al entrenarla
+    bool ownWay = true;                       // cantarla a su manera; si no, con la del estilo
     SongSeeds seeds;
     static constexpr int kMaxTranspose = 12;
     int transpose = 0;                        // la persona quiere la voz más arriba o más abajo (semitonos)

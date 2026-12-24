@@ -181,7 +181,9 @@ AutoState readAutoState(const fs::path& dir) {
     const json train = part("train");
     std::error_code ec;
     // Si se ha pedido empezar otra vez, ya no hay nada a medias, aunque los archivos de antes sigan ahí hasta que se prepare lo nuevo.
-    out.half = !(j.contains("trained") && j["trained"].is_object()) && !flag(j, "restart") && flag(part("dataset"), "done") && num(train, "global_step") > 0 && fs::exists(dir / "checkpoints" / "latest.pt", ec);
+    const bool begun = !(j.contains("trained") && j["trained"].is_object()) && flag(part("dataset"), "done") && num(train, "global_step") > 0 && fs::exists(dir / "checkpoints" / "latest.pt", ec);
+    out.half = begun && !flag(j, "restart");
+    out.again = begun && flag(j, "restart");
     if (train.contains("last") && train["last"].is_object()) out.epochs = int(num(train["last"], "epoch"));
     out.stems = str(part("accepted"), "stems_model");
     for (const auto& s : list(j, "sources")) {
@@ -294,6 +296,9 @@ bool parseDone(const json& r, AutoDone& out) {
     out.preview = str(r, "preview"), out.previewReal = str(r, "preview_real");
     for (const auto& t : list(r, "tips"))
         if (t.is_string()) out.tips.push_back(t.get<std::string>());
+    out.learned = r.contains("manner");
+    for (const auto& w : list(r, "manner"))
+        if (w.is_string() && out.words.size() < 8) out.words.push_back(w.get<std::string>());
     out.voiceSeconds = num(r, "voice_seconds");
     out.phrases = int(num(r, "phrases")), out.epochs = int(num(r, "epochs")), out.bestEpoch = int(num(r, "best_epoch"));
     out.stopped = flag(r, "stopped_early"), out.again = flag(r, "can_choose_again");

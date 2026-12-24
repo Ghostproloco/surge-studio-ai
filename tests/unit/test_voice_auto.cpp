@@ -233,7 +233,8 @@ TEST(voz_a_medias_no_se_empieza_de_cero) {
     CHECK(put("esto no es json") && !readAutoState(dir).half);
     // Pedido «empezar otra vez», ya no hay nada a medias, aunque se pause antes de llegar a borrar lo de antes.
     CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"restart":false})") && readAutoState(dir).half);
-    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"restart":true})") && !readAutoState(dir).half);
+    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":120},"restart":true})") && !readAutoState(dir).half && readAutoState(dir).again);
+    CHECK(put(R"({"dataset":{"done":true},"train":{"global_step":0},"restart":true})") && !readAutoState(dir).again);   // sin nada que recuperar
     // Con qué se limpió: la 1.14 no lo apuntaba, y siempre era el ligero. Lo que no lleva música da igual.
     const auto cleaned = [&](const char* first, const char* second) {
         const auto one = [&](const char* name, const char* rest) { return "{\"path\":" + json(pathToUtf8(dir / name)).dump() + rest + "}"; };

@@ -347,8 +347,9 @@ def cmd_inspect(req):
     info["parameters"] = int(params)
     if man is not None:
         info["surgevoice"] = {k: man.get(k) for k in ("name", "creator", "created_at", "app", "consent", "training")}
-        if man.get("range"):
-            info["range"] = man["range"]
+        for k in ("range", "manner"):
+            if man.get(k):
+                info[k] = man[k]
     if emb_index is not None:
         info["index"] = _index_info(emb_index, info["version"])
         info["index"]["embedded"] = True
@@ -668,6 +669,38 @@ def cmd_train(req):
     emit(event="result", status=status, device=device)
 
 
+def _manner(run_dir, ds_dir, fl):
+    """Cómo canta esa persona, medido en las mismas frases con las que se ha entrenado. Si algo falla, la voz se guarda igual: canta con las
+    reglas de siempre."""
+    from surge_voice import manner
+
+    progress("Aprendiendo su manera de cantar", 0.6)
+    try:
+        where, pulses = manner.places(run_dir, fl.get("report") or {})
+        return manner.told(manner.measure(manner.takes_of(ds_dir, fl["train"] + fl["val"], where), pulses))
+    except Exception as e:  # noqa: BLE001
+        print("manner: %r" % e, file=sys.stderr, flush=True)
+        return None
+
+
+def cmd_manner(req):
+    """El perfil de canto de unas grabaciones sueltas, para enseñarle a una voz ya entrenada cómo canta su dueño: {"inputs", "base_dir"}. No hay que
+    entrenar nada: basta con el tono."""
+    from surge_voice import manner
+    from surge_voice.audio_io import read_wav
+    from surge_voice.pipeline import Converter, resample
+
+    _threads(req)
+    device = pick_device(req.get("device", "auto"))
+    conv, takes = Converter(None, _load_base(req["base_dir"], device, hubert=False)[1], device), []
+    for i, path in enumerate(req["inputs"]):
+        audio, sr = read_wav(path)
+        audio = audio.mean(axis=1) if audio.ndim == 2 else audio
+        take = conv.prepare(audio, sr, True, {}, lambda v, i=i: progress("Escuchando cómo canta", (i + v) / len(req["inputs"])))
+        takes.append({"x": resample(audio, sr, 16000), "f0": conv.sung(take), "src": i})
+    emit(event="result", manner=manner.told(manner.measure(takes)))
+
+
 def cmd_export(req):
     import datetime
 
@@ -719,6 +752,7 @@ def cmd_export(req):
         "consent": req.get("consent") or {},
         "rvc": {"version": "v2", "f0": True, "sample_rate": sr_int, "sr": sr_name, "config": cfg},
         "range": voice_range(ds_dir, fl["train"] + fl["val"]),
+        "manner": _manner(run_dir, ds_dir, fl),
         "training": {
             "epochs": epochs_done,
             "steps": ck["state"]["global_step"],
@@ -733,7 +767,7 @@ def cmd_export(req):
     write_surgevoice(req["output"], weights, manifest, ib)
     progress("Listo", 1.0)
     emit(event="result", output=req["output"], pth=pth, index=idx_path, vectors=int(index.ntotal), n_ivf=int(n_ivf),
-         epochs=epochs_done, best_epoch=best["epoch"] if best else None, range=manifest["range"],
+         epochs=epochs_done, best_epoch=best["epoch"] if best else None, range=manifest["range"], manner=(manifest["manner"] or {}).get("words") or [],
          bytes=os.path.getsize(req["output"]))
 
 
@@ -810,7 +844,7 @@ def cmd_separate(req):
 
 COMMANDS = {"hw": cmd_hw, "check": cmd_check, "fetch-base": cmd_fetch_base, "inspect": cmd_inspect, "pitch": cmd_pitch,
             "convert": cmd_convert,
-            "dataset": cmd_dataset, "train": cmd_train, "export": cmd_export, "separate": cmd_separate}
+            "dataset": cmd_dataset, "train": cmd_train, "manner": cmd_manner, "export": cmd_export, "separate": cmd_separate}
 commands_links.register(COMMANDS, emit)
 commands_auto.register(sys.modules[__name__])
 commands_sing.register(sys.modules[__name__])

@@ -74,9 +74,12 @@ Line lineIn(const json& j) {
 }
 
 json requestOut(const SongRequest& r) {
-    return {{"lyrics", r.lyrics}, {"beat", beat::requestToText(r.beat)}, {"accent", accentKey(r.accent)}, {"verse", deliveryKey(r.verse)}, {"chorus", deliveryKey(r.chorus)},
+    json j = {{"lyrics", r.lyrics}, {"beat", beat::requestToText(r.beat)}, {"accent", accentKey(r.accent)}, {"verse", deliveryKey(r.verse)}, {"chorus", deliveryKey(r.chorus)},
             {"voice", json::array({r.voice.low, r.voice.mid, r.voice.high})}, {"seeds", json::array({r.seeds.rhythm, r.seeds.melody, r.seeds.parts})}, {"transpose", r.transpose},
             {"pace", r.pace}, {"doubles", r.doubles}, {"harmonies", r.harmonies}, {"adlibs", r.adlibs}, {"tune", r.tune}, {"repeat", r.repeatChorus}};
+    if (r.singer.known()) j["singer"] = voice::habitsToJson(r.singer);
+    if (!r.ownWay) j["own_way"] = false;
+    return j;
 }
 bool requestIn(const json& j, SongRequest& r) {
     r.lyrics = j.value("lyrics", "");
@@ -93,6 +96,8 @@ bool requestIn(const json& j, SongRequest& r) {
     r.doubles = level("doubles"), r.harmonies = level("harmonies"), r.adlibs = level("adlibs");
     r.tune = std::clamp(j.value("tune", -1.0f), -1.0f, 1.0f);
     r.repeatChorus = std::clamp(j.value("repeat", -1), -1, 1);
+    r.singer = voice::habitsFrom(j.value("singer", json()));
+    r.ownWay = j.value("own_way", true);
     return true;
 }
 

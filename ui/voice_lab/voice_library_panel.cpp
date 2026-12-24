@@ -310,6 +310,7 @@ static void voiceCard(App& app, const voice::VoiceCard& c, ImVec2 size) {
     if (c.info.is_object() && !bad) {
         const int sr = c.info.value("sample_rate", 0);
         if (sr > 0) facts += (facts.empty() ? "" : "   ") + std::to_string(sr / 1000) + " kHz";
+        if (c.hasManner()) facts += (facts.empty() ? "" : "   ") + std::string("a su manera");
     } else if (vl.inspecting.count(c.path)) {
         facts = "Leyendo...";
     }

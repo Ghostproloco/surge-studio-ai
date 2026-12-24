@@ -156,7 +156,7 @@ ZIP sin compresión con exactamente `manifest.json`, `model.safetensors` y, opci
 `model.index`. El manifiesto guarda `format`, `format_version`, nombre, creador, fecha (UTC),
 versión de la app, declaración de permiso, configuración RVC (versión, entonación,
 frecuencia, lista de configuración), datos del entrenamiento (épocas, pasos, lote, segundos
-de dataset, trozos, última época) y el SHA-256 y tamaño de los otros archivos. Al abrirlo se
+de dataset, trozos, última época), el registro (`range`), cómo canta (`manner`, desde la 1.16; ver `SONGS.md`) y el SHA-256 y tamaño de los otros archivos. Al abrirlo se
 rechaza cualquier otro nombre (también rutas con `..`), duplicados, cifrado, tamaños
 excesivos, huellas que no coinciden y pesos `safetensors` con desplazamientos solapados, con
 huecos o fuera de rango. Los pesos se leen sin pickle (lector propio de safetensors).

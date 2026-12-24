@@ -87,6 +87,9 @@ struct FlowDef {
     int fillBars;                           // compases sin voz detrás del estribillo (interludio del género)
 };
 const FlowDef& flowDef(Genre g);
+// El género, cantado por quien lo canta: sílabas por segundo, manera de decir, saltos y adornos se acercan a lo que se le ha medido a esa
+// voz, tanto más cuanto más se le ha oído. Sin perfil es el género tal cual.
+FlowDef flowFor(const SongRequest& r);
 // Cómo se dice una parte con esta petición.
 Delivery deliveryOf(const SongRequest& r, const FlowDef& f, SectionKind k, Delivery asked);
 // Un pulso cuenta como parte fuerte si es negra o uno de los acentos propios del género.
@@ -207,7 +210,7 @@ double hookScore(const std::vector<Slot>& slots, const std::vector<int>& pitches
 // Lo que hace falta para escribir una línea, sacado de la canción (vale también para una abierta de un proyecto).
 struct Stage {
     const Song& s;
-    const FlowDef& f;
+    const FlowDef f;
     Harmony h;
     int bar = 3840;                    // pulsos por compás
     explicit Stage(const Song& song);

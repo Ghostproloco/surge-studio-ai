@@ -36,7 +36,7 @@ SongSeeds SongSeeds::from(uint32_t seed) {
 
 bool SongRequest::operator==(const SongRequest& o) const {
     return lyrics == o.lyrics && beat == o.beat && accent == o.accent && verse == o.verse && chorus == o.chorus && voice.low == o.voice.low && voice.mid == o.voice.mid &&
-           voice.high == o.voice.high && seeds == o.seeds && transpose == o.transpose && pace == o.pace && doubles == o.doubles && harmonies == o.harmonies && adlibs == o.adlibs &&
+           voice.high == o.voice.high && singer == o.singer && ownWay == o.ownWay && seeds == o.seeds && transpose == o.transpose && pace == o.pace && doubles == o.doubles && harmonies == o.harmonies && adlibs == o.adlibs &&
            tune == o.tune && repeatChorus == o.repeatChorus;
 }
 
@@ -122,6 +122,10 @@ const std::vector<Phrase>& phrases() {
         for (const char* w : {"con acento latino", "acento latino", "acento mexicano", "acento colombiano", "acento argentino", "acento caribeno", "acento puertorriqueno", "acento dominicano",
                               "acento venezolano", "acento chileno", "acento peruano"})
             v.push_back({w, "Acento: latino", [](SongRequest& r) { r.accent = Accent::Latin; }});
+        for (const char* w : {"a su manera", "a su manera de cantar", "con su manera de cantar", "con su manera", "como canta el", "como canta ella", "con su flow", "con su estilo de cantar"})
+            v.push_back({w, "Voz: a su manera", [](SongRequest& r) { r.ownWay = true; }});
+        for (const char* w : {"sin su manera de cantar", "sin su manera", "con la manera del estilo", "a la manera del estilo"})
+            v.push_back({w, "Voz: con la manera del estilo", [](SongRequest& r) { r.ownWay = false; }});
         // Quién canta. Vale mientras no se elija una voz entrenada, que trae su propio registro.
         const auto singer = [&](std::initializer_list<const char*> how, const char* said, void (*set)(SongRequest&)) {
             for (const char* w : how) v.push_back({w, said, set}), v.push_back({std::string("con ") + w, said, set});

@@ -163,7 +163,7 @@ class Herramientas:
         on_event({"event": "progress", "stage": "Guardando", "value": 0.5})
         with open(req["output"], "w") as f:
             json.dump(req, f)
-        return {"output": req["output"], "pth": "", "index": "", "epochs": 2}
+        return {"output": req["output"], "pth": "", "index": "", "epochs": 2, "manner": ["Afinación: natural."]}
 
 
 def huella(path):
@@ -1146,6 +1146,59 @@ class DeAntesTest(Base):
         r = self.corre(self.pide(("ana",), minutes=0.6, epochs=4))
         self.assertEqual((r["status"], set(r["by_source"]) - {"ana"}), ("done", set()))
         self.assertGreater(r["voice_seconds"], 20)
+
+    def test_se_puede_volver_a_la_que_estaba_a_medias(self):
+        """Se pide empezar otra vez, se pausa al ver lo que tarda y se cambia de idea: lo de antes sigue entero y se acaba donde iba."""
+        dados = self.a_medias(("ana con musica",))
+        self.vieja()
+
+        def aviso(ev):
+            if ev["event"] == "auto" and ev["phase"] == "analyze":
+                open(self.pausa, "w").close()
+
+        una = lambda **kw: self.pide(("ana con musica",), minutes=0.6, epochs=4, **kw)
+        self.assertEqual(self.corre(una(restart=True), self.bueno(aviso))["status"], "paused")
+        self.assertTrue(self.estado()["restart"])
+        r = self.corre(una(restart=False), self.bueno())
+        self.assertEqual((r["status"], self.estado()["restart"], sum(self.cuenta_bloques.values())), ("done", False, 0))
+        self.assertEqual((dados + self.h.cuenta["pasos"]) % 4, 0)
+        self.assertLess(self.h.cuenta["pasos"], 2 * dados)
+
+    def test_aprender_como_canta_sin_entrenar_otra_vez(self):
+        """Una voz terminada antes de que se mirara como canta: se mide en sus frases y se guarda con ella. Ni se limpia ni se entrena nada."""
+        voz = dict(output=os.path.join(self.t.name, "Con manera.surgevoice"))
+        self.corre(self.corta(**voz))
+        self.vieja()
+        e = self.estado()
+        v = autovoice.AutoVoice(self.corta(**voz), Herramientas())
+        v.s = e
+        e["export"]["key"] = v._export_key(voz["output"], ())  # como la guardaba la 1.15
+        del e["export"]["result"]["manner"]
+        with open(os.path.join(self.d, "auto.json"), "w") as f:
+            json.dump(e, f)
+        # Ni siquiera hacen falta los audios originales, y lo demas se queda como estaba.
+        r = self.corre(dict(self.corta(only="manner", **voz), sources=[]), self.bueno())
+        self.assertEqual((r["status"], r["manner"], sum(self.cuenta_bloques.values()), self.h.cuenta["pasos"], self.h.cuenta["exportar"]), ("done", ["Afinación: natural."], 0, 0, 1))
+        self.assertTrue(os.path.isfile(r["previous"] or ""), "la de antes se guarda")
+        ahora = self.estado()
+        self.assertEqual([(s["id"], s.get("clean"), s.get("with"), s["state"]) for s in ahora["sources"]], [(s["id"], s.get("clean"), s.get("with"), s["state"]) for s in e["sources"]])
+        self.assertEqual((ahora["trained"], r["tips"]), (e["trained"], []))
+        # Lo demas sigue pendiente: si luego se quiere mejorar con la limpieza nueva, se hace entera.
+        r = self.corre(self.corta(**voz), self.bueno())
+        self.assertGreater(self.h.cuenta["pasos"], 0)
+        # Si ya no estan los archivos con los que se entreno, la voz guardada vale como esta y no se empieza de cero.
+        self.corre(self.corta(**voz), self.bueno())
+        self.assertEqual((self.h.cuenta["pasos"], self.h.cuenta["exportar"]), (0, 0))
+        e = self.estado()
+        v.s = e
+        e["export"]["key"] = v._export_key(voz["output"], ())
+        with open(os.path.join(self.d, "auto.json"), "w") as f:
+            json.dump(e, f)
+        shutil.rmtree(os.path.join(self.d, "checkpoints"))
+        r = self.corre(self.corta(**voz), self.bueno())
+        self.assertEqual((r["status"], self.h.cuenta["pasos"], self.h.cuenta["exportar"]), ("done", 0, 0))
+        with self.assertRaisesRegex(autovoice.UserError, "ya no están"):
+            self.corre(self.corta(only="manner", **voz), self.bueno())
 
     def test_seguir_una_a_medias_no_reserva_sitio_para_descargar(self):
         self.a_medias(("ana con musica",))

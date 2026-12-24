@@ -246,3 +246,11 @@
 171. La limpieza nueva de la voz (dos redes) no se ha probado con ninguna tarjeta gráfica ni en un Windows real: solo con el procesador de un Linux de cuatro núcleos, donde cada red tarda unas dos veces lo que dura el audio. En un ordenador sin tarjeta, una canción puede llevar más de diez minutos; la ligera sigue disponible.
 172. La mejora de la limpieza está medida con seis canciones hechas a propósito (voz seca conocida, con reverb, eco, dobles, máster y compresión), no con discos comerciales. Dos voces principales cantando a la vez en el centro no las separa ninguna de las dos.
 173. En canciones, los grupos de frases que no caben en la lista van con el que más se les parece. Si quitas una colaboración, alguna frase suelta suya puede quedarse dentro, o alguna tuya fuera.
+
+## Cantar a su manera (1.16.0-alpha.1)
+174. Cómo canta la persona está medido con cinco cantantes de escuela, en inglés e italiano, y con habla en español. Con cantantes de trap, reggaetón o rap de verdad, o con Auto-Tune puesto en las canciones, no se
+     ha comprobado. Tampoco lo ha juzgado nadie de oído.
+175. Copia la manera, no distingue a una persona de otra que cante parecido. Si canta recto, en pop y balada casi no se nota; en trap y reggaetón, sí.
+176. Si las canciones con las que se entrenó llevan mucha reverb, los finales que caen y lo que tarda en coger las notas salen más flojos de lo que son.
+177. El vibrato tiene un tope por género: el de quien canta baladas, en un trap va más recogido. No se copia desafinar mucho ni ir muy por detrás del pulso.
+178. Con menos de un minuto cantado pesa más la manera del estilo que la suya. De quien solo rapea no se sabe cómo canta: se usan su altura, su velocidad y cómo mueve la voz al hablar.

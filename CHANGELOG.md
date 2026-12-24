@@ -1,6 +1,20 @@
 # Cambios
 
-## 1.15.0-alpha.1 (en desarrollo)
+## 1.16.0-alpha.1 (en desarrollo)
+Canta como la persona.
+
+### La voz
+- **SURGE aprende cómo canta la persona de la voz.** Al entrenarla mira en sus frases el vibrato, cómo pasa de una nota a otra, cómo coge las notas y las suelta, lo afinada que va, la fuerza de cada sílaba, a
+  qué velocidad canta o rapea y por dónde se mueve su voz. Lo guarda con ella y te lo cuenta en palabras. Son medidas: no guarda ninguna melodía suya.
+- **Al hacerle una canción, la canta a su manera.** La melodía se escribe donde esa persona canta cómoda y a su velocidad, y cada nota larga, cada paso y cada final copian los suyos. Medido con cinco cantantes
+  y canciones que no se habían usado: en trap mejora siempre, y con voces con vibrato su tono se queda a menos de la mitad de distancia del de verdad. En pop y balada, si canta recto, casi no se nota.
+- Se elige en «Cómo canta», «Manera»: la suya o la del estilo. También con palabras: «a su manera», «sin su manera de cantar». Si eliges tú el autotune, manda lo que elijas.
+- **Las voces que ya tenías también pueden aprenderlo**, sin entrenarlas otra vez ni tener los audios: abre su entrenamiento y pulsa «Que cante a su manera», o «Mirar cómo canta» en la canción.
+- Una canción ya hecha conserva su melodía. Para que la cante con lo que la voz sabe ahora, «Otra versión», «Las mismas notas, cantadas otra vez».
+- Si pides empezar otra vez un entrenamiento y cambias de idea antes de que entrene, puedes volver al que estaba a medias.
+- Arreglado: al cambiar de voz mientras se miraban unos enlaces pegados, podían acabar en la otra voz.
+
+## 1.15.0-alpha.1 – 24-12-2026 (instalador de prueba)
 La voz entrenada, mucho más limpia.
 
 ### La voz

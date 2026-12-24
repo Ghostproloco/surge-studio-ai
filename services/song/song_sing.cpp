@@ -38,6 +38,7 @@ std::string printOf(const Song& s, const std::string& id) {
     text(accentKey(s.request.accent));
     for (float v : {s.style.glide, s.style.vibrato, s.style.tune, s.style.energy, s.style.breath, s.style.loose}) add(std::lround(v * 100.0f));
     if (const int take = takeOf(s, id)) add(-take);
+    if (!s.request.ownWay) text("como el estilo");
     for (const VoicePart& p : s.parts)
         for (const SungLine& l : p.lines) {
             if (l.id != id) continue;
@@ -158,7 +159,7 @@ Space spaceOf(Genre g) {
 }  // namespace
 
 bool sungAlike(const Song& a, const std::string& lineA, const Song& b, const std::string& lineB, int& shift) {
-    if (a.bpm != b.bpm || !(a.style == b.style) || a.request.accent != b.request.accent || takeOf(a, lineA) != takeOf(b, lineB)) return false;
+    if (a.bpm != b.bpm || !(a.style == b.style) || a.request.accent != b.request.accent || a.request.ownWay != b.request.ownWay || takeOf(a, lineA) != takeOf(b, lineB)) return false;
     const auto voices = [](const Song& s, const std::string& id) {
         std::vector<std::pair<std::string, const SungLine*>> v;
         for (const VoicePart& p : s.parts)
@@ -359,6 +360,11 @@ bool makeSingJob(const Song& s, const voice::VoiceCard& voice, const SingOptions
          {"style", {{"glide", r3(s.style.glide)}, {"vibrato", r3(s.style.vibrato)}, {"tune", r3(s.style.tune)}, {"energy", r3(s.style.energy)}, {"breath", r3(s.style.breath)}, {"loose", r3(s.style.loose)}}},
          {"parts", std::move(parts)}};
     if (const voice::VoiceRange range = voice.range(); range.known()) j["voice_range"] = voice::rangeToJson(range);
+    // Cómo canta ella, para que quien canta lo haga a su manera. Lo que se ha pedido con palabras o botones manda sobre eso.
+    if (json m = voice.manner(); m.is_object() && s.request.ownWay) {
+        j["manner"] = std::move(m);
+        j["asked"] = s.request.tune >= 0 ? json::array({"tune"}) : json::array();
+    }
     return true;
 }
 

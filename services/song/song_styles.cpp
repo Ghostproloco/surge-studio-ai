@@ -65,6 +65,38 @@ const FlowDef& flowDef(Genre g) {
     return defs()[10];
 }
 
+FlowDef flowFor(const SongRequest& r) {
+    FlowDef f = flowDef(r.beat.genre);
+    const voice::SingerHabits& s = r.singer;
+    if (!s.known()) return f;
+    // Cómo lo dice: a quien solo se le ha oído rapear no se le pone a cantar el verso, ni al revés.
+    if (s.seconds >= 40) {
+        if (s.spoken >= 0.75) {
+            if (f.verse == Melodic) f.verse = Spoken;
+            if (f.chorus == Sung && f.verse != Sung) f.chorus = Melodic;
+        } else if (s.spoken <= 0.15 && f.verse == Spoken) f.verse = Melodic;
+    }
+    // Lo deprisa que va, con esa manera de decir. Sin salirse mucho del género.
+    const auto pace = [&](Delivery d) -> const voice::SingerHabits::Pace& { return d == Spoken ? s.rap : d == Melodic ? s.melodic : s.sung; };
+    const auto toward = [](float rule, double own, double seen, double half, double least, double most) {
+        if (own <= 0 || seen <= 0) return rule;
+        const double w = seen / (seen + half);
+        return float(std::clamp(double(rule) + w * (own - double(rule)), least * double(rule), most * double(rule)));
+    };
+    const voice::SingerHabits::Pace &v = pace(f.verse), &c = pace(f.chorus);
+    f.rateVerse = toward(f.rateVerse, v.rate, v.n, 40, 0.75, 1.30);
+    f.rateChorus = toward(f.rateChorus, c.rate, c.n, 40, 0.75, 1.30);
+    f.rateMax = std::max(toward(f.rateMax, 1.2 * v.fast, v.n, 40, 0.75, 1.25), 1.25f * std::max(f.rateVerse, f.rateChorus));
+    // Lo que se mueve su melodía. Pesa la mitad como mucho: es lo que canta, no siempre lo que compone.
+    if (s.moves > 0) {
+        const double w = 0.5 * s.moves / (s.moves + 60.0);
+        f.repeat = float(std::clamp(double(f.repeat) + w * 1.6 * (s.same - 0.38), 0.05, 1.0));
+        f.leap = float(std::clamp(double(f.leap) + w * 1.6 * (s.wide - 0.19), 0.10, 0.75));
+        f.melisma = float(std::clamp(double(f.melisma) + 2 * w * (s.melisma - double(f.melisma)), 0.0, 0.7));
+    }
+    return f;
+}
+
 Delivery deliveryOf(const SongRequest& r, const FlowDef& f, SectionKind k, Delivery asked) {
     if (asked != Delivery::Auto) return asked;
     const bool chorus = k == SectionKind::Chorus || k == SectionKind::PreChorus || k == SectionKind::Outro;

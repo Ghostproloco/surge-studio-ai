@@ -154,13 +154,15 @@ void App::linksLook(LinksUi& lk) {
                                         },
                                         &job.cancel, 0);
         job.progress.store(1.0);
-        return [this, self, r, batch]() {
+        return [this, self, r, batch, inbox]() {
+            if (self->inbox != inbox) return;   // se ha cambiado de voz mientras tanto
             linksTick(*self);  // lo último que haya llegado, antes de cerrar la tanda
             --self->looking;
             self->list.finishLook(batch, r.error, r.cancelled);
             if (!r.ok && !r.cancelled) self->error = r.error;
         };
-    }, [self, batch](const std::string& why) {
+    }, [self, batch, inbox](const std::string& why) {
+        if (self->inbox != inbox) return;
         self->looking = std::max(0, self->looking - 1);
         self->list.finishLook(batch, why, false);
         self->error = why;

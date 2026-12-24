@@ -175,6 +175,9 @@ pero las pruebas deben hacerse sobre copias.
 9. **La limpieza nueva** (1.15): con canciones, pregunta si bajar la mejor (1,8 GB) o la ligera. Elige la mejor y anota cuánto tarda en bajar y en limpiar cada canción, y la tarjeta
    que tienes. En «Limpiando la voz» no puede salir que falta memoria; si sale, sigue con el procesador y lo dice. En «Motor», «Limpiar canciones» cambia de una a otra.
 10. Una voz terminada con la 1.14 y «Añadir audio y mejorarla» (1.15): vuelve a limpiar las canciones, guarda la voz de antes y hace la nueva. Escucha las dos.
+11. **Que cante a su manera** (1.16): en una voz terminada antes, «Que cante a su manera». Anota lo que tarda y si lo que dice de cómo canta es verdad. Después haz la misma canción dos veces con esa voz, con
+    «Manera: La suya» y «La del estilo», y di cuál se parece más a la persona. Prueba un trap y una balada.
+12. Con un entrenamiento a medias, marca empezar otra vez y pausa enseguida (1.16): tiene que dejarte volver al de antes, por la vuelta por la que iba.
 
 ### Audio desde enlaces (1.10)
 

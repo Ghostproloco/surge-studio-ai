@@ -34,7 +34,7 @@ import time
 
 import numpy as np
 
-from . import clean, pick
+from . import clean, manner, pick
 from .autobase import (card_failed, EngineError, Need, Paused, Stop, UserError, check_consent, clock, consent_for_model, eta_text, file_name, free_path, human_time,
                        key_of, minutes_text, no_memory, now_iso, only_one, read_json, replace, write_json)
 from .wavstream import WavError, WavReader, WavWriter, wav_info
@@ -191,7 +191,9 @@ class AutoVoice:
                 s.setdefault("clean", old.get("clean", 1))
                 s.setdefault("with", "htdemucs")
         # «Empezar otra vez» vale hasta que se prepara lo nuevo: entre medias puede haber una pregunta, una pausa o un cierre.
-        again = not old.get("trained") and bool(old.get("restart") or self.req.get("restart") and self.req.get("stop_after") != "analyze")
+        # Un «no» dicho a tiempo, con lo de antes aun entero, lo deja como estaba.
+        said = None if self.req.get("stop_after") == "analyze" else self.req.get("restart")
+        again = not old.get("trained") and bool(old.get("restart") if said is None else said)
         if (old.get("speaker") or {}).get("refs"):
             self._place(old["speaker"]["refs"])
         used, errors = {s["n"] for s in known.values()}, {s["n"]: s.get("error") for s in known.values()}
@@ -233,6 +235,17 @@ class AutoVoice:
             self._answer_speaker(ans["speaker"])
         self._see_what_is_new(errors)
 
+    def _learn(self):
+        """A una voz ya terminada se le mira como canta, en las frases con las que se entreno, y se guarda con ella. No hacen falta los audios
+        originales ni entrenar otra vez, y lo demas se queda como estaba."""
+        self.s = read_json(self.path) or {}
+        if self.s.get("format") != FORMAT or not self.s.get("trained") or not self._has_files():
+            raise UserError("Para mirar cómo canta hacen falta los archivos con los que se entrenó, y ya no están. Pulsa «Añadir audio y mejorarla».")
+        self.s["consent"] = self.consent
+        if self.s["consents"][-1:] != [self.consent]:
+            self.s["consents"].append(self.consent)
+        self._ready = True
+
     def _look_half_done(self, old):
         """Un entrenamiento a medias se acaba con las frases con las que empezo. Cambiarlas (un audio mas, otra calidad) obliga a
         tirar horas de trabajo y empezar de cero, y eso solo lo decide la persona («restart»). Lo nuevo entra al mejorar la voz."""
@@ -271,7 +284,7 @@ class AutoVoice:
         less = bool(trained) and not trained["epochs"] and QUALITIES[self.quality]["minutes"] < QUALITIES[(self.s["dataset"] or {}).get("quality") or self.quality]["minutes"]
         self._ready = bool(trained) and not deaf and not any(s.get("owed") for s in srcs) and self._made_of() == {k: trained[k] for k in ("audios", "how", "speaker")} \
             and self.goal() <= trained["goal"] and (less or self.epochs() <= trained["epochs"]) \
-            and (self._exported() or all(os.path.isfile(os.path.join(self.dir, *f)) for f in TRAINED_FILES))
+            and (self._exported() or self._has_files())
         if self._ready:
             for s in srcs:
                 if not s.get("plan"):  # entonces tampoco se pudo usar
@@ -558,11 +571,13 @@ class AutoVoice:
     def run(self):
         os.makedirs(self.work, exist_ok=True)
         with only_one(self.sub("en_uso.lock")):
-            self._merge()
+            learn = self.req.get("only") == "manner"
+            self._learn() if learn else self._merge()
             self.stop = Stop(self.req.get("pause_file"), self.req.get("cancel_file"), self._cancelled)
             self._sweep()
             try:
-                self._recover_all()
+                if not learn:
+                    self._recover_all()
                 self.save()
                 return self._go()
             except Paused:
@@ -814,6 +829,7 @@ class AutoVoice:
             raise UserError(rep["problem"])
         env, clip = rep.pop("env"), rep.pop("clip")
         self._levels(s, env, clip)
+        self._beats(s, rep)
         plan, notes = clean.make_plan(rep, separator=can, separate_below=self._noise_limit(), **o)
         s.update(report=rep, plan=plan, notes=notes, done={}, state="ready", blind=o["music"] != "no" and not can)
         s["blocks"] = [[round(a, 3), round(b, 3)] for a, b in clean.plan_blocks(env, src.seconds)]
@@ -823,6 +839,22 @@ class AutoVoice:
         s["key"] = key_of(CLEAN_VERSION, s["mark"], plan, s["blocks"], s["sep"], rep["use_channels"], rep["level_db"], *best)
         s["clean"], s["with"] = CLEAN_VERSION, self.s["separator"]
         self._recover(s)
+
+    def _beats(self, s, rep):
+        """Golpes de la musica cada 10 ms, si es una cancion: con ellos se sabe si canta por delante o por detras del pulso."""
+        path = self.sub("niveles", "%03d_golpes.npy" % s["n"])
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        if not rep.get("music"):
+            return
+        src, out = clean.Source(s["path"]), []
+        try:
+            for a in range(0, int(src.seconds), 30):
+                self.stop.check()
+                out.append(pick.to16k(src.read(src.grid(a), 30 * src.sr).mean(axis=0), src.sr))
+        finally:
+            src.close()
+        np.save(path, manner.hits(np.concatenate(out)))
 
     def _noise_limit(self):
         """Separar la voz quita el ruido mejor que el reductor, pero cuesta mucho mas. Con una GPU sale a cuenta
@@ -1251,7 +1283,7 @@ class AutoVoice:
         levels = {}
         for p in sel:
             levels.setdefault(p["src"], []).append(p["level_db"])
-        files, w, cur = [], None, None
+        files, w, cur, spots = [], None, None, []
         try:
             for k, p in enumerate(sel):
                 self.stop.check()
@@ -1261,12 +1293,14 @@ class AutoVoice:
                         w.close()
                     files.append(self.sub("elegidas", "voz_%03d.wav" % (len(files) + 1)))
                     w, cur = WavWriter(files[-1], sr), p["src"]
+                spots.append([len(files) - 1, round(w.frames / sr, 3), p["src"], p["start"], round(len(x) / sr, 3)])
                 w.write(pick.fade(x * pick.level_gain(p, float(np.median(levels[cur])), float(np.abs(x).max())), sr))
                 w.write(np.zeros(int(pick.SILENCE * sr), np.float32))
                 self.tell(0.3 + 0.7 * (k + 1) / len(sel), "Juntando las frases elegidas.")
         finally:
             if w:
                 w.close()
+        write_json(self.sub("elegidas", "mapa.json"), spots)  # de que cancion y de que segundo salio cada frase
         return files
 
     # -------------------------------------------------------------- dataset
@@ -1380,6 +1414,8 @@ class AutoVoice:
         if self._late:
             return ["%s en esta voz porque ya se estaba entrenando. Para usarlo%s, pulsa «Añadir audio y mejorarla»."
                     % (("«%s» no ha entrado" % self._late[0], "") if len(self._late) == 1 else ("%d audios no han entrado" % len(self._late), "s"))]
+        if self.req.get("only"):
+            return []
         best, more = self.quality == "best", any(s.get("mine", 1.0) >= 0.1 for s, _ in self._order())
         if self._ready:
             if [self.goal(), self.epochs()] != [before["goal"], before["epochs"]]:
@@ -1410,20 +1446,25 @@ class AutoVoice:
                 return out
             k += 1
 
-    def _export_key(self, out):
-        return key_of(self.s["dataset"]["key"], self.s["train"].get("epochs"), self.s["train"].get("global_step"), out, self.name, self.consent)
+    def _export_key(self, out, inside=("manner",)):
+        """inside: lo que se guarda con la voz ademas de ella. Hasta la 1.15, nada."""
+        return key_of(self.s["dataset"]["key"], self.s["train"].get("epochs"), self.s["train"].get("global_step"), out, self.name, self.consent, *inside)
 
-    def _exported(self):
-        """La voz ya esta guardada tal como se pide."""
+    def _exported(self, whole=False):
+        """La voz ya esta guardada tal como se pide. whole: y con todo lo que se le guarda ahora."""
         ex = self.s.get("export") or {}
         out = self._output(ex)
-        return ex.get("key") == self._export_key(out) and os.path.isfile(out)
+        keys = [self._export_key(out)] + ([] if whole else [self._export_key(out, ())])
+        return ex.get("key") in keys and os.path.isfile(out)
+
+    def _has_files(self):
+        return all(os.path.isfile(os.path.join(self.dir, *f)) for f in TRAINED_FILES)
 
     def _export(self):
         ex = self.s.get("export") or {}
         out = self._output(ex)
         key = self._export_key(out)
-        if self._exported():
+        if self._exported(whole=True) or self._exported() and not self._has_files():
             return ex["result"]
         self.tell(0.0, "Guardando la voz.", force=True)
         os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -1479,6 +1520,7 @@ class AutoVoice:
         view = tr.get("view") or {}
         return {"status": "done", "output": out["output"], "previous": kept, "pth": out.get("pth"), "index": out.get("index"), "epochs": out.get("epochs"),
                 "best_epoch": out.get("best_epoch"), "stopped_early": bool(tr.get("stopped")), "range": out.get("range"),
+                **({"manner": out["manner"]} if "manner" in out else {}),
                 "preview": view.get("preview"), "preview_real": view.get("preview_real"),
                 "voice_seconds": sel["seconds"], "phrases": sel["phrases"], "by_source": {ids[n]: v for n, v in sel["by"].items() if n in ids}, "left_out": sel["left_out"], "clean_files": sel["files"],
                 "sources": [self._source_view(s) for s in self.s["sources"]], "tips": tips,

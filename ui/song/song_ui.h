@@ -34,6 +34,7 @@ struct SongUi {
         int pace = -2;                   // -1 suelta, 0 normal, 1 apretada
         int transpose = 0;               // semitonos
         int who = -1;                    // de quién es la voz, si la canta la persona: su sitio en song::singers()
+        int way = -1;                    // 0 con la manera del estilo, 1 con la suya
         bool operator==(const Choices&) const = default;
     } pick;
     song::SongRequest said;              // lo que decía la frase la última vez: si cambia, manda sobre el botón
@@ -160,6 +161,8 @@ void changeLyrics(App& app, const std::string& lyrics);
 void rewrite(App& app, int source, const std::string& text);
 // El verso de esa línea de la letra que está por cambiar, o nullptr.
 const SongUi::Rewrite* rewritten(const SongUi& sg, int source);
+// La petición, con lo que se sabe ahora de cómo canta la voz elegida. 'other': y con su registro, aunque se hubiera escrito para otra.
+void forSinger(App& app, song::SongRequest& r, bool other);
 // Cambia la canción que hay por otra petición. 'label' es el nombre del paso de deshacer.
 void change(App& app, const song::SongRequest& r, const std::string& label, bool thenSing);
 void changePhrase(App& app, const std::string& text);
@@ -171,6 +174,8 @@ void changeMusic(App& app, const beat::BeatRequest& music);
 void sing(App& app, std::vector<std::string> lines = {});
 // Otra toma de una línea, u otra melodía para ella.
 void again(App& app, const std::string& line, bool melody);
+// Otra toma de la canción entera, con la voz elegida: por si se ha entrenado mejor, o ha aprendido cómo canta la persona, después de cantarla.
+void againAll(App& app);
 // Suena desde un poco antes de ese verso.
 void hear(App& app, const std::string& line);
 // Pone la pista con la melodía de los coros, callada: en las canciones de antes no está, y se puede haber quitado.
