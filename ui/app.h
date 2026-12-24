@@ -555,6 +555,9 @@ public:
         std::shared_ptr<VoiceProgress> prog;
         std::shared_ptr<std::atomic<bool>> cancel;
         bool confirmInstall = false, confirmUninstall = false;
+        bool wantInstall = false;   // se ha pedido desde otra pestaña: en cuanto se sepa si hay Python, se enseña qué se baja
+        bool flavorChosen = false;  // ya se ha decidido si el de la tarjeta o el del procesador
+        std::string afterInstall;   // pestaña a la que volver al acabar
         std::string installError;
         // Biblioteca: una ficha por voz (de quien es, permiso, registro y lo que ha leido el motor).
         std::vector<voice::VoiceCard> voices;
@@ -563,10 +566,12 @@ public:
         std::set<std::string> inspecting;
         struct RightsForm {
             bool open = false, confirmed = false, thenConvert = false;
-            std::string path, document, error;
+            std::string path, document, message, error;   // el permiso: un archivo, o el mensaje pegado
+            bool fresh = false;                          // cambiar el que ya hay por un mensaje
             int basis = -1;  // 0 mi voz, 1 permiso por escrito, 2 licencia abierta
             char owner[96] = "", note[200] = "";
         } rights;
+        std::vector<std::string> rightsNext;   // voces que esperan su turno para esa ventana
         std::string forget;  // voz que se quiere quitar de la biblioteca (pide confirmacion)
         voice::ConvertParams params;
         int scope = 0;       // 0 = el clip elegido, 1 = la pista entera
@@ -678,6 +683,8 @@ public:
         voice::Training cur;     // carpeta del entrenamiento, desde que se empieza
         bool hasCur = false;
         std::string document;    // permiso elegido que aún no se ha copiado
+        std::string message;     // o el mensaje donde lo da, pegado
+        std::string before;      // el que ya estaba guardado, por si al final se deja ese
         std::map<std::string, std::pair<AudioBufferPtr, std::pair<int64_t, int64_t>>> clips;  // clips aún sin escribir: audio, principio y largo
         std::vector<voice::AutoQuality> times = voice::autoQualities();
         Run run = Run::None, next = Run::None;  // next: lo que toca cuando acaben de bajar los vídeos
@@ -697,6 +704,8 @@ public:
         std::shared_ptr<std::atomic<bool>> stop, alive;
     } va_;
     bool voiceTrainingNow() const { return vt_.busy == "train" || va_.run != VoiceAuto::Run::None; }
+    bool voiceEngineMissing() const { return !vl_.installing && (!vl_.install.installed || vl_.install.outdated); }
+    void voiceAskInstall(const char* after);           // instalar el motor desde cualquier pestaña, y volver a ella
     std::string voiceAutoBlocked() const;               // por qué no se puede empezar ahora, o vacío
     void voiceAutoNew();
     void voiceAutoOpen(const std::string& dirUtf8);

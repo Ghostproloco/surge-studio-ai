@@ -34,9 +34,16 @@ Tus instrumentales, con sonido de producción.
 
 ### Instalar los motores en Windows
 - **Ya no hace falta instalar Python**: si en tu PC no hay uno que sirva, SURGE trae el suyo (15 MB, el oficial) a su carpeta, sin tocar Windows. Vale para las voces, la IA de música y los enlaces.
+- **Arreglado: en Windows, los audios de enlaces se quedaban parados al 100 %**. La canción bajaba entera y no pasaba de ahí; a los cuatro minutos decía «La web tarda demasiado en contestar». No era la web: un hilo que esperaba leyendo dejaba bloqueado al que tenía que abrirla.
+- **Dice lo que está haciendo de verdad**: con la canción ya bajada pone «Abriendo el audio», y no que la web no contesta.
+- **El botón de instalar, donde hace falta**: en «Entrenar» y en «Convertir», si falta el motor de voz el botón grande es «Instalar el motor de voz», y al acabar vuelves a donde estabas. Antes solo ponía que faltaba.
+- **Si tienes una NVIDIA que sirva, se elige sola**: venía marcado el procesador, que tarda horas en lo que la tarjeta hace en minutos.
+- **Dice que las canciones normales valen**: la música se quita sola al entrenar, y ahora lo pone donde se añaden los audios.
+- **Cerrar SURGE mientras bajan los vídeos ya no pierde lo rellenado**: el nombre, el permiso, los audios bajados y los enlaces que faltaban siguen ahí al volver.
 - **Avisa antes de bajar gigas** si a tu Windows le faltan las librerías de Visual C++ de Microsoft, con el botón para ponerlas.
 
 ### Voces
+- **El permiso de otra persona se puede pegar**: el mensaje o el correo donde te lo da, sin buscar un archivo; una captura o un PDF siguen valiendo. Sigue pidiendo su nombre y confirmar que es cierto, una sola vez por voz.
 - **Suelta una voz entrenada (.pth) en cualquier parte de la ventana** y se guarda en «Mis voces» con su índice.
 
 ## 1.13.0-alpha.1 – 23-12-2026 (desarrollo hacia la 2.0)

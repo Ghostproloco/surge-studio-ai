@@ -21,7 +21,7 @@ struct VoiceRights {
     std::string document;  // permiso guardado junto a la voz (nombre de archivo)
     std::string note;      // para qué se dio el permiso, si se quiere apuntar
     bool confirmed = false;
-    // Falta algo para poder usarla: "" = todo en orden. Una voz ajena necesita nombre y documento.
+    // Falta algo para poder usarla: "" = todo en orden. Una voz ajena necesita nombre y el permiso: un documento, o el mensaje donde lo da.
     std::string missing() const;
     bool complete() const { return missing().empty(); }
 };
@@ -29,7 +29,9 @@ nlohmann::json rightsToJson(const VoiceRights& r);
 VoiceRights rightsFromJson(const nlohmann::json& j);
 // Declaracion guardada dentro de un .surgevoice (formato nuevo o el de las versiones anteriores).
 VoiceRights rightsFromConsent(const nlohmann::json& consent);
-// "Tu voz", "Con permiso de Ana", "Licencia abierta", "Falta el permiso".
+// Lo que falta, con el permiso a medio pegar: un mensaje demasiado corto no es lo mismo que ninguno. 'missing' es lo que ha dicho missing().
+std::string permissionHint(const std::string& missing, const std::string& pasted);
+// "Tu voz", "Con permiso de Ana", "Licencia abierta", "Falta el permiso", "Falta decir de quién es".
 std::string rightsLabel(const VoiceRights& r);
 
 // Tramo en el que canta o habla una voz, en Hz (5 %, mitad y 95 % de lo que suena).
@@ -74,5 +76,10 @@ std::vector<VoiceCard> listVoices(const fs::path& dir);
 bool addVoice(const fs::path& model, const fs::path& dir, fs::path& out, std::string& error);
 // Copia el documento del permiso junto al modelo y lo apunta en la ficha (sin guardarla).
 bool attachDocument(VoiceCard& c, const fs::path& document, std::string& error);
+// Lo mismo cuando el permiso llego en un mensaje o un correo: se pega tal cual y se guarda en un .txt junto al modelo, con la fecha.
+bool attachMessage(VoiceCard& c, const std::string& message, std::string& error);
+// Es un mensaje, y no un "vale" suelto. Solo cuentan las letras de lo que dice: ni la cabecera que pone WhatsApp al copiar, ni enlaces, ni emojis.
+bool messageEnough(const std::string& message);
+bool writePermission(const fs::path& to, const std::string& message, std::string& error);
 
 }  // namespace surge::voice

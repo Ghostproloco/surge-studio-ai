@@ -28,6 +28,7 @@ from scipy import signal
 
 from . import natural as nat
 from .audio_io import read_wav, write_wav_float
+from .autobase import replace
 from .pipeline import SR16, f0_to_coarse, resample
 
 SIL_DB = -42.0
@@ -232,7 +233,7 @@ def write_filelist(out_dir, sr_name, train, val, report):
     tmp = os.path.join(out_dir, "dataset.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=True, indent=1)
-    os.replace(tmp, os.path.join(out_dir, "dataset.json"))
+    replace(tmp, os.path.join(out_dir, "dataset.json"))
     return data
 
 

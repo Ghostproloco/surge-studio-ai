@@ -15,8 +15,8 @@ ofrece la función.
    `Documentos/SURGE STUDIO AI/Modelos de voz`. La app los lista y, al elegir uno, lo inspecciona
    (versión, frecuencia, entonación, compatibilidad del índice). El índice se propone solo si su
    nombre contiene el del modelo (o si es el único).
-3. Seleccionar un clip en la Playlist, ajustar parámetros, marcar **"Es mi voz o tengo permiso
-   de su dueño para usarla"** (por modelo y por sesión) y pulsar **Convertir clip**.
+3. Seleccionar un clip en la Playlist, ajustar parámetros y pulsar **Convertir el clip**. Si de esa voz
+   aún no se ha dicho de quién es, se pregunta ahí, una sola vez.
 4. Resultado: un WAV nuevo en `<proyecto>/Audio/Converted` (o `Proyectos/Conversiones` si el
    proyecto no está guardado) y **una pista nueva justo debajo** con el mismo inicio, ganancia,
    fundidos, efectos, envíos, salida y automatización de volumen que la original. La original
@@ -304,10 +304,10 @@ Pestaña **Entrenar** (la de siempre sigue en «Manual»). Orden `auto` del trab
 | Se añade audio que no sirve | La voz se queda como está y dice por qué no ha servido cada audio |
 
   Al sustituir una voz, la de antes se copia en la carpeta «anteriores» del entrenamiento.
-- **De quién es la voz** se dice antes de abrir ningún archivo. Si no es propia, se adjunta el permiso por escrito, que se copia junto a la voz. Sin permiso completo una voz no se puede usar en el programa.
+- **De quién es la voz** se dice antes de abrir ningún archivo. Si no es propia, se pega el mensaje donde lo da (1.14) o se adjunta (una captura, una foto, un PDF), y queda guardado junto a la voz. Sin permiso completo una voz no se puede usar en el programa.
 
 ## Ética y permisos
-Solo voces propias o con autorización expresa: la conversión exige marcar la casilla de
-permiso para cada modelo y el entrenamiento exige una declaración que queda guardada dentro
-del modelo exportado. No se implementan funciones para suplantar identidades ni evadir
+Solo voces propias o con autorización expresa. Cada voz guarda de quién es y, si es de otra persona,
+el permiso (el mensaje pegado o un archivo) y la confirmación. Se pregunta una vez por voz, y sin eso
+no se convierte ni canta. Lo declarado al entrenar va también dentro del modelo exportado. No se implementan funciones para suplantar identidades ni evadir
 sistemas de verificación. El audio y los modelos no salen del equipo.

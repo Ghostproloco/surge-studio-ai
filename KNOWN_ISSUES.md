@@ -71,7 +71,7 @@
 40. En Linux el PyTorch de PyPI trae las bibliotecas de CUDA: la instalación ocupa unos 6 GB.
 41. Modelos `.pth` de RVC v1/v2 y `.surgevoice` (desde la 0.6). `.onnx` todavía no.
 42. La conversión trabaja sobre el clip entero; no hay conversión en tiempo real mientras se graba.
-43. El permiso de uso de cada modelo se confirma en cada sesión (no se guarda).
+43. Resuelto en 1.10.0-alpha.1: el permiso de cada voz se guarda con ella y se pregunta una sola vez.
 44. Web: al pulsar "Empezar" en el primer arranque, la consola del navegador muestra "AudioContext is closed" (se reabre el audio con la frecuencia elegida). Pasa desde la 0.4 (comprobado también en la 0.5 publicada y en la 0.6); el audio funciona después. Sin corregir.
 
 ## Entrenamiento de voz (v0.6)

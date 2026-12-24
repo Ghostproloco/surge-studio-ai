@@ -124,7 +124,7 @@ def check_consent(c):
     out = {"basis": basis, "voice_owner": owner[:120], "confirmed": True, "date": date}
     doc = c.get("document")
     if basis == "written_permission" and not doc:
-        raise UserError("Falta el documento del permiso por escrito de %s. Añádelo (foto o PDF firmado)." % owner)
+        raise UserError("Falta el documento del permiso de %s. Pega el mensaje donde te lo da, o añade una captura, una foto o un PDF." % owner)
     if doc:
         doc = doc if isinstance(doc, dict) else {}
         path, sha = str(doc.get("path") or ""), str(doc.get("sha256") or "").lower()

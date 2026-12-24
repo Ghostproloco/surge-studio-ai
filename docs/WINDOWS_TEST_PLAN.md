@@ -165,6 +165,10 @@ pero las pruebas deben hacerse sobre copias.
 2. Entrena. Comprueba que dice cuánto falta, pausa, cierra el programa, ábrelo y pulsa «Seguir entrenando».
 3. Al acabar, «Oír la voz» y convierte una toma. Anota cuánto dijo que tardaba y cuánto tardó.
 4. Un audio con música y otro con dos personas hablando: debe quitar la música y preguntar quién es.
+5. Con la voz de otra persona que te haya dado permiso (1.14): «Tengo su permiso», pega su mensaje de WhatsApp o su correo y guarda. Cierra el programa y ábrelo: no lo
+   vuelve a preguntar, y al lado de la voz hay un archivo acabado en `.permiso.txt` con el mensaje entero y sus tildes.
+6. Sin el motor instalado (1.14): el botón grande es «Instalar el motor de voz». Con una NVIDIA de la GTX 16 en adelante tiene que venir marcada «GPU NVIDIA», y al acabar
+   se vuelve a «Entrenar».
 
 ### Audio desde enlaces (1.10)
 

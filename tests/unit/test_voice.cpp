@@ -461,11 +461,11 @@ TEST(voz_biblioteca_y_permiso) {
     CHECK(list.size() == 1 && list[0].name == "Ana ñ" && !list[0].surgevoice && list[0].bytes == 5);
     CHECK(pathToUtf8(pathFromUtf8(list[0].index).filename()) == "Ana ñ.index");
     voice::VoiceCard c = list[0];
-    CHECK(!c.rights.complete() && voice::rightsLabel(c.rights) == "Falta el permiso");
+    CHECK(!c.rights.complete() && voice::rightsLabel(c.rights) == "Falta decir de quién es");
     c.rights.basis = "written_permission";
     CHECK(c.rights.missing() == "Escribe de quién es la voz");
     c.rights.owner = "Ana";
-    CHECK(c.rights.missing() == "Adjunta el permiso por escrito");
+    CHECK(c.rights.missing() == "Pega o adjunta el permiso");
     CHECK(!voice::attachDocument(c, otra / "no existe.pdf", err));
     // La ventana del permiso ya ha apuntado la ruta del documento elegido: aun así hay que dejar una copia junto a la voz.
     c.rights.document = pathToUtf8(otra / "permiso firmado.PDF");
@@ -485,7 +485,7 @@ TEST(voz_biblioteca_y_permiso) {
     CHECK(back.registerName == "aguda" && !back.rangeFromModel() && voice::registerOf(back.range()) == "aguda");
     // El permiso viaja con la voz: si alguien borra el documento, deja de estar completo.
     fs::remove(dir / pathFromUtf8(back.rights.document));
-    CHECK(voice::loadCard(in).rights.missing() == "Adjunta el permiso por escrito");
+    CHECK(voice::loadCard(in).rights.missing() == "Pega o adjunta el permiso");
     // Si el archivo del modelo cambia, lo leido antes ya no vale; lo declarado por la persona se conserva.
     std::ofstream(in) << "otros pesos distintos";
     back = voice::loadCard(in);
@@ -494,6 +494,43 @@ TEST(voz_biblioteca_y_permiso) {
     std::ofstream(voice::cardFile(in)) << "{roto";
     CHECK(voice::loadCard(in).name == "Ana ñ" && !voice::loadCard(in).rights.complete());
     CHECK(voice::listVoices(dir / "no existe").empty());
+}
+
+// El permiso llegó en un mensaje: se pega tal cual y vale como documento.
+TEST(voz_permiso_pegado) {
+    fs::path dir = tempDir("voz_permiso_pegado");
+    std::ofstream(dir / "Ana ñ.pth") << "pesos";
+    voice::VoiceCard c = voice::loadCard(dir / "Ana ñ.pth");
+    c.rights.basis = "written_permission";
+    c.rights.owner = "Ana Núñez";
+    c.rights.confirmed = true;
+    std::string err;
+    for (const char* little : {"", "   \n ", "vale", "ok, úsala", "....................................", "[10:32, 12/3/2024] Ana Núñez: no", "12/3/24, 10:32 - María López: vale", "https://youtu.be/dQw4w9WgXcQ", "ana.nunez.lopez@correo.com",
+                               "♥♥♥♥♥♥♥♥♥♥♥♥♥♥♥♥♥♥♥♥", "24-12-2026 10:32 600111222333"}) {
+        if (voice::messageEnough(little)) std::printf("  «%s»\n", little);
+        CHECK(!voice::messageEnough(little) && !voice::attachMessage(c, little, err) && err == "Muy corto: pega el mensaje donde te da permiso");
+        CHECK(c.rights.document.empty() && !c.rights.complete());
+    }
+    CHECK(voice::rightsLabel(c.rights) == "Falta el permiso");
+    // Lo que falta se dice según lo que ya se ha pegado: nada, algo corto, o todo.
+    CHECK(voice::permissionHint(c.rights.missing(), " \n") == "Pega o adjunta el permiso");
+    CHECK(voice::permissionHint(c.rights.missing(), "Sí, úsala") == "Muy corto: pega el mensaje donde te da permiso");
+    CHECK(voice::permissionHint("Confirma que es cierto", "vale") == "Confirma que es cierto");
+    for (const char* said : {"Sí, puedes usar mi voz", "Te doy mi permiso", "[10:32, 12/3/2024] Ana Núñez: puedes usar mi voz", "De: ana@correo.com\nAsunto: la voz\nClaro, úsala en el tema"}) {
+        if (!voice::messageEnough(said)) std::printf("  «%s»\n", said);
+        CHECK(voice::messageEnough(said));
+    }
+    const std::string said = "De: Ana Núñez\nPara: el estudio\nPuedes usar mi voz en los coros de «Noche» ♥";
+    CHECK(voice::messageEnough(said) && voice::attachMessage(c, said, err));
+    CHECK(c.rights.complete() && c.rights.document == "Ana ñ.pth.permiso.txt" && voice::saveCard(c, err));
+    std::string body;
+    CHECK(readFileToString(dir / pathFromUtf8(c.rights.document), body, err));
+    CHECK(body.find(said) != std::string::npos );   // ni una letra cambiada
+    // Va con la voz, y como cualquier otro documento: sin él, el permiso ya no está.
+    CHECK(voice::loadCard(dir / "Ana ñ.pth").rights.complete());
+    CHECK(voice::attachMessage(c, said + " y en directo", err) && c.rights.document != "Ana ñ.pth.permiso.txt");   // otro mensaje no pisa el de antes
+    fs::remove(dir / "Ana ñ.pth.permiso.txt");
+    CHECK(voice::loadCard(dir / "Ana ñ.pth").rights.missing() == "Pega o adjunta el permiso");
 }
 
 // ZIP sin comprimir con un solo archivo, como los que escribe el motor.
@@ -523,6 +560,21 @@ TEST(voz_ficha_desde_el_manifiesto) {
     old["consent"] = {{"authorized", true}};
     writeStored(dir / "Ajena.surgevoice", "manifest.json", old.dump());
     CHECK(voice::loadCard(dir / "Ajena.surgevoice").rights.missing() == "Escribe de quién es la voz");
+    // Una voz entrenada con permiso en otro ordenador lo lleva declarado dentro: guardar su ficha no se lo quita, aunque el documento se quedara allí.
+    json given = man;
+    given["consent"] = {{"basis", "written_permission"}, {"voice_owner", "Ana"}, {"confirmed", true}, {"date", "2026-12-20T10:00:00"}, {"document", "permiso.txt"}, {"document_sha256", std::string(64, 'a')}};
+    writeStored(dir / "Traida.surgevoice", "manifest.json", given.dump());
+    voice::VoiceCard t = voice::loadCard(dir / "Traida.surgevoice");
+    CHECK(t.rights.complete() && voice::rightsLabel(t.rights) == "Con permiso de Ana");
+    std::string err;
+    t.rights.note = "Coros";
+    CHECK(voice::saveCard(t, err));
+    t = voice::loadCard(dir / "Traida.surgevoice");
+    CHECK(t.rights.complete() && t.rights.note == "Coros" && t.rights.document == "permiso.txt");
+    // Pero otro documento, que no es el que declara, tiene que estar.
+    t.rights.document = "otro.pdf";
+    CHECK(voice::saveCard(t, err));
+    CHECK(voice::loadCard(dir / "Traida.surgevoice").rights.missing() == "Pega o adjunta el permiso");
     // Lo que no es un .surgevoice se dice; lo que no se entiende se le pregunta al motor.
     std::ofstream(dir / "Rota.surgevoice") << "PK no soy un zip, solo texto suficiente para la cabecera";
     CHECK(!voice::loadCard(dir / "Rota.surgevoice").error().empty());

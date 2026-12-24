@@ -39,11 +39,15 @@ void App::voiceKeep(const fs::path& out, const voice::Training& from, voice::Voi
     std::error_code ec;
     if (!sample.empty() && fs::exists(sample, ec)) fs::copy_file(sample, voice::sampleFile(out), fs::copy_options::overwrite_existing, ec);
     voice::VoiceCard card = voice::loadCard(out);
-    const std::string document = std::exchange(rights.document, card.rights.document);
-    card.rights = std::move(rights);
     std::string err;
-    if (document.empty()) card.rights.document.clear();
-    else if (!voice::attachDocument(card, from.dir / pathFromUtf8(document), err)) toast(err, kRed, 8);
+    // Lo que se declaró en «Voces» después de aquello manda: al volver a entrenarla no se repone el permiso antiguo.
+    if (!card.rights.complete() || card.rights.date <= rights.date) {
+        const std::string document = std::exchange(rights.document, card.rights.document);
+        if (rights.note.empty() && rights.owner == card.rights.owner) rights.note = card.rights.note;
+        card.rights = std::move(rights);
+        if (document.empty()) card.rights.document.clear();
+        else if (!voice::attachDocument(card, from.dir / pathFromUtf8(document), err)) toast(err, kRed, 8);
+    }
     if (!voice::saveCard(card, err)) toast(err, kRed, 8);
     voiceRefreshLibrary();
     voiceSelect(pathToUtf8(out));
@@ -89,6 +93,11 @@ void App::voiceAddFile(const std::string& path) {
 
 void App::voiceAskRights(const std::string& model, bool thenConvert) {
     auto& f = vl_.rights;
+    // Con la ventana ya abierta para otra voz (se han soltado dos a la vez), esta espera: no se pisa lo que se está escribiendo.
+    if (!f.path.empty()) {
+        if (f.path != model && std::find(vl_.rightsNext.begin(), vl_.rightsNext.end(), model) == vl_.rightsNext.end()) vl_.rightsNext.push_back(model);
+        return;
+    }
     f = VoiceLab::RightsForm();
     for (const auto& c : vl_.voices) {
         if (c.path != model) continue;
@@ -495,6 +504,12 @@ void rightsWindow(App& app) {
     auto& vl = app.vl_;
     auto& f = vl.rights;
     const float s = app.uiScale();
+    if (!f.open && !f.path.empty() && !ImGui::IsPopupOpen("De quién es esta voz")) f = App::VoiceLab::RightsForm();   // se ha cerrado por otro lado
+    while (f.path.empty() && !vl.rightsNext.empty()) {
+        const std::string next = vl.rightsNext.front();
+        vl.rightsNext.erase(vl.rightsNext.begin());
+        if (std::any_of(vl.voices.begin(), vl.voices.end(), [&](const auto& v) { return v.path == next && !v.rights.complete(); })) app.voiceAskRights(next);
+    }
     if (f.open) {
         ImGui::OpenPopup("De quién es esta voz");
         f.open = false;
@@ -505,6 +520,7 @@ void rightsWindow(App& app) {
     for (auto& v : vl.voices)
         if (v.path == f.path) c = &v;
     if (!c) {
+        f = App::VoiceLab::RightsForm();
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -513,38 +529,47 @@ void rightsWindow(App& app) {
     ImGui::TextWrapped("Lo que digas aquí se guarda junto a la voz. La voz de otra persona solo se puede usar si te ha dado permiso.");
     ImGui::Spacing();
     const char* names[] = {"Es mi voz", "Tengo su permiso", "Licencia abierta"};
-    const char* tips[] = {"La que suena soy yo.", "Por escrito, y lo adjunto.", "La persona la publicó para que se use."};
+    const char* tips[] = {"La que suena soy yo.", "Por escrito: un mensaje vale.", "La persona la publicó para que se use."};
     const Icon icons[] = {Icon::Mic, Icon::File, Icon::Check};
     const bool narrow = app.narrowScreen();
     const float gap = 8 * s, tw = narrow ? ImGui::GetContentRegionAvail().x : (ImGui::GetContentRegionAvail().x - 2 * gap) / 3;
     for (int i = 0; i < 3; ++i) {
         if (i && !narrow) ImGui::SameLine(0, gap);
         ImGui::PushID(i);
-        if (optionTile("##base", icons[i], names[i], tips[i], f.basis == i, ImVec2(tw, (narrow ? 58 : 82) * s))) f.basis = i;
+        if (optionTile("##base", icons[i], names[i], tips[i], f.basis == i, ImVec2(tw, (narrow ? 58 : 82) * s)) && f.basis != i) f.basis = i, f.confirmed = false;
         ImGui::PopID();
     }
     ImGui::Spacing();
     if (f.basis == 1 || f.basis == 2) {
         ImGui::TextUnformatted("¿De quién es la voz?");
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##dueno", "Nombre de la persona", f.owner, sizeof f.owner);
+        if (ImGui::InputTextWithHint("##dueno", "Nombre de la persona", f.owner, sizeof f.owner)) f.confirmed = false;   // lo que se confirma es de esa persona
         ImGui::TextUnformatted(f.basis == 1 ? "¿Para qué te dio permiso? (opcional)" : "Enlace o nombre de la licencia");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##uso", f.basis == 1 ? "Por ejemplo: coros de mi próximo tema" : "Por ejemplo: CC BY 4.0, dirección de la página",
                                  f.note, sizeof f.note);
     }
     if (f.basis == 1) {
-        const std::string doc = !f.document.empty() ? pathToUtf8(pathFromUtf8(f.document).filename()) : c->rights.document;
-        if (ImGui::Button(doc.empty() ? "Adjuntar el permiso..." : "Cambiar el documento...")) {
+        const std::string doc = !f.document.empty() ? pathToUtf8(pathFromUtf8(f.document).filename()) : f.fresh ? std::string() : c->rights.document;
+        ImGui::TextUnformatted("El permiso");
+        if (doc.empty() && inputMultiline("##mensaje", &f.message, ImVec2(-1, 92 * s), "Pega aquí el mensaje o el correo entero:\nquién lo manda, cuándo y qué te deja hacer.")) f.error.clear();
+        if (ImGui::Button(doc.empty() ? "Adjuntar un archivo..." : "Cambiar el documento...")) {
             auto r = platform::openAnyFile("Permiso por escrito", "Documentos y fotos", {"pdf", "jpg", "jpeg", "png", "heic", "docx", "txt", "eml"});
-            if (r.accepted && !r.paths.empty()) f.document = r.paths.front();
-            if (!r.available) f.error = "No hay ventana de archivos en este sistema.";
+            if (r.accepted && !r.paths.empty()) f.document = r.paths.front(), f.message.clear();
+            if (!r.available) f.error = "No hay ventana de archivos en este sistema: pega el mensaje en el recuadro.";
         }
         ImGui::SameLine();
-        if (doc.empty())
-            ImGui::TextDisabled("Un PDF, una foto o una captura del mensaje.");
-        else
+        if (doc.empty()) {
+            if (!c->rights.document.empty()) {
+                if (ImGui::Button("Dejar el que había")) f.fresh = false, f.message.clear();
+                ImGui::SameLine();
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("O una captura, una foto o un PDF.");
+        } else {
+            if (ImGui::Button("Cambiar por un mensaje")) f.document.clear(), f.message.clear(), f.fresh = true;
             status(true, kYellow, doc);
+        }
     }
     if (f.basis >= 0) ui::checkbox("Confirmo que es cierto", &f.confirmed);
     ImGui::Spacing();
@@ -555,15 +580,17 @@ void rightsWindow(App& app) {
     r.note = f.basis == 0 ? "" : f.note;
     r.confirmed = f.confirmed;
     if (f.basis != 1) r.document.clear();
+    const bool pasted = f.basis == 1 && f.document.empty() && (f.fresh || c->rights.document.empty());
     if (f.basis == 1 && !f.document.empty()) r.document = f.document;
-    const std::string missing = r.missing();
+    if (pasted) r.document = voice::messageEnough(f.message) ? "mensaje" : "";
+    const std::string missing = pasted ? voice::permissionHint(r.missing(), f.message) : r.missing();
     ImGui::BeginDisabled(!missing.empty());
     if (primaryButton("Guardar", ImVec2(130 * s, 0))) {
         voice::VoiceCard next = *c;
         std::string err;
         next.rights = r;
         next.rights.date = timestampIso();
-        if (f.basis == 1 && !f.document.empty() && !voice::attachDocument(next, pathFromUtf8(f.document), err)) {
+        if (pasted ? !voice::attachMessage(next, f.message, err) : f.basis == 1 && !f.document.empty() && !voice::attachDocument(next, pathFromUtf8(f.document), err)) {
             f.error = err;
         } else if (app.voiceSaveCard(next)) {
             const bool go = f.thenConvert;

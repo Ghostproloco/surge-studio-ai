@@ -34,6 +34,7 @@ import torch.nn.functional as F
 
 from . import natural as nat
 from .audio_io import read_wav, write_wav_float
+from .autobase import replace
 from .dataset import read_filelist
 from .mel import mel_from_spec, mel_spectrogram, spectrogram
 from .train_model import (
@@ -112,7 +113,7 @@ def _cfg(req, sr_name):
 def _save(path, obj):
     tmp = path + ".tmp"
     torch.save(obj, tmp)
-    os.replace(tmp, path)
+    replace(tmp, path)
 
 
 class Amp:
@@ -384,7 +385,7 @@ def write_preview(G, data, ids, cfg, device, path, seed, seconds=9.0):
                 break
     for name, parts in ((path[:-4] + "_real.wav", real), (path, fake)):
         write_wav_float(name + ".tmp", np.concatenate(parts).astype(np.float32), cfg["sr"])
-        os.replace(name + ".tmp", name)
+        replace(name + ".tmp", name)
 
 
 def run(req, on_step, on_epoch, pretrained=None):

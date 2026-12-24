@@ -190,9 +190,10 @@ class Batch:
         self.tired = False    # toca pausa antes del siguiente
         self.times = []       # lo que ha tardado cada uno, para calcular cuánto falta
         self.value = 0.0      # la barra general
+        self.online = True    # se está hablando con la web, y no abriendo ya lo bajado
 
     def run(self, n, item):
-        name, site, self.started, self.value = item["id"], "", time.monotonic(), n / self.total
+        name, site, self.started, self.value, self.online = item["id"], "", time.monotonic(), n / self.total, True
         try:
             if self.cancel(name):
                 raise LinkError("cancelled")
@@ -244,9 +245,10 @@ class Batch:
             say(event="item", **dict(data, id=name, state="info", video_id=data["id"]))
             return
         if state == "waiting":
-            say(event="progress", stage="La web tarda en contestar. Esperando %d de %d" % (n + 1, self.total),
-                value=round(self.value, 4))
+            text = "La web tarda en contestar. Esperando %d de %d" if self.online else "Abriendo el audio %d de %d"
+            say(event="progress", stage=text % (n + 1, self.total), value=round(self.value, 4))
             return
+        self.online = state != "decoding"
         say(event="item", **dict(data, id=name, state=state))
         # La barra general: bajar es casi todo; pasar a WAV, el último trozo.
         part = 0.9 * data["value"] if state == "downloading" else 0.9 + 0.1 * data["value"]

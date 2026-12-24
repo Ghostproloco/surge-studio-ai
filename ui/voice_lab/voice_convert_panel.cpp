@@ -438,8 +438,8 @@ std::string convertBlocked(App& app) {
     const auto& vl = app.vl_;
     const voice::VoiceCard* c = current(app);
     if (vl.installing) return "Se está instalando el motor de voz";
-    if (!vl.install.installed) return "Instala primero el motor de voz (pestaña Motor)";
-    if (vl.install.outdated) return "Actualiza el motor de voz (pestaña Motor)";
+    if (!vl.install.installed) return "Falta instalar el motor de voz";
+    if (vl.install.outdated) return "Hay que actualizar el motor de voz";
     if (!c) return "Elige una voz";
     if (!c->error().empty()) return "Esa voz no se puede usar: " + c->error();
     if (!c->rights.complete()) return "Falta decir de quién es la voz";
@@ -676,20 +676,25 @@ static void actionsColumn(App& app, const std::vector<App::VoiceTake>& takes) {
         const float avail = ImGui::GetContentRegionAvail().x, gap = 8 * s;
         const bool stack = avail < 420 * s;
         const float bw = stack ? avail : (avail - gap) * 0.5f;
-        ImGui::BeginDisabled(!why.empty() && !(rights && !takes.empty()));
-        if (primaryButton(vl.scope == 0 ? "Convertir el clip###convertir" : "Convertir la pista###convertir", ImVec2(bw, 36 * s))) {
-            if (rights)
-                app.voiceAskRights(card->path, true);
-            else
-                app.voiceStartConvert();
+        if (app.voiceEngineMissing()) {
+            if (primaryButton(vl.install.outdated ? "Actualizar el motor de voz" : "Instalar el motor de voz", ImVec2(stack ? avail : std::min(avail, 260 * s), 36 * s))) app.voiceAskInstall("convertir");
+            dimText("Es la parte que cambia la voz. Se baja una sola vez y todo se hace en tu ordenador.");
+        } else {
+            ImGui::BeginDisabled(!why.empty() && !(rights && !takes.empty()));
+            if (primaryButton(vl.scope == 0 ? "Convertir el clip###convertir" : "Convertir la pista###convertir", ImVec2(bw, 36 * s))) {
+                if (rights)
+                    app.voiceAskRights(card->path, true);
+                else
+                    app.voiceStartConvert();
+            }
+            ImGui::EndDisabled();
+            if (!stack) ImGui::SameLine(0, gap);
+            ImGui::BeginDisabled(!why.empty());
+            if (ImGui::Button(stack || bw > 200 * s ? "Probar 8 s de cada estilo" : "Probar 8 s", ImVec2(bw, 36 * s))) app.voiceTry();
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Convierte un trozo corto con cada estilo para que elijas de oído. Empieza en el cursor o donde más se canta.");
+            if (!why.empty()) ImGui::TextDisabled("%s", why.c_str());
         }
-        ImGui::EndDisabled();
-        if (!stack) ImGui::SameLine(0, gap);
-        ImGui::BeginDisabled(!why.empty());
-        if (ImGui::Button(stack || bw > 200 * s ? "Probar 8 s de cada estilo" : "Probar 8 s", ImVec2(bw, 36 * s))) app.voiceTry();
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Convierte un trozo corto con cada estilo para que elijas de oído. Empieza en el cursor o donde más se canta.");
-        if (!why.empty()) ImGui::TextDisabled("%s", why.c_str());
     }
     if (!vl.lastError.empty() && !vl.converting && !vl.trying) note(kRed, vl.lastError);
 

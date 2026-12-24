@@ -6,6 +6,7 @@
 // - Motor (aqui): entorno de Python aislado con paquetes fijados y modelos base verificados por SHA-256. Se
 //   instala SOLO cuando la persona lo confirma. Los modelos se leen con carga segura (sin codigo).
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <system_error>
 
@@ -92,6 +93,13 @@ void App::voiceCheckPython() {
     }, [this](const std::string&) { vl_.pythonChecked = true, vl_.pythonChecking = false; });
 }
 
+void App::voiceAskInstall(const char* after) {
+    if (vl_.installing) return;
+    vl_.wantInstall = true;
+    vl_.afterInstall = after;
+    if (!vl_.pythonChecked) voiceCheckPython();
+}
+
 void App::voiceStartInstall() {
     if (vl_.installing || vl_.converting || voiceTrainingNow() || !vl_.python.usable()) return;
     voiceEnsurePaths();
@@ -123,8 +131,10 @@ void App::voiceStartInstall() {
             vl_.installing = false;
             vl_.hwChecked = false;
             voiceRefreshInstall();
+            const std::string after = std::exchange(vl_.afterInstall, {});
             if (ok) {
-                toast("Motor de voz instalado. Elige un modelo y un clip para convertir.", kGreen, 8);
+                toast(after == "entrenar" ? "Motor de voz instalado. Ya puedes darle a «Entrenar la voz»." : "Motor de voz instalado. Elige un modelo y un clip para convertir.", kGreen, 8);
+                if (!after.empty()) vl_.wantTab = after;
             } else {
                 vl_.installError = err;
                 toast(err == "Cancelado" ? "Instalación cancelada" : "No se pudo instalar el motor de voz", kYellow, 6);
@@ -302,7 +312,17 @@ static void engineTab(App& app) {
 static void engineDialogs(App& app) {
     auto& vl = app.vl_;
     const float s = app.uiScale();
+    if (vl.wantInstall && vl.pythonChecked) {
+        vl.wantInstall = false;
+        if (vl.python.usable() && voice::visualC() != voice::VisualC::Missing) vl.confirmInstall = true;
+        else vl.wantTab = "motor";   // ahí se dice qué falta y cómo ponerlo
+    }
     if (vl.confirmInstall) {
+        // Con una tarjeta que sirva, el suyo: con el del procesador, entrenar una voz pasa de minutos a horas. El que ya hay se repara tal como es.
+        if (!std::exchange(vl.flavorChosen, true)) {
+            const auto cards = listGpuAdapters();
+            vl.installCuda = vl.installCuda || (vl.install.installed ? vl.install.flavor == "cuda" : std::any_of(cards.begin(), cards.end(), [](const GpuAdapter& g) { return isNvidia(g) && !tooOldForCuda(g.name); }));
+        }
         ImGui::OpenPopup("Instalar el motor de voz");
         vl.confirmInstall = false;
     }
@@ -398,11 +418,19 @@ void drawVoiceLab(App& app) {
         ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * s, a.y + 8 * s));
         ImGui::BeginGroup();
         ImGui::AlignTextToFramePadding();
-        const char* text = vl.installing ? "Instalando el motor de voz..." : vl.install.outdated ? "Hay que actualizar el motor de voz." : "Falta instalar el motor de voz (una sola vez).";
+        std::string going = "Instalando el motor de voz";
+        if (vl.installing && vl.prog) {
+            const std::lock_guard<std::mutex> lk(vl.prog->m);
+            going += ": " + std::to_string(int(vl.prog->frac * 100)) + " %";
+        }
+        const char* text = vl.installing ? going.c_str() : vl.install.outdated ? "Hay que actualizar el motor de voz." : "Falta instalar el motor de voz (una sola vez).";
         ImGui::TextUnformatted(fitText(text, b.x - a.x - 150 * s).c_str());
         ImGui::SameLine();
         ImGui::SetCursorScreenPos(ImVec2(b.x - 122 * s, a.y + 8 * s));
-        if (ImGui::Button("Ver el motor", ImVec2(112 * s, 30 * s))) vl.wantTab = "motor";
+        if (ImGui::Button(vl.installing ? "Ver cómo va" : vl.install.outdated ? "Actualizar" : "Instalar", ImVec2(112 * s, 30 * s))) {
+            if (vl.installing) vl.wantTab = "motor";
+            else app.voiceAskInstall("");
+        }
         ImGui::EndGroup();
         ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + 8 * s));
         ImGui::Dummy(ImVec2(0, 0));

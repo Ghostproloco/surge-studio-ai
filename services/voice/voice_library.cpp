@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <fstream>
+#include <sstream>
 
 #include "services/util/sha256.h"
 #include "services/voice/voice_engine.h"
@@ -39,17 +40,25 @@ std::string stamp(const fs::path& model) {
 
 }  // namespace
 
+static const char* const kNoPermission = "Pega o adjunta el permiso";
+static const char* const kShortMessage = "Muy corto: pega el mensaje donde te da permiso";
+
+std::string permissionHint(const std::string& missing, const std::string& pasted) {
+    return missing == kNoPermission && pasted.find_first_not_of(" \t\r\n") != std::string::npos && !messageEnough(pasted) ? kShortMessage : missing;
+}
+
 std::string VoiceRights::missing() const {
     if (basis != "own" && basis != "written_permission" && basis != "open_license") return "Di de quién es esta voz";
     if (basis != "own" && owner.empty()) return "Escribe de quién es la voz";
-    if (basis == "written_permission" && document.empty()) return "Adjunta el permiso por escrito";
+    if (basis == "written_permission" && document.empty()) return kNoPermission;
     if (!confirmed) return "Confirma que es cierto";
     return {};
 }
 
 json rightsToJson(const VoiceRights& r) {
-    json j = {{"basis", r.basis}, {"voice_owner", r.owner}, {"confirmed", r.confirmed}, {"date", r.date}};
-    if (!r.document.empty()) j["document"] = r.document;
+    const bool own = r.basis == "own";   // de la voz propia no hay nadie más que apuntar
+    json j = {{"basis", r.basis}, {"voice_owner", own ? std::string() : r.owner}, {"confirmed", r.confirmed}, {"date", r.date}};
+    if (!own && !r.document.empty()) j["document"] = r.document;
     if (!r.note.empty()) j["note"] = r.note;
     return j;
 }
@@ -80,7 +89,7 @@ VoiceRights rightsFromConsent(const json& consent) {
 }
 
 std::string rightsLabel(const VoiceRights& r) {
-    if (!r.complete()) return "Falta el permiso";
+    if (!r.complete()) return r.basis == "written_permission" ? "Falta el permiso" : "Falta decir de quién es";
     if (r.basis == "own") return "Tu voz";
     if (r.basis == "open_license") return "Licencia abierta de " + r.owner;
     return "Con permiso de " + r.owner;
@@ -171,8 +180,6 @@ static void readSavedCard(const fs::path& model, VoiceCard& c) {
     if (!j.is_object()) return;
     if (!text(j, "name").empty()) c.name = text(j, "name");
     c.rights = rightsFromJson(j.value("rights", json()));
-    // El documento tiene que seguir ahí: sin él, el permiso no está completo.
-    if (!c.rights.document.empty() && !fs::exists(model.parent_path() / pathFromUtf8(c.rights.document), ec)) c.rights.document.clear();
     c.registerName = text(j, "register");
     if (!rangeForRegister(c.registerName).known()) c.registerName.clear();
     const std::string ix = text(j, "index");
@@ -198,8 +205,11 @@ VoiceCard loadCard(const fs::path& model) {
     readSavedCard(model, c);
     if (c.surgevoice && c.info.is_null()) c.info = readManifestInfo(model);
     // Las voces entrenadas en SURGE ya llevan dentro lo que se declaró al entrenarlas.
-    if (c.rights.basis.empty() && c.info.is_object() && c.info.contains("surgevoice") && c.info["surgevoice"].is_object())
-        c.rights = rightsFromConsent(c.info["surgevoice"].value("consent", json()));
+    VoiceRights inside;
+    if (c.info.is_object() && c.info.contains("surgevoice") && c.info["surgevoice"].is_object()) inside = rightsFromConsent(c.info["surgevoice"].value("consent", json()));
+    if (c.rights.basis.empty()) return c.rights = inside, c;
+    // El documento tiene que seguir ahí: sin él, el permiso no está completo. Salvo que sea el que la propia voz declara: ese se quedó con quien la entrenó.
+    if (auto& doc = c.rights.document; !doc.empty() && !fs::exists(model.parent_path() / pathFromUtf8(doc), ec) && !(inside.basis == c.rights.basis && inside.document == doc)) doc.clear();
     return c;
 }
 
@@ -286,6 +296,35 @@ bool attachDocument(VoiceCard& c, const fs::path& document, std::string& error) 
         error = "No se pudo copiar el documento: " + ec.message();
         return false;
     }
+    c.rights.document = pathToUtf8(to.filename());
+    return true;
+}
+
+bool messageEnough(const std::string& message) {
+    int letters = 0;
+    std::istringstream lines(message);
+    for (std::string line; std::getline(lines, line);) {
+        // "[10:32, 12/3/2024] Ana: ", "12/3/24, 10:32 - Ana: ": lo que dice va detrás
+        const size_t name = line.rfind('[', 0) == 0 ? line.find(']') : !line.empty() && std::isdigit(static_cast<unsigned char>(line[0])) ? line.find(" - ") : std::string::npos;
+        if (const size_t says = name == std::string::npos ? name : line.find(": ", name); says != std::string::npos) line.erase(0, says + 2);
+        std::istringstream words(line);
+        for (std::string w; words >> w;) {
+            if (w.find("://") != std::string::npos || w.rfind("www.", 0) == 0 || w.find('@') != std::string::npos) continue;
+            letters += int(std::count_if(w.begin(), w.end(), [](unsigned char c) { return std::isalpha(c) || (c >= 0xC3 && c <= 0xED && c != 0xE2); }));   // una letra con tilde son dos bytes, y cuenta el primero
+        }
+    }
+    return letters >= 12;
+}
+
+bool writePermission(const fs::path& to, const std::string& message, std::string& error) {
+    return writeFileAtomic(to, "Permiso por escrito. Guardado en SURGE STUDIO AI: " + timestampIso() + "\n\nEl mensaje, tal como se ha pegado:\n\n" + message + "\n", error);
+}
+
+bool attachMessage(VoiceCard& c, const std::string& message, std::string& error) {
+    if (!messageEnough(message)) return error = kShortMessage, false;
+    const fs::path to = uniquePath(beside(pathFromUtf8(c.path), ".permiso.txt"));
+    std::string why;
+    if (!writePermission(to, message, why)) return error = "No se pudo guardar el permiso: " + why, false;
     c.rights.document = pathToUtf8(to.filename());
     return true;
 }

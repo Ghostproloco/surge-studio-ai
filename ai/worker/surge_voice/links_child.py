@@ -475,6 +475,8 @@ def op_download(req):
                      if d.get("filepath") and os.path.isfile(d["filepath"])), None)
         if not path or not os.path.getsize(path):
             raise LinkError(explain("\n".join(log.warnings)) if log.warnings else "network", "\n".join(log.warnings))
+    if req["wav"]:
+        send("decoding", value=0.0, eta=None)  # ya está bajado: lo que falta se hace aquí, sin la web
     sound = measure(path)
     if req["max_minutes"] and sound["seconds"]:
         check_length(sound["seconds"], req["max_minutes"])
@@ -645,13 +647,30 @@ OPS = {"info": op_info, "download": op_download, "decode": op_decode, "selftest"
 
 # ---------------------------------------------------------------- arranque
 
-def _watch_parent(cleanup):
-    """Espera a que se cierre la entrada: solo pasa cuando el trabajador ha desaparecido."""
+def _until_closed():
+    """Vuelve cuando se cierra la entrada. En Windows no vale quedarse leyendo: mientras un hilo espera a que llegue algo por
+    una tubería, cualquier otro que le pregunte algo se queda parado para siempre, y numpy lo hace al cargarse. Ahí se
+    baja la canción entera y no se pasa de ese punto. Se mira cada poco, que no molesta a nadie."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+
+        peek = ctypes.WinDLL("kernel32").PeekNamedPipe
+        peek.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        pipe = msvcrt.get_osfhandle(0)
+        while peek(pipe, None, 0, None, None, None):  # falla en cuanto no queda nadie al otro lado
+            time.sleep(0.2)
+        return
     try:
         while os.read(0, 4096):
             pass
     except OSError:
         pass
+
+
+def _watch_parent(cleanup):
+    """Espera a que se cierre la entrada: solo pasa cuando el trabajador ha desaparecido."""
+    _until_closed()
     STOP.set()
     time.sleep(0.5)  # la tarea ve el aviso y suelta lo que estaba leyendo
     os.closerange(3, 1024)  # y se cierra lo que siga abierto: Windows no deja borrar un archivo en uso

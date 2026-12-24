@@ -66,6 +66,8 @@ static void clear(App::VoiceAuto& va) {
     va.cur = {};
     va.hasCur = va.finished = va.paused = va.pasting = false;
     va.document.clear();
+    va.message.clear();
+    va.before.clear();
     va.clips.clear();
     forgetTimes(va);
     va.status = {};
@@ -94,8 +96,16 @@ void App::voiceAutoOpen(const std::string& dirUtf8) {
     if (t.meta.contains("times")) voice::readQualityTimes(t.meta["times"], va_.times);
     const std::string st = t.meta.value("status", std::string());
     va_.paused = st == "paused" || st == "running" || st == "failed";  // "running": el programa se cerró de golpe
+    // Los enlaces que quedaron sin bajar vuelven al recuadro: se miran al darle a «Añadir», no solos.
+    if (t.meta.contains("links") && t.meta["links"].is_array())
+        for (const auto& u : t.meta["links"])
+            if (u.is_string()) va_.links.text += u.get<std::string>() + "\n";
+    va_.pasting = !va_.links.text.empty();
     va_.cur = std::move(t);
     va_.hasCur = true;
+    // El permiso va en la carpeta del entrenamiento: si ya no está, se vuelve a pedir.
+    std::error_code ec;
+    if (auto& doc = va_.draft.rights.document; !doc.empty() && !fs::exists(va_.cur.dir / pathFromUtf8(doc), ec)) doc.clear();
 }
 
 bool App::voiceAutoSave() {
@@ -105,6 +115,9 @@ bool App::voiceAutoSave() {
     m["name"] = va_.draft.name;
     m["consent"] = voice::rightsToJson(va_.draft.rights);
     m["question"] = voice::questionToJson(va_.ask);
+    m["links"] = json::array();
+    for (const auto& l : va_.links.list.links)
+        if (l.state != links::State::Done) m["links"].push_back(l.url);
     std::string err;
     if (voice::saveTraining(va_.cur, err)) return true;
     va_.error = "No se pudo guardar el entrenamiento: " + err;
@@ -164,6 +177,7 @@ void App::voiceAutoDrop(const std::vector<std::string>& files) {
         for (const char* d : {"pdf", "jpg", "jpeg", "png", "heic", "docx", "txt", "eml"})
             if (e == d) {
                 va_.document = files[0];
+                va_.message.clear();
                 va_.draft.rights.document = pathToUtf8(pathFromUtf8(files[0]).filename());
                 return;
             }
@@ -229,9 +243,25 @@ void App::voiceAutoAddLinks(const std::vector<const links::Link*>& list) {
 // La carpeta se crea al empezar, no antes: mientras se rellena la ventana no queda nada en el disco.
 static bool ensureFolder(App& app) {
     auto& va = app.va_;
+    auto& r = va.draft.rights;
     std::string err;
-    if (!va.hasCur) {
-        if (!voice::createTraining(trainRoot(), va.draft.name, "", "40k", voice::rightsToJson(va.draft.rights), va.cur, err)) {
+    if (r.basis == "own") r.owner.clear(), r.document.clear(), va.document.clear(), va.message.clear();
+    const bool fresh = !va.hasCur;
+    // Sin el permiso guardado no se queda a medias una carpeta recién creada, en la que aún no hay nada.
+    const auto fail = [&](const std::string& why) {
+        va.error = why;
+        if (fresh) {
+            std::error_code e;
+            fs::remove_all(va.cur.dir, e);
+            va.cur = {};
+            va.hasCur = false;
+        }
+        return false;
+    };
+    if (fresh) {
+        voice::VoiceRights told = r;
+        told.document.clear();   // se apunta cuando esté en la carpeta
+        if (!voice::createTraining(trainRoot(), va.draft.name, "", "40k", voice::rightsToJson(told), va.cur, err)) {
             va.error = err;
             return false;
         }
@@ -242,12 +272,18 @@ static bool ensureFolder(App& app) {
         const fs::path from = pathFromUtf8(va.document), to = uniquePath(va.cur.dir / pathFromUtf8("permiso" + pathToUtf8(from.extension())));
         std::error_code ec;
         fs::copy_file(from, to, ec);
-        if (ec) {
-            va.error = "No se pudo copiar el permiso: " + ec.message();
-            return false;
-        }
-        va.draft.rights.document = pathToUtf8(to.filename());
+        if (ec) return fail("No se pudo copiar el permiso: " + ec.message());
+        r.document = pathToUtf8(to.filename());
+        r.date = timestampIso();
         va.document.clear();
+        va.before.clear();
+    } else if (voice::messageEnough(va.message)) {
+        const fs::path to = uniquePath(va.cur.dir / "permiso.txt");
+        if (!voice::writePermission(to, va.message, err)) return fail("No se pudo guardar el permiso: " + err);
+        r.document = pathToUtf8(to.filename());
+        r.date = timestampIso();
+        va.message.clear();
+        va.before.clear();
     }
     return true;
 }
@@ -472,6 +508,10 @@ void App::voiceAutoStart(bool planOnly) {
     if (!why.empty()) return void(toast(why + ".", kYellow, 5));
     va.error.clear();
     if (ids.empty()) return launch(*this, planOnly);
+    // Lo rellenado, con el permiso y los enlaces, queda guardado desde ya: bajar los vídeos puede tardar, y el programa se puede cerrar.
+    if (!ensureFolder(*this)) return;
+    if (va.cur.meta.value("status", std::string()) == "new") va.cur.meta["status"] = "paused";   // al abrir otra vez SURGE, sale este
+    if (!voiceAutoSave()) return;
     // Primero se bajan los vídeos. Lo declarado para la voz vale para ellos: la casilla habla de las dos cosas.
     va.links.rights = {va.draft.rights.basis == "own" ? 0 : 1, true};
     va.links.wantMp3 = false;
@@ -542,7 +582,10 @@ void App::voiceAutoTick() {
         got.push_back(l.id);
     }
     for (const auto& id : got) va.links.list.remove(id);
-    if (!got.empty()) forgetTimes(va);
+    if (!got.empty()) {
+        forgetTimes(va);
+        voiceAutoSave();
+    }
     if (va.run == Run::Links && !va.links.getting) {
         va.run = Run::None;
         const Run next = std::exchange(va.next, Run::None);
@@ -674,22 +717,40 @@ static void ownerStep(App& app) {
     const std::string before = r.basis;
     if (optionTile("##mia", Icon::Mic, "Es mi voz", "La que suena soy yo.", r.basis == "own", tile)) r.basis = "own";
     if (!narrow) ImGui::SameLine(0, gap);
-    if (optionTile("##ajena", Icon::File, "Tengo su permiso", "Por escrito, y lo adjunto.", r.basis == "written_permission", tile)) r.basis = "written_permission";
+    if (optionTile("##ajena", Icon::File, "Tengo su permiso", "Por escrito: un mensaje vale.", r.basis == "written_permission", tile)) r.basis = "written_permission";
     if (r.basis != before) r.confirmed = false;
     if (r.basis == "written_permission") {
         ImGui::SetNextItemWidth(-1);
-        inputText("##persona", &r.owner, "Nombre de la persona");
-        if (ImGui::Button(r.document.empty() ? "Adjuntar el permiso..." : "Cambiar el documento...")) {
+        if (inputText("##persona", &r.owner, "Nombre de la persona")) r.confirmed = false;   // lo que se confirma es de esa persona
+        // El permiso: el mensaje donde lo da, pegado tal cual, o un archivo. 'kPasted' es solo la marca de que ya hay mensaje: el .txt se escribe al empezar.
+        static const char* const kPasted = "el mensaje pegado";
+        const bool file = !r.document.empty() && r.document != kPasted;
+        if (!file) {
+            inputMultiline("##mensaje", &va.message, ImVec2(-1, 52 * s), "Pega aquí el mensaje o el correo entero:\nquién lo manda, cuándo y qué te deja hacer.");
+            r.document = voice::messageEnough(va.message) ? kPasted : "";
+        }
+        if (ImGui::Button(file ? "Cambiar el documento..." : "Adjuntar un archivo...")) {
             const auto f = platform::openAnyFile("Permiso por escrito", "Documentos y fotos", {"pdf", "jpg", "jpeg", "png", "heic", "docx", "txt", "eml"});
-            if (f.accepted && !f.paths.empty()) va.document = f.paths.front(), r.document = pathToUtf8(pathFromUtf8(va.document).filename());
+            if (f.accepted && !f.paths.empty()) va.document = f.paths.front(), va.message.clear(), r.document = pathToUtf8(pathFromUtf8(va.document).filename());
             if (!f.available) app.toast("No hay ventana de archivos en este sistema: suelta el documento aquí encima.", kYellow, 7);
         }
         ImGui::SameLine();
+        if (file) {
+            if (ImGui::Button("Cambiar por un mensaje")) {
+                if (va.document.empty()) va.before = r.document;
+                va.document.clear(), va.message.clear(), r.document.clear();
+            }
+            ImGui::SameLine();
+        } else if (!va.before.empty()) {
+            if (ImGui::Button("Dejar el que había")) r.document = std::exchange(va.before, {}), va.message.clear();
+            ImGui::SameLine();
+        }
         ImGui::AlignTextToFramePadding();
-        if (r.document.empty()) ImGui::TextDisabled("%s", fitText("Un PDF, una foto o una captura del mensaje.", ImGui::GetContentRegionAvail().x).c_str());
-        else ImGui::TextColored(vec(kGreen), "%s", fitText(r.document.c_str(), ImGui::GetContentRegionAvail().x).c_str());
-    } else if (r.basis == "own") {
-        r.owner.clear(), r.document.clear(), va.document.clear();
+        std::string hint = file ? (va.document.empty() ? "Guardado: " : "") + r.document : "O una captura, una foto o un PDF.";
+        if (file && ImGui::CalcTextSize(hint.c_str()).x > ImGui::GetContentRegionAvail().x) hint = r.document;
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(file ? kGreen : kTextOff));
+        ImGui::TextUnformatted(fitText(hint.c_str(), ImGui::GetContentRegionAvail().x).c_str());
+        ImGui::PopStyleColor();
     }
     if (r.basis == "own" || r.basis == "written_permission") {
         const bool was = r.confirmed;
@@ -706,7 +767,7 @@ static void ownerStep(App& app) {
         if (r.confirmed && !was) r.date = timestampIso();
     }
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kText2));
-    ImGui::TextWrapped("Que un vídeo o una canción estén en internet no da permiso para copiar la voz de quien canta. Lo que declares se guarda dentro de la voz.");
+    ImGui::TextWrapped("Que un vídeo o una canción estén en internet no da permiso para copiar la voz de quien canta. Lo que declares se guarda dentro de la voz, y el permiso, en un archivo a su lado.");
     ImGui::PopStyleColor();
 }
 
@@ -791,6 +852,7 @@ static void audioStep(App& app) {
                 ImGui::SameLine();
                 ImGui::TextColored(vec(kYellow), "%s", fitText("Es poco: con 10 minutos o más de voz se parece mucho más.", ImGui::GetContentRegionAvail().x).c_str());
             }
+            ImGui::TextDisabled("%s", fitText("Valen canciones normales: al entrenar, la música se quita sola.", ImGui::GetContentRegionAvail().x).c_str());
         }
         ImGui::Spacing();
     }
@@ -816,15 +878,15 @@ static void audioStep(App& app) {
     if (live) return;
     if (src.empty() && lk.list.links.empty()) {
         if (va.pasting) return;  // ya se está enseñando otra manera de añadir
-        const float w = ImGui::GetContentRegionAvail().x, h = 92 * s;
+        const float w = ImGui::GetContentRegionAvail().x, h = 110 * s;
         const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const bool over = ImGui::IsMouseHoveringRect(a, b);
         dl->AddRectFilled(a, b, col(kViolet, over ? 0.10f : 0.05f), 10 * s);
         dl->AddRect(a, b, col(kViolet, over ? 0.55f : 0.28f), 10 * s, 0, 1.3f * s);
         drawIcon(dl, Icon::Wave, ImVec2(a.x + w * 0.5f, a.y + 28 * s), 26 * s, col(kVioletHi));
-        const char* lines[] = {"Suelta aquí audios, vídeos o una carpeta entera", "Con 10 minutos de voz limpia ya sale una buena voz."};
-        for (int i = 0; i < 2; ++i) {
+        const char* lines[] = {"Suelta aquí audios, vídeos o una carpeta entera", "Valen canciones normales: la música se quita sola.", "Con 10 minutos de voz ya sale una buena voz."};
+        for (int i = 0; i < 3; ++i) {
             const std::string t = fitText(lines[i], w - 20 * s);
             dl->AddText(ImVec2(a.x + (w - ImGui::CalcTextSize(t.c_str()).x) * 0.5f, a.y + (49 + 19 * i) * s), col(i ? kText2 : kText), t.c_str());
         }
@@ -861,16 +923,22 @@ static void startRow(App& app) {
     auto& va = app.va_;
     const float s = app.uiScale();
     const std::string blocked = app.voiceAutoBlocked();
-    const std::string missing = !blocked.empty() ? blocked : va.links.looking ? "Mirando los enlaces" : voice::draftMissing(va.draft, !va.links.list.pending().empty());
+    const std::string missing = !blocked.empty() ? blocked : va.links.looking ? "Mirando los enlaces" : voice::permissionHint(voice::draftMissing(va.draft, !va.links.list.pending().empty()), va.message);
     const bool resume = va.paused && va.hasCur;
     if (const float room = ImGui::GetContentRegionAvail().y - 74 * s; room > 0 && room < 90 * s) ImGui::Dummy(ImVec2(0, room * 0.5f));
-    ImGui::BeginDisabled(!missing.empty());
-    if (primaryButton(resume ? "Seguir entrenando###entrenar" : "Entrenar la voz###entrenar", ImVec2(-FLT_MIN, 44 * s))) app.voiceAutoStart(false);
+    // Sin el motor no se entrena: el botón es el de ponerlo, y dice qué es.
+    const bool engine = app.voiceEngineMissing();
+    ImGui::BeginDisabled(!engine && !missing.empty());
+    if (engine) {
+        if (primaryButton(app.vl_.install.outdated ? "Actualizar el motor de voz###entrenar" : "Instalar el motor de voz###entrenar", ImVec2(-FLT_MIN, 44 * s))) app.voiceAskInstall("entrenar");
+    } else if (primaryButton(resume ? "Seguir entrenando###entrenar" : "Entrenar la voz###entrenar", ImVec2(-FLT_MIN, 44 * s))) {
+        app.voiceAutoStart(false);
+    }
     ImGui::EndDisabled();
-    const std::string t = missing.empty() ? "Se puede pausar y seguir otro día. Tu audio no sale de este ordenador." : missing + ".";
+    const std::string t = engine ? "Es la parte que entrena y canta. Se baja una sola vez; después, «Entrenar la voz»." : missing.empty() ? "Se puede pausar y seguir otro día. Tu audio no sale de este ordenador." : missing + ".";
     const float w = ImGui::GetContentRegionAvail().x, tw = ImGui::CalcTextSize(t.c_str()).x;
     if (tw < w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - tw) * 0.5f);
-    ImGui::PushStyleColor(ImGuiCol_Text, vec(missing.empty() ? kText2 : kYellow));
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(engine || missing.empty() ? kText2 : kYellow));
     ImGui::TextWrapped("%s", t.c_str());
     ImGui::PopStyleColor();
 }

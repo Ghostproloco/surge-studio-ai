@@ -105,13 +105,14 @@ bool autoConsent(const AutoDraft& d, const fs::path& folder, json& out, std::str
         error = "Para entrenar una voz hace falta que sea tuya o tener permiso por escrito";
         return false;
     }
-    const std::string owner = d.rights.owner.empty() ? d.name : d.rights.owner;
+    const bool own = d.rights.basis == "own";
+    const std::string owner = own || d.rights.owner.empty() ? d.name : d.rights.owner;
     out = {{"basis", d.rights.basis}, {"voice_owner", owner}, {"confirmed", true}, {"date", d.rights.date.empty() ? timestampIso() : d.rights.date}};
-    if (d.rights.document.empty()) return true;
+    if (own || d.rights.document.empty()) return true;
     const fs::path doc = folder / pathFromUtf8(d.rights.document);
     const std::string sha = sha256File(doc, error);
     if (sha.empty()) {
-        error = "No se encuentra el documento del permiso. Vuelve a adjuntarlo.";
+        error = "No se encuentra el documento del permiso. Pega otra vez el mensaje o adjunta el archivo.";
         return false;
     }
     out["document"] = {{"path", pathToUtf8(doc)}, {"sha256", sha}};

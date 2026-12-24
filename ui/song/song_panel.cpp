@@ -161,7 +161,7 @@ void voiceProblem(App& app) {
     voiceui::note(kYellow, why + ".");
     if (vl.installing) return;
     if (!vl.install.installed || vl.install.outdated) {
-        if (ImGui::Button("Preparar el motor de voz")) app.openVoiceLab("motor");
+        if (ImGui::Button(vl.install.outdated ? "Actualizar el motor de voz" : "Instalar el motor de voz")) app.openVoiceLab("motor"), app.voiceAskInstall("");
         ImGui::SameLine(0, 8 * s);
         ImGui::TextDisabled("Mientras, la canción se puede crear sin cantar");
     } else if (const voice::VoiceCard* c = voiceui::current(app); c && !c->rights.complete()) {

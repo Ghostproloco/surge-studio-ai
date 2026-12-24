@@ -27,6 +27,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from surge_voice import commands_auto, commands_links, commands_sing  # noqa: E402  (solo biblioteca estandar: no retrasan el arranque)
+from surge_voice.autobase import replace  # noqa: E402
 
 BASE_FILES = {
     "hubert_base.pt": {
@@ -268,7 +269,7 @@ def download(url, dest, size, sha, label, lo, hi):
     if h.hexdigest() != sha:
         os.remove(part)
         raise ValueError("La huella SHA-256 de %s no coincide: descarga dañada o archivo distinto del oficial." % label)
-    os.replace(part, dest)
+    replace(part, dest)
 
 
 def cmd_fetch_base(req):
@@ -290,7 +291,7 @@ def cmd_fetch_base(req):
         progress("Preparando el motor de voz", 0.97)
         sd = load_pinned_fairseq_state(hub, spec_h["sha256"])
         torch.save(sd, hub_t + ".tmp")
-        os.replace(hub_t + ".tmp", hub_t)
+        replace(hub_t + ".tmp", hub_t)
         os.remove(hub)
     # Comprobacion final: los dos se cargan sin codigo.
     torch.load(rm, map_location="cpu", weights_only=True)
@@ -684,7 +685,7 @@ def cmd_export(req):
         safe = "".join(c for c in name if c.isalnum() or c in " -_") or "modelo"
         pth = os.path.join(exp, safe + ".pth")
         torch.save({"weight": weights, "config": cfg, "info": info, "sr": sr_name, "f0": 1, "version": "v2"}, pth + ".tmp")
-        os.replace(pth + ".tmp", pth)
+        replace(pth + ".tmp", pth)
         import faiss
 
         idx_path = os.path.join(exp, "added_IVF%d_Flat_nprobe_1_%s_v2.index" % (n_ivf, safe))

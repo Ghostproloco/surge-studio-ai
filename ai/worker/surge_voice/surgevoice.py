@@ -22,6 +22,8 @@ import zipfile
 import numpy as np
 import torch
 
+from .autobase import replace
+
 FORMAT = "surgevoice"
 FORMAT_VERSION = 1
 NAMES = {"manifest.json": 1 << 20, "model.safetensors": 1 << 30, "model.index": 2 << 30}
@@ -113,7 +115,7 @@ def write_surgevoice(path, weights, manifest, index_bytes=None):
         for name in ("manifest.json", "model.safetensors", "model.index"):
             if name in files:
                 z.writestr(name, files[name])
-    os.replace(tmp, path)
+    replace(tmp, path)
     return man
 
 

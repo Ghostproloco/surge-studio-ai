@@ -72,7 +72,7 @@ TEST(voz_guiada_lo_elegido_va_y_vuelve) {
     m.rights.basis = "written_permission";
     CHECK(draftMissing(m) == "Escribe de quién es la voz");
     m.rights.owner = "Ana";
-    CHECK(draftMissing(m) == "Adjunta el permiso por escrito");
+    CHECK(draftMissing(m) == "Pega o adjunta el permiso");
     m.rights.document = "permiso.pdf";
     CHECK(draftMissing(m) == "Confirma que es cierto");
     m.rights.confirmed = true;
@@ -89,13 +89,18 @@ TEST(voz_guiada_permiso_con_la_huella_del_documento) {
     CHECK(c["basis"] == "own" && c["voice_owner"] == "Lucía" && c["confirmed"] == true && c["date"] == "2026-12-22T10:00:00" && !c.contains("document"));
     d.rights.basis = "written_permission";
     d.rights.owner = "Ana Pérez";
-    CHECK(!autoConsent(d, "/nada", c, err) && err == "Adjunta el permiso por escrito");
+    CHECK(!autoConsent(d, "/nada", c, err) && err == "Pega o adjunta el permiso");
     const fs::path dir = workFolder("permiso");
     d.rights.document = "permiso.pdf";
     CHECK(!autoConsent(d, dir, c, err) && err.find("documento") != std::string::npos);
     std::ofstream(dir / "permiso.pdf", std::ios::binary) << "abc";
     CHECK(autoConsent(d, dir, c, err));
     CHECK(c["voice_owner"] == "Ana Pérez" && c["document"]["sha256"] == sha256("abc") && c["document"]["path"] == pathToUtf8(dir / "permiso.pdf"));
+    // Si al final es la voz propia, lo escrito para la otra persona no viaja ni se guarda.
+    d.rights.basis = "own";
+    CHECK(autoConsent(d, dir, c, err) && c["voice_owner"] == "Lucía" && !c.contains("document"));
+    const json kept = rightsToJson(d.rights);
+    CHECK(kept["voice_owner"] == "" && !kept.contains("document"));
     d.rights.basis = "open_license";
     CHECK(!autoConsent(d, dir, c, err));
 }

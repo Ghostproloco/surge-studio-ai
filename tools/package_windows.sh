@@ -14,6 +14,9 @@ mkdir -p "$OUT"
 cp "$BUILD/SurgeStudio.exe" "$BUILD/SDL2.dll" "$OUT/"
 x86_64-w64-mingw32-strip "$OUT/SurgeStudio.exe"
 cp -r "$BUILD/assets" "$OUT/assets"
+# La copia de build/win solo se renueva al enlazar el programa: si lo unico que ha cambiado es Python, seria la de antes.
+rm -rf "$BUILD/ai_worker"
+cp -r "$ROOT/ai/worker" "$BUILD/ai_worker"
 # Trabajador de voz: solo el codigo (sin pruebas ni caches de Python)
 mkdir -p "$OUT/ai_worker"
 cp "$BUILD/ai_worker/voice_worker.py" "$BUILD/ai_worker/requirements.txt" "$OUT/ai_worker/"
