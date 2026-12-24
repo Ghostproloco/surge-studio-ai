@@ -8,6 +8,7 @@
 #include <map>
 #include <numeric>
 
+#include "dsp/analysis/tempo_key.h"
 #include "dsp/util/fft.h"
 #include "engine/timeline/project.h"
 #include "services/stretch/clip_render.h"
@@ -332,9 +333,20 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
             return s / all;
         };
         v.inKey = in(key);
-        double best = v.inKey + 0.03;   // solo se mueve si gana de verdad
+        // Lo que suena, con el detector de siempre. El recuento de arriba se confunde con el ruido y los glides del 808: en un trap en su tono daba «otro».
+        std::vector<float> mono(size_t(a.frames), 0.0f);
+        for (const auto& ch : a.channels)
+            for (size_t i = 0; i < mono.size() && i < ch.size(); ++i) mono[i] += ch[i] / float(a.channels.size());
+        analysis::TempoResult tempo;
+        tempo.ok = true, tempo.bpm = tempo.bpmRaw = v.pulse.bpm, tempo.firstDownbeat = from, tempo.confidence = 1;
+        if (const analysis::MixKey k = analysis::detectMixKey(mono.data(), a.frames, a.sampleRate, &tempo); k.ok) {
+            v.heard = k.key, v.heardMinor = k.minor, v.heardSure = double(k.confidence);
+            const int relative = (key + (minor ? 3 : 9)) % 12;
+            v.asAsked = k.confidence < 0.5f || (k.key == key && k.minor == minor) || (k.key == relative && k.minor != minor);
+        }
+        double best = v.inKey + 0.03;   // solo se mueve si gana de verdad, y si el detector tampoco la oye en su sitio
         for (const int s : {-1, 1, -2, 2})
-            if (const double x = in(key - s); x > best) best = x, v.shift = s;
+            if (const double x = in(key - s); x > best && !v.asAsked) best = x, v.shift = s;
     }
     // Callada: fuera de la entrada y del final.
     std::vector<double> sorted = e.level;
@@ -357,15 +369,13 @@ FreeVerdict judgeFree(const AudioBuffer& a, double bpm, int key, bool minor, int
 
     const Pulse& p = v.pulse;
     const double off = std::fabs(p.bpm / bpm - 1);
-    v.usable = p.ok && p.driftMs < 15 && off < 0.06 && v.silence < 2.5 && (key < 0 || v.inKey > 0.72 || v.shift != 0);
-    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0) + (key < 0 ? 25 : 25 * std::clamp((v.inKey - 0.6) / 0.3, 0.0, 1.0)) +
+    v.usable = p.ok && p.driftMs < 15 && off < 0.06 && v.silence < 2.5 && v.asAsked;
+    double points = 30 * std::clamp((p.onGrid - 0.4) / 0.5, 0.0, 1.0) + 20 * std::clamp(1 - (p.driftMs - 3) / 15, 0.0, 1.0) + (key < 0 ? 25 : v.asAsked ? 15 + 10 * v.heardSure : 0) +
                     15 * std::clamp((v.highsDb + 40) / 18, 0.0, 1.0) + 10 * std::clamp(p.oneSure / 2, 0.0, 1.0);
     points -= 300 * std::max(0.0, off - 0.02) + 10 * std::max(0.0, v.silence - 1) + (v.shift ? 6 : 0);
     v.score = int(std::lround(std::clamp(points, 0.0, 100.0)));
     if (!p.ok) v.notes.push_back("Sin tempo claro");
     else if (p.driftMs >= 15) v.notes.push_back("El tempo no es constante");
-    if (key >= 0 && v.inKey <= 0.72 && !v.shift) v.notes.push_back("Otro tono");
-    if (v.shift) v.notes.push_back("Hay que moverla de tono");
     if (v.silence >= 2.5) v.notes.push_back("Se calla a ratos");
     if (v.highsDb < -34) v.notes.push_back("Suena apagada");
     return v;

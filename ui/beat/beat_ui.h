@@ -27,6 +27,7 @@ struct AiTake {
         std::string file;                // WAV al nivel de la mezcla de SURGE, lista para la cancion
     };
     std::vector<Piece> pieces;
+    std::string key;                     // si ha salido en otro tono, cual ("Em"); vacio: el que se pidio
     AudioBufferPtr heard;                // por el master: como suena en la cancion
     std::vector<float> wave;
 };

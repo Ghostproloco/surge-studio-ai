@@ -146,7 +146,12 @@ TEST(ia_inventa_se_juzga_sin_base) {
     if (!good) return;
     const bool minor = compose::isMinorScale(p.scale);
     const musicai::FreeVerdict v = musicai::judgeFree(*good, p.bpm, p.key, minor, 4, true);
-    CHECK(v.pulse.ok && v.usable && v.shift == 0 && v.inKey > 0.72 && v.chords.size() >= 14);
+    // Se oye en su tono o en la relativa, que son las mismas notas.
+    CHECK(v.pulse.ok && v.usable && v.shift == 0 && v.asAsked && (v.heard == p.key || (v.heard == (p.key + (minor ? 3 : 9)) % 12 && v.heardMinor != minor)) && v.chords.size() >= 14);
+    // Pedida en el tono de enfrente, no vale y dice en cuál está; la relativa es el mismo sitio con otro nombre.
+    const musicai::FreeVerdict far = musicai::judgeFree(*good, p.bpm, (p.key + 6) % 12, minor, 4, true);
+    CHECK(!far.asAsked && !far.usable && far.heard == v.heard && far.score < v.score - 15);
+    CHECK(musicai::judgeFree(*good, p.bpm, (p.key + (minor ? 3 : 9)) % 12, !minor, 4, true).usable);
     // Callada cuatro segundos en medio.
     AudioBuffer hole = *good;
     for (auto& ch : hole.channels) std::fill(ch.begin() + 48000 * 13, ch.begin() + 48000 * 17, 0.0f);

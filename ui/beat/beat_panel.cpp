@@ -675,7 +675,8 @@ void useIdea(App& app, int id) {
     app.backupSoon();
     app.seek(app.project_.beat.start);
     app.fitPending_ = true;
-    app.toast(played ? "Dentro, tocada por la IA. Debajo tienes cada instrumento de SURGE en su pista, callado, por si quieres cambiar algo." : "Dentro, con cada instrumento en su pista. Dale a reproducir, graba encima (Ctrl+R) o pídele cambios aquí.", kGreen, 9);
+    const bool hers = played && d->takes[size_t(d->take)].freedom == musicai::kInvented;
+    app.toast(hers ? "Dentro, la que ha hecho la IA. Debajo tienes la de SURGE, con cada instrumento en su pista, callada." : played ? "Dentro, tocada por la IA. Debajo tienes cada instrumento de SURGE en su pista, callado, por si quieres cambiar algo." : "Dentro, con cada instrumento en su pista. Dale a reproducir, graba encima (Ctrl+R) o pídele cambios aquí.", kGreen, 9);
 }
 
 // ---- Piezas de dibujo ----
@@ -1321,7 +1322,7 @@ void ideas(App& app) {
     std::erase_if(bt.ideas, [](const BeatIdea& d) { return d.id < 0 || (d.state == State::Failed && d.cancel->load()); });
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kTextOff));
     const bool ai = std::any_of(bt.ideas.begin(), bt.ideas.end(), [](const BeatIdea& d) { return !d.takes.empty(); });
-    ImGui::TextWrapped("%s", ai ? "Las compone SURGE y, en las «IA», las toca la red en tu equipo. Al publicarlas hay que decir que llevan IA. Guarda el proyecto como prueba de tu trabajo."
+    ImGui::TextWrapped("%s", ai ? "«SURGE» la compone y la toca el programa. Las «IA» las hace la red en tu equipo: al publicarlas hay que decir que llevan IA. Guarda el proyecto como prueba de tu trabajo."
                                : "Sonidos y melodías calculados por SURGE: ni muestras ni bucles de nadie. Elegir, cambiar y grabar encima es lo que la hace tuya: guarda el proyecto como prueba de tu trabajo.");
     ImGui::PopStyleColor();
 }

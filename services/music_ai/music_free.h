@@ -33,8 +33,12 @@ std::shared_ptr<AudioBuffer> square(const AudioBuffer& a, const Pulse& p, double
 
 struct FreeVerdict {
     Pulse pulse;
-    double inKey = 0;      // 0..1: cuanto de lo que suena es de la tonalidad pedida
+    double inKey = 0;      // 0..1: cuanto de lo que suena es de la tonalidad pedida (en un trap con glides y ruido, poco: manda 'heard')
     int shift = 0;         // semitonos que hay que moverla para que lo sea (0: ya lo es)
+    int heard = -1;        // la tonalidad que se oye, con el detector de siempre (dsp/analysis/tempo_key.h); -1: no se sabe
+    bool heardMinor = false;
+    double heardSure = 0;  // 0..1
+    bool asAsked = true;   // es la pedida o su relativa, o no se puede decir que sea otra
     double silence = 0;    // segundos seguidos callada, sin contar la entrada y el final
     double highsDb = 0;    // energia de 4 a 16 kHz respecto al total
     double change = 0;     // dB que cambia de una parte a otra

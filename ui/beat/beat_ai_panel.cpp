@@ -9,8 +9,10 @@
 #include <cstring>
 
 #include "dsp/analysis/loudness.h"
+#include "dsp/analysis/tempo_key.h"
 #include "services/voice/own_python.h"
 #include "engine/audio/media_decoder.h"
+#include "services/beat/beat_internal.h"
 #include "services/music_ai/music_free.h"
 #include "engine/rendering/render_graph.h"
 #include "imgui.h"
@@ -253,6 +255,7 @@ void work(Turn& t, std::atomic<bool>& cancel, const std::function<void(const std
             }
             if (hers) {
                 take.verdict.score = free.score, take.verdict.notes = free.notes;
+                if (!free.asAsked) take.key = analysis::projectKeyName(free.heard, free.heardMinor), take.verdict.notes.push_back("Suena en " + beat::keyText(free.heard, free.heardMinor ? pitch::Scale::Minor : pitch::Scale::Major) + ", y no en " + t.plan.keyText());
                 if (const std::string heard = chordsHeard(free, t.plan); !heard.empty()) take.verdict.notes.push_back("Acordes que suenan: " + heard);
             }
             const std::string name = hers ? kHers : partOf(parts[k].first);
@@ -536,7 +539,8 @@ void progressOf(App& app, const AiState& s) {
 
 // "IA 1 · A tempo; Mismos acordes"
 std::string verdictText(const AiTake& t) {
-    std::string s = (t.freedom == musicai::kInvented ? "A tempo, en su tono y sin huecos: " : "Se parece a la base un ") + std::to_string(t.verdict.score) + " %";
+    std::string s = t.freedom == musicai::kInvented ? std::to_string(t.verdict.score) + " puntos de 100: va a tempo, está en su tono y no se calla" : "Se parece a la base un " + std::to_string(t.verdict.score) + " %";
+    if (t.freedom == musicai::kInvented && (!t.key.empty() || t.verdict.score < 70)) s = std::to_string(t.verdict.score) + " puntos de 100";
     for (const std::string& n : t.verdict.notes) s += "\n" + n;
     return s + "\n" + musicai::freedoms()[size_t(t.freedom)].name + (t.model == "large" ? " · red grande" : "");
 }
@@ -721,6 +725,10 @@ bool use(App& app, const AiTake& t, const std::string& label) {
     Project copy = app.project_;
     if (!beat::putAi(copy, audio, error)) return app.toast(error, kRed, 9), false;
     for (const auto& m : media) app.pool_.add(m);
+    if (!t.key.empty() && !beatui::hasOwnMaterial(app.project_)) {   // el autotune y el asistente tienen que ir en el tono que suena
+        copy.key = t.key;
+        app.toast("Esta ha salido en otro tono, y se lo he puesto a la canción: " + t.key + ".", kText2, 9);
+    }
     app.beginEdit(label);
     app.project_ = std::move(copy);
     app.endEdit();
