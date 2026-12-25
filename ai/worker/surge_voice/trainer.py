@@ -37,7 +37,8 @@ from . import natural as nat
 from .audio_io import read_wav, write_wav_float
 from .autobase import replace
 from .dataset import read_filelist
-from .mel import mel_from_spec, mel_spectrogram, spectrogram
+from .mel import FINE, NORMAL, mel_from_spec, mel_spectrogram, spectrogram
+from .pipeline import f0_to_coarse
 from .train_model import (
     CONFIGS,
     MultiPeriodDiscriminator,
@@ -59,11 +60,17 @@ PREVIEW = "preview.wav"  # y preview_real.wav: las mismas frases en la voz de ve
 EMA_DECAY = 0.998
 MIN_GAIN = 0.002  # mejora relativa para dar por buena una epoca nueva
 CACHE_BYTES = 1 << 30
+# Como se entrena una voz (1.18). Va apuntado en el punto de control y en la voz guardada; lo que no lo lleva apuntado es de antes y sigue como estaba.
+#  line: el tono va unido de vocal a vocal en vez de caer a cero en las consonantes sordas (natural.bridge)
+#  fine: tambien se aprende el detalle flojo de los agudos (mel.FINE)
+#  clean: en cuantas de las ultimas capas del generador se quita el «aliasing» (synth.clean_lrelu)
+RECIPE = {"line": True, "fine": True, "clean": 2}
+BEFORE = {"line": False, "fine": False, "clean": 0}
 
 
 class Data:
-    def __init__(self, ds_dir, hop):
-        self.dir, self.hop = ds_dir, hop
+    def __init__(self, ds_dir, hop, line=False):
+        self.dir, self.hop, self.line = ds_dir, hop, line
         self.cache, self.bytes = {}, 0
 
     def item(self, pid):
@@ -83,6 +90,9 @@ class Data:
         feat = np.repeat(np.load(os.path.join(self.dir, "3_feature768", pid + ".npy"), allow_pickle=False), 2, axis=0)
         pitch = np.load(os.path.join(self.dir, "2a_f0", pid + ".npy"), allow_pickle=False)
         pitchf = np.load(os.path.join(self.dir, "2b_f0nsf", pid + ".npy"), allow_pickle=False)
+        if self.line:  # en el disco se queda con sus ceros: por ellos se sabe despues como canta (manner.py)
+            pitchf = nat.bridge(pitchf)
+            pitch = f0_to_coarse(pitchf.copy())
         n = min(len(feat), len(pitch), len(pitchf), MAX_FRAMES, len(wav) // self.hop)
         return wav[: n * self.hop], feat[:n], pitch[:n], pitchf[:n], n
 
@@ -189,13 +199,13 @@ def _rng_set(st, device):
 
 
 def _g_forward(G, cfg, phone, pitch, pitchf, wav, lens, amp):
-    seg = cfg["segment"] // cfg["hop"]
+    seg, floor = cfg["segment"] // cfg["hop"], cfg.get("floor", NORMAL)
     sid = torch.zeros(phone.shape[0], dtype=torch.long, device=phone.device)
-    spec = spectrogram(wav, cfg["n_fft"], cfg["hop"], cfg["win"])
+    spec = spectrogram(wav, cfg["n_fft"], cfg["hop"], cfg["win"], floor)
     with amp.ctx():
         o, ids, y_mask, (_z, z_p, m_p, logs_p, _m_q, logs_q) = G(phone, lens, pitch, pitchf, spec, lens, sid)
     o = o.float()
-    mel = mel_from_spec(spec, cfg["sr"], cfg["n_fft"], cfg["n_mels"])
+    mel = mel_from_spec(spec, cfg["sr"], cfg["n_fft"], cfg["n_mels"], floor=floor)
     y_mel = slice_frames(mel, ids, seg)
     w = slice_frames(wav.unsqueeze(1), ids * cfg["hop"], cfg["segment"])
     return o, w, y_mel, y_mask, (z_p.float(), m_p.float(), logs_p.float(), logs_q.float())
@@ -203,7 +213,7 @@ def _g_forward(G, cfg, phone, pitch, pitchf, wav, lens, amp):
 
 def _g_loss(D, cfg, o, w, y_mel, y_mask, lat, amp):
     z_p, m_p, logs_p, logs_q = lat
-    y_hat_mel = mel_spectrogram(o.squeeze(1), cfg["sr"], cfg["n_fft"], cfg["n_mels"], cfg["hop"], cfg["win"])
+    y_hat_mel = mel_spectrogram(o.squeeze(1), cfg["sr"], cfg["n_fft"], cfg["n_mels"], cfg["hop"], cfg["win"], floor=cfg.get("floor", NORMAL))
     with amp.ctx():
         r, g, fr, fg = D(w, o)
     r, g = [x.float() for x in r], [x.float() for x in g]
@@ -310,10 +320,10 @@ def validate(G, data, val_ids, cfg, device, seed):
         torch.manual_seed(seed)
         for i in range(0, len(val_ids), 4):
             _phone, _pitch, pitchf, wav, lens = data.batch(val_ids[i : i + 4], device)
-            spec = spectrogram(wav, cfg["n_fft"], cfg["hop"], cfg["win"])
+            spec = spectrogram(wav, cfg["n_fft"], cfg["hop"], cfg["win"], cfg.get("floor", NORMAL))
             sid = torch.zeros(wav.shape[0], dtype=torch.long, device=device)
             o = G.reconstruct(spec, lens, pitchf, sid)
-            m_r = mel_from_spec(spec, cfg["sr"], cfg["n_fft"], cfg["n_mels"])
+            m_r = mel_spectrogram(wav, cfg["sr"], cfg["n_fft"], cfg["n_mels"], cfg["hop"], cfg["win"])  # se mide siempre igual
             m_g = mel_spectrogram(o.squeeze(1), cfg["sr"], cfg["n_fft"], cfg["n_mels"], cfg["hop"], cfg["win"])
             t = min(m_r.shape[-1], m_g.shape[-1])
             for j in range(wav.shape[0]):
@@ -405,7 +415,7 @@ def run(req, on_step, on_epoch, pretrained=None):
     save_every, seed, resume, pause_file, device, (config), y desde la 1.1:
     precision (fp32|fp16|bf16|auto), accum (trozos por lote), max_oom_retries, on_notice(msg).
     Modo natural: natural (true), auto (true: `epochs` es el maximo y para solo), patience (epocas sin mejorar que se
-    esperan) y min_epochs."""
+    esperan), min_epochs y recipe (RECIPE; solo para probar otra). Un entrenamiento a medias sigue con la suya."""
     run_dir = req["run_dir"]
     ds_dir = os.path.join(run_dir, "dataset")
     ck_dir = os.path.join(run_dir, "checkpoints")
@@ -421,7 +431,6 @@ def run(req, on_step, on_epoch, pretrained=None):
     save_every = max(1, int(req.get("save_every", 5)))
     batch = max(1, min(int(req.get("batch_size", 4)), len(train_ids)))
     pause_file = req.get("pause_file") or ""
-    data = Data(ds_dir, cfg["hop"])
     amp = Amp(device, req.get("precision", "fp32"))
     accum = max(1, int(req.get("accum", 1)))
     max_retries = max(0, int(req.get("max_oom_retries", 3)))
@@ -440,7 +449,7 @@ def run(req, on_step, on_epoch, pretrained=None):
     st = {"epoch": 1, "step": 0, "global_step": 0, "history": [], "sums": {}, "count": 0, "elapsed": 0.0,
           "start": 0.0, "best": 0.0, "best_epoch": 0, "stopped": False}
     ck_path, best_path = os.path.join(ck_dir, CKPT), os.path.join(ck_dir, BEST)
-    ema = None
+    ema, recipe = None, dict(RECIPE if natural else BEFORE, **(req.get("recipe") or {}))
     if req.get("resume") and os.path.isfile(ck_path):
         ck = torch.load(ck_path, map_location="cpu", weights_only=True)
         if ck.get("batch_size") != batch or ck.get("sample_rate") != fl["sample_rate"] or ck.get("n_train") != len(train_ids):
@@ -451,6 +460,7 @@ def run(req, on_step, on_epoch, pretrained=None):
         optD.load_state_dict(ck["optD"])
         schG.load_state_dict(ck["schG"])
         schD.load_state_dict(ck["schD"])
+        recipe = dict(BEFORE, **(ck.get("recipe") or {}))
         for k in st:
             st[k] = ck["state"].get(k, st[k])
         torch.set_rng_state(ck["rng"])
@@ -471,10 +481,12 @@ def run(req, on_step, on_epoch, pretrained=None):
             if os.path.isfile(old):
                 os.remove(old)
         torch.manual_seed(seed)
-    judge = None
+    data, judge = Data(ds_dir, cfg["hop"], recipe["line"]), None
+    cfg, G.dec.clean = dict(cfg, floor=FINE if recipe["fine"] else NORMAL), recipe["clean"]
     if natural:
         with torch.random.fork_rng(devices=[]):
             judge = TrainSynth(cfg["model"], cfg["segment"] // cfg["hop"]).to(device)
+        judge.dec.clean = recipe["clean"]
         if not st["start"]:  # de donde se parte: sirve para decir cuanto ha aprendido
             judge.load_state_dict(ema.shadow)
             st["start"] = validate_conversion(judge, data, judge_ids, cfg, device, seed)
@@ -487,7 +499,7 @@ def run(req, on_step, on_epoch, pretrained=None):
             "G": G.state_dict(), "D": D.state_dict(), "optG": optG.state_dict(), "optD": optD.state_dict(),
             "schG": schG.state_dict(), "schD": schD.state_dict(), "rng": torch.get_rng_state(), "state": st,
             "batch_size": batch, "sample_rate": fl["sample_rate"], "n_train": len(train_ids), "config": cfg["model"],
-            "ema": ema.state() if ema else None,
+            "ema": ema.state() if ema else None, "recipe": recipe,
         })
 
     told = []
@@ -508,7 +520,7 @@ def run(req, on_step, on_epoch, pretrained=None):
             try:
                 _save(best_path, {"G": {k: v.half() if v.is_floating_point() else v for k, v in judge.state_dict().items()
                                         if not k.startswith("enc_q.")},
-                                  "config": cfg["model"], "sample_rate": fl["sample_rate"], "epoch": epoch, "score": score,
+                                  "config": cfg["model"], "sample_rate": fl["sample_rate"], "epoch": epoch, "score": score, "recipe": recipe,
                                   "step": st["global_step"]})
                 st["best"], st["best_epoch"] = score, epoch
                 write_preview(judge, data, judge_ids, cfg, device, os.path.join(ck_dir, PREVIEW), seed)

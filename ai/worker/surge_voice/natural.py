@@ -17,6 +17,8 @@ docs/VOICE_LAB.md):
  - wobble() / steady(): el sintetizador deja tonos fijos que no siguen a la
    voz (el timbre "metalico"); se quitan sintetizando con el tono ondulado y
    deshaciendo despues esa ondulacion.
+ - common(): esas mismas capas dejan copias flojas de cada armonico a los
+   lados; generando la voz dos o tres veces y quedandose con lo comun, se van.
  - real_consonants(): respiraciones y consonantes sordas llevan el ruido de
    verdad de la toma, con el color de la voz nueva.
  - follow_dynamics(): la fuerza de cada silaba, y silencio donde no hay voz.
@@ -158,6 +160,13 @@ def tidy_pitch(f0, gap=4, island=3, near=3.0):
     return f
 
 
+def bridge(f0):
+    """El tono sin huecos: en las consonantes sordas y en las pausas, una linea recta de vocal a vocal (y en las puntas, el de la vocal mas
+    cercana), en vez de caer a cero de golpe. Lo que no tiene ninguna vocal se queda como esta."""
+    v = np.flatnonzero(f0 > 0)
+    return np.interp(np.arange(len(f0)), v, f0[v]).astype(f0.dtype) if len(v) else f0
+
+
 def pitch_range(f0):
     """Registro de una voz: tonos (Hz) por debajo de los que queda el 5 %, el 50 % y el 95 % de lo cantado. None si
     apenas hay voz."""
@@ -257,6 +266,25 @@ def steady(y, d, hop):
         w *= 0.5 * (1 + ck * np.cos(np.pi * fr / TAPS) + sk * np.sin(np.pi * fr / TAPS))  # ventana de Hann
         out[a : a + (1 << 15)] = np.einsum("ij,ij->i", src[b[:, None] + k + TAPS], w)
     return out
+
+
+# Milisegundos que se corre la fuente del tono en cada pasada. Las copias van de 100 en 100 Hz (10 ms) y las mas fuertes, de 1000 en 1000 (1 ms): con
+# estos huecos se anulan unas y otras. Con cuatro pasadas no se acerca mas a la voz real que con tres.
+SHIFTS = {1: (0.0,), 2: (0.0, 4.5), 3: (0.0, 10 / 3, -10 / 3)}
+COMMON_TOP = 5500.0  # Hz: por encima, casi todo lo que hay entre los armonicos es aire de la voz y brillo, y no se toca
+
+
+def common(takes, f0, hop, top=COMMON_TOP):
+    """Una voz a partir de varias pasadas [pasadas, muestras]: la primera, sin lo que no tienen todas, donde hay voz y por debajo de `top`.
+
+    Las capas que suben la frecuencia no tratan igual todas las muestras de una trama, y eso deja a los lados de cada armonico copias suyas,
+    a 100, 200... 1000 Hz: un ruido ronco que sigue a la voz, y por eso steady() no puede con el. Las copias dependen de por donde iba la trama
+    y la voz no: si la fuente del tono se corre unos milisegundos y el resultado se devuelve a su sitio, la voz es la misma y las copias cambian.
+    Las eses, el aire y el brillo son los de la primera pasada, sin tocar. f0: el de la toma (0 = sordo), una trama cada `hop` muestras."""
+    extra = takes[0] - np.mean(takes, axis=0)
+    extra = signal.fftconvolve(extra, signal.firwin(127, top, fs=100 * hop), "same")
+    v = np.interp(np.arange(len(extra)) / hop, np.arange(len(f0)) + 0.5, _smooth((np.asarray(f0) > 0).astype(float), 5))
+    return (takes[0] - extra * v).astype(np.float32)
 
 
 # ---- Consonantes y respiraciones de verdad ----

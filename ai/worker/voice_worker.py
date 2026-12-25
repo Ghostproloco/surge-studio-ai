@@ -368,7 +368,7 @@ def _natural(r):
     """Ajustes del modo natural, o None para el modo clasico (identico a RVC)."""
     if r.get("mode", "natural") == "classic":
         return None
-    return {k: float(r[k]) for k in ("consonants", "syllables", "noise") if r.get(k) is not None}
+    return {k: float(r[k]) for k in ("consonants", "syllables", "noise", "turns") if r.get(k) is not None}
 
 
 def _voice_range(req, man):
@@ -491,6 +491,7 @@ def cmd_convert(req):
 
     def run_on(dev):
         conv = Converter(hub, rm, dev)
+        conv.notice = notice
         takes, before = [], 0.0
         for r in items:  # primero se escuchan todas; el tono automatico se decide con el conjunto
             key = (r["input"], _natural(r) is not None)
@@ -724,6 +725,8 @@ def cmd_export(req):
     best = None if req.get("which") == "last" else trainer.load_best(run_dir)
     weights = {k: v.half() if v.is_floating_point() else v for k, v in (best or ck)["G"].items() if not k.startswith("enc_q.")}
     cfg = list(ck["config"])
+    made = {k: (ck.get("recipe") or {}).get(k) for k in ("line", "clean")}  # al convertir hay que hacer lo mismo que al entrenar
+    made = {k: v for k, v in made.items() if v}
     hist = ck["state"]["history"]
     epochs_done = ck["state"]["epoch"] - 1
     name = str(req["name"])[:80]
@@ -742,7 +745,7 @@ def cmd_export(req):
         os.makedirs(exp, exist_ok=True)
         safe = "".join(c for c in name if c.isalnum() or c in " -_") or "modelo"
         pth = os.path.join(exp, safe + ".pth")
-        torch.save({"weight": weights, "config": cfg, "info": info, "sr": sr_name, "f0": 1, "version": "v2"}, pth + ".tmp")
+        torch.save({"weight": weights, "config": cfg, "info": info, "sr": sr_name, "f0": 1, "version": "v2", **made}, pth + ".tmp")
         replace(pth + ".tmp", pth)
         idx_path = os.path.join(exp, "added_IVF%d_Flat_nprobe_1_%s_v2.index" % (n_ivf, safe))
         write_index_file(idx_path, index)
@@ -754,7 +757,7 @@ def cmd_export(req):
         "created_at": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
         "app": "%s %s" % (APP, req.get("app_version", "")),
         "consent": req.get("consent") or {},
-        "rvc": {"version": "v2", "f0": True, "sample_rate": sr_int, "sr": sr_name, "config": cfg},
+        "rvc": {"version": "v2", "f0": True, "sample_rate": sr_int, "sr": sr_name, "config": cfg, **made},
         "range": voice_range(ds_dir, fl["train"] + fl["val"]),
         "manner": how,
         "training": {

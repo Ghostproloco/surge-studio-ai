@@ -18,6 +18,8 @@ La salida tiene exactamente la duracion de la entrada.
 Ese es el modo "clasico". El modo natural (por defecto) usa el mismo modelo
 pero cuida lo que hacia que sonara a robot: ver natural.py.
 """
+import time
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -32,8 +34,11 @@ X_PAD, X_QUERY, X_CENTER, X_MAX = 1, 6, 38, 41
 F0_MIN, F0_MAX = 50.0, 1100.0
 FADE = 0.04  # s: fundido entre trozos
 NOISE = 0.66666  # cuanto varia la voz de una pasada a otra (el valor de RVC)
-# modo natural: ruido real en lo sordo; dinamica de cada silaba; variacion; ondulacion que quita los tonos fijos
-NATURAL = {"consonants": 0.5, "syllables": 0.5, "noise": nat.VARIATION, "wobble": nat.WOBBLE}
+# modo natural: ruido real en lo sordo; dinamica de cada silaba; variacion; ondulacion que quita los tonos fijos; pasadas (natural.common; 0 = las
+# que pueda el ordenador)
+NATURAL = {"consonants": 0.5, "syllables": 0.5, "noise": nat.VARIATION, "wobble": nat.WOBBLE, "turns": 0}
+SLOW = 0.5  # s de calculo por segundo de voz y pasada: con mas, generarla dos veces tardaria mas que escucharla
+ONCE = "Para no tardar demasiado en este ordenador, la voz se genera de una sola pasada. Con una tarjeta NVIDIA se hacen tres y sale más limpia."
 _BH, _AH = signal.butter(N=5, Wn=48, btype="high", fs=SR16)
 
 
@@ -108,6 +113,25 @@ class Index:
 class Converter:
     def __init__(self, hubert, rmvpe, device="cpu"):
         self.hubert, self.rmvpe, self.device = hubert, rmvpe, device
+        self._turns, self.notice = {}, lambda message: None
+
+    def turns(self, synth):
+        """Cuantas veces se genera cada trozo (natural.common). Con tarjeta grafica, tres: casi no se nota en el tiempo. Con el procesador, dos si le da
+        tiempo y, si no, una: se mide con medio segundo de voz. Se decide una vez y vale para todo el trabajo: que suene igual de principio a fin."""
+        if self.device not in self._turns:
+            many = 3 if str(self.device).startswith("cuda") else 2
+            if self.device == "cpu":
+                x, f0, g = torch.zeros(1, synth.dec.conv_pre.in_channels, 50), torch.full((1, 50), 200.0), synth.emb_g(torch.tensor([0])).unsqueeze(-1)
+                with torch.no_grad():
+                    for _ in range(2):  # la primera incluye preparativos
+                        t = time.perf_counter()
+                        synth.dec.by_parts(x, f0, g)
+                        t = time.perf_counter() - t
+                if t / 0.5 >= SLOW:
+                    many = 1
+                    self.notice(ONCE)
+            self._turns[self.device] = many
+        return self._turns[self.device]
 
     def track(self, audio_pad, p_len, progress, natural=False):
         """Tono (Hz) cada 10 ms, por trozos de ~32 s con 0,64 s de contexto a cada lado."""
@@ -138,7 +162,8 @@ class Converter:
             out = np.pad(out, (0, p_len - len(out)))
         return out
 
-    def vc(self, synth, version, sid, audio0, pitch, pitchf, index, index_rate, protect, natural=None, step=None):
+    def vc(self, synth, version, sid, audio0, pitch, pitchf, index, index_rate, protect, natural=None, step=None, sung=None):
+        """sung: el tono de la toma, con 0 en lo sordo; pitchf puede llevarlo unido de vocal a vocal, y ahi ya no se sabe que era sordo."""
         wav = torch.from_numpy(audio0).float().view(1, -1).to(self.device)
         feats = self.hubert.extract(wav, version)
         has_f0 = pitch is not None
@@ -153,15 +178,15 @@ class Converter:
         if feats.shape[1] < p_len:
             p_len = feats.shape[1]
         if has_f0:
-            pitch, pitchf = pitch[:, :p_len], pitchf[:, :p_len]
+            pitch, pitchf, sung = pitch[:, :p_len], pitchf[:, :p_len], sung[:, :p_len]
         feats = feats[:, :p_len]
         if protect < 0.5 and has_f0:
             feats0 = feats0[:, :p_len]
-            m = pitchf.clone()
-            m[pitchf > 0] = 1
-            m[pitchf < 1] = protect
+            m = sung.clone()
+            m[sung > 0] = 1
+            m[sung < 1] = protect
             if natural is not None:
-                m = torch.from_numpy(nat.soft_protect(pitchf[0].cpu().numpy(), protect)).to(m)[None]
+                m = torch.from_numpy(nat.soft_protect(sung[0].cpu().numpy(), protect)).to(m)[None]
             m = m.unsqueeze(-1)
             feats = feats * m + feats0 * (1 - m)
         lengths = torch.tensor([p_len], device=self.device).long()
@@ -170,7 +195,9 @@ class Converter:
         sway = nat.wobble(p_len, natural["wobble"]) if has_f0 else np.zeros(0)
         if sway.any():
             pitchf = pitchf * (1 + torch.from_numpy(sway).to(pitchf))
-        out = synth.infer(feats, lengths, pitch, pitchf, sid, natural["noise"], step)[0, 0].float().cpu().numpy()
+        shifts = [int(round(ms * synth.sr / 1000)) for ms in nat.SHIFTS[natural["turns"] if has_f0 else 1]]
+        out = synth.infer(feats, lengths, pitch, pitchf, sid, natural["noise"], step, shifts)[:, 0].float().cpu().numpy()
+        out = nat.common(out, sung[0].cpu().numpy(), synth.sr // 100) if len(out) > 1 else out[0]
         return nat.steady(out, sway, synth.sr // 100) if sway.any() else out
 
     def prepare(self, audio, sr_in, f0=True, natural=None, progress=None, pad=X_PAD):
@@ -222,9 +249,11 @@ class Converter:
         cancelled = cancelled or (lambda: False)
         if take["natural"] != (natural is not None):
             raise ValueError("La toma se preparo para otro modo.")
-        torch.manual_seed(seed)
         if natural is not None:
             natural = dict(NATURAL, **natural)
+            many = int(natural["turns"]) or (self.turns(synth) if synth.f0 else 1)
+            natural["turns"] = max((k for k in nat.SHIFTS if k <= many), default=1)
+        torch.manual_seed(seed)
         x, audio_pad, sr_in, act = take["x"], take["pad"], take["sr"], take["act"]
         tgt = synth.sr
         t_pad, t_pad_tgt = WINDOW * take["margin"], tgt // 100 * take["margin"]
@@ -240,9 +269,11 @@ class Converter:
                 cuts.append(t - t_query + int(np.argmin(seg)))
         p_len = audio_pad.shape[0] // WINDOW
         sid = torch.tensor([int(speaker)], device=self.device).long()
-        pitch = pitchf = None
+        pitch = pitchf = sung = None
         if synth.f0:
             f = take["pitch"] * pow(2, float(transpose) / 12)
+            sung = torch.from_numpy(f.astype(np.float32)).unsqueeze(0).to(self.device)
+            f = nat.bridge(f) if synth.line else f
             pitch = torch.from_numpy(f0_to_coarse(f.copy())).unsqueeze(0).to(self.device)
             pitchf = torch.from_numpy(f.astype(np.float32)).unsqueeze(0).to(self.device)
         if cancelled():
@@ -259,7 +290,7 @@ class Converter:
                 seg = audio_pad[s : t + t_pad2 + WINDOW]
                 ps = slice(s // WINDOW, (t + t_pad2) // WINDOW)
             p = pitch[:, ps] if pitch is not None else None
-            pf = pitchf[:, ps] if pitchf is not None else None
+            pf, ps = (pitchf[:, ps], sung[:, ps]) if pitchf is not None else (None, None)
 
             progress("Convirtiendo la voz", 0.94 * k / total)
 
@@ -268,7 +299,7 @@ class Converter:
                 if cancelled():
                     raise KeyboardInterrupt
 
-            y = self.vc(synth, version, sid, seg, p, pf, index, index_rate, protect, natural, step)
+            y = self.vc(synth, version, sid, seg, p, pf, index, index_rate, protect, natural, step, ps)
             pieces.append(y[t_pad_tgt - (half if k else 0) : len(y) - t_pad_tgt + (half if t is not None else 0)])
             if t is not None:
                 s = t
@@ -282,7 +313,7 @@ class Converter:
             if synth.f0 and natural["consonants"] > 0:
                 src = resample(take["audio"], sr_in, out_sr)
                 m = min(len(src), len(out))
-                f = pitchf[0].cpu().numpy()[take["margin"] : p_len - take["margin"]]
+                f = sung[0].cpu().numpy()[take["margin"] : p_len - take["margin"]]
                 out[:m] = nat.real_consonants(out[:m], src[:m], out_sr, f, natural["consonants"], tgt, act)
             keep = 1.0 - rms_mix
             out = nat.follow_dynamics(out, out_sr, take["x16"], keep, keep * natural["syllables"], act)

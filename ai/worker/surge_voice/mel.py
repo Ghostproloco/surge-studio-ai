@@ -4,7 +4,10 @@
   (n_fft - hop) / 2 a cada lado: una trama por cada `hop` muestras.
 - mel_filterbank(): banco mel triangular con escala y normalizacion de
   area "slaney" (por defecto de librosa) o escala HTK.
-- mel_from_spec(): log(max(mel, 1e-5)).
+- mel_from_spec(): log(max(mel, suelo)).
+El suelo es el de RVC de 2023 (NORMAL). Con FINE, el de RVC de julio de 2026,
+tambien cuenta el detalle flojo de los agudos: solo se usa al entrenar, para
+que las demas medidas se puedan seguir comparando con las de siempre.
 """
 import numpy as np
 import torch
@@ -51,6 +54,7 @@ def mel_filterbank(sr, n_fft, n_mels, fmin=0.0, fmax=None, htk=False):
     return w.astype(np.float32)
 
 
+NORMAL, FINE = (1e-6, 1e-5), (2e-7, 2e-6)  # (lo que se suma dentro de la raiz, mel mas flojo que cuenta)
 _CACHE = {}
 
 
@@ -68,19 +72,19 @@ def _basis(sr, n_fft, n_mels, fmin, fmax, device):
     return _CACHE[key]
 
 
-def spectrogram(y, n_fft, hop, win):
+def spectrogram(y, n_fft, hop, win, floor=NORMAL):
     """y: [B, N] -> [B, n_fft/2+1, N/hop]"""
     p = int((n_fft - hop) / 2)
     y = F.pad(y.unsqueeze(1), (p, p), mode="reflect").squeeze(1)
     spec = torch.stft(y, n_fft, hop_length=hop, win_length=win, window=_window(win, y.device), center=False,
                       normalized=False, onesided=True, return_complex=True)
-    return torch.sqrt(spec.real.pow(2) + spec.imag.pow(2) + 1e-6)
+    return torch.sqrt(spec.real.pow(2) + spec.imag.pow(2) + floor[0])
 
 
-def mel_from_spec(spec, sr, n_fft, n_mels, fmin=0.0, fmax=None):
+def mel_from_spec(spec, sr, n_fft, n_mels, fmin=0.0, fmax=None, floor=NORMAL):
     basis = _basis(sr, n_fft, n_mels, fmin, fmax, spec.device)
-    return torch.log(torch.clamp(torch.matmul(basis, spec), min=1e-5))
+    return torch.log(torch.clamp(torch.matmul(basis, spec), min=floor[1]))
 
 
-def mel_spectrogram(y, sr, n_fft, n_mels, hop, win, fmin=0.0, fmax=None):
-    return mel_from_spec(spectrogram(y, n_fft, hop, win), sr, n_fft, n_mels, fmin, fmax)
+def mel_spectrogram(y, sr, n_fft, n_mels, hop, win, fmin=0.0, fmax=None, floor=NORMAL):
+    return mel_from_spec(spectrogram(y, n_fft, hop, win, floor), sr, n_fft, n_mels, fmin, fmax, floor)

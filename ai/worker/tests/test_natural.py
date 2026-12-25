@@ -8,6 +8,7 @@ from unittest import mock
 
 import numpy as np
 import torch
+from scipy import signal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -238,6 +239,81 @@ class SteadyTest(unittest.TestCase):
         self.assertLess(mid[1].std(), 0.2)
         self.assertAlmostEqual(float(mid[2].std() / mid[2].mean()), nat.WOBBLE, delta=0.006)
         self.assertTrue(torch.equal(seen[1][0], seen[2][0]))
+
+
+class CommonTest(unittest.TestCase):
+    """La voz generada varias veces con la fuente del tono corrida: se queda lo comun, y ni las eses ni el brillo cambian."""
+
+    SR, HOP, N = 40000, 400, 300
+
+    def takes(self, turns):
+        """Una voz con copias de cada armonico a 100, 200 y 1000 Hz, que cambian con cada pasada como las del sintetizador, mas brillo y una consonante."""
+        t, rng = np.arange(self.N * self.HOP) / self.SR, np.random.RandomState(0)
+        f0 = np.where((np.arange(self.N) >= 140) & (np.arange(self.N) < 170), 0.0, 210.0)
+        voiced = np.repeat(f0 > 0, self.HOP)
+        voice = sum(np.cos(2 * np.pi * 210 * k * t + k) / k for k in range(1, 20)) * voiced
+        out = []
+        for ms in nat.SHIFTS[turns]:
+            copies = sum(0.1 / k * np.cos(2 * np.pi * (210 * k + n) * t - 2 * np.pi * n * ms / 1000) for k in range(1, 10) for n in (100, 200, 1000))
+            air = signal.sosfilt(signal.butter(8, 8000, "high", fs=self.SR, output="sos"), rng.randn(len(t))) * 0.1
+            out.append(voice + copies * voiced + air + rng.randn(len(t)) * 0.1 * ~voiced)
+        return np.array(out, np.float32), voice, f0
+
+    def test_copies_go_away_and_the_rest_stays(self):
+        low = signal.butter(6, 4500, fs=self.SR, output="sos")
+        left = {}
+        for turns in (2, 3):
+            takes, voice, f0 = self.takes(turns)
+            y = nat.common(takes, f0, self.HOP)
+            self.assertEqual((y.shape, y.dtype), (takes[0].shape, np.float32))
+            cut = slice(20 * self.HOP, 120 * self.HOP)
+            noise = lambda v: db(signal.sosfiltfilt(low, v - voice)[cut])
+            left[turns] = noise(y) - noise(takes[0])
+            bright = signal.butter(8, 7500, "high", fs=self.SR, output="sos")
+            self.assertLess(db(signal.sosfiltfilt(bright, y - takes[0])), db(signal.sosfiltfilt(bright, takes[0])) - 50)
+            hiss = slice(146 * self.HOP, 164 * self.HOP)  # la consonante es la de la primera pasada, muestra a muestra
+            self.assertLess(np.abs(y[hiss] - takes[0][hiss]).max(), 1e-6)
+        self.assertLess(left[2], -4)
+        self.assertLess(left[3], -14)
+
+    def test_first_pass_is_the_voice_of_always(self):
+        torch.manual_seed(0)
+        g = synth.Generator(16, "1", [3, 7, 11], [[1, 3, 5]] * 3, [10, 10, 2, 2], 32, [16, 16, 4, 4], 8, sr=40000).eval()
+        x, cond, f0 = torch.randn(1, 16, 90), torch.randn(1, 8, 1), torch.full((1, 90), 210.0)
+
+        def made(*shifts):
+            torch.manual_seed(1)
+            with torch.no_grad():
+                return g.by_parts(x, f0, cond, 40, None, shifts)
+
+        one, two = made(0), made(0, 180)
+        self.assertEqual(tuple(two.shape), (2, 1, 90 * 400))
+        self.assertLess(float((one[0] - two[0]).abs().max()), 1e-5 * float(one.abs().max()) + 1e-7)
+        self.assertGreater(float((two[0] - two[1]).abs().max()), 1e-5)
+
+    def test_as_many_times_as_the_computer_can(self):
+        _, raw = make_rvc_ckpt(CFG_SMALL, "v2", 1)
+        model, _ = synth.load_rvc_model(torch.load(io.BytesIO(raw), weights_only=True))
+        x = (np.sin(2 * np.pi * 150 * np.arange(SR) / SR) * 0.2).astype(np.float32)
+        real, seen, told = model.infer, [], []
+        model.infer = lambda *a: (seen.append(len(a[7])), real(*a))[1]
+
+        def convert(slow, natural):
+            conv = pipeline.Converter(FakeHubert(), SalienceRmvpe())
+            conv.notice = told.append
+            with mock.patch.object(pipeline, "SLOW", slow):
+                return [conv.convert(x, SR, model, "v2", SR, natural=natural) for _ in range(2)]
+
+        convert(1e9, {})
+        self.assertEqual((seen, told), ([2, 2], []))
+        a, _ = convert(0.0, {})  # va justo: una, se dice una sola vez y sale lo mismo que pidiendo una
+        self.assertEqual((seen[2:], told), ([1, 1], [pipeline.ONCE]))
+        self.assertTrue(np.array_equal(a, convert(0.0, {"turns": 1})[0]))
+        for asked, done in ((2, 2), (3, 3), (99, 3), (-1, 1)):
+            convert(0.0, {"turns": asked})
+            self.assertEqual(seen[-1], done, asked)
+        self.assertEqual(len(told), 1)
+        self.assertEqual(pipeline.Converter(None, None, "cuda").turns(None), 3)
 
 
 class SalienceRmvpe:

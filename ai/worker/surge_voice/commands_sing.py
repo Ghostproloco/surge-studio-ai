@@ -354,6 +354,7 @@ class Voice:
             self._to_cpu("La GPU no tiene sitio para la voz: se canta con la CPU, más despacio.")
             self._load()
         self.converter = Converter(self.hubert, None, self.device)
+        self.converter.notice = lambda message: self.say(event="notice", message=message)
         return self
 
     def _load(self):

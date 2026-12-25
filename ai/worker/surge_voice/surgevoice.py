@@ -176,6 +176,8 @@ def read_surgevoice(path):
         "config": rvc.get("config"),
         "version": rvc.get("version", "v2"),
         "f0": 1 if rvc.get("f0", True) else 0,
+        "line": rvc.get("line"),
+        "clean": rvc.get("clean"),
         "info": man.get("name", ""),
     }
     if not isinstance(ckpt["config"], list):

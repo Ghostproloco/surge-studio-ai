@@ -427,6 +427,7 @@ class WorkerTools:
         cfg, dev, t0 = self.config or CONFIGS[sr_name], self.device, time.monotonic()
         hop = cfg["hop"]
         G = TrainSynth(cfg["model"], cfg["segment"] // hop).to(dev)
+        G.dec.clean = trainer.RECIPE["clean"]
         D = MultiPeriodDiscriminator().to(dev)
         optG = torch.optim.AdamW(G.parameters(), trainer.LR, betas=trainer.BETAS, eps=trainer.EPS)
         optD = torch.optim.AdamW(D.parameters(), trainer.LR, betas=trainer.BETAS, eps=trainer.EPS)

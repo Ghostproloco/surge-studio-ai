@@ -226,15 +226,49 @@ def _pad(k, d=1):
     return (k * d - d) // 2
 
 
+def _halfway(taps=12):
+    """Filtro que da lo que vale una senal entre muestra y muestra."""
+    h = torch.sinc(torch.arange(taps) - (taps - 1) / 2) * torch.kaiser_window(taps + 2, False, 6.0)[1:-1]
+    return h / h.sum()
+
+
+HALFWAY = _halfway()
+
+
+class CleanAbs(torch.autograd.Function):
+    """Valor absoluto calculado al doble de frecuencia: tambien entre muestra y muestra, y filtrado al volver. La derivada va escrita a mano para no
+    guardar dos copias mas de cada capa mientras se entrena."""
+
+    @staticmethod
+    def forward(ctx, x, h):
+        ctx.save_for_backward(x, h)
+        between = F.conv1d(x, h, padding=6, groups=x.shape[1]).abs()
+        return (x.abs() + F.conv1d(between, h, padding=5, groups=x.shape[1])) / 2
+
+    @staticmethod
+    def backward(ctx, g):
+        x, h = ctx.saved_tensors
+        c = x.shape[1]
+        between = F.conv1d(g, h, padding=6, groups=c) * F.conv1d(x, h, padding=6, groups=c).sign()
+        return (g * x.sign() + F.conv1d(between, h, padding=5, groups=c)) / 2, None
+
+
+def clean_lrelu(x, slope):
+    """leaky_relu sin «aliasing». Doblar la onda crea armonicos, y los que no caben vuelven como ruido mas grave que no sigue a la voz; calculandola al
+    doble de frecuencia ya no vuelven. Es una recta, que no crea nada y pasa tal cual, mas el valor absoluto, que es lo unico que hay que filtrar.
+    No lleva parametros: vale para los pesos de siempre."""
+    return (1 + slope) / 2 * x + (1 - slope) / 2 * CleanAbs.apply(x, HALFWAY.to(x).expand(x.shape[1], 1, -1))
+
+
 class ResBlock1(nn.Module):
     def __init__(self, c, k, ds):
         super().__init__()
         self.convs1 = nn.ModuleList([nn.Conv1d(c, c, k, 1, dilation=d, padding=_pad(k, d)) for d in ds])
         self.convs2 = nn.ModuleList([nn.Conv1d(c, c, k, 1, dilation=1, padding=_pad(k)) for _ in ds])
 
-    def forward(self, x):
+    def forward(self, x, act=F.leaky_relu):
         for c1, c2 in zip(self.convs1, self.convs2):
-            x = c2(F.leaky_relu(c1(F.leaky_relu(x, LRELU)), LRELU)) + x
+            x = c2(act(c1(act(x, LRELU)), LRELU)) + x
         return x
 
 
@@ -243,9 +277,9 @@ class ResBlock2(nn.Module):
         super().__init__()
         self.convs = nn.ModuleList([nn.Conv1d(c, c, k, 1, dilation=d, padding=_pad(k, d)) for d in ds])
 
-    def forward(self, x):
+    def forward(self, x, act=F.leaky_relu):
         for c in self.convs:
-            x = c(F.leaky_relu(x, LRELU)) + x
+            x = c(act(x, LRELU)) + x
         return x
 
 
@@ -288,6 +322,7 @@ class Generator(nn.Module):
         super().__init__()
         self.nk = len(rks)
         self.nsf = nsf
+        self.clean = 0  # en cuantas de las ultimas capas se usa clean_lrelu: lo dice la voz (como se entreno)
         self.upp = int(np.prod(rates))
         self.conv_pre = nn.Conv1d(cin, up_c, 7, 1, padding=3)
         rb = ResBlock1 if str(resblock) == "1" else ResBlock2
@@ -316,11 +351,15 @@ class Generator(nn.Module):
     def forward(self, x, f0=None, g=None):
         return self._net(x, self.m_source(f0, self.upp).transpose(1, 2) if self.nsf else None, g)
 
-    def by_parts(self, x, f0=None, g=None, size=500, step=None):
+    def by_parts(self, x, f0=None, g=None, size=500, step=None, shifts=(0,)):
         """Lo mismo que forward, por tramos de `size` fotogramas (10 ms cada uno): gasta la memoria de un tramo y no la
         de toda la frase, y `step(0..1)` permite ensenar el avance o parar. Cada tramo se calcula con MARGIN fotogramas de
-        mas por cada lado, que es mas de lo que alcanza a ver la red: el resultado es el mismo que de una vez."""
+        mas por cada lado, que es mas de lo que alcanza a ver la red: el resultado es el mismo que de una vez.
+        `shifts`: la voz se genera una vez por cada numero, con la fuente del tono retrasada esas muestras y el resultado
+        vuelto a su sitio (natural.common dice para que). Sale una fila por cada uno."""
         har = self.m_source(f0, self.upp).transpose(1, 2) if self.nsf else None
+        if har is not None and any(shifts):
+            har = torch.cat([torch.roll(har, s, -1) for s in shifts])
         n, u, out = x.shape[-1], self.upp, []
         for a in range(0, n, size):
             b = min(n, a + size)
@@ -329,7 +368,8 @@ class Generator(nn.Module):
             out.append(y[..., (a - lo) * u : (b - lo) * u])
             if step:
                 step(b / n)
-        return torch.cat(out, dim=-1)
+        out = torch.cat(out, dim=-1)
+        return torch.cat([torch.roll(y, -s, -1) for y, s in zip(out.split(1), shifts)]) if any(shifts) else out
 
     def _net(self, x, har, g):
         x = self.conv_pre(x) + self.cond(g)
@@ -337,9 +377,9 @@ class Generator(nn.Module):
             x = up(F.leaky_relu(x, LRELU))
             if self.nsf:
                 x = x + self.noise_convs[i](har)
-            xs = None
+            xs, act = None, clean_lrelu if i >= len(self.ups) - self.clean else F.leaky_relu
             for j in range(self.nk):
-                y = self.resblocks[i * self.nk + j](x)
+                y = self.resblocks[i * self.nk + j](x, act)
                 xs = y if xs is None else xs + y
             x = xs / self.nk
         return torch.tanh(self.conv_post(F.leaky_relu(x)))
@@ -354,19 +394,20 @@ class Synthesizer(nn.Module):
         (spec_c, seg, inter, hid, fc, heads, layers, k, p_drop, resblock, rks, rds, rates, up_c, uks, n_spk, gin, sr) = cfg[:18]
         sr = SR_NAMES.get(sr, sr) if isinstance(sr, str) else int(sr)
         self.sr, self.f0 = sr, f0
+        self.line = False  # el tono va unido de vocal a vocal (natural.bridge): lo dice la voz (como se entreno)
         self.enc_p = TextEncoder(768 if version == "v2" else 256, inter, hid, fc, heads, layers, k, f0=f0)
         self.dec = Generator(inter, resblock, rks, rds, rates, up_c, uks, gin, sr=sr, nsf=f0)
         self.flow = Flow(inter, hid, 5, 1, 3, gin)
         self.emb_g = nn.Embedding(n_spk, gin)
 
     @torch.no_grad()
-    def infer(self, phone, lengths, pitch, pitchf, sid, noise=0.66666, step=None):
+    def infer(self, phone, lengths, pitch, pitchf, sid, noise=0.66666, step=None, shifts=(0,)):
         g = self.emb_g(sid).unsqueeze(-1)
         mu, logs, m = self.enc_p(phone, pitch if self.f0 else None, lengths)
         z_p = (mu + torch.exp(logs) * torch.randn_like(mu) * noise) * m
         z = self.flow.reverse(z_p, m, g)
-        size = 2000 if z.device.type == "cuda" else 500
-        return self.dec.by_parts(z * m, pitchf if self.f0 else None, g, size, step)
+        size = 2000 // len(shifts) if z.device.type == "cuda" else 500
+        return self.dec.by_parts(z * m, pitchf if self.f0 else None, g, size, step, shifts)
 
 
 def load_rvc_model(ckpt):
@@ -392,6 +433,9 @@ def load_rvc_model(ckpt):
     missing, unexpected = model.load_state_dict(sd, strict=False)
     if missing or unexpected:
         raise ValueError("Los pesos no encajan con la arquitectura (faltan %d, sobran %d)." % (len(missing), len(unexpected)))
+    # Como se entreno: si no lo dice (voces de antes de la 1.18 y .pth de otros programas), como siempre.
+    model.line = ckpt.get("line") is True
+    model.dec.clean = min(int(ckpt["clean"]), len(model.dec.ups)) if ckpt.get("clean") in (1, 2, 3, 4) else 0
     model.eval()
     info = {
         "version": version,
