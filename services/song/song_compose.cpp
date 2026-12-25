@@ -597,7 +597,7 @@ class Writer {
             const OwnPhrase& p = all[i];
             if (any && ((p.step == 320) != three || away(p) > 1)) continue;
             const double taste = double(mixSeed(t.seed, 0x4000u + uint32_t(i)) % 1000u) / 1000.0;
-            const double cost = 0.35 * away(p) + (p.haste > 0 ? 1.4 : 0.8) * p.haste * p.haste + (t.used ? 0.4 * (*t.used)[i] : 0.0) - 1.2 * taste;
+            const double cost = 0.35 * away(p) + (p.haste > 0 ? 1.4 : 0.8) * p.haste * p.haste + (t.used ? 0.4 * (*t.used)[i] : 0.0) - 0.5 * taste;
             for (int move = p.one ? 0 : -1; move <= (p.one ? 0 : 2); ++move) {
                 const int by = move * p.beat;
                 if (!p.one && 2 * (p.at[0] + by) < -3 * p.beat) continue;
@@ -631,7 +631,7 @@ class Writer {
             }
         }
         std::stable_sort(tries.begin(), tries.end(), [](const Try& a, const Try& b) { return a.rough < b.rough; });
-        if (tries.size() > 60) tries.resize(60);
+        if (tries.size() > 28) tries.resize(28);
         std::vector<float> strong;
         for (Try& x : tries) {
             double good = 0;

@@ -214,7 +214,7 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(surge_core PUBLIC surge_miniaudio)
 # Etiqueta de desarrollo (alpha/beta/rc). Vacia solo en las versiones estables publicadas.
-set(SURGE_VERSION_LABEL "alpha.1")
+set(SURGE_VERSION_LABEL "alpha.2")
 if(SURGE_VERSION_LABEL)
     set(SURGE_VERSION_FULL "${PROJECT_VERSION}-${SURGE_VERSION_LABEL}")
 else()

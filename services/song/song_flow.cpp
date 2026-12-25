@@ -158,7 +158,7 @@ std::vector<int> followPhrase(const RhythmIn& in, const PhraseSteps& her, double
         const Syllable& s = syl[size_t(i)];
         const float h = lean[size_t(g - lo)], w = s.weight, m = h >= 2 ? std::max(her.strong, in.strong[wrap(g)]) : in.strong[wrap(g)];
         double v = h > 0 ? std::min(1.0f, h) : wide && (g - her.at[0]) % 2 ? -1.15 : -0.55;
-        if (s.stress) v += 3.3 * w * (m - 0.46) + (m < 0.3f ? -1.2 * w : 0.0);   // que se entienda va antes que clavar el dibujo
+        if (s.stress) v += 5.5 * w * (m - 0.46) + (m < 0.3f ? -2.0 * w : 0.0);   // que se entienda va antes que clavar el dibujo
         else if (w >= 0.25f) v += 0.9 * (m - 0.4);
         else if (h >= 2) v -= 0.45;                                        // donde se apoya pide un acento
         else if (h <= 0) v -= 1.3 * std::max(0.0f, m - 0.70f);

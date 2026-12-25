@@ -262,3 +262,8 @@
 177. El vibrato tiene un tope por género: el de quien canta baladas, en un trap va más recogido. No se copia desafinar mucho ni ir muy por detrás del pulso.
 178. Con menos de un minuto cantado pesa más la manera del estilo que la suya. De quien solo rapea no se sabe cómo canta: se usan su altura, su velocidad y cómo mueve la voz al hablar.
 179. Una canción hecha con la 1.16 y guardada después con una versión anterior pierde la manera de cantar de esa persona. Sus notas y lo cantado siguen ahí.
+
+## Ritmo de la persona (1.18.0-alpha.2)
+180. Quien entra con mucha carrerilla, o dice pocas sílabas con muchos huecos, se parece menos a sí mismo de lo que se busca: queda a 0,27 y 0,24 de su ritmo, y el objetivo de la prueba `ritmo_se_parece_mucho_mas_a_la_persona` es 0,25 y un 30 % menos que con el del estilo.
+181. Con otra semilla, algunas voces repiten el mismo ritmo en más de un tercio de los versos (`ritmo_no_sale_siempre_la_misma_frase`).
+182. El asistente no entiende todavía cuatro frases sobre el ritmo que llevan «copiar», como «no copies su ritmo» (`producer_frases`, `producer_ritmo.tsv`). Con «con su ritmo» y «con el ritmo del estilo», sí.

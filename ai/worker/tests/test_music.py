@@ -374,7 +374,8 @@ class RhythmTest(unittest.TestCase):
         score = torch.arange(len(z), dtype=torch.float32).view(1, -1, 1).expand(1, len(z), 64) / 25
         fit = rhythm.Fit(92, 4, self.FORM)
         with mock.patch.object(rhythm, "first", return_value=0.2):
-            new = fit(0, z, score)
+            new, fresh = fit(0, z, score)
+        self.assertEqual(fresh, 0)
         self.assertEqual(new.shape, (1, round(24 * 240 / 92 * 25), 64))
         note = fit.notes[0]
         self.assertAlmostEqual(note["written"], 90, delta=0.05)
@@ -385,11 +386,21 @@ class RhythmTest(unittest.TestCase):
         self.assertIsNone(fit(0, self.played(92, 24, 0, empty=[0, 1, 2, 3, 23]), new))
         self.assertAlmostEqual(fit.notes[0]["bpm"], 92, delta=0.05)
         # Sin forma, y ya a tempo, no se toca; y si no se oye el pulso, tampoco.
-        fit = rhythm.Fit(92)
+        self.assertIsNone(rhythm.Fit(92)(0, self.played(90, 24), score))  # un 2 %: lo cuadra el programa
+        fit = rhythm.Fit(92, near=0)
         self.assertIsNone(fit(0, self.played(92, 24), score))
         self.assertIsNone(fit(1, np.random.RandomState(1).normal(0, 1, (1500, 64)), score))
         self.assertFalse(fit.notes[0]["again"] or fit.notes[1]["again"])
         self.assertIsNotNone(fit(2, self.played(90, 24), score))
+        # 150 son dos codigos justos por pulso: antes de creerselo, prueba con otro ruido, y con otro mas. Si sigue, es que lo lleva escrito.
+        fit = rhythm.Fit(140)
+        self.assertEqual(fit(1, self.played(150, 24), score)[1], 1)
+        self.assertEqual(fit(1, self.played(150, 24), score)[1], 2)
+        new, fresh = fit(1, self.played(150, 24), score)
+        self.assertEqual((fresh, fit.notes[1]["again"], fit.notes[1]["tries"]), (0, True, 2))
+        self.assertEqual(fit(2, self.played(150, 24), score)[1], 1)
+        self.assertIsNone(fit(2, self.played(140, 24), score))  # con el otro ruido va a lo pedido: sigue con ese
+        self.assertIsNone(rhythm.Fit(150)(0, self.played(150, 24), score))  # y si es lo que se pidio, nada que probar
 
 
 TINY = {"attention_bias": False, "attention_dropout": 0.0, "head_dim": 8, "hidden_size": 32, "intermediate_size": 48, "num_attention_heads": 4,
@@ -581,8 +592,8 @@ class WholeTest(unittest.TestCase):
         self.assertEqual(len(seen), 15)
         self.assertTrue(all(0 <= c < planner.CODES for c in seen))
 
-    def test_starts_again_with_another_score(self):
-        """Si a los tres pasos se le da otra partitura, sale lo mismo que si la hubiera tenido desde el principio, y las demas piezas no se enteran."""
+    def test_starts_again(self):
+        """Si a los tres pasos se le da otra partitura u otro ruido, sale lo mismo que si los hubiera tenido desde el principio, y las demas piezas no se enteran."""
         box = engine.Engine(self.dir)
         with torch.no_grad():
             texts, words = box.read(["Trap"], "[Intro]")
@@ -591,11 +602,12 @@ class WholeTest(unittest.TestCase):
 
             def look(n, z, score):
                 seen.append((n, z.shape, torch.equal(score, two)))
-                return two if n == 1 and len([x for x in seen if x[0] == 1]) == 1 else None
+                times = len([x for x in seen if x[0] == n])
+                return (two, 0) if n == 1 and times == 1 else (score, 1) if n == 2 and times == 1 else None
 
             got = box.compose(texts, words, 60, [5, 6, 7], scores=[one], look=look, told=bar.append)
-            plain, other = box.compose(texts, words, 60, [5, 6, 7], scores=[one]), box.compose(texts, words, 60, [6], scores=[two])
-        self.assertEqual(seen, [(0, (60, 64), False), (1, (60, 64), False), (1, (60, 64), True), (2, (60, 64), False)])
+            plain, other = box.compose(texts, words, 60, [5, 6, 7 + engine.FRESH], scores=[one]), box.compose(texts, words, 60, [6], scores=[two])
+        self.assertEqual(seen, [(0, (60, 64), False), (1, (60, 64), False), (1, (60, 64), True), (2, (60, 64), False), (2, (60, 64), False)])
         for a, b in zip(got, (plain[0], other[0], plain[2])):
             self.assertLess(float((a - b).abs().max()), 1e-4)
         self.assertGreater(float((got[1] - plain[1]).abs().max()), 1e-4)
@@ -606,8 +618,8 @@ class WholeTest(unittest.TestCase):
         reads = iter([(108.0, 5.0), (120.01, 6.0), (120.0, 1.2)])
         with mock.patch.object(rhythm, "tempo", side_effect=lambda z, asked: next(reads)):
             r, (x, y) = self.make(write=True, seconds=3, seeds=[3, 4], form=[[0, 1], [3, 1]], groove=self.base)
-        self.assertEqual(r["files"][0]["tempo"], {"written": 108.0, "bpm": 120.01, "clear": 6.0, "again": True, "form": False, "one": r["files"][0]["tempo"]["one"]})
-        self.assertEqual(r["files"][1]["tempo"], {"written": 120.0, "bpm": 120.0, "clear": 1.2, "again": False, "form": False})  # no se oye el pulso: se queda como esta
+        self.assertEqual(r["files"][0]["tempo"], {"written": 108.0, "bpm": 120.01, "clear": 6.0, "again": True, "form": False, "tries": 0, "one": r["files"][0]["tempo"]["one"]})
+        self.assertEqual(r["files"][1]["tempo"], {"written": 120.0, "bpm": 120.0, "clear": 1.2, "again": False, "form": False, "tries": 0})  # no se oye el pulso: se queda como esta
         self.assertEqual([x.shape, y.shape], [(144000, 2)] * 2)
         with mock.patch.object(rhythm, "Fit", side_effect=AssertionError("aqui no se compone nada")):
             self.assertNotIn("tempo", self.make()[0]["files"][0])

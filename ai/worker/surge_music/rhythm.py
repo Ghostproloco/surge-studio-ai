@@ -8,7 +8,9 @@ Se mira a los tres pasos de los ocho que da la red para ir del ruido a la musica
 de sus numeros, sin pasarlos a sonido, con una cuenta lineal (rhythm_table.py). Medio segundo por cancion; solo pide NumPy."""
 import numpy as np
 
+NEAR = 0.045  # lo que se puede ir de tempo sin tocar la partitura: el programa lo cuadra estirando, y releerla puede cambiar el tono
 CLEAR = 2.0  # lo claro que tiene que estar el tempo para fiarse
+TRAPS, TRIES = (150.0, 100.0, 75.0), 2  # pulsos de dos, tres y cuatro codigos justos: a veces la que toca se agarra a ellos sin que sea lo escrito
 SIDE, FRAME, STEP = 4, 25, 0.01  # pasos de la red a cada lado; pasos por segundo; y segundos entre golpe y golpe
 INTRO, VERSE, RISE, CHORUS, BRIDGE, OUTRO = range(6)  # las partes, con los numeros de SURGE
 ZONES = ((30, 150), (150, 800), (800, 4000), (4000, 16000))  # Hz
@@ -183,18 +185,22 @@ class Fit:
     """Lo que hace el motor con cada pieza al llegar a los tres pasos: mirar a que tempo va y donde tiene cada parte y, si no es lo pedido, darle otra vez
     la partitura con cada compas en su sitio. notes: lo que ha visto en cada una."""
 
-    def __init__(self, asked, beats=4, form=(), pattern=None):
-        self.asked, self.beats, self.form, self.pattern, self.notes = float(asked), int(beats), [(int(a), int(b)) for a, b in form], pattern, {}
+    def __init__(self, asked, beats=4, form=(), pattern=None, near=NEAR):
+        self.near, self.asked, self.beats, self.form, self.pattern, self.notes = float(near), float(asked), int(beats), [(int(a), int(b)) for a, b in form], pattern, {}
 
     def __call__(self, n, z, score):
-        """La partitura nueva, o None si la que tiene vale. Solo se rehace una vez."""
+        """(partitura, ruido) para empezar otra vez, o None si puede seguir. La partitura solo se rehace una vez."""
         bpm, clear = tempo(z, self.asked)
-        if n in self.notes:
-            self.notes[n].update(bpm=round(bpm, 2), clear=round(clear, 1))
+        note = self.notes.get(n)
+        if note and note["again"]:
+            note.update(bpm=round(bpm, 2), clear=round(clear, 1))
             return None
-        note = self.notes[n] = {"written": round(bpm, 2), "bpm": round(bpm, 2), "clear": round(clear, 1), "again": False, "form": False}
-        if clear < CLEAR:
+        tries = note["tries"] + 1 if note else 0
+        note = self.notes[n] = {"written": round(bpm, 2), "bpm": round(bpm, 2), "clear": round(clear, 1), "again": False, "form": False, "tries": tries}
+        if clear < CLEAR or not self.form and abs(bpm / self.asked - 1) < self.near:
             return None
+        if tries < TRIES and abs(bpm / self.asked - 1) > 0.01 and min(abs(bpm / t - 1) for t in TRAPS) < 0.002:
+            return score, tries + 1  # con otro ruido suele leer lo escrito; releerla a ese tempo cambiaria los acordes
         one = first(z, bpm, self.beats, self.pattern)
         level, highs = bars(z, bpm, self.beats, one)
         order = arrange(level, highs, self.form) if self.form and len(level) >= 8 else None
@@ -206,4 +212,4 @@ class Fit:
         else:
             note["form"] = True
         note.update(again=True, one=round(one, 3))
-        return reread(score, order, bpm, self.asked, self.beats, one)
+        return reread(score, order, bpm, self.asked, self.beats, one), 0

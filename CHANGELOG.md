@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.18.0-alpha.2 – 25-12-2026 (instalador de prueba)
+- Al cantar con el ritmo de la persona, los acentos de las palabras caen en su sitio más a menudo.
+- La IA de música ya no cambia de tono al cuadrar el tempo: si la diferencia es pequeña, lo cuadra el programa estirando, y solo vuelve a leer la partitura cuando es grande.
+
 ## 1.18.0-alpha.1 – 25-12-2026 (instalador de prueba)
 La voz entrenada canta con el ritmo de su dueño y suena menos a robot.
 
